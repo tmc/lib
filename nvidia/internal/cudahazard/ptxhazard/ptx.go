@@ -84,6 +84,7 @@ func CheckPTXContract(src []byte, contract func(entry string) *Contract) ([]PTXF
 		checkCluster(c)
 		checkTMEM(c)
 		checkTMA(c)
+		checkCommit(c)
 		checkIndex(c)
 		checkSmemRace(c)
 		checkGlobal(c)
@@ -183,7 +184,7 @@ func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
 func (c *ptxCheck) report(pc int, rule, message string) {
 	f := PTXFinding{Function: c.fn.Name, Line: c.ins[pc].Line, Rule: rule, Severity: "error", Message: message}
 	switch rule {
-	case ruleInit, ruleExpect, ruleTMEM:
+	case ruleInit, ruleExpect, ruleTMEM, ruleCommit:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
 		in := c.ins[pc]
 		if in.HasMod("cluster") || in.HasMod("shared::cluster") {
