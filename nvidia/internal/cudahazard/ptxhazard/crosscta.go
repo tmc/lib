@@ -24,8 +24,9 @@ type ctaPin struct {
 // An accessForm is one address a global access can take, with the
 // %ctaid coordinates its path fixes.
 type accessForm struct {
-	addr poly
-	pins [3]ctaPin
+	addr  poly
+	pins  [3]ctaPin
+	tidLt int64 // a guard bounds %tid.x above, exclusive, or 0
 }
 
 func (f accessForm) key() string {
@@ -35,6 +36,9 @@ func (f accessForm) key() string {
 		if p.set {
 			fmt.Fprintf(&b, " |%s=%d", ctaidAtoms[d], p.v)
 		}
+	}
+	if f.tidLt > 0 {
+		fmt.Fprintf(&b, " |%%tid.x<%d", f.tidLt)
 	}
 	return b.String()
 }
@@ -424,7 +428,7 @@ func (m crossModel) overlap(s accessForm, ws int64, l accessForm, wl int64) (str
 	}
 	result := disjoint
 	for _, n := range choices {
-		w, v := m.overlapAt(as, s.pins, ws, al, l.pins, wl, n)
+		w, v := m.overlapAt(as, s.pins, s.tidLt, ws, al, l.pins, l.tidLt, wl, n)
 		switch v {
 		case overlaps:
 			return w, overlaps
@@ -450,7 +454,7 @@ const (
 	maxTidSet     = 1 << 14
 )
 
-func (m crossModel) overlapAt(as affine, ps [3]ctaPin, ws int64, al affine, pl [3]ctaPin, wl int64, n [3]int64) (string, verdict) {
+func (m crossModel) overlapAt(as affine, ps [3]ctaPin, ts int64, ws int64, al affine, pl [3]ctaPin, tl int64, wl int64, n [3]int64) (string, verdict) {
 	sub := func(a affine) affine {
 		var b affine
 		for d := range 3 {
@@ -491,6 +495,9 @@ func (m crossModel) overlapAt(as affine, ps [3]ctaPin, ws int64, al affine, pl [
 		if size == 0 {
 			size = m.max[e]
 		}
+		if size == 0 && e == 0 && ts > 0 && tl > 0 {
+			size = max(ts, tl)
+		}
 		if size == 0 {
 			// No bound on %tid: assume the same thread in both CTAs.
 			if cs != cl {
@@ -498,11 +505,18 @@ func (m crossModel) overlapAt(as affine, ps [3]ctaPin, ws int64, al affine, pl [
 			}
 			continue
 		}
+		sizeS, sizeL := size, size
+		if e == 0 && ts > 0 {
+			sizeS = min(sizeS, ts)
+		}
+		if e == 0 && tl > 0 {
+			sizeL = min(sizeL, tl)
+		}
 		if cs != 0 {
-			terms = append(terms, term{cs, size})
+			terms = append(terms, term{cs, sizeS})
 		}
 		if cl != 0 {
-			terms = append(terms, term{-cl, size})
+			terms = append(terms, term{-cl, sizeL})
 		}
 	}
 	tids, ok := tidSet(func(yield func(c, n int64) bool) {
@@ -569,6 +583,9 @@ func (m crossModel) overlapAt(as affine, ps [3]ctaPin, ws int64, al affine, pl [
 					lo, hi = max(min(a, b), -4096), min(max(a, b), 4096)
 				}
 			}
+			if span := rowSpan(as, al, d, cs); span > 0 {
+				lo, hi = max(lo, -span), min(hi, span)
+			}
 			for v := range orderedOffsets(lo, hi) {
 				list = append(list, ctaCand{cs * v, v != 0, -v})
 			}
@@ -626,6 +643,34 @@ func (m crossModel) overlapAt(as affine, ps [3]ctaPin, ws int64, al affine, pl [
 		}
 	}
 	return strings.Join(parts, ", "), overlaps
+}
+
+// rowSpan bounds the %ctaid offsets of dimension d, whose coefficient in
+// both addresses is c, by the layout: a grid is taken to cover one row,
+// so the coordinate's terms stay below the next larger constant stride of
+// either address. In out[(128*%ctaid.y + %tid.x)*192 + 64*%ctaid.x + k],
+// %ctaid.x is below 3, and CTA x+3 is not the next row's CTA x. It
+// returns 0 when no larger stride bounds d.
+func rowSpan(as, al affine, d int, c int64) int64 {
+	c = abs(c)
+	next := int64(0)
+	for _, a := range []affine{as, al} {
+		for i := range 3 {
+			terms := []poly{a.tid[i]}
+			if i != d {
+				terms = append(terms, a.cta[i])
+			}
+			for _, k := range terms {
+				if v, ok := polyConst(k); ok && abs(v) > c && (next == 0 || abs(v) < next) {
+					next = abs(v)
+				}
+			}
+		}
+	}
+	if next == 0 {
+		return 0
+	}
+	return max(next/c-1, 1)
 }
 
 // mustConst returns the constant value of p, or 0.

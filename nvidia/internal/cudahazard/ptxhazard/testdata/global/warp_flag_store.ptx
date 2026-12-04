@@ -1,0 +1,35 @@
+// Warp 0 sets a flag predicate in one branch and clears it in the other,
+// as nvcc lowers a warp-specialized role; the store under the flag runs
+// in threads below 32 only, at a CTA stride of 32 elements. Not reported.
+.version 8.0
+.target sm_100a
+.address_size 64
+
+.visible .entry roles(
+	.param .u64 out
+)
+.maxntid 128
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [out];
+	cvta.to.global.u64 %rd2, %rd1;
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, %ctaid.x;
+	setp.gt.u32 %p4, %r1, 31;
+	mov.pred %p7, 0;
+	@%p4 bra $L_join;
+	mov.pred %p7, -1;
+$L_join:
+	not.pred %p5, %p7;
+	@%p5 bra $L_done;
+	shl.b32 %r3, %r2, 5;
+	add.s32 %r4, %r3, %r1;
+	mul.wide.u32 %rd3, %r4, 4;
+	add.s64 %rd4, %rd2, %rd3;
+	st.global.u32 [%rd4], %r1;
+$L_done:
+	ret;
+}

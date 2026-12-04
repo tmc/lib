@@ -31,6 +31,11 @@ type guardFact struct {
 	// a constant when the predicate equals when.
 	pins uint8
 	pinV [3]int64
+	// tidLt bounds %tid.x above, exclusive, or is 0.
+	tidLt int64
+	// konst is 1 for a predicate set to true and 2 for one set to
+	// false, whatever the path.
+	konst int8
 }
 
 // A zeroFact says what holds when a register is zero: thread facts, and
@@ -54,16 +59,27 @@ type globalState struct {
 	zeroOnly map[string]zeroFact
 	// pins holds the %ctaid coordinates the path has fixed.
 	pins [3]ctaPin
+	// tidLt bounds %tid.x above on the path, exclusive, or is 0.
+	tidLt int64
+	// dead marks a path a constant predicate rules out.
+	dead bool
 }
 
 func (s *globalState) clone() *globalState {
-	return &globalState{maps.Clone(s.regs), maps.Clone(s.preds), s.facts, maps.Clone(s.loaded), maps.Clone(s.zeroOnly), s.pins}
+	return &globalState{maps.Clone(s.regs), maps.Clone(s.preds), s.facts, maps.Clone(s.loaded), maps.Clone(s.zeroOnly), s.pins, s.tidLt, s.dead}
 }
 
 // merge joins two paths. A register whose values differ becomes one
 // unknown value per register, uniform when both inputs are, so a loop
 // variable reaches a fixed point after one iteration.
 func (s *globalState) merge(src *globalState) bool {
+	switch {
+	case src.dead:
+		return false
+	case s.dead:
+		*s = *src.clone()
+		return true
+	}
 	changed := false
 	for r, v := range s.regs {
 		w, ok := src.regs[r]
@@ -84,7 +100,20 @@ func (s *globalState) merge(src *globalState) bool {
 		}
 	}
 	for p, f := range s.preds {
-		if g, ok := src.preds[p]; !ok || g != f {
+		g, ok := src.preds[p]
+		switch {
+		case ok && g == f:
+		case ok && boundFlag(f) && boundFlag(g):
+			// A flag set to true on some paths and false on others says
+			// which paths ran, so it carries their %tid.x bound.
+			h, keep := joinFlags(f, s.tidLt, g, src.tidLt)
+			if keep {
+				s.preds[p] = h
+			} else {
+				delete(s.preds, p)
+			}
+			changed = true
+		default:
 			delete(s.preds, p)
 			changed = true
 		}
@@ -105,6 +134,10 @@ func (s *globalState) merge(src *globalState) bool {
 			changed = true
 		}
 	}
+	if s.tidLt != 0 && (src.tidLt == 0 || src.tidLt > s.tidLt) {
+		s.tidLt = src.tidLt
+		changed = true
+	}
 	for k := range src.loaded {
 		if !s.loaded[k] {
 			s.loaded[k] = true
@@ -112,6 +145,54 @@ func (s *globalState) merge(src *globalState) bool {
 		}
 	}
 	return changed
+}
+
+// boundFlag reports whether g is a constant predicate or a joined flag
+// that says only that %tid.x is below a bound.
+func boundFlag(g guardFact) bool {
+	return g.konst != 0 || g.facts == 0 && g.pins == 0 && g.tidLt > 0
+}
+
+// joinFlags merges two flag predicates, from paths whose %tid.x bounds
+// are tf and tg. Each side is read as two bounds: on %tid.x when the
+// flag is true and when it is false, where -1 means the flag never has
+// that value and 0 means no bound. A joined flag is read as its path's
+// bound only.
+func joinFlags(f guardFact, tf int64, g guardFact, tg int64) (guardFact, bool) {
+	bounds := func(h guardFact, path int64) (onTrue, onFalse int64) {
+		switch h.konst {
+		case 1:
+			return path, -1
+		case 2:
+			return -1, path
+		}
+		return path, path
+	}
+	join := func(a, b int64) int64 {
+		switch {
+		case a == -1:
+			return b
+		case b == -1:
+			return a
+		case a == 0 || b == 0:
+			return 0
+		}
+		return max(a, b)
+	}
+	ft, ff := bounds(f, tf)
+	gt, gf := bounds(g, tg)
+	t, fl := join(ft, gt), join(ff, gf)
+	switch {
+	case t > 0:
+		return guardFact{when: true, tidLt: t}, true
+	case fl > 0:
+		return guardFact{when: false, tidLt: fl}, true
+	case t == -1:
+		return guardFact{konst: 2}, true
+	case fl == -1:
+		return guardFact{konst: 1}, true
+	}
+	return guardFact{}, false
 }
 
 // blockShape describes what a kernel declares or uses of its CTA shape.
@@ -296,10 +377,12 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			return guardFact{}, false
 		}
 		switch op {
-		case "eq":
-			return guardFact{facts: f, when: true}, true
-		case "ne":
-			return guardFact{facts: f, when: false}, true
+		case "eq", "ne":
+			g := guardFact{facts: f, when: op == "eq"}
+			if k, ok := b.constant(); ok && f == factTidX && k >= 0 {
+				g.tidLt = k + 1
+			}
+			return g, true
 		}
 		// sel < k or sel <= k-1 with a constant k selects threads 0..k-1:
 		// one thread when k is 1, one warp when k is at most 32.
@@ -320,11 +403,17 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 		default:
 			return guardFact{}, false
 		}
+		var lt int64
+		if f == factTidX && k > 0 {
+			lt = k
+		}
 		switch {
 		case k == 1:
-			return guardFact{facts: f, when: when}, true
+			return guardFact{facts: f, when: when, tidLt: lt}, true
 		case k <= 32 && f == factTidX:
-			return guardFact{facts: factWarp, when: when}, true
+			return guardFact{facts: factWarp, when: when, tidLt: lt}, true
+		case lt > 0:
+			return guardFact{when: when, tidLt: lt}, true
 		}
 		return guardFact{}, false
 	}
@@ -342,6 +431,9 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 		return g, ok
 	}
 	assume := func(s *globalState, g *ptxast.Guard, executed bool) {
+		if f, ok := s.preds[g.Pred]; ok && f.konst != 0 && (f.konst == 1) != (executed != g.Neg) {
+			s.dead = true
+		}
 		if f, ok := s.preds[g.Pred]; ok && f.when == (executed != g.Neg) {
 			s.facts |= f.facts
 			for d := range 3 {
@@ -349,10 +441,13 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 					s.pins[d] = ctaPin{true, f.pinV[d]}
 				}
 			}
+			if f.tidLt > 0 && (s.tidLt == 0 || f.tidLt < s.tidLt) {
+				s.tidLt = f.tidLt
+			}
 		}
 	}
 	step := func(s *globalState, pc int, in *ptxast.Instr) {
-		if (in.Mnemonic == "ld" || in.Mnemonic == "st") && in.HasMod("global") {
+		if (in.Mnemonic == "ld" || in.Mnemonic == "st") && in.HasMod("global") && !s.dead {
 			var val poly
 			if in.Mnemonic == "st" && len(in.Args) == 2 {
 				val = value(s, in.Args[1])
@@ -394,10 +489,22 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			}
 		case in.HasMod("pred") && len(in.Args) >= 2:
 			a, okA := predOf(s, in.Args[1])
+			if x, ok := in.Args[1].(*ptxast.Imm); ok && in.Mnemonic == "mov" && len(in.Args) == 2 {
+				if v, ok := x.Int(); ok {
+					k := int8(2)
+					if v != 0 {
+						k = 1
+					}
+					setPred(in.Args[0], guardFact{konst: k})
+				}
+			}
 			switch {
 			case (in.Mnemonic == "mov" || in.Mnemonic == "not") && okA:
 				if in.Mnemonic == "not" {
 					a.when = !a.when
+					if a.konst != 0 {
+						a.konst = 3 - a.konst
+					}
 				}
 				setPred(in.Args[0], a)
 			case (in.Mnemonic == "and" || in.Mnemonic == "or") && len(in.Args) == 3:
@@ -712,7 +819,7 @@ func checkGlobal(c *ptxCheck) PairStats {
 		if a.value != "" && (val == nil || val.key() != a.value) {
 			a.value = ""
 		}
-		f := accessForm{addr, s.pins}
+		f := accessForm{addr, s.pins, s.tidLt}
 		a.forms[f.key()] = f
 
 		if !addr.uniform() {

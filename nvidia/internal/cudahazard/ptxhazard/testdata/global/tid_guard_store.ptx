@@ -1,0 +1,29 @@
+// 128 threads, but only threads below 64 store, at a CTA stride of 64
+// elements: the tiles are disjoint. Not reported.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry guarded(
+	.param .u64 out
+)
+.maxntid 128, 1, 1
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [out];
+	cvta.to.global.u64 %rd2, %rd1;
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, %ctaid.x;
+	setp.gt.u32 %p1, %r1, 63;
+	@%p1 bra $L_done;
+	shl.b32 %r3, %r2, 6;
+	add.s32 %r4, %r3, %r1;
+	mul.wide.u32 %rd3, %r4, 4;
+	add.s64 %rd4, %rd2, %rd3;
+	st.global.u32 [%rd4], %r1;
+$L_done:
+	ret;
+}
