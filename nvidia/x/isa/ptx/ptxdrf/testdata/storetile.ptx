@@ -1,0 +1,37 @@
+// Every thread writes one word of tile, then thread 0 stores the tile to
+// global memory with a bulk copy, waits for the copy to read it, and the
+// CTA reuses the tile. The proxy fence orders the generic writes before
+// the async-proxy read; wait_group.read and the second barrier order that
+// read before the reuse.
+.version 8.0
+.target sm_90a
+.address_size 64
+
+.visible .entry store_tile(
+	.param .u64 store_tile_dst
+)
+.reqntid 64, 1, 1
+{
+	.reg .pred %p<3>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<3>;
+	.shared .align 128 .b8 tile[256];
+
+	ld.param.u64 %rd1, [store_tile_dst];
+	mov.u32 %r1, %tid.x;
+	shl.b32 %r2, %r1, 2;
+	mov.u32 %r3, tile;
+	add.u32 %r4, %r3, %r2;
+	st.shared.u32 [%r4], %r1;
+	fence.proxy.async.shared::cta;
+	bar.sync 0;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_done;
+	cp.async.bulk.global.shared::cta.bulk_group [%rd1], [tile], 256;
+	cp.async.bulk.commit_group;
+	cp.async.bulk.wait_group.read 0;
+$L_done:
+	bar.sync 0;
+	st.shared.u32 [%r4], 0;
+	ret;
+}

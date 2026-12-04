@@ -1,0 +1,477 @@
+package ptxdrf
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+)
+
+// sync records a synchronization instruction as an event. It reports
+// whether in was one.
+func (p *prog) sync(w *world, g *group, in *ptxast.Instr, run, maybe []int) (bool, error) {
+	full := len(maybe) == 0 && len(run) == len(g.members)
+	switch in.Mnemonic {
+	case "bar", "barrier":
+		if len(maybe) > 0 {
+			return true, p.abort(g.pc, "barrier under a guard unknown per thread")
+		}
+		if in.HasMod("warp") {
+			return true, p.warpSync(w, g, in, run)
+		}
+		if in.HasMod("cluster") {
+			return true, p.abort(g.pc, "cluster barrier is not modeled")
+		}
+		if !full {
+			return true, p.abort(g.pc, "barrier run by part of a group")
+		}
+		args := in.Args
+		if in.HasMod("red") && len(args) > 0 {
+			args = args[1:]
+		}
+		id := int64(0)
+		if len(args) > 0 {
+			v := p.operand(g, args[0])
+			k, ok := v.uniformOver(run)
+			if !ok || len(v.sym) > 0 {
+				return true, p.abort(g.pc, "barrier id unknown")
+			}
+			id = k
+		}
+		count := int64(p.n)
+		if len(args) > 1 && !in.HasMod("red") || len(args) > 2 {
+			v := p.operand(g, args[1])
+			k, ok := v.uniformOver(run)
+			if !ok || len(v.sym) > 0 {
+				return true, p.abort(g.pc, "barrier thread count unknown")
+			}
+			count = k
+		}
+		key := "bar:" + strconv.FormatInt(id, 10)
+		kind := evBar
+		if in.HasMod("arrive") {
+			kind = evBarArrive
+		}
+		w.emit(g, event{kind: kind, pc: g.pc, line: in.Line, key: key, occ: g.occ[key], count: count})
+		g.occ[key]++
+		return true, nil
+	case "mbarrier":
+		if len(maybe) > 0 {
+			return true, p.abort(g.pc, "mbarrier operation under a guard unknown per thread")
+		}
+		return true, p.mbarrier(w, g, in, run)
+	case "cp":
+		if len(maybe) > 0 {
+			return true, p.abort(g.pc, "copy under a guard unknown per thread")
+		}
+		if !in.HasMod("async") {
+			return false, nil
+		}
+		return true, p.bulk(w, g, in, run)
+	case "fence":
+		if in.HasMod("proxy") && in.HasMod("async") || in.HasMod("proxy") && in.HasMod("async::shared::cta") {
+			w.emit(g, event{kind: evFence, pc: g.pc, line: in.Line, members: run, maybe: len(maybe) > 0})
+			return true, nil
+		}
+		// Other fences only add order; ignoring them is conservative.
+		return true, nil
+	case "tcgen05", "wgmma", "ldmatrix", "stmatrix", "movmatrix":
+		return true, p.abort(g.pc, "%s is not modeled", in.Mnemonic)
+	}
+	return false, nil
+}
+
+func (p *prog) warpSync(w *world, g *group, in *ptxast.Instr, run []int) error {
+	if len(in.Args) != 1 {
+		return p.abort(g.pc, "bar.warp.sync operands")
+	}
+	m := p.operand(g, in.Args[0])
+	mk, ok := m.uniformOver(run)
+	if !ok || len(m.sym) > 0 {
+		return p.abort(g.pc, "bar.warp.sync mask unknown")
+	}
+	warps := map[int][]int{}
+	var order []int
+	for _, t := range run {
+		if uint32(mk)&(1<<(t%32)) == 0 {
+			return p.abort(g.pc, "thread %d runs bar.warp.sync outside its mask", t)
+		}
+		if _, ok := warps[t/32]; !ok {
+			order = append(order, t/32)
+		}
+		warps[t/32] = append(warps[t/32], t)
+	}
+	for _, wp := range order {
+		key := "warp:" + strconv.Itoa(wp)
+		w.emit(g, event{kind: evWarpSync, pc: g.pc, line: in.Line, members: warps[wp], key: key, occ: g.occ[key],
+			count: int64(popcount(uint32(mk)))})
+		g.occ[key]++
+	}
+	return nil
+}
+
+func popcount(x uint32) int {
+	n := 0
+	for ; x != 0; x &= x - 1 {
+		n++
+	}
+	return n
+}
+
+// objKey returns the mbarrier object an address operand names, the same
+// for every thread in run.
+func (p *prog) objKey(g *group, x ptxast.Operand, run []int) (string, bool) {
+	a, ok := x.(*ptxast.Addr)
+	if !ok {
+		return "", false
+	}
+	v := p.operand(g, a.Base)
+	c, ok := v.uniformOver(run)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%s%+d", v.symKey(), c+a.Offset), true
+}
+
+func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
+	if in.HasMod("shared::cluster") && !in.HasMod("shared::cta") && in.HasMod("arrive") {
+		return p.abort(g.pc, "remote mbarrier arrive is not modeled")
+	}
+	op := ""
+	for _, m := range in.Mods {
+		switch m {
+		case "init", "arrive", "arrive_drop", "expect_tx", "complete_tx", "try_wait", "test_wait", "inval", "pending_count":
+			if op == "" || op == "arrive" && m == "expect_tx" {
+				op = m
+			}
+			if m == "arrive" && op == "expect_tx" {
+				op = "arrive"
+			}
+		}
+	}
+	arg := func(i int) *val {
+		if i < len(in.Args) {
+			return p.operand(g, in.Args[i])
+		}
+		return unknownVal
+	}
+	uniform := func(v *val) (int64, bool) {
+		k, ok := v.uniformOver(run)
+		return k, ok && len(v.sym) == 0
+	}
+	switch op {
+	case "init":
+		key, ok := p.objKey(g, in.Args[0], run)
+		cnt, ok2 := uniform(arg(1))
+		if !ok || !ok2 || len(run) != 1 {
+			return p.abort(g.pc, "mbarrier.init: object or count unknown, or not one thread")
+		}
+		w.emit(g, event{kind: evInit, pc: g.pc, line: in.Line, members: run, key: key, count: cnt})
+		return nil
+	case "arrive", "expect_tx":
+		// mbarrier.arrive[.expect_tx] state, [addr]{, tx}{, count}
+		// mbarrier.expect_tx [addr], tx
+		ai := 1
+		if op == "expect_tx" && !in.HasMod("arrive") {
+			ai = 0
+		}
+		if ai >= len(in.Args) {
+			return p.abort(g.pc, "mbarrier operands")
+		}
+		key, ok := p.objKey(g, in.Args[ai], run)
+		if !ok {
+			return p.abort(g.pc, "mbarrier object unknown")
+		}
+		e := event{kind: evArrive, pc: g.pc, line: in.Line, members: run, key: key, count: 1}
+		rest := in.Args[ai+1:]
+		if in.HasMod("expect_tx") {
+			if len(rest) == 0 {
+				return p.abort(g.pc, "expect_tx without a count")
+			}
+			tx, ok := uniform(p.operand(g, rest[0]))
+			if !ok {
+				e.tx = -1
+			} else {
+				e.tx = tx
+			}
+			rest = rest[1:]
+		}
+		if op == "expect_tx" && ai == 0 {
+			e.count = 0
+		}
+		if len(rest) > 0 {
+			c, ok := uniform(p.operand(g, rest[0]))
+			if !ok {
+				return p.abort(g.pc, "arrival count unknown")
+			}
+			e.count = c
+		}
+		w.emit(g, e)
+		return nil
+	case "try_wait", "test_wait":
+		if !in.HasMod("parity") || len(in.Args) < 3 {
+			return p.abort(g.pc, "%s without .parity is not modeled", op)
+		}
+		key, ok := p.objKey(g, in.Args[1], run)
+		if !ok {
+			return p.abort(g.pc, "mbarrier object unknown")
+		}
+		pv := p.operand(g, in.Args[2])
+		if pv.unknown || len(pv.sym) > 0 {
+			return p.abort(g.pc, "wait parity unknown")
+		}
+		dst, ok := in.Args[0].(*ptxast.Reg)
+		if !ok || !p.retryLoop(g.pc, dst.Name) {
+			return p.abort(g.pc, "%s result is not used as a retry loop", op)
+		}
+		par := make([]int64, p.n)
+		for _, t := range run {
+			par[t] = pv.c[t] & 1
+		}
+		w.emit(g, event{kind: evWait, pc: g.pc, line: in.Line, members: run, key: key, parity: par})
+		p.setPred(g, dst.Name, p.constPred(true), run, nil)
+		return nil
+	case "inval":
+		return nil
+	}
+	return p.abort(g.pc, "mbarrier.%s is not modeled", op)
+}
+
+// retryLoop reports whether the wait at pc retries until predicate r is
+// true: the path on which r is false returns to pc without effects.
+func (p *prog) retryLoop(pc int, r string) bool {
+	falsePC := -1
+	for q := pc + 1; q < len(p.ins) && q <= pc+3; q++ {
+		in := p.ins[q]
+		if in.Mnemonic != "bra" {
+			if effect(in, p) != "" || writes(in, r) {
+				return false
+			}
+			continue
+		}
+		if in.Guard == nil || in.Guard.Pred != r {
+			return false
+		}
+		if in.Guard.Neg {
+			falsePC = p.target[q]
+		} else {
+			falsePC = q + 1
+		}
+		break
+	}
+	if falsePC < 0 {
+		return false
+	}
+	// Follow the false path, through unconditional branches, back to
+	// the wait or to the start of its block.
+	start := p.first[p.block[pc]]
+	for steps := 0; steps < 4 && falsePC < len(p.ins); steps++ {
+		if falsePC == pc || falsePC >= start && falsePC < pc && pure(p, falsePC, pc) {
+			return true
+		}
+		in := p.ins[falsePC]
+		if in.Mnemonic == "bra" && in.Guard == nil {
+			falsePC = p.target[falsePC]
+			continue
+		}
+		return false
+	}
+	return false
+}
+
+func pure(p *prog, from, to int) bool {
+	for q := from; q < to; q++ {
+		if effect(p.ins[q], p) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func writes(in *ptxast.Instr, r string) bool {
+	if len(in.Args) == 0 {
+		return false
+	}
+	found := false
+	ptxast.Regs(in.Args[0], func(x *ptxast.Reg) {
+		if x.Name == r {
+			found = true
+		}
+	})
+	return found
+}
+
+// bulk records cp.async.bulk copies and their group operations.
+func (p *prog) bulk(w *world, g *group, in *ptxast.Instr, run []int) error {
+	if !in.HasMod("bulk") {
+		return p.abort(g.pc, "cp.async is not modeled")
+	}
+	switch {
+	case in.HasMod("commit_group"):
+		w.emit(g, event{kind: evCommit, pc: g.pc, line: in.Line, members: run})
+		return nil
+	case in.HasMod("wait_group"):
+		if len(in.Args) != 1 {
+			return p.abort(g.pc, "wait_group operands")
+		}
+		n, ok := p.operand(g, in.Args[0]).uniformOver(run)
+		if !ok {
+			return p.abort(g.pc, "wait_group count unknown")
+		}
+		w.emit(g, event{kind: evWaitGroup, pc: g.pc, line: in.Line, members: run, group: int(n)})
+		return nil
+	case in.HasMod("prefetch"):
+		return nil
+	}
+	// The first state space names the destination.
+	dstShared := false
+	for _, m := range in.Mods {
+		if m == "global" {
+			break
+		}
+		if m == "shared::cluster" || m == "shared::cta" {
+			dstShared = true
+			break
+		}
+	}
+	if in.HasMod("multicast::cluster") {
+		return p.abort(g.pc, "multicast copy is not modeled")
+	}
+	if dstShared && in.HasMod("mbarrier::complete_tx::bytes") {
+		// cp.async.bulk.shared.global... [dst], [src], size, [mbar]
+		// cp.async.bulk.tensor...shared.global... [dst], [tmap, {c}], [mbar]
+		var size *val
+		mb := in.Args[len(in.Args)-1]
+		if !in.HasMod("tensor") {
+			if len(in.Args) < 4 {
+				return p.abort(g.pc, "copy operands")
+			}
+			size = p.operand(g, in.Args[2])
+			mb = in.Args[3]
+		}
+		key, ok := p.objKey(g, mb, run)
+		if !ok {
+			return p.abort(g.pc, "mbarrier object unknown")
+		}
+		e := event{kind: evCopy, pc: g.pc, line: in.Line, members: run, key: key, write: true, tx: -1}
+		if err := p.address(g, in.Args[0], &e); err != nil {
+			return err
+		}
+		if size != nil {
+			if k, ok := size.uniformOver(run); ok && len(size.sym) == 0 {
+				e.size, e.sizeKnown, e.tx = k, true, k
+			}
+		}
+		w.emit(g, e)
+		return nil
+	}
+	if in.HasMod("bulk_group") {
+		// cp.async.bulk.global.shared::cta.bulk_group [dst], [src], size
+		// cp.async.bulk.tensor...global.shared::cta...bulk_group [tmap, {c}], [src]
+		e := event{kind: evBulkRead, pc: g.pc, line: in.Line, members: run}
+		src := in.Args[1]
+		if err := p.address(g, src, &e); err != nil {
+			return err
+		}
+		if !in.HasMod("tensor") && len(in.Args) >= 3 {
+			if k, ok := p.operand(g, in.Args[2]).uniformOver(run); ok {
+				e.size, e.sizeKnown = k, true
+			}
+		}
+		w.emit(g, e)
+		return nil
+	}
+	return p.abort(g.pc, "%s is not modeled", in.Opcode())
+}
+
+// address sets e's address from a memory operand.
+func (p *prog) address(g *group, x ptxast.Operand, e *event) error {
+	a, ok := x.(*ptxast.Addr)
+	if !ok {
+		e.addr = unknownVal
+		return nil
+	}
+	e.addr = p.operand(g, a.Base)
+	e.off = a.Offset
+	return nil
+}
+
+// access records a shared-memory load or store.
+func (p *prog) access(w *world, g *group, in *ptxast.Instr, run, maybe []int) error {
+	var write, atomic bool
+	ai := 0
+	switch in.Mnemonic {
+	case "ld", "ldu":
+		ai = 1
+	case "st":
+		write = true
+	case "atom":
+		ai, write, atomic = 1, true, true
+	case "red":
+		write, atomic = true, true
+	default:
+		return nil
+	}
+	if in.HasMod("global") || in.HasMod("param") || in.HasMod("const") || in.HasMod("local") {
+		return nil
+	}
+	if in.HasMod("bulk") || ai >= len(in.Args) {
+		return p.abort(g.pc, "%s is not modeled", in.Opcode())
+	}
+	e := event{kind: evAccess, pc: g.pc, line: in.Line, write: write, atomic: atomic}
+	if err := p.address(g, in.Args[ai], &e); err != nil {
+		return err
+	}
+	shared := in.HasMod("shared") || in.HasMod("shared::cta") || in.HasMod("shared::cluster")
+	if !shared {
+		// A generic access: shared only if its address is.
+		if !e.addr.unknown && !sharedBase(e.addr) {
+			return nil
+		}
+	}
+	e.size, e.sizeKnown = accessSize(in), true
+	if e.size == 0 {
+		e.sizeKnown = false
+	}
+	if len(run) > 0 {
+		e.members = run
+		w.emit(g, e)
+	}
+	if len(maybe) > 0 {
+		e.members, e.maybe = maybe, true
+		w.emit(g, e)
+	}
+	return nil
+}
+
+// sharedBase reports whether v is an address in a shared variable.
+func sharedBase(v *val) bool {
+	for _, t := range v.sym {
+		if len(t.name) > 1 && t.name[0] == '&' && !hasPrefix(t.name, "&param:") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
+
+func accessSize(in *ptxast.Instr) int64 {
+	bits, lanes := 0, 1
+	for _, m := range in.Mods {
+		switch m {
+		case "v2":
+			lanes = 2
+		case "v4":
+			lanes = 4
+		case "v8":
+			lanes = 8
+		default:
+			if n := ptx.TypeBitSize(m); n != 0 {
+				bits = n
+			}
+		}
+	}
+	return int64(bits * lanes / 8)
+}

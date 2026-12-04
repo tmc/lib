@@ -1,0 +1,256 @@
+package ptxdrf
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+)
+
+// A rec is one thread's or agent's access to shared memory.
+type rec struct {
+	ev      int
+	thr     int // thread, or agent id at or above the thread count
+	key     string
+	lo, hi  int64 // hi is math.MaxInt64 for an unknown extent
+	write   bool
+	atomic  bool
+	async   bool
+	maybe   bool
+	unknown bool // address not evaluated
+}
+
+// races checks every conflicting pair of accesses in the world.
+func (o *order) races() (races []Race, pairs int) {
+	p := o.p
+	var recs []rec
+	for i := range o.ev {
+		e := &o.ev[i]
+		if !o.alive[i] {
+			continue
+		}
+		switch e.kind {
+		case evAccess:
+			for _, t := range e.members {
+				recs = append(recs, o.rec(i, t, t, e.write, e.atomic, false))
+			}
+		case evCopy, evBulkRead:
+			for pi, t := range e.members {
+				recs = append(recs, o.rec(i, o.agent[i][pi], t, e.kind == evCopy, false, true))
+			}
+		}
+	}
+	fences := o.fences()
+	seen := map[string]bool{}
+	var unknownPairs = map[string]bool{}
+	check := func(a, b *rec, sure bool) {
+		if !a.write && !b.write || a.atomic && b.atomic || a.thr == b.thr {
+			return
+		}
+		pairs++
+		ab := o.before(a.ev, a.thr, b.ev, o.clockAt(b))
+		ba := o.before(b.ev, b.thr, a.ev, o.clockAt(a))
+		missing := ""
+		switch {
+		case ab:
+			missing = o.fenceMissing(a, b, fences)
+		case ba:
+			missing = o.fenceMissing(b, a, fences)
+			a, b = b, a
+		default:
+			first, second := a, b
+			if o.ev[b.ev].iter < o.ev[a.ev].iter || o.ev[b.ev].iter == o.ev[a.ev].iter && o.ev[b.ev].line < o.ev[a.ev].line {
+				first, second = b, a
+			}
+			a, b = first, second
+			missing = fmt.Sprintf("no happens-before path from line %d (%s) to line %d (%s), nor back",
+				o.ev[a.ev].line, o.who(a), o.ev[b.ev].line, o.who(b))
+		}
+		if missing == "" {
+			return
+		}
+		if !sure || a.maybe || b.maybe || p.memSync {
+			k := fmt.Sprint(o.ev[a.ev].line, o.ev[b.ev].line)
+			if !unknownPairs[k] {
+				unknownPairs[k] = true
+				reason := "may overlap"
+				if p.memSync {
+					reason = "the kernel synchronizes through memory, which is not modeled"
+				}
+				o.note(o.ev[a.ev].line, "%s; %s: %s", missing, reason, o.addrText(a, b))
+			}
+			return
+		}
+		k := fmt.Sprint(o.ev[a.ev].line, o.ev[b.ev].line, missing[:10])
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		races = append(races, Race{
+			First:   o.access(a),
+			Second:  o.access(b),
+			Address: o.addrText(a, b),
+			Missing: missing,
+			Path:    o.w.order,
+		})
+	}
+	// Bucket by symbolic address part.
+	buckets := map[string][]int{}
+	var unknown []int
+	for i := range recs {
+		if recs[i].unknown {
+			unknown = append(unknown, i)
+			continue
+		}
+		buckets[recs[i].key] = append(buckets[recs[i].key], i)
+	}
+	var keys []string
+	for k := range buckets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b := buckets[k]
+		sort.Slice(b, func(i, j int) bool { return recs[b[i]].lo < recs[b[j]].lo })
+		for i, x := range b {
+			for _, y := range b[i+1:] {
+				if recs[y].lo >= recs[x].hi {
+					break
+				}
+				sure := recs[x].hi != math.MaxInt64 && recs[y].hi != math.MaxInt64
+				check(&recs[x], &recs[y], sure)
+			}
+		}
+	}
+	// Buckets whose addresses may overlap, and unknown addresses.
+	for i, k1 := range keys {
+		for _, k2 := range keys[i+1:] {
+			if disjoint(k1, k2) {
+				continue
+			}
+			for _, x := range buckets[k1] {
+				for _, y := range buckets[k2] {
+					check(&recs[x], &recs[y], false)
+				}
+			}
+		}
+	}
+	for _, x := range unknown {
+		for y := range recs {
+			if y != x && (!recs[y].unknown || y > x) {
+				check(&recs[x], &recs[y], false)
+			}
+		}
+	}
+	return races, pairs
+}
+
+// disjoint reports whether two symbolic address parts lie in different
+// shared variables.
+func disjoint(k1, k2 string) bool {
+	b1, ok1 := base(k1)
+	b2, ok2 := base(k2)
+	return ok1 && ok2 && b1 != b2
+}
+
+func base(k string) (string, bool) {
+	var b string
+	n := 0
+	for _, t := range strings.Split(k, "+") {
+		if i := strings.Index(t, "*&"); i >= 0 && !strings.HasPrefix(t[i+1:], "&param:") {
+			if t[:i] != "1" {
+				return "", false
+			}
+			b = t[i+1:]
+			n++
+		}
+	}
+	return b, n == 1
+}
+
+func (o *order) rec(i, thr, issuer int, write, atomic, async bool) rec {
+	e := &o.ev[i]
+	r := rec{ev: i, thr: thr, write: write, atomic: atomic, async: async, maybe: e.maybe}
+	if e.addr == nil || e.addr.unknown {
+		r.unknown = true
+		return r
+	}
+	r.key = e.addr.symKey()
+	r.lo = e.addr.c[issuer] + e.off
+	r.hi = math.MaxInt64
+	if e.sizeKnown && e.size > 0 {
+		r.hi = r.lo + e.size
+	}
+	return r
+}
+
+// clockAt returns the clock an access observes.
+func (o *order) clockAt(r *rec) clock {
+	if r.thr >= o.p.n {
+		return o.agentClock(r.thr)
+	}
+	return o.clockOf(r.ev)
+}
+
+// fences returns, per thread, the trace depths of its proxy fences.
+func (o *order) fences() map[int][]int {
+	f := map[int][]int{}
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind == evFence && o.alive[i] && !e.maybe {
+			for _, t := range e.members {
+				f[t] = append(f[t], e.depth)
+			}
+		}
+	}
+	return f
+}
+
+// fenceMissing checks the proxy rule for a happens-before ordered pair:
+// a generic-proxy write followed by an async-proxy access needs a proxy
+// fence by the writing thread, ordered before the access.
+func (o *order) fenceMissing(a, b *rec, fences map[int][]int) string {
+	if a.async || !b.async || !a.write {
+		return ""
+	}
+	c := o.clockAt(b)
+	for _, d := range fences[a.thr] {
+		if d > o.ev[a.ev].depth && c[a.thr] >= int32(d) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("no fence.proxy.async by %s after its write at line %d that happens before the async-proxy access at line %d (%s)",
+		o.who(a), o.ev[a.ev].line, o.ev[b.ev].line, o.who(b))
+}
+
+func (o *order) who(r *rec) string {
+	e := &o.ev[r.ev]
+	if r.thr >= o.p.n {
+		return fmt.Sprintf("bulk copy issued by thread %d, iteration %d", o.agThr[r.thr-o.p.n], e.iter+1)
+	}
+	return fmt.Sprintf("thread %d, iteration %d", r.thr, e.iter+1)
+}
+
+func (o *order) access(r *rec) Access {
+	e := &o.ev[r.ev]
+	a := Access{Line: e.line, Thread: r.thr, Iteration: e.iter + 1, Write: r.write, Async: r.async}
+	if r.thr >= o.p.n {
+		a.Thread = o.agThr[r.thr-o.p.n]
+	}
+	return a
+}
+
+// addrText describes the first byte two accesses share.
+func (o *order) addrText(a, b *rec) string {
+	if a.unknown || b.unknown {
+		return "unknown address"
+	}
+	lo := max(a.lo, b.lo)
+	if a.key == "" {
+		return fmt.Sprintf("byte %d", lo)
+	}
+	if a.key != b.key {
+		return fmt.Sprintf("%s + %d or %s + %d", a.key, a.lo, b.key, b.lo)
+	}
+	return fmt.Sprintf("%s + %d", a.key, lo)
+}

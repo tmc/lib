@@ -1,0 +1,1476 @@
+package ptxdrf
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxpass"
+)
+
+// prog is one entry prepared for exploration.
+type prog struct {
+	f       *ptxast.Func
+	ins     []*ptxast.Instr
+	block   []int // block of each pc
+	first   []int // first pc of each block
+	target  map[int]int
+	ipdom   []int // immediate post-dominator block, or -1 for the exit
+	succs   [][]int
+	shared  map[string]bool
+	n       int
+	dims    [3]int
+	opt     Options
+	memSync bool // the entry synchronizes through memory, which is not modeled
+	conds   map[string]*cond
+}
+
+func newProg(m *ptxast.Module, f *ptxast.Func, opt Options) (*prog, error) {
+	p := &prog{f: f, target: make(map[int]int), shared: make(map[string]bool), opt: opt, conds: map[string]*cond{}}
+	for _, d := range m.Decls {
+		if v, ok := d.(*ptxast.Var); ok && v.Space == "shared" {
+			for _, dd := range v.Declared {
+				p.shared[dd.Name] = true
+			}
+		}
+	}
+	ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
+		if v, ok := s.(*ptxast.Var); ok && v.Space == "shared" {
+			for _, dd := range v.Declared {
+				p.shared[dd.Name] = true
+			}
+		}
+		return true
+	})
+	g := ptxpass.NewCFG(f)
+	at := make(map[*ptxast.Instr]int)
+	for _, b := range g.Blocks {
+		p.first = append(p.first, len(p.ins))
+		for _, in := range b.Instrs {
+			at[in] = len(p.ins)
+			p.ins = append(p.ins, in)
+			p.block = append(p.block, b.Index)
+		}
+		var s []int
+		for _, x := range b.Succs {
+			s = append(s, x.Index)
+		}
+		p.succs = append(p.succs, s)
+	}
+	for in, b := range g.Target {
+		p.target[at[in]] = p.first[b.Index]
+	}
+	p.ipdom = postDominators(p.succs)
+	p.n, p.dims = opt.Block[0]*opt.Block[1]*opt.Block[2], opt.Block
+	if p.n == 0 {
+		p.n, p.dims = blockThreads(f)
+	}
+	if p.n == 0 {
+		return nil, fmt.Errorf("no .reqntid or .maxntid and no Options.Block")
+	}
+	for _, in := range p.ins {
+		if memorySync(in) {
+			p.memSync = true
+		}
+	}
+	return p, nil
+}
+
+// memorySync reports whether in can synchronize threads through memory,
+// which the checker does not model.
+func memorySync(in *ptxast.Instr) bool {
+	switch in.Mnemonic {
+	case "atom", "red":
+		return true
+	case "ld", "st":
+		return in.HasMod("acquire") || in.HasMod("release") || in.HasMod("volatile") || in.HasMod("relaxed")
+	case "fence", "membar":
+		return !in.HasMod("proxy") && !strings.HasPrefix(in.Opcode(), "fence.mbarrier_init")
+	}
+	return false
+}
+
+func blockThreads(f *ptxast.Func) (int, [3]int) {
+	for _, name := range []string{".reqntid", ".maxntid"} {
+		for _, d := range f.Attrs {
+			if d.Name != name {
+				continue
+			}
+			dims := [3]int{1, 1, 1}
+			fields := strings.Split(d.Args, ",")
+			if len(fields) > 3 {
+				return 0, dims
+			}
+			for i, s := range fields {
+				var v int
+				if _, err := fmt.Sscan(strings.TrimSpace(s), &v); err != nil || v < 1 {
+					return 0, dims
+				}
+				dims[i] = v
+			}
+			n := dims[0] * dims[1] * dims[2]
+			if n > 1024 {
+				return 0, dims
+			}
+			return n, dims
+		}
+	}
+	return 0, [3]int{}
+}
+
+// postDominators returns the immediate post-dominator of each block, or
+// -1 when only the exit post-dominates it.
+func postDominators(succs [][]int) []int {
+	n := len(succs)
+	exit := n
+	pdom := make([][]bool, n+1)
+	for i := range pdom {
+		pdom[i] = make([]bool, n+1)
+		for j := range pdom[i] {
+			pdom[i][j] = true
+		}
+	}
+	pdom[exit] = make([]bool, n+1)
+	pdom[exit][exit] = true
+	for changed := true; changed; {
+		changed = false
+		for b := n - 1; b >= 0; b-- {
+			ss := succs[b]
+			if len(ss) == 0 {
+				ss = []int{exit}
+			}
+			next := make([]bool, n+1)
+			for j := range next {
+				next[j] = true
+			}
+			for _, s := range ss {
+				for j := range next {
+					next[j] = next[j] && pdom[s][j]
+				}
+			}
+			next[b] = true
+			if !slices.Equal(next, pdom[b]) {
+				pdom[b], changed = next, true
+			}
+		}
+	}
+	ipdom := make([]int, n)
+	for b := range n {
+		ipdom[b] = -1
+		// The immediate post-dominator is the strict post-dominator
+		// that every other strict post-dominator post-dominates.
+		for c := range n {
+			if c == b || !pdom[b][c] {
+				continue
+			}
+			imm := true
+			for d := range n {
+				if d != b && d != c && pdom[b][d] && !pdom[c][d] {
+					imm = false
+					break
+				}
+			}
+			if imm {
+				ipdom[b] = c
+				break
+			}
+		}
+	}
+	return ipdom
+}
+
+type evKind uint8
+
+const (
+	evAccess    evKind = iota
+	evBar              // bar.sync, barrier.sync, bar.red: arrive and wait
+	evBarArrive        // bar.arrive: arrive only
+	evWarpSync         // bar.warp.sync
+	evInit             // mbarrier.init
+	evArrive           // mbarrier.arrive, arrive.expect_tx, expect_tx
+	evWait             // a blocking mbarrier parity wait
+	evCopy             // cp.async.bulk into shared memory with complete_tx
+	evBulkRead         // cp.async.bulk from shared memory, bulk-group completion
+	evCommit           // cp.async.bulk.commit_group
+	evWaitGroup        // cp.async.bulk.wait_group
+	evFence            // fence.proxy.async
+)
+
+// An event is one step of a group in program order. All members of the
+// group at the time share its position in their traces; members lists the
+// threads that perform it.
+type event struct {
+	kind    evKind
+	pc      int
+	line    int
+	prev    int
+	depth   int
+	members []int // threads that perform it
+	owners  []int // the group's members, whose traces hold it
+	maybe   bool
+	iter    int
+
+	// accesses
+	write, atomic bool
+	addr          *val
+	off           int64
+	size          int64
+	sizeKnown     bool
+
+	// synchronization
+	key    string
+	occ    int
+	count  int64
+	tx     int64
+	parity []int64
+	group  int // bulk-group count for evWaitGroup
+}
+
+type gstate uint8
+
+const (
+	running gstate = iota
+	exited
+	truncated
+	split
+)
+
+// A group is a set of threads at the same program point with the same
+// history.
+type group struct {
+	members []int
+	pc      int
+	regs    map[string]*val
+	preds   map[string]*pval
+	last    int
+	back    map[int]int
+	iter    int
+	occ     map[string]int
+	state   gstate
+}
+
+func (g *group) clone() *group {
+	h := *g
+	h.regs = maps.Clone(g.regs)
+	h.preds = maps.Clone(g.preds)
+	h.back = maps.Clone(g.back)
+	h.occ = maps.Clone(g.occ)
+	return &h
+}
+
+// A world is one exploration: an assignment to the uniform conditions met
+// so far, and the groups and events that follow from it.
+type world struct {
+	groups  []*group // all groups, including finished ones
+	queue   []int    // indexes of running groups
+	assume  map[string]bool
+	order   []string // conditions in the order assumed
+	ev      []event
+	steps   int
+	unknown []Note
+}
+
+func (w *world) clone() *world {
+	v := &world{
+		assume: maps.Clone(w.assume),
+		order:  slices.Clone(w.order),
+		ev:     slices.Clip(w.ev),
+		steps:  w.steps,
+		queue:  slices.Clone(w.queue),
+	}
+	v.unknown = slices.Clip(w.unknown)
+	for _, g := range w.groups {
+		v.groups = append(v.groups, g.clone())
+	}
+	return v
+}
+
+// errFork asks the explorer to fork the world on a condition.
+type errFork struct{ cond string }
+
+func (e *errFork) Error() string { return "fork on " + e.cond }
+
+// errAbort ends the world with an unknown verdict.
+type errAbort struct{ note Note }
+
+func (e *errAbort) Error() string { return e.note.Reason }
+
+func (p *prog) abort(pc int, format string, args ...any) error {
+	return &errAbort{Note{Line: p.ins[pc].Line, Reason: fmt.Sprintf(format, args...)}}
+}
+
+// explore runs every world to completion and calls done on each.
+func (p *prog) explore(done func(*world)) error {
+	root := &group{pc: 0, regs: map[string]*val{}, preds: map[string]*pval{}, last: -1, back: map[int]int{}, occ: map[string]int{}}
+	for t := range p.n {
+		root.members = append(root.members, t)
+	}
+	stack := []*world{{groups: []*group{root}, queue: []int{0}, assume: map[string]bool{}}}
+	worlds := 0
+	for len(stack) > 0 {
+		w := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		err := p.run(w)
+		var f *errFork
+		var a *errAbort
+		switch {
+		case err == nil:
+			worlds++
+			done(w)
+		case asFork(err, &f):
+			if worlds+len(stack) >= p.opt.maxWorlds() {
+				return fmt.Errorf("more than %d paths", p.opt.maxWorlds())
+			}
+			for _, b := range []bool{false, true} {
+				v := w.clone()
+				v.assume[f.cond] = b
+				v.order = append(v.order, condText(f.cond, b))
+				stack = append(stack, v)
+			}
+		case asAbort(err, &a):
+			worlds++
+			w.unknown = append(w.unknown, a.note)
+			done(w)
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+func asFork(err error, f **errFork) bool {
+	x, ok := err.(*errFork)
+	*f = x
+	return ok
+}
+
+func asAbort(err error, a **errAbort) bool {
+	x, ok := err.(*errAbort)
+	*a = x
+	return ok
+}
+
+func condText(c string, b bool) string {
+	if b {
+		return c
+	}
+	return condNot(c)
+}
+
+func (p *prog) run(w *world) error {
+	for len(w.queue) > 0 {
+		gi := w.queue[0]
+		g := w.groups[gi]
+		if err := p.runGroup(w, g); err != nil {
+			return err
+		}
+		if g.state != running {
+			w.queue = w.queue[1:]
+		}
+	}
+	return nil
+}
+
+// runGroup runs g until it ends, splits or forks the world.
+func (p *prog) runGroup(w *world, g *group) error {
+	for g.state == running {
+		if g.pc >= len(p.ins) {
+			g.state = exited
+			return nil
+		}
+		w.steps++
+		if w.steps > p.opt.maxSteps() {
+			return p.abort(g.pc, "more than %d steps", p.opt.maxSteps())
+		}
+		if err := p.step(w, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// emit appends an event performed by threads of g.
+func (w *world) emit(g *group, e event) int {
+	e.prev = g.last
+	if g.last >= 0 {
+		e.depth = w.ev[g.last].depth + 1
+	} else {
+		e.depth = 1
+	}
+	if e.members == nil {
+		e.members = g.members
+	}
+	e.owners = g.members
+	e.iter = g.iter
+	w.ev = append(w.ev, e)
+	g.last = len(w.ev) - 1
+	return g.last
+}
+
+// guard returns the members of g for which in runs, those for which that
+// is unknown, and an error when it depends on a uniform condition the
+// world has not decided.
+func (p *prog) guard(w *world, g *group, in *ptxast.Instr) (run, maybe []int, err error) {
+	if in.Guard == nil {
+		return g.members, nil, nil
+	}
+	pv := g.preds[in.Guard.Pred]
+	if pv == nil {
+		return nil, g.members, nil
+	}
+	if pv.cond != "" {
+		b, ok := w.assume[pv.cond]
+		if !ok {
+			if nb, ok := w.assume[condNot(pv.cond)]; ok {
+				b = !nb
+			} else {
+				return nil, nil, &errFork{pv.cond}
+			}
+		}
+		if b != in.Guard.Neg {
+			return g.members, nil, nil
+		}
+		return nil, nil, nil
+	}
+	for _, t := range g.members {
+		switch b := pv.bits[t]; {
+		case b < 0:
+			maybe = append(maybe, t)
+		case (b == 1) != in.Guard.Neg:
+			run = append(run, t)
+		}
+	}
+	return run, maybe, nil
+}
+
+func (p *prog) step(w *world, g *group) error {
+	in := p.ins[g.pc]
+	run, maybe, err := p.guard(w, g, in)
+	if err != nil {
+		return err
+	}
+	if in.Mnemonic == "bra" || in.Mnemonic == "brx" {
+		return p.branch(w, g, in, run, maybe)
+	}
+	if len(run) == 0 && len(maybe) == 0 {
+		g.pc++
+		return nil
+	}
+	switch in.Mnemonic {
+	case "ret", "exit", "trap":
+		if len(maybe) > 0 || len(run) != len(g.members) {
+			return p.abort(g.pc, "%s under a guard that does not hold for every thread", in.Mnemonic)
+		}
+		g.state = exited
+		return nil
+	case "call":
+		return p.abort(g.pc, "call is not modeled")
+	}
+	handled, err := p.sync(w, g, in, run, maybe)
+	if err != nil || handled {
+		if err == nil {
+			g.pc++
+		}
+		return err
+	}
+	if err := p.access(w, g, in, run, maybe); err != nil {
+		return err
+	}
+	p.define(g, in, run, maybe)
+	g.pc++
+	return nil
+}
+
+// branch takes a direct branch for the threads of g in run.
+func (p *prog) branch(w *world, g *group, in *ptxast.Instr, run, maybe []int) error {
+	if in.Mnemonic == "brx" {
+		return p.abort(g.pc, "indirect branch")
+	}
+	tgt, ok := p.target[g.pc]
+	if !ok {
+		return p.abort(g.pc, "branch target not found")
+	}
+	if len(maybe) > 0 {
+		return p.hammock(w, g)
+	}
+	if len(run) == len(g.members) {
+		return p.jump(g, tgt)
+	}
+	if len(run) == 0 {
+		g.pc++
+		return nil
+	}
+	// Split: the threads in run take the branch.
+	taken := g.clone()
+	fall := g.clone()
+	in2 := make(map[int]bool, len(run))
+	for _, t := range run {
+		in2[t] = true
+	}
+	taken.members, fall.members = nil, nil
+	for _, t := range g.members {
+		if in2[t] {
+			taken.members = append(taken.members, t)
+		} else {
+			fall.members = append(fall.members, t)
+		}
+	}
+	fall.pc++
+	g.state = split
+	if err := p.jump(taken, tgt); err != nil {
+		return err
+	}
+	for _, h := range []*group{taken, fall} {
+		w.groups = append(w.groups, h)
+		if h.state == running {
+			w.queue = append(w.queue, len(w.groups)-1)
+		}
+	}
+	return nil
+}
+
+func (p *prog) jump(g *group, tgt int) error {
+	if tgt <= g.pc {
+		g.back[tgt]++
+		g.iter++
+		if g.back[tgt] > p.opt.unroll() {
+			g.state = truncated
+			return nil
+		}
+	}
+	g.pc = tgt
+	return nil
+}
+
+// hammock skips the region between a branch whose outcome is unknown per
+// thread and its immediate post-dominator, when the region neither
+// accesses shared memory nor synchronizes. Registers it may write become
+// unknown.
+func (p *prog) hammock(w *world, g *group) error {
+	b := p.block[g.pc]
+	end := p.ipdom[b]
+	seen := map[int]bool{}
+	stack := slices.Clone(p.succs[b])
+	for len(stack) > 0 {
+		x := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if x == end || seen[x] {
+			continue
+		}
+		seen[x] = true
+		stack = append(stack, p.succs[x]...)
+	}
+	for x := range seen {
+		last := len(p.ins)
+		if x+1 < len(p.first) {
+			last = p.first[x+1]
+		}
+		for pc := p.first[x]; pc < last; pc++ {
+			in := p.ins[pc]
+			if reason := effect(in, p); reason != "" {
+				return p.abort(g.pc, "branch outcome unknown per thread, and its region has %s at line %d", reason, in.Line)
+			}
+			defs, _, _ := ptxpass.Access(in)
+			for _, r := range defs {
+				delete(g.regs, r)
+				delete(g.preds, r)
+				g.regs[r] = unknownVal
+			}
+		}
+	}
+	if end < 0 {
+		g.state = exited
+		return nil
+	}
+	return p.jump(g, p.first[end])
+}
+
+// effect names what in does beyond writing registers and global memory,
+// or returns "".
+func effect(in *ptxast.Instr, p *prog) string {
+	switch in.Mnemonic {
+	case "ret", "exit", "trap":
+		return "a return"
+	case "bar", "barrier", "mbarrier", "fence", "membar", "tcgen05", "wgmma", "cp", "call", "elect", "setmaxnreg":
+		return in.Mnemonic
+	case "ld", "st", "atom", "red", "ldmatrix", "stmatrix", "ldu":
+		if in.HasMod("global") || in.HasMod("param") || in.HasMod("const") || in.HasMod("local") {
+			return ""
+		}
+		return "a memory access that may be shared"
+	}
+	return ""
+}
+
+// special returns the value of a special register.
+func (p *prog) special(name string) *val {
+	c := make([]int64, p.n)
+	dx, dy := p.dims[0], p.dims[1]
+	switch name {
+	case "%tid.x":
+		for t := range c {
+			c[t] = int64(t % dx)
+		}
+	case "%tid.y":
+		for t := range c {
+			c[t] = int64(t / dx % dy)
+		}
+	case "%tid.z":
+		for t := range c {
+			c[t] = int64(t / (dx * dy))
+		}
+	case "%laneid":
+		for t := range c {
+			c[t] = int64(t % 32)
+		}
+	case "%ntid.x", "%ntid.y", "%ntid.z":
+		v := p.dims[name[len(name)-1]-'x']
+		for t := range c {
+			c[t] = int64(v)
+		}
+	case "%ctaid.x", "%ctaid.y", "%ctaid.z", "%nctaid.x", "%nctaid.y", "%nctaid.z",
+		"%clusterid.x", "%clusterid.y", "%clusterid.z", "%cluster_ctarank", "%cluster_nctarank",
+		"%cluster_ctaid.x", "%cluster_ctaid.y", "%cluster_ctaid.z", "%dynamic_smem_size":
+		return &val{c: c, sym: []term{{name, 1}}}
+	default:
+		return unknownVal
+	}
+	return &val{c: c}
+}
+
+func (p *prog) konst(k int64) *val {
+	c := make([]int64, p.n)
+	for t := range c {
+		c[t] = k
+	}
+	return &val{c: c}
+}
+
+// param returns the index of the kernel parameter named name, or -1.
+func (p *prog) param(name string) int {
+	i := 0
+	for _, q := range p.f.Params {
+		for _, d := range q.Declared {
+			if d.Name == name {
+				return i
+			}
+			i++
+		}
+	}
+	return -1
+}
+
+// operand returns the integer value of x for g.
+func (p *prog) operand(g *group, x ptxast.Operand) *val {
+	switch x := x.(type) {
+	case *ptxast.Reg:
+		if ptx.IsSpecialRegister(x.Base()) {
+			return p.special(x.Name)
+		}
+		if v := g.regs[x.Name]; v != nil {
+			return v
+		}
+		return unknownVal
+	case *ptxast.Imm:
+		if k, ok := x.Int(); ok {
+			return p.konst(k)
+		}
+	case *ptxast.Sym:
+		if p.shared[x.Name] {
+			v := p.konst(x.Offset)
+			v.sym = []term{{"&" + x.Name, 1}}
+			return v
+		}
+		if i := p.param(x.Name); i >= 0 {
+			v := p.konst(x.Offset)
+			v.sym = []term{{fmt.Sprintf("&param:%d", i), 1}}
+			return v
+		}
+	}
+	return unknownVal
+}
+
+// setReg writes v to register r for the threads in run, keeping other
+// members' values; maybe threads get an unknown value.
+func (p *prog) setReg(g *group, r string, v *val, run, maybe []int) {
+	if len(maybe) > 0 {
+		g.regs[r] = unknownVal
+		return
+	}
+	if len(run) == len(g.members) {
+		g.regs[r] = v
+		return
+	}
+	old := g.regs[r]
+	if old == nil || old.unknown || v.unknown || old.symKey() != v.symKey() {
+		g.regs[r] = unknownVal
+		return
+	}
+	c := slices.Clone(old.c)
+	for _, t := range run {
+		c[t] = v.c[t]
+	}
+	g.regs[r] = &val{c: c, sym: v.sym}
+}
+
+func (p *prog) setPred(g *group, r string, v *pval, run, maybe []int) {
+	if len(run) == len(g.members) && len(maybe) == 0 {
+		g.preds[r] = v
+		return
+	}
+	old := g.preds[r]
+	bits := make([]int8, p.n)
+	for t := range bits {
+		bits[t] = -1
+	}
+	if old != nil && old.cond == "" {
+		copy(bits, old.bits)
+	}
+	if v.cond == "" {
+		for _, t := range run {
+			bits[t] = v.bits[t]
+		}
+	} else {
+		for _, t := range run {
+			bits[t] = -1
+		}
+	}
+	for _, t := range maybe {
+		bits[t] = -1
+	}
+	g.preds[r] = &pval{bits: bits}
+}
+
+func (p *prog) unknownPred() *pval {
+	bits := make([]int8, p.n)
+	for t := range bits {
+		bits[t] = -1
+	}
+	return &pval{bits: bits}
+}
+
+// width returns the bit width and signedness of an integer type modifier.
+func width(in *ptxast.Instr) (int, bool) {
+	for _, m := range slices.Backward(in.Mods) {
+		if len(m) >= 2 && (m[0] == 'u' || m[0] == 's' || m[0] == 'b') {
+			var n int
+			if _, err := fmt.Sscan(m[1:], &n); err == nil && (n == 8 || n == 16 || n == 32 || n == 64) {
+				return n, m[0] == 's'
+			}
+		}
+	}
+	return 64, false
+}
+
+func wrap(x int64, bits int, signed bool) int64 {
+	if bits >= 64 {
+		return x
+	}
+	x &= 1<<bits - 1
+	if signed && x&(1<<(bits-1)) != 0 {
+		x -= 1 << bits
+	}
+	return x
+}
+
+// define updates the registers in writes.
+func (p *prog) define(g *group, in *ptxast.Instr, run, maybe []int) {
+	if len(in.Args) == 0 {
+		return
+	}
+	dst, isReg := in.Args[0].(*ptxast.Reg)
+	if in.Mnemonic == "setp" || in.Mnemonic == "and" || in.Mnemonic == "or" || in.Mnemonic == "xor" || in.Mnemonic == "not" || in.Mnemonic == "mov" || in.Mnemonic == "selp" {
+		if in.HasMod("pred") || in.Mnemonic == "setp" {
+			p.definePred(g, in, run, maybe)
+			return
+		}
+	}
+	if in.Mnemonic == "shfl" || in.Mnemonic == "elect" {
+		p.defineWarp(g, in, run, maybe)
+		return
+	}
+	var v *val
+	if isReg {
+		v = p.eval(g, in)
+		if v.unknown {
+			v = p.opaque(g, in)
+		}
+	}
+	defs, _, _ := ptxpass.Access(in)
+	for _, r := range defs {
+		if isReg && r == dst.Name && v != nil {
+			p.setReg(g, r, v, run, maybe)
+			continue
+		}
+		p.setReg(g, r, unknownVal, g.members, nil)
+		if _, ok := g.preds[r]; ok {
+			g.preds[r] = p.unknownPred()
+		}
+	}
+}
+
+// opaque returns a pure instruction's result as a new uniform unknown
+// when every input is the same for all members of g, named by the
+// instruction and its inputs so that equal computations get equal names.
+func (p *prog) opaque(g *group, in *ptxast.Instr) *val {
+	if !pureOp[in.Mnemonic] && !(in.Mnemonic == "ld" && in.HasMod("param")) {
+		return unknownVal
+	}
+	var b strings.Builder
+	b.WriteString(in.Opcode())
+	b.WriteByte('(')
+	for i, x := range in.Args[1:] {
+		v := p.operand(g, x)
+		if _, isPred := x.(*ptxast.Reg); isPred && g.preds[x.(*ptxast.Reg).Name] != nil {
+			pv := g.preds[x.(*ptxast.Reg).Name]
+			if pv.cond == "" {
+				k, ok := uniformBits(g, pv)
+				if !ok {
+					return unknownVal
+				}
+				fmt.Fprint(&b, k)
+			} else {
+				b.WriteString(pv.cond)
+			}
+		} else {
+			c, ok := v.uniformOver(g.members)
+			if !ok {
+				return unknownVal
+			}
+			fmt.Fprintf(&b, "%s%+d", v.symKey(), c)
+		}
+		if i+2 < len(in.Args) {
+			b.WriteString(", ")
+		}
+	}
+	b.WriteByte(')')
+	v := p.konst(0)
+	v.sym = []term{{b.String(), 1}}
+	return v
+}
+
+var pureOp = map[string]bool{
+	"add": true, "sub": true, "mul": true, "mad": true, "div": true, "rem": true,
+	"min": true, "max": true, "abs": true, "neg": true, "and": true, "or": true, "xor": true, "not": true,
+	"shl": true, "shr": true, "shf": true, "bfe": true, "bfi": true, "clz": true, "popc": true, "prmt": true,
+	"mov": true, "cvt": true, "cvta": true, "selp": true, "slct": true, "mul24": true, "mad24": true, "brev": true, "bfind": true,
+}
+
+// eval returns the value in writes to its first operand, or unknown.
+func (p *prog) eval(g *group, in *ptxast.Instr) *val {
+	arg := func(i int) *val {
+		if i >= len(in.Args) {
+			return unknownVal
+		}
+		return p.operand(g, in.Args[i])
+	}
+	bits, signed := width(in)
+	lin := func(a, b *val, kb int64) *val {
+		if a.unknown || b.unknown {
+			return unknownVal
+		}
+		c := make([]int64, p.n)
+		for _, t := range g.members {
+			c[t] = a.c[t] + kb*b.c[t]
+		}
+		v := &val{c: c, sym: addTerms(a.sym, b.sym, kb)}
+		if len(v.sym) == 0 {
+			for _, t := range g.members {
+				c[t] = wrap(c[t], bits, signed)
+			}
+		}
+		return v
+	}
+	mul := func(a, b *val) *val {
+		if a.unknown || b.unknown {
+			return unknownVal
+		}
+		if len(a.sym) > 0 && len(b.sym) > 0 {
+			return unknownVal
+		}
+		if len(a.sym) > 0 {
+			a, b = b, a
+		}
+		// a has no symbolic part.
+		if len(b.sym) > 0 {
+			k, ok := a.uniformOver(g.members)
+			if !ok {
+				return unknownVal
+			}
+			c := make([]int64, p.n)
+			for _, t := range g.members {
+				c[t] = k * b.c[t]
+			}
+			return &val{c: c, sym: scaleTerms(b.sym, k)}
+		}
+		c := make([]int64, p.n)
+		for _, t := range g.members {
+			c[t] = a.c[t] * b.c[t]
+		}
+		if in.HasMod("wide") {
+			return &val{c: c}
+		}
+		for _, t := range g.members {
+			c[t] = wrap(c[t], bits, signed)
+		}
+		return &val{c: c}
+	}
+	// concrete applies f per thread when no operand has a symbolic part.
+	concrete := func(f func(a, b int64) (int64, bool), xs ...*val) *val {
+		for _, x := range xs {
+			if x.unknown || len(x.sym) > 0 {
+				return unknownVal
+			}
+		}
+		c := make([]int64, p.n)
+		for _, t := range g.members {
+			var a, b int64
+			a = xs[0].c[t]
+			if len(xs) > 1 {
+				b = xs[1].c[t]
+			}
+			r, ok := f(a, b)
+			if !ok {
+				return unknownVal
+			}
+			c[t] = wrap(r, bits, signed)
+		}
+		return &val{c: c}
+	}
+	uns := func(x int64) uint64 {
+		if bits < 64 {
+			return uint64(x) & (1<<bits - 1)
+		}
+		return uint64(x)
+	}
+	switch in.Mnemonic {
+	case "mov", "cvta":
+		if len(in.Args) == 2 {
+			return arg(1)
+		}
+	case "cvt":
+		// A conversion between integer types keeps the value: the
+		// checker assumes address arithmetic does not wrap.
+		for _, m := range in.Mods {
+			if m[0] == 'f' || m == "rn" || m == "rz" || m == "rm" || m == "rp" || m == "rni" || m == "rzi" {
+				return unknownVal
+			}
+		}
+		if len(in.Args) == 2 {
+			a := arg(1)
+			if a.unknown || len(a.sym) > 0 {
+				return a
+			}
+			// Narrowing to the destination type.
+			bits, signed = width(&ptxast.Instr{Mods: in.Mods[:1]})
+			return concrete(func(a, _ int64) (int64, bool) { return a, true }, a)
+		}
+	case "ld":
+		if in.HasMod("param") && len(in.Args) == 2 {
+			if a, ok := in.Args[1].(*ptxast.Addr); ok {
+				if s, ok := a.Base.(*ptxast.Sym); ok {
+					if i := p.param(s.Name); i >= 0 {
+						v := p.konst(0)
+						v.sym = []term{{fmt.Sprintf("param:%d+%d", i, s.Offset+a.Offset), 1}}
+						return v
+					}
+				}
+			}
+		}
+	case "add":
+		if !in.HasMod("cc") && !in.HasMod("f32") && !in.HasMod("f64") {
+			return lin(arg(1), arg(2), 1)
+		}
+	case "sub":
+		if !in.HasMod("cc") && !in.HasMod("f32") && !in.HasMod("f64") {
+			return lin(arg(1), arg(2), -1)
+		}
+	case "neg":
+		return lin(p.konst(0), arg(1), -1)
+	case "mul":
+		if in.HasMod("lo") || in.HasMod("wide") {
+			return mul(arg(1), arg(2))
+		}
+		if in.HasMod("hi") {
+			return concrete(func(a, b int64) (int64, bool) {
+				if bits == 32 {
+					return (a * b) >> 32, true
+				}
+				return 0, false
+			}, arg(1), arg(2))
+		}
+	case "mad":
+		if in.HasMod("lo") || in.HasMod("wide") {
+			return lin(mul(arg(1), arg(2)), arg(3), 1)
+		}
+	case "shl":
+		a, s := arg(1), arg(2)
+		if k, ok := s.uniformOver(g.members); ok && len(s.sym) == 0 && k >= 0 && k < 63 {
+			return mul(a, p.konst(1<<k))
+		}
+	case "shr":
+		return concrete(func(a, b int64) (int64, bool) {
+			if b < 0 || b >= int64(bits) {
+				b = int64(bits) - 1
+			}
+			if signed {
+				return a >> b, true
+			}
+			return int64(uns(a) >> b), true
+		}, arg(1), arg(2))
+	case "and":
+		return concrete(func(a, b int64) (int64, bool) { return a & b, true }, arg(1), arg(2))
+	case "or":
+		return concrete(func(a, b int64) (int64, bool) { return a | b, true }, arg(1), arg(2))
+	case "xor":
+		return concrete(func(a, b int64) (int64, bool) { return a ^ b, true }, arg(1), arg(2))
+	case "not":
+		return concrete(func(a, _ int64) (int64, bool) { return ^a, true }, arg(1))
+	case "min", "max":
+		mx := in.Mnemonic == "max"
+		return concrete(func(a, b int64) (int64, bool) {
+			if signed {
+				if (a > b) == mx {
+					return a, true
+				}
+				return b, true
+			}
+			if (uns(a) > uns(b)) == mx {
+				return a, true
+			}
+			return b, true
+		}, arg(1), arg(2))
+	case "div", "rem":
+		return concrete(func(a, b int64) (int64, bool) {
+			if b == 0 {
+				return 0, false
+			}
+			if !signed {
+				if in.Mnemonic == "div" {
+					return int64(uns(a) / uns(b)), true
+				}
+				return int64(uns(a) % uns(b)), true
+			}
+			if in.Mnemonic == "div" {
+				return a / b, true
+			}
+			return a % b, true
+		}, arg(1), arg(2))
+	case "selp":
+		if len(in.Args) == 4 {
+			a, b := arg(1), arg(2)
+			pr, ok := in.Args[3].(*ptxast.Reg)
+			if !ok {
+				return unknownVal
+			}
+			pv := g.preds[pr.Name]
+			if pv == nil || pv.cond != "" || a.unknown || b.unknown || a.symKey() != b.symKey() {
+				return unknownVal
+			}
+			c := make([]int64, p.n)
+			for _, t := range g.members {
+				switch pv.bits[t] {
+				case 1:
+					c[t] = a.c[t]
+				case 0:
+					c[t] = b.c[t]
+				default:
+					return unknownVal
+				}
+			}
+			return &val{c: c, sym: a.sym}
+		}
+	}
+	return unknownVal
+}
+
+// pred returns the value of a predicate operand.
+func (p *prog) pred(g *group, x ptxast.Operand) *pval {
+	neg := false
+	if n, ok := x.(*ptxast.Not); ok {
+		neg, x = true, n.X
+	}
+	var v *pval
+	switch x := x.(type) {
+	case *ptxast.Reg:
+		v = g.preds[x.Name]
+	case *ptxast.Imm:
+		k, ok := x.Int()
+		if ok {
+			bits := make([]int8, p.n)
+			for t := range bits {
+				if k != 0 {
+					bits[t] = 1
+				}
+			}
+			v = &pval{bits: bits}
+		}
+	}
+	if v == nil {
+		return p.unknownPred()
+	}
+	if !neg {
+		return v
+	}
+	if v.cond != "" {
+		return &pval{cond: condNot(v.cond)}
+	}
+	bits := make([]int8, p.n)
+	for t, b := range v.bits {
+		if b < 0 {
+			bits[t] = -1
+		} else {
+			bits[t] = 1 - b
+		}
+	}
+	return &pval{bits: bits}
+}
+
+// combine applies a boolean operator to predicate values.
+func (p *prog) combine(g *group, op string, a, b *pval) *pval {
+	if a.cond != "" || b.cond != "" {
+		// A uniform condition combines into an opaque uniform
+		// condition only with another uniform one.
+		ka, kb := a.cond, b.cond
+		if ka == "" {
+			if k, ok := uniformBits(g, a); ok {
+				ka = fmt.Sprint(k)
+			}
+		}
+		if kb == "" {
+			if k, ok := uniformBits(g, b); ok {
+				kb = fmt.Sprint(k)
+			}
+		}
+		if ka == "" || kb == "" {
+			return p.unknownPred()
+		}
+		switch {
+		case op == "and" && (ka == "0" || kb == "0"):
+			return p.constPred(false)
+		case op == "or" && (ka == "1" || kb == "1"):
+			return p.constPred(true)
+		case op != "xor" && ka == "1" && op == "and":
+			return &pval{cond: kb}
+		case op != "xor" && kb == "1" && op == "and":
+			return &pval{cond: ka}
+		case op == "or" && ka == "0":
+			return &pval{cond: kb}
+		case op == "or" && kb == "0":
+			return &pval{cond: ka}
+		}
+		key := "(" + ka + " " + op + " " + kb + ")"
+		p.conds[key] = &cond{bop: op, x: ka, y: kb}
+		return &pval{cond: key}
+	}
+	bits := make([]int8, p.n)
+	for _, t := range g.members {
+		x, y := a.bits[t], b.bits[t]
+		switch op {
+		case "and":
+			switch {
+			case x == 0 || y == 0:
+				bits[t] = 0
+			case x < 0 || y < 0:
+				bits[t] = -1
+			default:
+				bits[t] = 1
+			}
+		case "or":
+			switch {
+			case x == 1 || y == 1:
+				bits[t] = 1
+			case x < 0 || y < 0:
+				bits[t] = -1
+			default:
+				bits[t] = 0
+			}
+		case "xor":
+			if x < 0 || y < 0 {
+				bits[t] = -1
+			} else {
+				bits[t] = x ^ y
+			}
+		}
+	}
+	return &pval{bits: bits}
+}
+
+func uniformBits(g *group, v *pval) (int8, bool) {
+	if v.cond != "" || len(g.members) == 0 {
+		return 0, false
+	}
+	b := v.bits[g.members[0]]
+	for _, t := range g.members {
+		if v.bits[t] != b || b < 0 {
+			return 0, false
+		}
+	}
+	return b, true
+}
+
+func (p *prog) constPred(b bool) *pval {
+	bits := make([]int8, p.n)
+	if b {
+		for t := range bits {
+			bits[t] = 1
+		}
+	}
+	return &pval{bits: bits}
+}
+
+func (p *prog) definePred(g *group, in *ptxast.Instr, run, maybe []int) {
+	set := func(x ptxast.Operand, v *pval) {
+		if r, ok := x.(*ptxast.Reg); ok {
+			p.setPred(g, r.Name, v, run, maybe)
+		}
+	}
+	switch in.Mnemonic {
+	case "mov":
+		if len(in.Args) == 2 {
+			set(in.Args[0], p.pred(g, in.Args[1]))
+		}
+		return
+	case "not":
+		if len(in.Args) == 2 {
+			set(in.Args[0], p.pred(g, &ptxast.Not{X: in.Args[1]}))
+		}
+		return
+	case "and", "or", "xor":
+		if len(in.Args) == 3 {
+			set(in.Args[0], p.combine(g, in.Mnemonic, p.pred(g, in.Args[1]), p.pred(g, in.Args[2])))
+		}
+		return
+	case "selp":
+		set(in.Args[0], p.unknownPred())
+		return
+	}
+	// setp.cmp[.bop].type d[|e], a, b[, c]
+	if len(in.Args) < 3 {
+		return
+	}
+	var cmpOp, bop string
+	for _, m := range in.Mods {
+		switch m {
+		case "eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs":
+			cmpOp = m
+		case "and", "or", "xor":
+			bop = m
+		}
+	}
+	v := p.compare(g, in, cmpOp, p.operand(g, in.Args[1]), p.operand(g, in.Args[2]))
+	var d, e ptxast.Operand = in.Args[0], nil
+	if pr, ok := in.Args[0].(*ptxast.Pair); ok {
+		d, e = pr.A, pr.B
+	}
+	neg := negate(p, g, v)
+	if bop != "" && len(in.Args) == 4 {
+		c := p.pred(g, in.Args[3])
+		v = p.combine(g, bop, v, c)
+		neg = p.combine(g, bop, neg, c)
+	}
+	set(d, v)
+	if e != nil {
+		set(e, neg)
+	}
+}
+
+func negate(p *prog, g *group, v *pval) *pval {
+	if v.cond != "" {
+		return &pval{cond: condNot(v.cond)}
+	}
+	bits := make([]int8, p.n)
+	for _, t := range g.members {
+		if v.bits[t] < 0 {
+			bits[t] = -1
+		} else {
+			bits[t] = 1 - v.bits[t]
+		}
+	}
+	return &pval{bits: bits}
+}
+
+// compare evaluates an integer comparison.
+func (p *prog) compare(g *group, in *ptxast.Instr, op string, a, b *val) *pval {
+	bits, signed := width(in)
+	if op == "lo" || op == "ls" || op == "hi" || op == "hs" {
+		signed = false
+	}
+	if a.unknown || b.unknown || op == "" || in.HasMod("f32") || in.HasMod("f64") {
+		return p.unknownPred()
+	}
+	d := addTerms(a.sym, b.sym, -1)
+	if len(d) == 0 && len(a.sym) == 0 {
+		out := make([]int8, p.n)
+		for _, t := range g.members {
+			x, y := wrap(a.c[t], bits, signed), wrap(b.c[t], bits, signed)
+			var r bool
+			if signed {
+				r = cmpInt(op, x, y)
+			} else {
+				r = cmpUint(op, uint64(x)&mask(bits), uint64(y)&mask(bits))
+			}
+			if r {
+				out[t] = 1
+			}
+		}
+		return &pval{bits: out}
+	}
+	if len(d) == 0 {
+		// Equal symbolic parts: the comparison depends on the
+		// per-thread parts only if the arithmetic does not wrap.
+		if op == "eq" || op == "ne" {
+			out := make([]int8, p.n)
+			for _, t := range g.members {
+				if (a.c[t] == b.c[t]) == (op == "eq") {
+					out[t] = 1
+				}
+			}
+			return &pval{bits: out}
+		}
+		return p.unknownPred()
+	}
+	ca, ok1 := a.uniformOver(g.members)
+	cb, ok2 := b.uniformOver(g.members)
+	if !ok1 || !ok2 {
+		return p.unknownPred()
+	}
+	c := &cond{op: op, signed: signed, bits: bits, a: a.sym, ka: ca, b: b.sym, kb: cb}
+	key := c.String()
+	p.conds[key] = c
+	return &pval{cond: key}
+}
+
+func mask(bits int) uint64 {
+	if bits >= 64 {
+		return ^uint64(0)
+	}
+	return 1<<bits - 1
+}
+
+func cmpInt(op string, x, y int64) bool {
+	switch op {
+	case "eq":
+		return x == y
+	case "ne":
+		return x != y
+	case "lt":
+		return x < y
+	case "le":
+		return x <= y
+	case "gt":
+		return x > y
+	case "ge":
+		return x >= y
+	}
+	return false
+}
+
+func cmpUint(op string, x, y uint64) bool {
+	switch op {
+	case "eq":
+		return x == y
+	case "ne":
+		return x != y
+	case "lt", "lo":
+		return x < y
+	case "le", "ls":
+		return x <= y
+	case "gt", "hi":
+		return x > y
+	case "ge", "hs":
+		return x >= y
+	}
+	return false
+}
+
+// defineWarp handles shfl.sync and elect.sync.
+func (p *prog) defineWarp(g *group, in *ptxast.Instr, run, maybe []int) {
+	defs, _, _ := ptxpass.Access(in)
+	clear := func() {
+		for _, r := range defs {
+			p.setReg(g, r, unknownVal, g.members, nil)
+			if _, ok := g.preds[r]; ok {
+				g.preds[r] = p.unknownPred()
+			}
+		}
+	}
+	member := make(map[int]bool, len(g.members))
+	for _, t := range g.members {
+		member[t] = true
+	}
+	switch in.Mnemonic {
+	case "shfl":
+		// shfl.sync.idx.b32 d[|p], a, lane, 31, -1
+		if !in.HasMod("idx") || len(in.Args) != 5 || len(maybe) > 0 || len(run) != len(g.members) {
+			clear()
+			return
+		}
+		a, lane, clamp, m := p.operand(g, in.Args[1]), p.operand(g, in.Args[2]), p.operand(g, in.Args[3]), p.operand(g, in.Args[4])
+		cl, ok1 := clamp.uniformOver(g.members)
+		mk, ok2 := m.uniformOver(g.members)
+		if a.unknown || lane.unknown || len(lane.sym) > 0 || !ok1 || !ok2 || cl != 31 || uint32(mk) != 0xffffffff {
+			clear()
+			return
+		}
+		c := make([]int64, p.n)
+		for _, t := range g.members {
+			src := t&^31 + int(lane.c[t]&31)
+			if !member[src] {
+				clear()
+				return
+			}
+			c[t] = a.c[src]
+		}
+		d := in.Args[0]
+		if pr, ok := d.(*ptxast.Pair); ok {
+			d = pr.A
+			if r, ok := pr.B.(*ptxast.Reg); ok {
+				p.setPred(g, r.Name, p.constPred(true), run, nil)
+			}
+		}
+		if r, ok := d.(*ptxast.Reg); ok {
+			p.setReg(g, r.Name, &val{c: c, sym: a.sym}, run, nil)
+		}
+	case "elect":
+		// elect.sync d|p, membermask: one lane per warp, assumed the
+		// lowest member of the group in the mask.
+		if !p.opt.ElectLowest || len(in.Args) != 2 || len(maybe) > 0 || len(run) != len(g.members) {
+			clear()
+			return
+		}
+		m := p.operand(g, in.Args[1])
+		mk, ok := m.uniformOver(g.members)
+		pr, ok2 := in.Args[0].(*ptxast.Pair)
+		if !ok || !ok2 || len(m.sym) > 0 {
+			clear()
+			return
+		}
+		lead := map[int]int{}
+		for _, t := range g.members {
+			if uint32(mk)&(1<<(t%32)) == 0 {
+				continue
+			}
+			if l, ok := lead[t/32]; !ok || t < l {
+				lead[t/32] = t
+			}
+		}
+		bits := make([]int8, p.n)
+		c := make([]int64, p.n)
+		for _, t := range g.members {
+			if lead[t/32] == t {
+				bits[t] = 1
+			}
+			c[t] = int64(lead[t/32] % 32)
+		}
+		if r, ok := pr.A.(*ptxast.Reg); ok {
+			p.setReg(g, r.Name, &val{c: c}, run, nil)
+		}
+		if r, ok := pr.B.(*ptxast.Reg); ok {
+			p.setPred(g, r.Name, &pval{bits: bits}, run, nil)
+		}
+	}
+}

@@ -1,0 +1,590 @@
+package ptxdrf
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// A clock maps each thread, then each async agent, to the greatest
+// trace position known to happen before a point.
+type clock []int32
+
+func join(a, b clock) clock {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	c := slices.Clone(a)
+	for i, x := range b {
+		if x > c[i] {
+			c[i] = x
+		}
+	}
+	return c
+}
+
+// order computes happens-before for one world.
+type order struct {
+	p      *prog
+	w      *world
+	ev     []event
+	nagent int
+	agent  [][]int // agent ids of a copy event, by performer index
+	agEv   []int   // event of each agent
+	agThr  []int   // issuing thread of each agent
+
+	alive []bool
+	inst  map[string][]int // barrier instance -> participating events
+	exit  []bool           // thread exits normally
+	trunc []bool           // thread stops at the unroll bound
+
+	obj    map[string]*object
+	target []int // wait event -> phase it observes, or -1
+	unres  []bool
+
+	vc    []clock
+	state []uint8 // 0 new, 1 visiting, 2 done
+	instC map[string]clock
+	notes []Note
+}
+
+// An object is one mbarrier and its phases.
+type object struct {
+	key     string
+	init    int // init event, or -1
+	count   int64
+	txKnown bool
+	phases  [][]update
+	partial bool // the last phase is incomplete in the unit
+}
+
+// An update is one arrival or transaction completion on an mbarrier:
+// an event and one performer, or an agent.
+type update struct {
+	ev     int
+	thread int // performer, or -1 for an agent
+	agent  int
+}
+
+func newOrder(p *prog, w *world) *order {
+	o := &order{p: p, w: w, ev: w.ev, inst: map[string][]int{}}
+	o.exit = make([]bool, p.n)
+	o.trunc = make([]bool, p.n)
+	for _, g := range w.groups {
+		for _, t := range g.members {
+			switch g.state {
+			case exited:
+				o.exit[t] = true
+			case truncated, running:
+				o.trunc[t] = true
+			}
+		}
+	}
+	o.agent = make([][]int, len(o.ev))
+	for i, e := range o.ev {
+		if e.kind == evCopy || e.kind == evBulkRead {
+			for _, t := range e.members {
+				o.agent[i] = append(o.agent[i], p.n+o.nagent)
+				o.agEv = append(o.agEv, i)
+				o.agThr = append(o.agThr, t)
+				o.nagent++
+			}
+		}
+		if e.kind == evBar || e.kind == evBarArrive || e.kind == evWarpSync {
+			k := fmt.Sprintf("%s#%d", e.key, e.occ)
+			o.inst[k] = append(o.inst[k], i)
+		}
+	}
+	o.target = make([]int, len(o.ev))
+	for i := range o.target {
+		o.target[i] = -1
+	}
+	return o
+}
+
+func (o *order) note(line int, format string, args ...any) {
+	o.notes = append(o.notes, Note{Line: line, Reason: fmt.Sprintf(format, args...)})
+}
+
+func instKey(e *event) string { return fmt.Sprintf("%s#%d", e.key, e.occ) }
+
+// computeAlive marks the events that occur in the unit: an event whose
+// barrier instance some thread never reaches, or whose wait observes a
+// phase the unit does not complete, ends its trace.
+func (o *order) computeAlive() {
+	o.alive = make([]bool, len(o.ev))
+	for changed := true; changed; {
+		changed = false
+		for i := range o.ev {
+			e := &o.ev[i]
+			a := e.prev < 0 || o.alive[e.prev]
+			if a && e.kind == evBar && !o.instComplete(instKey(e)) {
+				a = false
+			}
+			if a && e.kind == evWait && o.unres != nil && o.unres[i] {
+				a = false
+			}
+			if a != o.alive[i] {
+				o.alive[i] = a
+				changed = true
+			}
+		}
+	}
+}
+
+// instComplete reports whether every expected thread arrives at a
+// barrier instance in the unit.
+func (o *order) instComplete(k string) bool {
+	evs := o.inst[k]
+	arrived := map[int]bool{}
+	count := int64(-1)
+	for _, i := range evs {
+		e := &o.ev[i]
+		if !(e.prev < 0 || o.alive[e.prev]) {
+			continue
+		}
+		for _, t := range e.members {
+			arrived[t] = true
+		}
+		count = e.count
+	}
+	if count < 0 {
+		return false
+	}
+	if strings.HasPrefix(k, "warp:") {
+		return int64(len(arrived)) == count
+	}
+	if count == int64(o.p.n) {
+		// A full barrier waits for every thread that has not exited.
+		for t := range o.p.n {
+			if !arrived[t] && !o.exit[t] {
+				return false
+			}
+		}
+		return true
+	}
+	return int64(len(arrived)) >= count
+}
+
+// topo returns the alive events in an order consistent with program order,
+// barrier instances and the current wait targets, preferring shallow
+// events so that threads advance together.
+func (o *order) topo() []int {
+	children := make([][]int, len(o.ev))
+	var roots []int
+	for i, e := range o.ev {
+		if !o.alive[i] {
+			continue
+		}
+		if e.prev < 0 {
+			roots = append(roots, i)
+		} else {
+			children[e.prev] = append(children[e.prev], i)
+		}
+	}
+	done := make([]bool, len(o.ev))
+	cand := slices.Clone(roots)
+	var out []int
+	ready := func(i int) bool {
+		e := &o.ev[i]
+		switch e.kind {
+		case evBar, evWarpSync:
+			for _, j := range o.inst[instKey(e)] {
+				f := &o.ev[j]
+				if f.prev >= 0 && o.alive[f.prev] && !done[f.prev] && j != i {
+					return false
+				}
+			}
+		case evWait:
+			if t := o.target[i]; t >= 0 {
+				ob := o.obj[e.key]
+				if ob != nil && t < len(ob.phases) {
+					for _, u := range ob.phases[t] {
+						if !done[u.ev] {
+							return false
+						}
+					}
+				}
+			}
+		}
+		return true
+	}
+	for len(cand) > 0 {
+		best := -1
+		for ci, i := range cand {
+			if !ready(i) {
+				continue
+			}
+			if best < 0 || o.ev[i].depth < o.ev[cand[best]].depth {
+				best = ci
+			}
+		}
+		if best < 0 {
+			return nil
+		}
+		i := cand[best]
+		cand = slices.Delete(cand, best, best+1)
+		done[i] = true
+		out = append(out, i)
+		cand = append(cand, children[i]...)
+	}
+	return out
+}
+
+// assign groups each mbarrier's updates into phases in the given order.
+func (o *order) assign(seq []int) {
+	o.obj = map[string]*object{}
+	get := func(k string) *object {
+		ob := o.obj[k]
+		if ob == nil {
+			ob = &object{key: k, init: -1, txKnown: true}
+			o.obj[k] = ob
+		}
+		return ob
+	}
+	type pend struct{ arr, tx int64 }
+	pending := map[string]*pend{}
+	lastPhase := map[string]int{} // object and thread -> phase of its last expect_tx
+	add := func(ob *object, u update, arr, tx int64, phase int) {
+		for len(ob.phases) <= phase {
+			ob.phases = append(ob.phases, nil)
+		}
+		ob.phases[phase] = append(ob.phases[phase], u)
+	}
+	for _, i := range seq {
+		e := &o.ev[i]
+		switch e.kind {
+		case evInit:
+			ob := get(e.key)
+			if ob.init >= 0 {
+				o.note(e.line, "mbarrier %s initialized twice", e.key)
+			}
+			ob.init, ob.count = i, e.count
+		case evArrive, evCopy:
+			ob := get(e.key)
+			pd := pending[e.key]
+			if pd == nil {
+				pd = &pend{}
+				pending[e.key] = pd
+			}
+			for pi, t := range e.members {
+				phase := len(ob.phases)
+				if len(ob.phases) > 0 && ob.partial {
+					phase = len(ob.phases) - 1
+				}
+				u := update{ev: i, thread: t, agent: -1}
+				if e.kind == evCopy {
+					u = update{ev: i, thread: -1, agent: o.agent[i][pi]}
+					if !ob.txKnown || e.tx < 0 {
+						ob.txKnown = false
+						if lp, ok := lastPhase[fmt.Sprint(e.key, t)]; ok {
+							phase = lp
+						}
+						add(ob, u, 0, 0, phase)
+						continue
+					}
+					pd.tx -= e.tx
+				} else {
+					pd.arr += e.count
+					if e.tx < 0 {
+						ob.txKnown = false
+					} else {
+						pd.tx += e.tx
+					}
+					if e.tx != 0 {
+						lastPhase[fmt.Sprint(e.key, t)] = phase
+					}
+				}
+				add(ob, u, 0, 0, phase)
+				ob.partial = true
+				if pd.arr >= ob.count && ob.count > 0 && (pd.tx == 0 || !ob.txKnown) {
+					if pd.arr > ob.count {
+						o.note(e.line, "mbarrier %s: phase %d receives %d arrivals, more than its count %d", e.key, phase, pd.arr, ob.count)
+					}
+					*pd = pend{}
+					ob.partial = false
+				}
+			}
+		}
+	}
+}
+
+// rel returns the clock that event i releases: everything before it, and
+// it, for each of its performers.
+func (o *order) rel(i int) clock {
+	e := &o.ev[i]
+	var c clock
+	if e.prev >= 0 {
+		c = o.clockOf(e.prev)
+	}
+	c = o.with(c, e.members, int32(e.depth))
+	return c
+}
+
+func (o *order) with(c clock, ts []int, d int32) clock {
+	n := o.p.n + o.nagent
+	if c == nil {
+		c = make(clock, n)
+	} else {
+		c = slices.Clone(c)
+	}
+	for _, t := range ts {
+		if c[t] < d {
+			c[t] = d
+		}
+	}
+	return c
+}
+
+// agentClock returns the clock at an agent's access.
+func (o *order) agentClock(a int) clock {
+	i := o.agEv[a-o.p.n]
+	c := o.rel(i)
+	if c == nil {
+		return nil
+	}
+	c[a] = 1
+	return c
+}
+
+type cycleError struct{ line int }
+
+// clockOf returns the clock after event i: what happens before the rest
+// of its trace.
+func (o *order) clockOf(i int) clock {
+	switch o.state[i] {
+	case 2:
+		return o.vc[i]
+	case 1:
+		panic(cycleError{o.ev[i].line})
+	}
+	o.state[i] = 1
+	e := &o.ev[i]
+	var c clock
+	if e.prev >= 0 {
+		c = o.clockOf(e.prev)
+	}
+	switch e.kind {
+	case evBar, evWarpSync:
+		k := instKey(e)
+		ic, ok := o.instC[k]
+		if !ok {
+			for _, j := range o.inst[k] {
+				if j == i {
+					ic = join(ic, o.with(c, e.members, int32(e.depth)))
+					continue
+				}
+				if o.alive[j] {
+					ic = join(ic, o.rel(j))
+				}
+			}
+			o.instC[k] = ic
+		}
+		c = join(c, ic)
+	case evWait:
+		if t := o.target[i]; t >= 0 {
+			ob := o.obj[e.key]
+			for _, u := range ob.phases[t] {
+				if u.agent >= 0 {
+					c = join(c, o.agentClock(u.agent))
+				} else {
+					c = join(c, o.rel(u.ev))
+				}
+			}
+		}
+	case evWaitGroup:
+		// The bulk groups older than the e.group most recent commits
+		// are complete.
+		seen := 0
+		for j := e.prev; j >= 0; j = o.ev[j].prev {
+			f := &o.ev[j]
+			if f.kind == evCommit {
+				seen++
+				continue
+			}
+			if f.kind == evBulkRead && seen > e.group {
+				for _, a := range o.agent[j] {
+					c = join(c, o.agentClock(a))
+				}
+			}
+		}
+	}
+	o.vc[i] = c
+	o.state[i] = 2
+	return c
+}
+
+// hbAfter reports whether the access of thread t at depth d, in event x,
+// happens before event y as seen by a different thread.
+func (o *order) before(x, t int, y int, cy clock) bool {
+	if t >= o.p.n {
+		return cy != nil && cy[t] >= 1
+	}
+	return cy != nil && cy[t] >= int32(o.ev[x].depth)
+}
+
+// resolve computes the phase each wait observes from the current clocks.
+// It reports whether any target changed.
+func (o *order) resolve() bool {
+	changed := false
+	o.unres = make([]bool, len(o.ev))
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind != evWait || !o.alive[i] {
+			continue
+		}
+		ob := o.obj[e.key]
+		var c clock
+		if e.prev >= 0 {
+			c = o.clockOf(e.prev)
+		}
+		par := e.parity[e.members[0]]
+		for _, t := range e.members {
+			if e.parity[t] != par {
+				o.note(e.line, "threads of one wait use different parities")
+			}
+		}
+		// k counts the phases whose every update happens before the
+		// wait; the wait then observes phase k or k-1, whichever has
+		// its parity.
+		k := 0
+		if ob != nil {
+		phases:
+			for ; k < len(ob.phases); k++ {
+				if k == len(ob.phases)-1 && ob.partial {
+					break
+				}
+				for _, u := range ob.phases[k] {
+					if !o.updateBefore(u, i, c) {
+						break phases
+					}
+				}
+			}
+		}
+		t := -1
+		if int64(k%2) == par {
+			t = k
+			if ob == nil || k >= len(ob.phases) || k == len(ob.phases)-1 && ob.partial {
+				// The phase does not complete in the unit.
+				o.unres[i] = true
+				t = -1
+			}
+		}
+		if t != o.target[i] {
+			o.target[i] = t
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (o *order) updateBefore(u update, w int, c clock) bool {
+	if u.agent >= 0 {
+		return c != nil && c[u.agent] >= 1
+	}
+	e := &o.ev[u.ev]
+	if slices.Contains(o.ev[w].owners, u.thread) && e.depth < o.ev[w].depth {
+		return true
+	}
+	return c != nil && c[u.thread] >= int32(e.depth)
+}
+
+// run computes the happens-before clocks, iterating wait targets to a
+// fixed point. It returns false if the order cannot be established.
+func (o *order) run() (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			ce, isCycle := r.(cycleError)
+			if !isCycle {
+				panic(r)
+			}
+			o.note(ce.line, "synchronization cycle: the unit deadlocks")
+			ok = false
+		}
+	}()
+	for round := 0; ; round++ {
+		if round > 16 {
+			o.note(0, "mbarrier phase assignment did not converge")
+			return false
+		}
+		o.computeAlive()
+		seq := o.topo()
+		if seq == nil && len(o.ev) > 0 {
+			o.note(0, "synchronization cycle: the unit deadlocks")
+			return false
+		}
+		o.assign(seq)
+		o.vc = make([]clock, len(o.ev))
+		o.state = make([]uint8, len(o.ev))
+		o.instC = map[string]clock{}
+		for _, i := range seq {
+			o.clockOf(i)
+		}
+		if !o.resolve() {
+			break
+		}
+	}
+	o.checkObjects()
+	return true
+}
+
+// checkObjects checks that each mbarrier is initialized before use and
+// that consecutive phases are ordered, which the phase assignment
+// assumes.
+func (o *order) checkObjects() {
+	for _, ob := range o.obj {
+		if ob.init < 0 {
+			o.note(0, "mbarrier %s is used without an init in the kernel", ob.key)
+			continue
+		}
+		ini := &o.ev[ob.init]
+		it := ini.members[0]
+		for k, ph := range ob.phases {
+			for _, u := range ph {
+				if !o.updateBefore(update{ev: ob.init, thread: it, agent: -1}, u.ev, o.clockBefore(u)) {
+					o.note(o.ev[u.ev].line, "mbarrier %s: use not ordered after its init at line %d", ob.key, ini.line)
+				}
+				if k == 0 {
+					continue
+				}
+				for _, v := range ob.phases[k-1] {
+					if !o.updateBefore(v, u.ev, o.clockBefore(u)) {
+						o.note(o.ev[u.ev].line, "mbarrier %s: phase %d update not ordered after phase %d update at line %d", ob.key, k, k-1, o.ev[v.ev].line)
+					}
+				}
+			}
+		}
+	}
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind == evWait && o.alive[i] {
+			ob := o.obj[e.key]
+			if ob == nil || ob.init < 0 {
+				o.note(e.line, "wait on mbarrier %s with no init", e.key)
+				continue
+			}
+			var c clock
+			if e.prev >= 0 {
+				c = o.clockOf(e.prev)
+			}
+			if !o.updateBefore(update{ev: ob.init, thread: o.ev[ob.init].members[0], agent: -1}, i, c) {
+				o.note(e.line, "wait on mbarrier %s not ordered after its init", e.key)
+			}
+		}
+	}
+}
+
+// clockBefore returns the clock just before an update.
+func (o *order) clockBefore(u update) clock {
+	if u.agent >= 0 {
+		return o.agentClock(u.agent)
+	}
+	e := &o.ev[u.ev]
+	if e.prev < 0 {
+		return nil
+	}
+	return o.clockOf(e.prev)
+}
