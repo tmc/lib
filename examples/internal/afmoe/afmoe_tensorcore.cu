@@ -430,7 +430,7 @@ extern "C" __global__ void afmoe_grouped_moe_gate_up_mma_bf16(
 
     int global_warp = blockIdx.x * warps_per_block + warp_id;
     int total_warps = gridDim.x * warps_per_block;
-    int n_tiles_per_expert = (intermediate + AFMOE_MMA_N - 1) / AFMOE_MMA_N;
+    int n_tiles_per_expert = (intermediate - 1) / AFMOE_MMA_N + 1;
 
     __shared__ unsigned short smem_a[AFMOE_TC_MAX_WARPS][AFMOE_MMA_M][AFMOE_MMA_K];
     __shared__ unsigned short smem_g[AFMOE_TC_MAX_WARPS][AFMOE_MMA_N][AFMOE_MMA_K];
@@ -440,15 +440,15 @@ extern "C" __global__ void afmoe_grouped_moe_gate_up_mma_bf16(
     int tid_in_group = lane & 3;
 
     // Persistent tile schedule across all active experts' (m_tile, n_tile)
-    int tile_cursor = 0;
+    long long tile_cursor = 0;
     for (int e = 0; e < num_experts; e++) {
         int begin = expert_offsets[e];
         int end = expert_offsets[e + 1];
         int count = end - begin;
         if (count <= 0) continue;
 
-        int m_tiles = (count + AFMOE_MMA_M - 1) / AFMOE_MMA_M;
-        int expert_tiles = m_tiles * n_tiles_per_expert;
+        int m_tiles = (count - 1) / AFMOE_MMA_M + 1;
+        long long expert_tiles = (long long)m_tiles * n_tiles_per_expert;
 
         const unsigned short* gate_w = reinterpret_cast<const unsigned short*>(expert_gate_ptrs[e]);
         const unsigned short* up_w = reinterpret_cast<const unsigned short*>(expert_up_ptrs[e]);
@@ -456,7 +456,7 @@ extern "C" __global__ void afmoe_grouped_moe_gate_up_mma_bf16(
         int rem = tile_cursor % total_warps;
         int first_local = global_warp - rem;
         if (first_local < 0) first_local += total_warps;
-        for (int local_tile = first_local; local_tile < expert_tiles; local_tile += total_warps) {
+        for (long long local_tile = first_local; local_tile < expert_tiles; local_tile += total_warps) {
             int m_tile = local_tile / n_tiles_per_expert;
             int n_tile = local_tile % n_tiles_per_expert;
             int m_start = begin + m_tile * AFMOE_MMA_M;
@@ -562,7 +562,7 @@ extern "C" __global__ void afmoe_grouped_moe_down_mma_bf16(
 
     int global_warp = blockIdx.x * warps_per_block + warp_id;
     int total_warps = gridDim.x * warps_per_block;
-    int n_tiles_per_expert = (hidden + AFMOE_MMA_N - 1) / AFMOE_MMA_N;
+    int n_tiles_per_expert = (hidden - 1) / AFMOE_MMA_N + 1;
 
     __shared__ unsigned short smem_a[AFMOE_TC_MAX_WARPS][AFMOE_MMA_M][AFMOE_MMA_K];
     __shared__ unsigned short smem_b[AFMOE_TC_MAX_WARPS][AFMOE_MMA_N][AFMOE_MMA_K];
@@ -570,22 +570,22 @@ extern "C" __global__ void afmoe_grouped_moe_down_mma_bf16(
     int group_id = lane >> 2;
     int tid_in_group = lane & 3;
 
-    int tile_cursor = 0;
+    long long tile_cursor = 0;
     for (int e = 0; e < num_experts; e++) {
         int begin = expert_offsets[e];
         int end = expert_offsets[e + 1];
         int count = end - begin;
         if (count <= 0) continue;
 
-        int m_tiles = (count + AFMOE_MMA_M - 1) / AFMOE_MMA_M;
-        int expert_tiles = m_tiles * n_tiles_per_expert;
+        int m_tiles = (count - 1) / AFMOE_MMA_M + 1;
+        long long expert_tiles = (long long)m_tiles * n_tiles_per_expert;
 
         const unsigned short* down_w = reinterpret_cast<const unsigned short*>(expert_down_ptrs[e]);
 
         int rem = tile_cursor % total_warps;
         int first_local = global_warp - rem;
         if (first_local < 0) first_local += total_warps;
-        for (int local_tile = first_local; local_tile < expert_tiles; local_tile += total_warps) {
+        for (long long local_tile = first_local; local_tile < expert_tiles; local_tile += total_warps) {
             int m_tile = local_tile / n_tiles_per_expert;
             int n_tile = local_tile % n_tiles_per_expert;
             int m_start = begin + m_tile * AFMOE_MMA_M;
@@ -681,7 +681,7 @@ extern "C" __global__ void afmoe_grouped_moe_gate_up_mxfp8(
 
     int global_warp = blockIdx.x * warps_per_block + warp_id;
     int total_warps = gridDim.x * warps_per_block;
-    int n_tiles_per_expert = (intermediate + AFMOE_MMA_N - 1) / AFMOE_MMA_N;
+    int n_tiles_per_expert = (intermediate - 1) / AFMOE_MMA_N + 1;
     int blocks_per_row = (hidden + 31) >> 5;
 
     __shared__ unsigned short smem_a[AFMOE_TC_MAX_WARPS][AFMOE_MMA_M][AFMOE_MMA_K];
@@ -691,15 +691,15 @@ extern "C" __global__ void afmoe_grouped_moe_gate_up_mxfp8(
     int group_id = lane >> 2;
     int tid_in_group = lane & 3;
 
-    int tile_cursor = 0;
+    long long tile_cursor = 0;
     for (int e = 0; e < num_experts; e++) {
         int begin = expert_offsets[e];
         int end = expert_offsets[e + 1];
         int count = end - begin;
         if (count <= 0) continue;
 
-        int m_tiles = (count + AFMOE_MMA_M - 1) / AFMOE_MMA_M;
-        int expert_tiles = m_tiles * n_tiles_per_expert;
+        int m_tiles = (count - 1) / AFMOE_MMA_M + 1;
+        long long expert_tiles = (long long)m_tiles * n_tiles_per_expert;
 
         const unsigned char* gate_e4m3 = reinterpret_cast<const unsigned char*>(expert_gate_e4m3_ptrs[e]);
         const unsigned char* gate_s8 = reinterpret_cast<const unsigned char*>(expert_gate_scale_ptrs[e]);
@@ -709,7 +709,7 @@ extern "C" __global__ void afmoe_grouped_moe_gate_up_mxfp8(
         int rem = tile_cursor % total_warps;
         int first_local = global_warp - rem;
         if (first_local < 0) first_local += total_warps;
-        for (int local_tile = first_local; local_tile < expert_tiles; local_tile += total_warps) {
+        for (long long local_tile = first_local; local_tile < expert_tiles; local_tile += total_warps) {
             int m_tile = local_tile / n_tiles_per_expert;
             int n_tile = local_tile % n_tiles_per_expert;
             int m_start = begin + m_tile * AFMOE_MMA_M;
