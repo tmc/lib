@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/bits"
 	"slices"
 	"strconv"
 	"strings"
@@ -1132,13 +1133,26 @@ func (p *vrPass) mul(a, b val) val {
 	return v
 }
 
-// hi returns the high half of a full product.
+// hi returns the high half of a full product. A product of
+// non-negative operands is computed exactly, so that a division by a
+// constant, which compilers emit as mul.hi by a reciprocal and a shift,
+// keeps the range of its quotient.
 func (p *vrPass) hi(a, b val, w int) val {
-	m := p.mul(a, b)
-	if !m.known {
+	if !a.known || !b.known {
 		return val{}
 	}
-	if m.lo >= 0 && m.hi < vrCap {
+	if a.lo >= 0 && b.lo >= 0 && w < 64 {
+		high := func(x, y int64) int64 {
+			h, l := bits.Mul64(uint64(x), uint64(y))
+			if h>>w != 0 {
+				return vrCap
+			}
+			return int64(min(h<<(64-w)|l>>w, vrCap))
+		}
+		return rangeVal(high(a.lo, b.lo), high(a.hi, b.hi))
+	}
+	m := p.mul(a, b)
+	if m.known && m.lo >= 0 && m.hi < vrCap {
 		return rangeVal(m.lo>>w, m.hi>>w)
 	}
 	return typeVal(w)

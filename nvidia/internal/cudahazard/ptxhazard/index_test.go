@@ -54,6 +54,21 @@ setp.eq.u32 %p, %r0, 4;
 @%p mov.u32 %r1, 0;
 cvt.u64.u32 %rd1, %r1;
 ld.global.b32 %r2, [%rd1];`, "mul.lo.u32"},
+		// Liger #1728: the batch index blockIdx.x / num_heads, here 43,
+		// lowered to mul.hi and shr, scales the batch stride in 32 bits.
+		{"quotient", `mov.u32 %r1, %ctaid.x;
+mul.hi.u32 %r1, %r1, 3196254732;
+shr.u32 %r1, %r1, 5;
+mul.lo.s32 %r3, %r1, %r0;
+cvt.s64.s32 %rd1, %r3;
+ld.global.b32 %r2, [%rd1];`, "mul.lo.s32"},
+		// The quotient times a constant stays below 2^31.
+		{"quotient-safe", `mov.u32 %r1, %ctaid.x;
+mul.hi.u32 %r1, %r1, 3196254732;
+shr.u32 %r1, %r1, 5;
+mul.lo.s32 %r3, %r1, 40;
+cvt.s64.s32 %rd1, %r3;
+ld.global.b32 %r2, [%rd1];`, ""},
 		{"dead", `bra done;
 mul.lo.s32 %r1, %r0, 4;
 cvt.u64.u32 %rd1, %r1;
