@@ -44,7 +44,12 @@ func TestTMEMWait(t *testing.T) {
 		// Synthetic PTX checks the rule filter separately from ptxas target validation.
 		{"bare-target", "sm_100", ld, arrive, "wait::ld"},
 		{"hopper", "sm_90a", ld, arrive, ""},
-		{"other-blackwell", "sm_103a", st, arrive, ""},
+		{"sm103-load", "sm_103a", ld + fence, arrive, "wait::ld"},
+		{"sm103-store", "sm_103a", st, arrive, "wait::st"},
+		{"sm103f-load", "sm_103f", ld, arrive, "wait::ld"},
+		{"sm110-store", "sm_110a", st, arrive, "wait::st"},
+		{"sm103-negative", "sm_103a", ld + waitLD + fence, arrive, ""},
+		{"consumer-blackwell", "sm_120a", st, arrive, ""},
 		{"drop", "sm_100a", st, "mbarrier.arrive_drop.shared.b64 _, [%bar];\n", "wait::st"},
 		{"mma-completion", "sm_100a", st, "tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%bar];\n", ""},
 		{"transaction-arrival", "sm_100a", ld, "mbarrier.arrive.expect_tx.shared.b64 _, [%bar], 8;\n", "wait::ld"},
