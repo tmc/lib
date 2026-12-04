@@ -67,21 +67,21 @@ type Digests struct {
 // control attempt (start, restart, patch, stop, pull, or rejected operation).
 // It never contains bearer tokens or exporter credentials.
 type Receipt struct {
-	Who                 string          `json:"who"`
-	Transport           string          `json:"transport"`
-	EffectiveTier       Tier            `json:"effective_tier"`
-	Op                  string          `json:"op"`
-	Result              string          `json:"result"`
-	Error               string          `json:"error,omitempty"`
-	RunID               string          `json:"run_id"`
-	GenerationID        int64           `json:"generation_id"`
-	ServingGenerationID int64           `json:"serving_generation_id"`
+	Who                 string           `json:"who"`
+	Transport           string           `json:"transport"`
+	EffectiveTier       Tier             `json:"effective_tier"`
+	Op                  string           `json:"op"`
+	Result              string           `json:"result"`
+	Error               string           `json:"error,omitempty"`
+	RunID               string           `json:"run_id"`
+	GenerationID        int64            `json:"generation_id"`
+	ServingGenerationID int64            `json:"serving_generation_id"`
 	Rollback            *RollbackInfo    `json:"rollback,omitempty"`
 	CUDAProvenance      *CUDAProvenance  `json:"cuda_provenance,omitempty"`
 	CubinVet            *CubinVetReceipt `json:"cubin_vet,omitempty"`
 	StageTimings        StageTimings     `json:"stage_timings"`
-	Digests             Digests         `json:"digests"`
-	TimestampRFC3339    string          `json:"timestamp_rfc3339"`
+	Digests             Digests          `json:"digests"`
+	TimestampRFC3339    string           `json:"timestamp_rfc3339"`
 }
 
 // ProbeCellEvent is an unsampled per-cell probe summary deduplicated by EventID.

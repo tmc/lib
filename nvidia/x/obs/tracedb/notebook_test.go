@@ -10,9 +10,9 @@ import (
 )
 
 type fakeReplayRunner struct {
-	resets    []tracedb.BaseEnv
-	applied   []int
-	override  map[int]tracedb.AttemptResult
+	resets   []tracedb.BaseEnv
+	applied  []int
+	override map[int]tracedb.AttemptResult
 }
 
 func (r *fakeReplayRunner) ResetBase(_ context.Context, base tracedb.BaseEnv) error {

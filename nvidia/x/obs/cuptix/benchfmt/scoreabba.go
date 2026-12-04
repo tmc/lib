@@ -66,28 +66,28 @@ type ScoreABBAVerdictReceipt struct {
 // ScoreABBAShapeStat is one per-shape ABBA comparison entry from a kernel
 // benchmark metadata receipt (such as tileir_benchmark_meta.json).
 type ScoreABBAShapeStat struct {
-	ShapeName      string         `json:"shape_name"`
-	HeldOut        *bool          `json:"held_out,omitempty"`
-	ParityPassed   *bool          `json:"parity_passed,omitempty"`
-	Operations     int64          `json:"operations,omitempty"`
-	MaxErr         *float64       `json:"max_err,omitempty"`
-	MedAUS         *float64       `json:"med_a_us,omitempty"`
-	MedBUS         *float64       `json:"med_b_us,omitempty"`
-	MedANS         *float64       `json:"med_a_ns,omitempty"`
-	MedBNS         *float64       `json:"med_b_ns,omitempty"`
-	DeltaUS        *float64       `json:"delta_us,omitempty"`
-	SpeedupRatio   *float64       `json:"speedup_ratio,omitempty"`
-	SpeedupPct     *float64       `json:"speedup_pct,omitempty"`
-	ATFLOPS        *float64       `json:"a_tflops,omitempty"`
-	BTFLOPS        *float64       `json:"b_tflops,omitempty"`
-	AGBPerS        *float64       `json:"a_gb_per_s,omitempty"`
-	BGBPerS        *float64       `json:"b_gb_per_s,omitempty"`
-	APctRoofline   *float64       `json:"a_pct_roofline,omitempty"`
-	BPctRoofline   *float64       `json:"b_pct_roofline,omitempty"`
-	BaseMetrics    *KernelMetrics `json:"a_resources,omitempty"`
-	CandMetrics    *KernelMetrics `json:"b_resources,omitempty"`
-	ErrVsFP32Ref   *float64       `json:"err_vs_fp32_ref,omitempty"`
-	ErrVsCuBLASLt  *float64       `json:"err_vs_cublaslt,omitempty"`
+	ShapeName     string         `json:"shape_name"`
+	HeldOut       *bool          `json:"held_out,omitempty"`
+	ParityPassed  *bool          `json:"parity_passed,omitempty"`
+	Operations    int64          `json:"operations,omitempty"`
+	MaxErr        *float64       `json:"max_err,omitempty"`
+	MedAUS        *float64       `json:"med_a_us,omitempty"`
+	MedBUS        *float64       `json:"med_b_us,omitempty"`
+	MedANS        *float64       `json:"med_a_ns,omitempty"`
+	MedBNS        *float64       `json:"med_b_ns,omitempty"`
+	DeltaUS       *float64       `json:"delta_us,omitempty"`
+	SpeedupRatio  *float64       `json:"speedup_ratio,omitempty"`
+	SpeedupPct    *float64       `json:"speedup_pct,omitempty"`
+	ATFLOPS       *float64       `json:"a_tflops,omitempty"`
+	BTFLOPS       *float64       `json:"b_tflops,omitempty"`
+	AGBPerS       *float64       `json:"a_gb_per_s,omitempty"`
+	BGBPerS       *float64       `json:"b_gb_per_s,omitempty"`
+	APctRoofline  *float64       `json:"a_pct_roofline,omitempty"`
+	BPctRoofline  *float64       `json:"b_pct_roofline,omitempty"`
+	BaseMetrics   *KernelMetrics `json:"a_resources,omitempty"`
+	CandMetrics   *KernelMetrics `json:"b_resources,omitempty"`
+	ErrVsFP32Ref  *float64       `json:"err_vs_fp32_ref,omitempty"`
+	ErrVsCuBLASLt *float64       `json:"err_vs_cublaslt,omitempty"`
 }
 
 // ScoreABBAReceipt holds decoded ScoreABBA metadata, shape statistics across
