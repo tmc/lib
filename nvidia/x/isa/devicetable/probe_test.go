@@ -18,6 +18,13 @@ func TestMBarrierProbeHazards(t *testing.T) {
 		{"mbarriertx", "sm_90a", "mbarrier-init", []string{
 			".reqntid 128, 1, 1", "@%p0 mbarrier.init.", "@%p0 fence.mbarrier_init.release.cluster;", "bar.sync 0;", "mbarrier.expect_tx.",
 		}},
+		{"mbarriertx", "sm_90a", "dangling-expect-tx", []string{
+			"mov.u32 %r1, 1024;",
+			"mbarrier.expect_tx.relaxed.cta.shared::cta.b64 [%rd1], %r1;",
+			"mbarrier.arrive.expect_tx.release.cluster.shared::cta.b64 %rd2, [%rd1], %r1;",
+			"add.u32 %r1, %r1, %r1;",
+			"mbarrier.complete_tx.relaxed.cta.shared::cta.b64 [%rd1], %r1;",
+		}},
 	} {
 		t.Run(tt.feature+"/"+tt.rule, func(t *testing.T) {
 			src := strings.ReplaceAll(Fixtures()[tt.feature], targetPlaceholder, tt.target)

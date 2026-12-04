@@ -20,6 +20,9 @@
   bar.sync 0;
   mbarrier.expect_tx.relaxed.cta.shared::cta.b64 [%rd1], %r1;
   mbarrier.arrive.expect_tx.release.cluster.shared::cta.b64 %rd2, [%rd1], %r1;
+  // Each thread registered %r1 bytes in each of the two expectations.
+  add.u32 %r1, %r1, %r1;
+  mbarrier.complete_tx.relaxed.cta.shared::cta.b64 [%rd1], %r1;
   mbarrier.try_wait.parity.shared::cta.b64 %p1, [%rd1], 0;
   ret;
 }
