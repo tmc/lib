@@ -128,6 +128,32 @@ ld.global.u32 %r3, [%rd2];`),
 			want: ProvedSafe, bound: math.MaxInt32,
 		},
 		{
+			// Two loops ahead of a block-scaled index. In FIFO order the
+			// second loop's header is reached again on each pass of the
+			// first and widens, losing the bound; in program order the
+			// first loop settles before the second runs.
+			name: "loop-order",
+			src: kernel(".param .u32 n, .param .u64 b", `ld.param.u32 %r0, [n];
+ld.param.u64 %rd0, [b];
+mov.u32 %r1, %ctaid.x;
+mov.u32 %r2, %tid.x;
+mov.u32 %r3, %ntid.x;
+mov.u32 %r4, %r2;
+first:
+add.s32 %r4, %r4, %r3;
+setp.lt.s32 %p0, %r4, %r0;
+@%p0 bra first;
+second:
+setp.gt.u32 %p1, %r5, 255;
+@%p1 bra second;
+mul.lo.s32 %r6, %r1, %r0;
+add.s32 %r7, %r2, %r6;
+mul.wide.s32 %rd1, %r7, 4;
+add.s64 %rd2, %rd0, %rd1;
+ld.global.u32 %r3, [%rd2];`),
+			want: OverflowWitness, bound: math.MaxInt32, pre: "nctaid.x*p0 <= 2147483647",
+		},
+		{
 			name: "guard-safe",
 			src: kernel(".param .u32 n, .param .u64 b", `ld.param.u32 %r0, [n];
 ld.param.u64 %rd0, [b];

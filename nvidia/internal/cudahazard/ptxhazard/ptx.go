@@ -325,6 +325,12 @@ func flow[T any](c *ptxCheck, initial T, clone func(T) T, merge func(dst, src T)
 		predicate
 		elected int8
 	}
+	// The queue is a heap that yields the earliest point first, so that a
+	// loop body runs after everything that flows into its header.
+	less := func(a, b point) bool {
+		return cmp.Or(cmp.Compare(a.pc, b.pc), cmp.Compare(a.name, b.name),
+			cmpBool(a.value, b.value), cmp.Compare(a.elected, b.elected)) < 0
+	}
 	states := map[point]T{}
 	queued := map[point]bool{}
 	var queue []point
@@ -336,16 +342,44 @@ func flow[T any](c *ptxCheck, initial T, clone func(T) T, merge func(dst, src T)
 		} else {
 			states[p] = clone(s)
 		}
-		if !queued[p] {
-			queue = append(queue, p)
-			queued[p] = true
+		if queued[p] {
+			return
 		}
+		queued[p] = true
+		queue = append(queue, p)
+		for i := len(queue) - 1; i > 0; {
+			parent := (i - 1) / 2
+			if !less(queue[i], queue[parent]) {
+				break
+			}
+			queue[i], queue[parent] = queue[parent], queue[i]
+			i = parent
+		}
+	}
+	pop := func() point {
+		p := queue[0]
+		n := len(queue) - 1
+		queue[0] = queue[n]
+		queue = queue[:n]
+		for i := 0; ; {
+			least := i
+			for _, k := range []int{2*i + 1, 2*i + 2} {
+				if k < n && less(queue[k], queue[least]) {
+					least = k
+				}
+			}
+			if least == i {
+				break
+			}
+			queue[i], queue[least] = queue[least], queue[i]
+			i = least
+		}
+		delete(queued, p)
+		return p
 	}
 	push(point{}, initial)
 	for len(queue) > 0 {
-		p := queue[0]
-		queue = queue[1:]
-		delete(queued, p)
+		p := pop()
 		s := clone(states[p])
 		pc, known, elected := p.pc, p.predicate, p.elected
 		for {
@@ -431,4 +465,14 @@ func operandText(x ptxast.Operand) string {
 		return r.Name
 	}
 	return ptxast.FormatOperand(x)
+}
+
+func cmpBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }
