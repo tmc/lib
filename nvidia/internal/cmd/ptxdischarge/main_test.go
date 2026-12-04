@@ -61,13 +61,13 @@ func TestRun(t *testing.T) {
 		{"default", nil, []string{
 			"pack: contract default=[0, 2147483647] nctaid.x=",
 			"k.ptx:11: COUNTEREXAMPLE: pack limit 4294967295 bound 64*nctaid.y*p1",
-			"pack: COUNTEREXAMPLE sites=1 proved=0 cex=1 unknown=0",
+			"pack: COUNTEREXAMPLE sites=1 proved=0 (by slice 0) cex=1 unknown=0",
 		}},
 		{"contract", []string{contracts}, []string{
 			"p1=[1, 65536]",
 			"nctaid.y*p1<=1048576",
 			"k.ptx:11: PROVED: pack limit 4294967295 bound",
-			"pack: PROVED sites=1 proved=1 cex=0 unknown=0",
+			"pack: PROVED sites=1 proved=1 (by slice 0) cex=0 unknown=0",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

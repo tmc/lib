@@ -1,0 +1,18 @@
+{
+ "repo": "Dao-AILab/flash-attention",
+ "about": "FlashAttnBwdSm90 entries of corpus kernel FA3/FlashAttnBwdSm90/sm90_54aefe98c6 (build/entries.tsv). p0 is the u32 at offset 0 of the parameter struct: the main loops run n = max(ceil(p0/80), 1) times, unrolled by two.",
+ "rules": [
+  {
+   "match": "16FlashAttnBwdSm90",
+   "params": {
+    "p0": [
+     1,
+     1048576
+    ]
+   },
+   "provenance": {
+    "p0": "assumed: at most 2^20; the meaning of the field is read from the PTX, not from the host source"
+   }
+  }
+ ]
+}

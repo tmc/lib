@@ -8,7 +8,7 @@
 // For each kernel entry it prints the contract it was held to, then a
 // line per index site with -sites, then the kernel's verdict:
 //
-//	file: entry: PROVED|COUNTEREXAMPLE|UNKNOWN|NO-SITES sites=N proved=P cex=C unknown=U solver=T
+//	file: entry: PROVED|COUNTEREXAMPLE|UNKNOWN|NO-SITES sites=N proved=P (by slice S) cex=C unknown=U solver=T
 //
 // See package ptxdischarge for what each verdict means and rests on.
 // The -contracts flag is repeatable and takes the format that
@@ -96,29 +96,35 @@ func run(c *ptxdischarge.Checker, paths []string, keep func(string) bool, sites 
 func report(w io.Writer, path string, kr ptxdischarge.KernelResult, sites bool) {
 	fmt.Fprintf(w, "%s: %s: contract %s\n", path, kr.Function, formatContract(kr.Contract))
 	var n [4]int
+	sliced := 0
 	for _, s := range kr.Sites {
 		n[s.Verdict]++
+		if s.Verdict == ptxdischarge.Proved && s.Method == "slice" {
+			sliced++
+		}
 		if !sites {
 			continue
 		}
 		line := fmt.Sprintf("%s:%d: %s: %s limit %d", path, s.Site.Line, s.Verdict, kr.Function, s.Site.Bound)
 		switch s.Verdict {
 		case ptxdischarge.Proved:
-			line += fmt.Sprintf(" bound %s", s.Poly)
+			if s.Method == "poly" {
+				line += fmt.Sprintf(" bound %s", s.Poly)
+			}
 		case ptxdischarge.Counterexample:
 			line += fmt.Sprintf(" bound %s = %d at %s; replay range %v", s.Poly, s.Value, formatModel(s.Model), s.Replay)
 		default:
 			line += " (" + s.Reason + ")"
 		}
-		line += fmt.Sprintf(" queries=%d solver=%v", s.Queries, s.Time.Round(time.Microsecond))
+		line += fmt.Sprintf(" method=%s queries=%d solver=%v", s.Method, s.Queries, s.Time.Round(time.Microsecond))
 		fmt.Fprintln(w, line)
 	}
 	ex := ""
 	if kr.Exhausted {
 		ex = " budget-exhausted"
 	}
-	fmt.Fprintf(w, "%s: %s: %s sites=%d proved=%d cex=%d unknown=%d%s solver=%v\n",
-		path, kr.Function, kr.Verdict, len(kr.Sites), n[ptxdischarge.Proved], n[ptxdischarge.Counterexample],
+	fmt.Fprintf(w, "%s: %s: %s sites=%d proved=%d (by slice %d) cex=%d unknown=%d%s solver=%v\n",
+		path, kr.Function, kr.Verdict, len(kr.Sites), n[ptxdischarge.Proved], sliced, n[ptxdischarge.Counterexample],
 		n[ptxdischarge.Unknown], ex, kr.Time.Round(time.Microsecond))
 }
 

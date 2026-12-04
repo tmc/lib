@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/cudahazard/ptxhazard"
 	"github.com/tmc/lib/nvidia/x/host/equiv"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
 // A Verdict is the outcome for a site or a kernel.
@@ -53,6 +54,10 @@ type SiteResult struct {
 	// Replay is the product's range that the range pass gives with the
 	// contract pinned to Model.
 	Replay ptxhazard.Interval
+	// Method says how the verdict was reached: "poly", from the range
+	// pass's bounds, or "slice", by encoding the site's slice when the
+	// range pass left it Unranged.
+	Method string
 	// Queries counts solver calls, and Time is their total duration.
 	Queries int
 	Time    time.Duration
@@ -94,16 +99,43 @@ func (c *Checker) Check(ctx context.Context, src []byte, keep func(entry string)
 	if err != nil {
 		return nil, err
 	}
+	m, err := ptxast.Parse(src)
+	if err != nil {
+		return nil, err
+	}
+	funcs := map[string]*ptxast.Func{}
+	for _, f := range m.Funcs() {
+		funcs[f.Name] = f
+	}
 	var out []KernelResult
 	for _, f := range fs {
 		if keep != nil && !keep(f.Function) {
 			continue
 		}
 		kr := KernelResult{Function: f.Function, Contract: contract(f.Function), Exhausted: f.Exhausted}
+		var sh *shared
 		for _, s := range f.Sites {
 			r, err := c.site(ctx, src, kr.Contract, s)
 			if err != nil {
 				return nil, fmt.Errorf("%s:%d: %w", f.Function, s.Line, err)
+			}
+			if s.Verdict == ptxhazard.Unranged && !f.Exhausted {
+				// The range pass lost the value; encode the slice.
+				if sh == nil {
+					sh = newShared(ctx, newProg(funcs[f.Function]), kr.Contract, c.Solver)
+				}
+				sl := sh.slicer()
+				q0, t0 := sh.q, sh.time
+				r.Method = "slice"
+				r.Verdict, r.Reason = sl.sliceSite(s)
+				if r.Verdict == Unknown {
+					r.Reason = "unranged: " + s.Reason + "; " + r.Reason
+				}
+				r.Queries += sh.q - q0
+				r.Time += sh.time - t0
+				if sh.err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", f.Function, s.Line, sh.err)
+				}
 			}
 			kr.Sites = append(kr.Sites, r)
 			kr.Time += r.Time
@@ -136,7 +168,7 @@ func rollup(kr KernelResult) Verdict {
 
 // site discharges one site under contract k.
 func (c *Checker) site(ctx context.Context, src []byte, k *ptxhazard.Contract, s ptxhazard.Site) (SiteResult, error) {
-	r := SiteResult{Site: s}
+	r := SiteResult{Site: s, Method: "poly"}
 	if s.Verdict == ptxhazard.Unranged {
 		r.Reason = "unranged: " + s.Reason
 		return r, nil
