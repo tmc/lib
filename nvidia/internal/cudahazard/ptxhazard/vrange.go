@@ -63,6 +63,41 @@ type Site struct {
 	// Reason says why a site is Unranged: "no contract range",
 	// "unmodeled operation", "loop widening" or "work budget exhausted".
 	Reason string
+	// Uppers are the product's upper bounds as polynomials over the
+	// contract's symbols: for every input the contract allows, the
+	// product's exact value is at most each of them. Pre states the
+	// tightest. They are nil for an Unranged site.
+	Uppers []Poly
+	// Vars holds the contract interval of each symbol in Uppers.
+	Vars map[string]Interval
+}
+
+// A Poly is a sum of monomials.
+type Poly []Monomial
+
+// A Monomial is Coef times the product of Syms. Syms is sorted and may
+// repeat a symbol; it is empty for a constant.
+type Monomial struct {
+	Coef int64
+	Syms []string
+}
+
+func (p Poly) String() string {
+	r := rangePoly{}
+	for _, m := range p {
+		r = r.add(rangePoly{strings.Join(m.Syms, "*"): m.Coef})
+	}
+	return r.String()
+}
+
+// A FuncRanges is the range pass's result for one kernel entry.
+type FuncRanges struct {
+	Function string
+	Sites    []Site // in source order
+	// Exhausted reports that the pass used up its work budget: every
+	// site it reached is Unranged, and the sites it had not reached
+	// are missing from Sites.
+	Exhausted bool
 }
 
 const (
@@ -88,25 +123,64 @@ const vrWork = 1024
 // budget, a fixed multiple of its length, has every site it reached
 // Unranged, and the sites it had not reached are missing.
 func CheckRanges(src []byte, k *Contract) ([]Site, error) {
-	m, err := ptxast.Parse(src)
+	fs, err := CheckRangesContract(src, func(string) *Contract { return k })
 	if err != nil {
 		return nil, err
 	}
-	if k == nil {
-		k = DefaultContract()
-	}
 	var out []Site
-	for _, f := range m.Funcs() {
-		if f.Body == nil || !f.Entry {
-			continue
-		}
-		p := runRanges(newPTXCheck(m, f), k)
-		out = append(out, p.sites()...)
+	for _, f := range fs {
+		out = append(out, f.Sites...)
 	}
 	slices.SortFunc(out, func(a, b Site) int {
 		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Function, b.Function))
 	})
 	return out, nil
+}
+
+// CheckRangesContract is like CheckRanges, but holds each kernel entry
+// to contract(entry) and returns one result per entry with a body, in
+// source order, including entries with no sites. A nil result means
+// DefaultContract.
+func CheckRangesContract(src []byte, contract func(entry string) *Contract) ([]FuncRanges, error) {
+	m, err := ptxast.Parse(src)
+	if err != nil {
+		return nil, err
+	}
+	var out []FuncRanges
+	for _, f := range m.Funcs() {
+		if f.Body == nil || !f.Entry {
+			continue
+		}
+		out = append(out, funcRanges(m, f, contract(f.Name)))
+	}
+	return out, nil
+}
+
+// funcRanges runs the range pass on f under k; nil k means
+// DefaultContract.
+func funcRanges(m *ptxast.Module, f *ptxast.Func, k *Contract) FuncRanges {
+	if k == nil {
+		k = DefaultContract()
+	}
+	p := runRanges(newPTXCheck(m, f), k)
+	sites := p.sites()
+	slices.SortFunc(sites, func(a, b Site) int { return cmp.Compare(a.Line, b.Line) })
+	return FuncRanges{Function: f.Name, Sites: sites, Exhausted: p.exhausted}
+}
+
+// CheckRangesEntry is like CheckRangesContract for the one kernel entry
+// named entry, held to contract k. A nil k means DefaultContract.
+func CheckRangesEntry(src []byte, entry string, k *Contract) (FuncRanges, error) {
+	m, err := ptxast.Parse(src)
+	if err != nil {
+		return FuncRanges{}, err
+	}
+	for _, f := range m.Funcs() {
+		if f.Body != nil && f.Entry && f.Name == entry {
+			return funcRanges(m, f, k), nil
+		}
+	}
+	return FuncRanges{}, fmt.Errorf("no kernel entry %s", entry)
 }
 
 // val is the abstract value of a register.
@@ -362,6 +436,7 @@ func (p *vrPass) sites() []Site {
 		default:
 			s.Range = Interval{v.lo, v.hi}
 			s.Pre = p.precondition(v, s.Bound)
+			s.Uppers, s.Vars = p.uppers(v)
 			if p.reported[pc] {
 				s.Verdict = OverflowWitness
 			}
@@ -399,6 +474,32 @@ func (p *vrPass) precondition(v val, bound int64) string {
 		pre += " and value >= 0"
 	}
 	return pre
+}
+
+// uppers returns v's upper bounds that the contract can evaluate, and
+// the contract interval of each of their symbols.
+func (p *vrPass) uppers(v val) ([]Poly, map[string]Interval) {
+	var out []Poly
+	vars := map[string]Interval{}
+	for _, u := range p.bounds(v) {
+		if _, ok := u.eval(p.k, p.width, true); !ok {
+			continue
+		}
+		var q Poly
+		for _, m := range slices.Sorted(maps.Keys(u)) {
+			var syms []string
+			if m != "" {
+				syms = strings.Split(m, "*")
+			}
+			for _, s := range syms {
+				iv, _ := p.k.bounds(s, p.width[s])
+				vars[s] = iv
+			}
+			q = append(q, Monomial{Coef: u[m], Syms: syms})
+		}
+		out = append(out, q)
+	}
+	return out, vars
 }
 
 // spend counts n units of work and reports whether the budget allows

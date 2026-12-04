@@ -10,7 +10,7 @@ func TestContractFiles(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "k.json")
 	const src = `{"repo": "r", "commit": "c", "rules": [
- {"match": "6Fwd_paramsE", "params": {"p0@8": [1, 256]}, "grid": {"y": [1, 1024], "w": [1, 2]},
+ {"match": "6Fwd_paramsE", "params": {"p0@8": [1, 256]}, "grid": {"y": [1, 1024], "w": [1, 2]}, "block": {"x": [128, 128]},
   "products": [{"terms": ["p0@8", "p0@12"], "max": 1000}], "provenance": {"p0@8": "ignored"}},
  {"match": "Bwd", "params": {}},
  {"match": "Both", "params": {}},
@@ -49,6 +49,13 @@ func TestContractFiles(t *testing.T) {
 			}
 			if c.Params["p0@8"] != tt.p8 || c.Grid[1] != tt.gridY || len(c.Products) != tt.product {
 				t.Errorf("forEntry(%q) = %+v", tt.entry, c)
+			}
+			blockX := def.Block[0]
+			if tt.product == 1 {
+				blockX = Interval{Lo: 128, Hi: 128}
+			}
+			if c.Block[0] != blockX {
+				t.Errorf("forEntry(%q) block x = %v, want %v", tt.entry, c.Block[0], blockX)
 			}
 			if c.Grid[0] != def.Grid[0] || c.Grid[2] != def.Grid[2] || *c.Default != *def.Default {
 				t.Errorf("forEntry(%q) changed bounds it does not name: %+v", tt.entry, c)
