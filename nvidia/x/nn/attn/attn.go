@@ -290,7 +290,8 @@ extern "C" __global__ void BatchedPagedAttentionDecode(
 
     int seq_len = seq_lens[seq_idx];
 	float* out_ptr = out + (seq_idx * num_q_heads + head_idx) * head_dim;
-	if (seq_len <= 0 || seq_len > max_seq_len || num_q_heads % num_kv_heads != 0) {
+	if (seq_len <= 0 || seq_len > max_seq_len || num_q_heads % num_kv_heads != 0 ||
+		(seq_len - 1) / block_size + 1 > max_blocks_per_seq) {
 		if (threadIdx.x == 0) atomicExch(status, 1);
 		for (int d = threadIdx.x; d < head_dim; d += blockDim.x) out_ptr[d] = nanf("");
 		return;
