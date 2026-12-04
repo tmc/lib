@@ -381,7 +381,7 @@ type vrPass struct {
 
 func runRanges(c *ptxCheck, k *Contract) *vrPass {
 	p := &vrPass{
-		c: c, k: k.forFunc(c.fn), width: map[string]int{}, params: map[string]int{}, index: map[string]int{},
+		c: c, k: k.ForFunc(c.fn), width: map[string]int{}, params: map[string]int{}, index: map[string]int{},
 		site: map[int]val{}, reached: map[int]bool{}, reported: map[int]bool{}, kind: map[int]string{},
 		signed: map[int]bool{}, pcOf: map[int]int{},
 		backward: map[int]bool{}, loop: map[*vrState]bool{}, grown: map[*vrState]int{},
@@ -492,7 +492,7 @@ func (p *vrPass) uppers(v val) ([]Poly, map[string]Interval) {
 				syms = strings.Split(m, "*")
 			}
 			for _, s := range syms {
-				iv, _ := p.k.bounds(s, p.width[s])
+				iv, _ := p.k.Bounds(s, p.width[s])
 				vars[s] = iv
 			}
 			q = append(q, Monomial{Coef: u[m], Syms: syms})
@@ -857,7 +857,7 @@ func (p *vrPass) loadParam(s *vrState, in *ptxast.Instr) bool {
 			sym += "@" + strconv.FormatInt(off, 10)
 		}
 		p.width[sym] = w
-		iv, ok := p.k.bounds(sym, w)
+		iv, ok := p.k.Bounds(sym, w)
 		if !ok {
 			p.setReg(s, r.Base(), &val{})
 			continue

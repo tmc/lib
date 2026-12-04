@@ -57,9 +57,9 @@ func DefaultContract() *Contract {
 	}
 }
 
-// bounds returns the interval of a contract symbol, and false if the
+// Bounds returns the interval of a contract symbol, and false if the
 // contract leaves it unknown. width is the parameter's width in bits.
-func (c *Contract) bounds(sym string, width int) (Interval, bool) {
+func (c *Contract) Bounds(sym string, width int) (Interval, bool) {
 	if iv, ok := c.Params[sym]; ok {
 		return iv, true
 	}
@@ -99,8 +99,8 @@ func dim(d string) int {
 	return 0
 }
 
-// forFunc returns c with Block narrowed by f's .reqntid or .maxntid.
-func (c *Contract) forFunc(f *ptxast.Func) *Contract {
+// ForFunc returns c with Block narrowed by f's .reqntid or .maxntid.
+func (c *Contract) ForFunc(f *ptxast.Func) *Contract {
 	out := *c
 	for _, a := range f.Attrs {
 		if a.Name != ".reqntid" && a.Name != ".maxntid" {

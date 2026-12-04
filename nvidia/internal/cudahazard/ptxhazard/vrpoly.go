@@ -153,7 +153,7 @@ func monomial(c *Contract, width map[string]int, syms []string, hi bool) (int64,
 	}
 	v := int64(1)
 	for _, s := range syms {
-		iv, ok := c.bounds(s, width[s])
+		iv, ok := c.Bounds(s, width[s])
 		if !ok {
 			return 0, false
 		}
