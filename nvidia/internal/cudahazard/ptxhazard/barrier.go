@@ -1,8 +1,10 @@
 package ptxhazard
 
 import (
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
@@ -251,6 +253,7 @@ func barrierDefs(in *ptxast.Instr, visit func(string)) {
 // A parity wait uses the statically known phase if available. Dynamic parity, multicast
 // participation and contributions from other threads are outside the model.
 func checkExpect(c *ptxCheck) {
+	c.singleDefs()
 	for pc, in := range c.ins {
 		if in.Mnemonic != "mbarrier" || !in.HasMod("arrive") || !in.HasMod("expect_tx") || len(in.Args) < 3 {
 			continue
@@ -265,9 +268,12 @@ func checkExpect(c *ptxCheck) {
 
 func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 	expect := c.ins[site]
-	key := ptxast.FormatOperand(addr)
-	base := ptxast.FormatOperand(addr.Base)
+	key, roots := c.barrierKey(addr)
 	token := ptxast.FormatOperand(expect.Args[0])
+	bytes := ""
+	if r, ok := expect.Args[2].(*ptxast.Reg); ok {
+		bytes = r.Name
+	}
 	// With unknown byte counts, a matching transaction is evidence of
 	// completion. For known counts, sum literal contributions up to the
 	// expectation. Several expect sites can share a completion; the pass
@@ -281,7 +287,8 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 	}
 	type state struct {
 		credit, debt        int64 // earlier completion, or outstanding expectation
-		other               bool  // the last operation on the barrier was another expectation
+		owed                bool  // another expectation on the barrier awaits a completion
+		noBytes             bool  // the byte count register holds zero on this path
 		addrLost, tokenLost bool
 		wait                string // predicate whose true edge observes this phase
 		phase, expectPhase  int    // 1 for even, 2 for odd, 0 for unknown
@@ -290,7 +297,8 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 	merge := func(d, s *state) bool {
 		old := *d
 		d.credit = min(d.credit, s.credit)
-		d.other = d.other || s.other
+		d.owed = d.owed || s.owed
+		d.noBytes = d.noBytes && s.noBytes
 		if d.phase != s.phase {
 			d.phase = 0
 		}
@@ -321,7 +329,7 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 	}
 	step := func(s *state, pc int, in *ptxast.Instr) {
 		barrierDefs(in, func(name string) {
-			if name == base {
+			if slices.Contains(roots, name) {
 				s.credit, s.phase, s.addrLost = 0, 0, true
 			}
 			if name == token {
@@ -330,14 +338,24 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 			if name == s.wait {
 				s.wait = ""
 			}
+			if name == bytes {
+				// DeepGEMM sets the count to zero on the path that
+				// issues no copy; that arrive expects nothing.
+				n, ok := immValue(in.Args[len(in.Args)-1])
+				s.noBytes = in.Mnemonic == "mov" && ok && n == 0
+			}
 		})
+		if pc == site && s.noBytes {
+			s.credit, s.owed, s.phase = 0, false, 0
+			return
+		}
 		if pc == site {
 			s.expectPhase, s.phase = s.phase, 0
 			s.debt = max(s.debt, count-s.credit)
-			s.credit, s.addrLost, s.tokenLost, s.wait, s.other = 0, false, false, "", false
+			s.credit, s.addrLost, s.tokenLost, s.wait, s.owed = 0, false, false, "", false
 			return
 		}
-		if x, n := barrierCompletion(in); x != nil && ptxast.FormatOperand(x) == key {
+		if x, n := barrierCompletion(in); x != nil && c.sameBarrier(x, key) {
 			q := count
 			if n != nil {
 				if v, ok := n.(*ptxast.Imm); ok {
@@ -346,11 +364,14 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 					}
 				}
 			}
-			// A completion after another expectation belongs to
-			// that expectation's phase, not to a later one.
-			if s.debt > 0 && !s.addrLost {
+			// A completion first pays an earlier expectation that
+			// is still owed: it belongs to that phase, not a later one.
+			switch {
+			case s.debt > 0 && !s.addrLost:
 				s.debt = max(0, s.debt-q)
-			} else if !s.other {
+			case s.owed:
+				s.owed = false
+			default:
 				s.credit = min(count, s.credit+q)
 			}
 			return
@@ -359,11 +380,13 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 			return
 		}
 		for j, x := range in.Args {
-			if _, ok := x.(*ptxast.Addr); !ok || ptxast.FormatOperand(x) != key {
+			if _, ok := x.(*ptxast.Addr); !ok || !c.sameBarrier(x, key) {
 				continue
 			}
+			// Another expectation is paid by completions issued
+			// before it, as when a TMA precedes its arrive.expect_tx.
+			s.owed = in.HasMod("expect_tx") && s.credit == 0
 			s.credit = 0 // no carry through another operation on this phase
-			s.other = in.HasMod("expect_tx")
 			switch {
 			case in.HasMod("init"):
 				s.phase = 1
@@ -393,6 +416,78 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 		}
 	}
 	flow(c, new(state), clone, merge, assume, step, end)
+}
+
+// singleDefs records the defining instruction of each register written
+// exactly once in the function.
+func (c *ptxCheck) singleDefs() {
+	if c.def != nil {
+		return
+	}
+	c.def = make(map[string]*ptxast.Instr)
+	seen := make(map[string]int)
+	for _, in := range c.ins {
+		barrierDefs(in, func(name string) {
+			seen[name]++
+			c.def[name] = in
+		})
+	}
+	for name, n := range seen {
+		if n != 1 {
+			delete(c.def, name)
+		}
+	}
+}
+
+// barrierKey spells a barrier address as a sorted sum of root operands
+// plus a byte offset. It expands registers written once by a mov or an
+// add: CuTe computes the expect_tx operand as [%r16+16] and the TMA
+// operand as [%r17] with %r17 = %r16 + 16, and nvcc may compute the same
+// sum twice in different registers. A redefinition of any root register
+// invalidates the key.
+func (c *ptxCheck) barrierKey(addr *ptxast.Addr) (key string, roots []string) {
+	off := addr.Offset
+	var terms []string
+	var expand func(x ptxast.Operand, depth int)
+	expand = func(x ptxast.Operand, depth int) {
+		if n, ok := immValue(x); ok {
+			off += n
+			return
+		}
+		r, ok := x.(*ptxast.Reg)
+		var in *ptxast.Instr
+		if ok && depth < 16 {
+			in = c.def[r.Name]
+		}
+		switch {
+		case in == nil || in.Guard != nil:
+		case in.Mnemonic == "mov" && len(in.Args) == 2:
+			if _, ok := in.Args[1].(*ptxast.Reg); ok {
+				expand(in.Args[1], depth+1)
+				return
+			}
+		case in.Mnemonic == "add" && len(in.Args) == 3 && !in.HasMod("cc") && !in.HasMod("sat"):
+			expand(in.Args[1], depth+1)
+			expand(in.Args[2], depth+1)
+			return
+		}
+		terms = append(terms, ptxast.FormatOperand(x))
+		if ok {
+			roots = append(roots, r.Name)
+		}
+	}
+	expand(addr.Base, 0)
+	slices.Sort(terms)
+	return fmt.Sprintf("[%s%+d]", strings.Join(terms, "+"), off), roots
+}
+
+func (c *ptxCheck) sameBarrier(x ptxast.Operand, key string) bool {
+	addr, ok := x.(*ptxast.Addr)
+	if !ok {
+		return false
+	}
+	k, _ := c.barrierKey(addr)
+	return k == key
 }
 
 // bulk copy, tensor copy and bulk reduction have different mbar operands.

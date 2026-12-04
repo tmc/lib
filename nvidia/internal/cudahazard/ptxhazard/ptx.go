@@ -86,6 +86,14 @@ type ptxCheck struct {
 	// an explicit exit. All other instructions execute in sequence.
 	jumps  map[int][]int
 	header map[int]bool // start of a basic block, or just after a guard
+
+	// elect maps a predicate defined only by full-warp elect.sync, or
+	// only by its negation, to the value it has in the elected lane.
+	elect map[string]bool
+
+	// def maps each register written once to its definition. It is
+	// computed on first use.
+	def map[string]*ptxast.Instr
 }
 
 func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
@@ -95,13 +103,11 @@ func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
 	}
 	c.resolveRegs()
 	g := ptxpass.NewCFG(f)
-	label := make(map[string]int)
+	starts := make(map[*ptxpass.Block]int)
 	var targets []int
 	for _, b := range g.Blocks {
 		start := len(c.ins)
-		for _, l := range b.Labels {
-			label[l] = start
-		}
+		starts[b] = start
 		if len(b.Labels) != 0 {
 			targets = append(targets, start)
 		}
@@ -115,12 +121,8 @@ func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
 		switch in.Mnemonic {
 		case "bra":
 			c.jumps[pc] = nil
-			if len(in.Args) == 1 {
-				if s, ok := in.Args[0].(*ptxast.Sym); ok {
-					if target, found := label[s.Name]; found {
-						c.jumps[pc] = []int{target}
-					}
-				}
+			if b := g.Target[in]; b != nil {
+				c.jumps[pc] = []int{starts[b]}
 			}
 		case "brx":
 			c.jumps[pc] = targets
@@ -128,6 +130,7 @@ func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
 			c.jumps[pc] = []int{-1}
 		}
 	}
+	c.elect = c.electPredicates()
 	return c
 }
 
@@ -169,6 +172,120 @@ type predicate struct {
 	value bool
 }
 
+// electPredicates finds the predicates whose value depends only on
+// whether the thread is the full-warp elect.sync leader. PTX ISA 9.5
+// §9.7.15.15: the same leader is elected for the same membermask every
+// time, so all such predicates in a converged warp agree. Besides the
+// elect.sync predicate and its negation, it follows the CUTLASS
+// cute::elect_one_sync lowering: "@p mov.s32 r, 1" over r = 0, tested
+// by setp.eq or setp.ne against either value.
+func (c *ptxCheck) electPredicates() map[string]bool {
+	ndefs := make(map[string]int)
+	for _, in := range c.ins {
+		barrierDefs(in, func(name string) { ndefs[name]++ })
+	}
+	// before[pc] is the value a guarded mov at pc overwrites, if an
+	// earlier instruction in the same block set it from an immediate.
+	// warp[pc] reports an elect.sync over the full warp.
+	before := make(map[int]int64)
+	warp := make(map[int]bool)
+	imm := make(map[string]int64)
+	value := func(x ptxast.Operand) (int64, bool) {
+		if v, ok := immValue(x); ok {
+			return v, true
+		}
+		v, ok := imm[ptxast.FormatOperand(x)]
+		return v, ok
+	}
+	for pc, in := range c.ins {
+		if c.header[pc] {
+			clear(imm)
+		}
+		if in.Mnemonic == "elect" && len(in.Args) == 2 {
+			n, ok := value(in.Args[1])
+			warp[pc] = ok && uint32(n) == 0xffffffff
+		}
+		if in.Mnemonic == "mov" && len(in.Args) == 2 && in.Guard != nil {
+			if r, ok := in.Args[0].(*ptxast.Reg); ok {
+				if v, ok := imm[r.Name]; ok {
+					before[pc] = v
+				}
+			}
+		}
+		barrierDefs(in, func(name string) { delete(imm, name) })
+		if in.Mnemonic != "mov" || len(in.Args) != 2 || in.Guard != nil {
+			continue
+		}
+		r, isReg := in.Args[0].(*ptxast.Reg)
+		if v, ok := value(in.Args[1]); isReg && ok {
+			imm[r.Name] = v
+		}
+	}
+	type flag struct{ leader, other int64 }
+	polarity := make(map[string]bool) // predicate: its value in the leader
+	flags := make(map[string]flag)    // register: its value in the leader and elsewhere
+	for changed := true; changed; {
+		changed = false
+		// The qualifying definitions of each name.
+		pols := make(map[string][]bool)
+		vals := make(map[string][]flag)
+		inits := make(map[string]int)
+		for pc, in := range c.ins {
+			switch {
+			case in.Mnemonic == "elect" && len(in.Args) == 2:
+				if pair, ok := in.Args[0].(*ptxast.Pair); ok && warp[pc] {
+					pols[ptxast.FormatOperand(pair.B)] = append(pols[ptxast.FormatOperand(pair.B)], true)
+				}
+			case in.Mnemonic == "not" && in.HasMod("pred") && len(in.Args) == 2:
+				if v, ok := polarity[ptxast.FormatOperand(in.Args[1])]; ok {
+					dst := ptxast.FormatOperand(in.Args[0])
+					pols[dst] = append(pols[dst], !v)
+				}
+			case in.Mnemonic == "setp" && len(in.Args) == 3 && (in.HasMod("eq") || in.HasMod("ne")):
+				f, ok := flags[ptxast.FormatOperand(in.Args[1])]
+				k, isImm := immValue(in.Args[2])
+				if !ok || !isImm || k != f.leader && k != f.other {
+					break
+				}
+				// eq holds in the leader iff k is the leader's value.
+				dst := ptxast.FormatOperand(in.Args[0])
+				pols[dst] = append(pols[dst], (k == f.leader) == in.HasMod("eq"))
+			case in.Mnemonic == "mov" && in.Guard != nil && len(in.Args) == 2:
+				old, ok := before[pc]
+				p, isElect := polarity[in.Guard.Pred]
+				n, isImm := immValue(in.Args[1])
+				if !ok || !isElect || !isImm || n == old {
+					break
+				}
+				dst := ptxast.FormatOperand(in.Args[0])
+				if p != in.Guard.Neg {
+					vals[dst] = append(vals[dst], flag{n, old})
+				} else {
+					vals[dst] = append(vals[dst], flag{old, n})
+				}
+			case in.Mnemonic == "mov" && in.Guard == nil && len(in.Args) == 2:
+				inits[ptxast.FormatOperand(in.Args[0])]++
+			}
+		}
+		for name, vs := range pols {
+			if len(vs) == ndefs[name] && !slices.Contains(vs, !vs[0]) {
+				if old, ok := polarity[name]; !ok || old != vs[0] {
+					polarity[name], changed = vs[0], true
+				}
+			}
+		}
+		// A flag has one guarded write and one unguarded initializer.
+		for name, vs := range vals {
+			if len(vs) == 1 && inits[name] == 1 && ndefs[name] == 2 {
+				if old, ok := flags[name]; !ok || old != vs[0] {
+					flags[name], changed = vs[0], true
+				}
+			}
+		}
+	}
+	return polarity
+}
+
 // flow computes the least fixed point of a rule's forward transfer.
 // merge grows dst to include src and reports growth. clone gives each
 // path its own mutable state. step runs only when an instruction executes.
@@ -178,9 +295,12 @@ func flow[T any](c *ptxCheck, initial T, clone func(T) T, merge func(dst, src T)
 	if len(c.ins) == 0 {
 		return
 	}
+	// elected is 1 on a path where the thread is the elect.sync
+	// leader, 2 where it is not, and 0 where that is unknown.
 	type point struct {
 		pc int
 		predicate
+		elected int8
 	}
 	states := map[point]T{}
 	queued := map[point]bool{}
@@ -204,19 +324,30 @@ func flow[T any](c *ptxCheck, initial T, clone func(T) T, merge func(dst, src T)
 		queue = queue[1:]
 		delete(queued, p)
 		s := clone(states[p])
-		pc, known := p.pc, p.predicate
+		pc, known, elected := p.pc, p.predicate, p.elected
 		for {
 			in := c.ins[pc]
 			if g := in.Guard; g != nil {
 				take := known.name != g.Pred || known.value != g.Neg
 				skip := known.name != g.Pred || known.value == g.Neg
+				takeElected, skipElected := elected, elected
+				if leader, ok := c.elect[g.Pred]; ok {
+					// The guard holds in the leader if the leader's
+					// value of the predicate is the one it requires.
+					takeElected, skipElected = 2, 1
+					if leader != g.Neg {
+						takeElected, skipElected = 1, 2
+					}
+					take = take && elected != skipElected
+					skip = skip && elected != takeElected
+				}
 				if skip {
 					off := clone(s)
 					if assume != nil {
 						assume(off, g, false)
 					}
 					if pc+1 < len(c.ins) {
-						push(point{pc + 1, predicate{g.Pred, g.Neg}}, off)
+						push(point{pc + 1, predicate{g.Pred, g.Neg}, skipElected}, off)
 					} else if end != nil {
 						end(off, pc)
 					}
@@ -227,7 +358,7 @@ func flow[T any](c *ptxCheck, initial T, clone func(T) T, merge func(dst, src T)
 				if assume != nil {
 					assume(s, g, true)
 				}
-				known = predicate{g.Pred, !g.Neg}
+				known, elected = predicate{g.Pred, !g.Neg}, takeElected
 			}
 			step(s, pc, in)
 			if known.name != "" && writesPredicate(in, known.name) {
@@ -236,7 +367,7 @@ func flow[T any](c *ptxCheck, initial T, clone func(T) T, merge func(dst, src T)
 			if targets, jumps := c.jumps[pc]; jumps {
 				for _, target := range targets {
 					if target >= 0 {
-						push(point{target, known}, s)
+						push(point{target, known, elected}, s)
 					} else if end != nil {
 						end(s, pc)
 					}
@@ -251,7 +382,7 @@ func flow[T any](c *ptxCheck, initial T, clone func(T) T, merge func(dst, src T)
 				break
 			}
 			if c.header[pc] {
-				push(point{pc, known}, s)
+				push(point{pc, known, elected}, s)
 				break
 			}
 		}
