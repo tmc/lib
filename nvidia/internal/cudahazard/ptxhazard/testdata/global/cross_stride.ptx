@@ -1,0 +1,31 @@
+// CTA b reads row b+1 and writes row b with a runtime row stride, so
+// CTA b-1 reads the row CTA b writes.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry shift_rows(
+	.param .u64 buf,
+	.param .u32 stride
+)
+{
+	.reg .b32 %r<8>;
+	.reg .f32 %f<4>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [buf];
+	ld.param.u32 %r1, [stride];
+	cvta.to.global.u64 %rd2, %rd1;
+	mov.u32 %r2, %ctaid.x;
+	mov.u32 %r3, %tid.x;
+	add.s32 %r4, %r2, 1;
+	mad.lo.s32 %r5, %r4, %r1, %r3;
+	mul.wide.u32 %rd3, %r5, 4;
+	add.s64 %rd4, %rd2, %rd3;
+	ld.global.f32 %f1, [%rd4];
+	mad.lo.s32 %r6, %r2, %r1, %r3;
+	mul.wide.u32 %rd5, %r6, 4;
+	add.s64 %rd6, %rd2, %rd5;
+	st.global.f32 [%rd6], %f1; // want cross-cta %ctaid.x-1
+	ret;
+}

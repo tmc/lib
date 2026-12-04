@@ -32,6 +32,8 @@ var classes = map[string]string{
 	"ptxhazard/tmem-wait":          "tmem-ld-wait",
 	"ptxhazard/index-overflow":     "int-overflow",
 	"ptxhazard/smem-race":          "smem-race",
+	"ptxhazard/uniform-rmw":        "global-rmw-race",
+	"ptxhazard/cross-cta":          "cross-cta-race",
 	"ptxaddr/trunc32":              "int-overflow",
 	"ptxaddr/align16":              "align16",
 	"ptxsync/bulk-store-barrier":   "bulk-store-order",

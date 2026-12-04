@@ -10,12 +10,14 @@ import (
 )
 
 const (
-	ruleInit    = "mbarrier-init"
-	ruleExpect  = "dangling-expect-tx"
-	ruleProxy   = "async-proxy-fence"
-	ruleCluster = "cluster-barrier"
-	ruleTMEM    = "tmem-wait"
-	ruleIndex   = "index-overflow"
+	ruleInit     = "mbarrier-init"
+	ruleExpect   = "dangling-expect-tx"
+	ruleProxy    = "async-proxy-fence"
+	ruleCluster  = "cluster-barrier"
+	ruleTMEM     = "tmem-wait"
+	ruleIndex    = "index-overflow"
+	ruleRMW      = "uniform-rmw"
+	ruleCrossCTA = "cross-cta"
 )
 
 // PTXFinding describes a static hazard at a one-based PTX source line.
@@ -35,6 +37,11 @@ type PTXFinding struct {
 // CheckPTX checks each function body in src for synchronization and address
 // hazards and returns findings in source order. It accepts PTX text and uses
 // the .target directive to select architecture-specific checks.
+//
+// Two checks reason about global memory symbolically. uniform-rmw reports a
+// load and store of one CTA-uniform address by every thread of a CTA, and
+// cross-cta reports a store and a load in distinct CTAs of one launch that
+// can touch the same bytes.
 //
 // The analysis follows direct branches and both outcomes of predicated
 // instructions. It remembers the most recent guard until a register write
@@ -62,6 +69,7 @@ func CheckPTX(src []byte) ([]PTXFinding, error) {
 		checkTMEM(c)
 		checkIndex(c)
 		checkSmemRace(c)
+		checkGlobal(c)
 		for finding := range c.findings {
 			out = append(out, finding.PTXFinding)
 		}

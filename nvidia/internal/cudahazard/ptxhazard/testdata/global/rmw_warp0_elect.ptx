@@ -1,0 +1,46 @@
+// Warp 0 and an elected lane select one thread of a one-dimensional CTA.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry batch_norm_stats(
+	.param .u64 running_mean,
+	.param .u64 running_var,
+	.param .f32 mean_val,
+	.param .f32 var_val
+)
+.maxntid 256, 1, 1
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<8>;
+	.reg .f32 %f<12>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [running_mean];
+	ld.param.u64 %rd2, [running_var];
+	ld.param.f32 %f1, [mean_val];
+	ld.param.f32 %f2, [var_val];
+	cvta.to.global.u64 %rd3, %rd1;
+	cvta.to.global.u64 %rd4, %rd2;
+	mov.u32 %r1, %ctaid.x;
+	mul.wide.u32 %rd5, %r1, 4;
+	add.s64 %rd6, %rd3, %rd5;
+	add.s64 %rd7, %rd4, %rd5;
+	mov.u32 %r2, %tid.x;
+	shr.u32 %r3, %r2, 5;
+	shfl.sync.idx.b32 %r4, %r3, 0, 31, -1;
+	setp.ne.s32 %p2, %r4, 0;
+	@%p2 bra $L_done;
+	elect.sync %r5|%p1, -1;
+	@!%p1 bra $L_done;
+	ld.global.f32 %f3, [%rd6];
+	mul.f32 %f4, %f1, 0f3DCCCCCD;
+	fma.rn.f32 %f5, %f3, 0f3F666666, %f4;
+	st.global.f32 [%rd6], %f5;
+	ld.global.f32 %f6, [%rd7];
+	mul.f32 %f7, %f2, 0f3DCCCCCD;
+	fma.rn.f32 %f8, %f6, 0f3F666666, %f7;
+	st.global.f32 [%rd7], %f8;
+$L_done:
+	ret;
+}

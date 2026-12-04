@@ -1,0 +1,29 @@
+// The row b+1 is read from one parameter and row b written through
+// another. Two parameters may alias one buffer, but the check does not
+// assume so.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry shift_copy(
+	.param .u64 src,
+	.param .u64 dst
+)
+{
+	.reg .b32 %r<8>;
+	.reg .f32 %f<4>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [src];
+	ld.param.u64 %rd2, [dst];
+	mov.u32 %r2, %ctaid.x;
+	mov.u32 %r3, %tid.x;
+	shl.b32 %r4, %r2, 8;
+	add.s32 %r5, %r4, %r3;
+	mul.wide.u32 %rd3, %r5, 4;
+	add.s64 %rd4, %rd1, %rd3;
+	ld.global.f32 %f1, [%rd4+1024];
+	add.s64 %rd5, %rd2, %rd3;
+	st.global.f32 [%rd5], %f1;
+	ret;
+}
