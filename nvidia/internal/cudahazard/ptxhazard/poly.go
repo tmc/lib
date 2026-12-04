@@ -147,7 +147,7 @@ var uniformSpecial = map[string]bool{
 // of a launch.
 func launchInvariant(a string) bool {
 	switch {
-	case strings.HasPrefix(a, "param:"), strings.HasPrefix(a, "sym:"),
+	case strings.HasPrefix(a, "param:"), strings.HasPrefix(a, "sym:"), strings.HasPrefix(a, "k:"),
 		strings.HasPrefix(a, "%ntid."), strings.HasPrefix(a, "%nctaid."),
 		strings.HasPrefix(a, "%nclusterid."), strings.HasPrefix(a, "%cluster_nctaid."),
 		a == "%cluster_nctarank", a == "%nsmid":

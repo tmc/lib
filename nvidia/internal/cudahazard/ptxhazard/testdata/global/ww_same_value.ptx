@@ -1,0 +1,33 @@
+// Every CTA sets the same flag word to 1. The stores race, but they
+// write one value, so the result does not depend on their order: not
+// reported.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry set_flag(
+	.param .u64 flag,
+	.param .u64 out
+)
+.maxntid 128, 1, 1
+{
+	.reg .b32 %r<8>;
+	.reg .f32 %f<4>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [flag];
+	ld.param.u64 %rd2, [out];
+	cvta.to.global.u64 %rd3, %rd1;
+	cvta.to.global.u64 %rd4, %rd2;
+	mov.u32 %r1, %ctaid.x;
+	mov.u32 %r2, %tid.x;
+	mov.f32 %f1, 0f3F800000;
+	st.global.f32 [%rd3], %f1;
+	st.global.u32 [%rd3+4], 1;
+	shl.b32 %r3, %r1, 7;
+	add.s32 %r4, %r3, %r2;
+	mul.wide.u32 %rd5, %r4, 4;
+	add.s64 %rd6, %rd4, %rd5;
+	st.global.u32 [%rd6], %r2;
+	ret;
+}

@@ -12,7 +12,7 @@ import (
 // TestGlobalFixtures checks the global-memory rules against the PTX in
 // testdata/global. A line ending in "// want <rule> [text]" must be
 // reported by that rule, with text in the message if given, and no other
-// line may be.
+// line may be. A line may carry several "// want" clauses.
 func TestGlobalFixtures(t *testing.T) {
 	files, err := filepath.Glob("testdata/global/*.ptx")
 	if err != nil {
@@ -28,14 +28,17 @@ func TestGlobalFixtures(t *testing.T) {
 				t.Fatal(err)
 			}
 			var want []string
-			text := map[int]string{}
+			text := map[string]string{}
 			for i, line := range strings.Split(string(src), "\n") {
-				if _, w, ok := strings.Cut(line, "// want "); ok {
+				clauses := strings.Split(line, "// want ")
+				for _, w := range clauses[1:] {
 					rule, msg, _ := strings.Cut(strings.TrimSpace(w), " ")
-					want = append(want, fmt.Sprintf("%d %s", i+1, rule))
-					text[i+1] = msg
+					key := fmt.Sprintf("%d %s", i+1, rule)
+					want = append(want, key)
+					text[key] = msg
 				}
 			}
+			slices.Sort(want)
 			findings, err := CheckPTX(src)
 			if err != nil {
 				t.Fatal(err)
@@ -45,11 +48,13 @@ func TestGlobalFixtures(t *testing.T) {
 				if f.Rule != ruleRMW && f.Rule != ruleCrossCTA {
 					continue
 				}
-				got = append(got, fmt.Sprintf("%d %s", f.Line, f.Rule))
-				if !strings.Contains(f.Message, text[f.Line]) {
-					t.Errorf("line %d: message %q does not contain %q", f.Line, f.Message, text[f.Line])
+				key := fmt.Sprintf("%d %s", f.Line, f.Rule)
+				got = append(got, key)
+				if !strings.Contains(f.Message, text[key]) {
+					t.Errorf("line %d: message %q does not contain %q", f.Line, f.Message, text[key])
 				}
 			}
+			slices.Sort(got)
 			if !slices.Equal(got, want) {
 				t.Errorf("findings %q, want %q", got, want)
 				for _, f := range findings {

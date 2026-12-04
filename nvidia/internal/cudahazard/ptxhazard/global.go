@@ -1,8 +1,8 @@
 package ptxhazard
 
 import (
-	"fmt"
 	"maps"
+	"math/bits"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +27,17 @@ const (
 type guardFact struct {
 	facts threadFact
 	when  bool
+	// pins and pinV give the %ctaid coordinates, by bit, that equal
+	// a constant when the predicate equals when.
+	pins uint8
+	pinV [3]int64
+}
+
+// A zeroFact says what holds when a register is zero: thread facts, and
+// %ctaid coordinates, by bit, that are then zero too.
+type zeroFact struct {
+	facts threadFact
+	cta   uint8
 }
 
 // globalState is the per-path state of the global-memory checks.
@@ -40,11 +51,13 @@ type globalState struct {
 	// zeroOnly maps a register holding an or of selectors and uniform
 	// values, as in %ctaid.x | %tid.x, to the facts that hold when it
 	// is zero.
-	zeroOnly map[string]threadFact
+	zeroOnly map[string]zeroFact
+	// pins holds the %ctaid coordinates the path has fixed.
+	pins [3]ctaPin
 }
 
 func (s *globalState) clone() *globalState {
-	return &globalState{maps.Clone(s.regs), maps.Clone(s.preds), s.facts, maps.Clone(s.loaded), maps.Clone(s.zeroOnly)}
+	return &globalState{maps.Clone(s.regs), maps.Clone(s.preds), s.facts, maps.Clone(s.loaded), maps.Clone(s.zeroOnly), s.pins}
 }
 
 // merge joins two paths. A register whose values differ becomes one
@@ -85,6 +98,12 @@ func (s *globalState) merge(src *globalState) bool {
 	if f := s.facts & src.facts; f != s.facts {
 		s.facts = f
 		changed = true
+	}
+	for d, p := range s.pins {
+		if p.set && p != src.pins[d] {
+			s.pins[d] = ctaPin{}
+			changed = true
+		}
 	}
 	for k := range src.loaded {
 		if !s.loaded[k] {
@@ -156,7 +175,10 @@ type globalAccess struct {
 	pc    int
 	store bool
 	width int64
-	addrs map[string]poly
+	forms map[string]accessForm
+	// value names the launch-invariant value every execution of a
+	// store writes, or is empty.
+	value string
 }
 
 // pureOps compute a register from their register inputs alone, so a
@@ -174,7 +196,8 @@ var pureOps = map[string]bool{
 
 // globalFlow runs the value analysis shared by the global-memory checks.
 // visit sees each global access with the state before it executes.
-func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr, addr poly)) {
+func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr, addr, val poly)) {
+	block := newCrossModel(c).max
 	params := make(map[string]bool)
 	for _, v := range c.fn.Params {
 		for _, d := range v.Declared {
@@ -240,8 +263,26 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			// (%ctaid.x | %tid.x) == 0 selects thread 0 of CTA 0.
 			for i := 1; i <= 2; i++ {
 				r, ok := in.Args[i].(*ptxast.Reg)
-				if k, isConst := value(s, in.Args[3-i]).constant(); ok && isConst && k == 0 && s.zeroOnly[r.Base()] != 0 {
-					return guardFact{s.zeroOnly[r.Base()], op == "eq"}, true
+				if k, isConst := value(s, in.Args[3-i]).constant(); ok && isConst && k == 0 && s.zeroOnly[r.Base()] != (zeroFact{}) {
+					z := s.zeroOnly[r.Base()]
+					return guardFact{facts: z.facts, when: op == "eq", pins: z.cta}, true
+				}
+			}
+		}
+		if op == "eq" || op == "ne" {
+			// %ctaid[d] == k fixes one coordinate of the CTA.
+			for i := 1; i <= 2; i++ {
+				x, y := value(s, in.Args[i]), value(s, in.Args[3-i])
+				k, isConst := y.constant()
+				if !isConst {
+					continue
+				}
+				for d, at := range ctaidAtoms {
+					if equalPoly(x, atomPoly(at)) {
+						g := guardFact{when: op == "eq", pins: 1 << d}
+						g.pinV[d] = k
+						return g, true
+					}
 				}
 			}
 		}
@@ -256,9 +297,9 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 		}
 		switch op {
 		case "eq":
-			return guardFact{f, true}, true
+			return guardFact{facts: f, when: true}, true
 		case "ne":
-			return guardFact{f, false}, true
+			return guardFact{facts: f, when: false}, true
 		}
 		// sel < k or sel <= k-1 with a constant k selects threads 0..k-1:
 		// one thread when k is 1, one warp when k is at most 32.
@@ -281,9 +322,9 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 		}
 		switch {
 		case k == 1:
-			return guardFact{f, when}, true
+			return guardFact{facts: f, when: when}, true
 		case k <= 32 && f == factTidX:
-			return guardFact{factWarp, when}, true
+			return guardFact{facts: factWarp, when: when}, true
 		}
 		return guardFact{}, false
 	}
@@ -303,11 +344,23 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 	assume := func(s *globalState, g *ptxast.Guard, executed bool) {
 		if f, ok := s.preds[g.Pred]; ok && f.when == (executed != g.Neg) {
 			s.facts |= f.facts
+			for d := range 3 {
+				if f.pins&(1<<d) != 0 {
+					s.pins[d] = ctaPin{true, f.pinV[d]}
+				}
+			}
 		}
 	}
 	step := func(s *globalState, pc int, in *ptxast.Instr) {
 		if (in.Mnemonic == "ld" || in.Mnemonic == "st") && in.HasMod("global") {
-			visit(s, pc, in, address(s, in))
+			var val poly
+			if in.Mnemonic == "st" && len(in.Args) == 2 {
+				val = value(s, in.Args[1])
+				if imm, ok := in.Args[1].(*ptxast.Imm); ok && val == nil {
+					val = atomPoly("k:" + imm.Text)
+				}
+			}
+			visit(s, pc, in, address(s, in), val)
 		}
 		if fullCTABarrier(in) {
 			clear(s.loaded)
@@ -328,14 +381,16 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			if g, ok := compare(s, in); ok {
 				if pair, ok := in.Args[0].(*ptxast.Pair); ok {
 					setPred(pair.A, g)
-					setPred(pair.B, guardFact{g.facts, !g.when})
+					neg := g
+					neg.when = !g.when
+					setPred(pair.B, neg)
 				} else {
 					setPred(in.Args[0], g)
 				}
 			}
 		case in.Mnemonic == "elect" && in.HasMod("sync"):
 			if pair, ok := in.Args[0].(*ptxast.Pair); ok {
-				setPred(pair.B, guardFact{factLane, true})
+				setPred(pair.B, guardFact{facts: factLane, when: true})
 			}
 		case in.HasMod("pred") && len(in.Args) >= 2:
 			a, okA := predOf(s, in.Args[1])
@@ -358,7 +413,7 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 					f |= b.facts
 				}
 				if f != 0 {
-					setPred(in.Args[0], guardFact{f, want})
+					setPred(in.Args[0], guardFact{facts: f, when: want})
 				}
 			}
 		}
@@ -389,6 +444,16 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 					v = x
 				}
 			}
+		case "mov":
+			v = arith(in, func(x ptxast.Operand) poly { return value(s, x) })
+			if imm, ok := in.Args[len(in.Args)-1].(*ptxast.Imm); ok && v == nil && len(in.Args) == 2 {
+				v = atomPoly("k:" + imm.Text)
+			}
+		case "or":
+			v = arith(in, func(x ptxast.Operand) poly { return value(s, x) })
+			if v == nil && len(in.Args) == 3 && hasIntType(in) && !in.HasMod("pred") {
+				v = disjointOr(value(s, in.Args[1]), value(s, in.Args[2]), block)
+			}
 		default:
 			v = arith(in, func(x ptxast.Operand) poly { return value(s, x) })
 		}
@@ -405,13 +470,13 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			}
 			v = atomPoly(prefix + strconv.Itoa(pc) + ":" + defs[0])
 		}
-		var zero threadFact
+		var zero zeroFact
 		if in.Mnemonic == "or" && !in.HasMod("pred") && len(in.Args) == 3 && len(defs) == 1 {
 			zero = orSelectors(s, in.Args[1:], value, selector)
 		}
 		for _, r := range defs {
 			delete(s.zeroOnly, r)
-			if zero != 0 {
+			if zero != (zeroFact{}) {
 				s.zeroOnly[r] = zero
 			}
 			delete(s.preds, r)
@@ -425,30 +490,82 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			s.preds[p[0].(string)] = p[1].(guardFact)
 		}
 	}
-	initial := &globalState{regs: map[string]poly{}, preds: map[string]guardFact{}, loaded: map[string]bool{}, zeroOnly: map[string]threadFact{}}
+	initial := &globalState{regs: map[string]poly{}, preds: map[string]guardFact{}, loaded: map[string]bool{}, zeroOnly: map[string]zeroFact{}}
 	flow(c, initial, (*globalState).clone, (*globalState).merge, assume, step, nil)
 }
 
-// orSelectors returns the facts that hold when the or of args is zero:
-// each selector operand is then zero. Every other operand must be
-// uniform, or an or of selectors itself.
-func orSelectors(s *globalState, args []ptxast.Operand, value func(*globalState, ptxast.Operand) poly, selector func(poly) threadFact) threadFact {
-	var f threadFact
+// orSelectors returns what holds when the or of args is zero: each
+// operand is then zero. Thread facts need every operand that is not a
+// selector to be uniform, or an or of selectors itself; a %ctaid operand
+// is zero whatever the others are.
+func orSelectors(s *globalState, args []ptxast.Operand, value func(*globalState, ptxast.Operand) poly, selector func(poly) threadFact) zeroFact {
+	var z zeroFact
+	thread := true
 	for _, a := range args {
-		if r, ok := a.(*ptxast.Reg); ok && s.zeroOnly[r.Base()] != 0 {
-			f |= s.zeroOnly[r.Base()]
+		if r, ok := a.(*ptxast.Reg); ok && s.zeroOnly[r.Base()] != (zeroFact{}) {
+			o := s.zeroOnly[r.Base()]
+			z.facts |= o.facts
+			z.cta |= o.cta
+			thread = thread && o.facts != 0
 			continue
 		}
 		v := value(s, a)
+		for d, at := range ctaidAtoms {
+			if equalPoly(v, atomPoly(at)) {
+				z.cta |= 1 << d
+			}
+		}
 		switch g := selector(v); {
 		case g != 0:
-			f |= g
+			z.facts |= g
 		case v.uniform():
 		default:
-			return 0
+			thread = false
 		}
 	}
-	return f
+	if !thread {
+		z.facts = 0
+	}
+	return z
+}
+
+// disjointOr returns x|y as x+y when their set bits cannot overlap: one
+// is a multiple of 2^k and the other lies in [0, 2^k). %tid bounds come
+// from block, the declared maximum block size. It returns nil otherwise.
+func disjointOr(x, y poly, block [3]int64) poly {
+	if x == nil || y == nil {
+		return nil
+	}
+	// zeros returns the low bits that are zero in every value of p.
+	zeros := func(p poly) int {
+		z := 63
+		for _, k := range p {
+			z = min(z, bits.TrailingZeros64(uint64(k)))
+		}
+		return z
+	}
+	// below reports whether every value of p is in [0, 2^k).
+	below := func(p poly, k int) bool {
+		var hi int64
+		for m, c := range p {
+			if c < 0 {
+				return false
+			}
+			switch e := slices.Index(tidAtoms, m); {
+			case m == "":
+				hi += c
+			case e >= 0 && block[e] > 0:
+				hi += c * (block[e] - 1)
+			default:
+				return false
+			}
+		}
+		return k < 63 && hi < 1<<k
+	}
+	if below(y, zeros(x)) || below(x, zeros(y)) {
+		return addPoly(x, y, 1)
+	}
+	return nil
 }
 
 // arith returns the value of an integer arithmetic instruction, or nil.
@@ -553,34 +670,50 @@ func fullCTABarrier(in *ptxast.Instr) bool {
 // is one per warp, which is not enough when the CTA has more than one
 // warp.
 //
-// cross-cta reports a non-atomic global store that can write bytes a
-// load in another CTA of the same launch reads. CTAs of one grid are
-// unordered unless the kernel synchronizes the grid, so the load can
-// observe the store or not. Both addresses must be polynomials in
-// %ctaid, %tid and launch-invariant values (parameters, %ntid,
-// %nctaid). The check chooses the same %tid and parameters in both CTAs
-// and searches for two distinct CTAs whose accesses overlap: by
-// enumeration when the %ctaid coefficients are constants, and by an
-// exact multiple when they are a shared symbolic stride. Accesses
-// through loop variables or loaded values, and kernels with any
-// grid-scope synchronization, are not reported. Two parameters that
-// alias one buffer are not modeled.
-func checkGlobal(c *ptxCheck) {
+// cross-cta reports a non-atomic global store that can write bytes that
+// a load or a store in another CTA of the same launch touches, with no
+// grid synchronization between them. CTAs of one grid are unordered, so
+// the load can observe the store or not, and of two stores either can
+// land last. Both addresses must be polynomials in %ctaid, %tid and
+// launch-invariant values (parameters, %ntid, %nctaid); a guard such as
+// %ctaid.x == 0 fixes a coordinate. The search varies each %ctaid
+// coordinate the kernel reads, so an address that omits one, as in a
+// split-K output written by every K slice, overlaps itself. %tid ranges
+// over the block that .reqntid or .maxntid declares, or over sampled
+// block sizes when the address uses %ntid; with neither, both CTAs use
+// the same %tid. A coordinate with a symbolic stride is solved exactly,
+// for every value of the stride, as when the offsets differ by a
+// multiple of it; other symbolic differences are not reported. Two
+// stores of one launch-invariant value are not reported.
+//
+// Grid synchronization is any gpu- or system-scope fence, membar, or
+// acquire, release or volatile access, together with the full CTA
+// barriers around it; accesses on either side of it are not paired.
+// Accesses through loop variables or loaded values are not reported,
+// nor are atom and red. Distinct parameters are assumed not to alias.
+func checkGlobal(c *ptxCheck) PairStats {
 	if !slices.ContainsFunc(c.ins, isGlobalStore) {
-		return
+		return PairStats{}
 	}
 	b := c.shape()
 	accesses := map[int]*globalAccess{}
-	globalFlow(c, func(s *globalState, pc int, in *ptxast.Instr, addr poly) {
+	globalFlow(c, func(s *globalState, pc int, in *ptxast.Instr, addr, val poly) {
 		if addr == nil {
 			return
 		}
 		a := accesses[pc]
 		if a == nil {
-			a = &globalAccess{pc: pc, store: in.Mnemonic == "st", width: accessWidth(in), addrs: map[string]poly{}}
+			a = &globalAccess{pc: pc, store: in.Mnemonic == "st", width: accessWidth(in), forms: map[string]accessForm{}}
+			if a.store && val != nil && invariantPoly(val) {
+				a.value = val.key()
+			}
 			accesses[pc] = a
 		}
-		a.addrs[addr.key()] = addr
+		if a.value != "" && (val == nil || val.key() != a.value) {
+			a.value = ""
+		}
+		f := accessForm{addr, s.pins}
+		a.forms[f.key()] = f
 
 		if !addr.uniform() {
 			return
@@ -594,228 +727,35 @@ func checkGlobal(c *ptxCheck) {
 			c.report(pc, ruleRMW, "every thread can load and store this CTA-uniform global address; guard the update to one thread")
 		}
 	})
-	if !gridSynchronized(c) {
-		reportCrossCTA(c, accesses)
+	return reportCrossCTA(c, accesses)
+}
+
+// invariantPoly reports whether p has one value in every thread of a
+// launch.
+func invariantPoly(p poly) bool {
+	if p == nil {
+		return false
 	}
+	for m := range p {
+		for _, a := range monomialAtoms(m) {
+			if !launchInvariant(a) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isGlobalStore(in *ptxast.Instr) bool {
 	return in.Mnemonic == "st" && in.HasMod("global")
 }
 
-func reportCrossCTA(c *ptxCheck, accesses map[int]*globalAccess) {
-	var stores, loads []*globalAccess
-	for _, pc := range slices.Sorted(maps.Keys(accesses)) {
-		if a := accesses[pc]; a.store {
-			stores = append(stores, a)
-		} else {
-			loads = append(loads, a)
-		}
-	}
-	for _, st := range stores {
-	search:
-		for _, ld := range loads {
-			for _, sk := range slices.Sorted(maps.Keys(st.addrs)) {
-				for _, lk := range slices.Sorted(maps.Keys(ld.addrs)) {
-					if d, ok := crossCTA(st.addrs[sk], st.width, ld.addrs[lk], ld.width); ok {
-						c.report(st.pc, ruleCrossCTA, fmt.Sprintf("global store can overlap the load at line %d by the CTA at %s, with no grid synchronization", c.ins[ld.pc].Line, d))
-						break search
-					}
-				}
-			}
-		}
-	}
-}
-
-// gridSynchronized reports whether c contains an operation that can
-// order memory between CTAs: a gpu- or system-scope fence or membar, or
-// a strong or volatile access used for flags and semaphores.
-func gridSynchronized(c *ptxCheck) bool {
-	for _, in := range c.ins {
-		switch in.Mnemonic {
-		case "membar":
-			if in.HasMod("gl") || in.HasMod("sys") {
-				return true
-			}
-		case "fence":
-			if !slices.ContainsFunc(in.Mods, func(m string) bool { return strings.HasPrefix(m, "proxy") }) &&
-				(in.HasMod("gpu") || in.HasMod("sys")) {
-				return true
-			}
-		case "ld", "st", "atom", "red":
-			if in.HasMod("acquire") || in.HasMod("release") || in.HasMod("acq_rel") || in.HasMod("volatile") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // ctaidAtoms are the per-CTA atoms the cross-CTA search varies.
 var ctaidAtoms = []string{"%ctaid.x", "%ctaid.y", "%ctaid.z"}
-
-// splitCTA writes p as sum(coef[d] * ctaid[d]) + rest. It fails when a
-// monomial has more than one %ctaid factor or an atom that can differ
-// between two CTAs other than %ctaid and %tid.
-func splitCTA(p poly) (coef [3]poly, rest poly, ok bool) {
-	if p == nil {
-		return coef, nil, false
-	}
-	rest = poly{}
-	for m, k := range p {
-		d, other := -1, []string{}
-		for _, a := range monomialAtoms(m) {
-			if i := slices.Index(ctaidAtoms, a); i >= 0 {
-				if d >= 0 {
-					return coef, nil, false
-				}
-				d = i
-				continue
-			}
-			if !launchInvariant(a) && !strings.HasPrefix(a, "%tid.") {
-				return coef, nil, false
-			}
-			other = append(other, a)
-		}
-		if d < 0 {
-			rest[m] = k
-			continue
-		}
-		if coef[d] == nil {
-			coef[d] = poly{}
-		}
-		coef[d][strings.Join(other, "*")] = k
-	}
-	for _, c := range coef {
-		for m := range c {
-			if strings.Contains(m, "%tid.") {
-				return coef, nil, false
-			}
-		}
-	}
-	return coef, rest, true
-}
-
-// crossWindow bounds the %ctaid values the search enumerates.
-const crossWindow = 64
-
-// crossCTA looks for two distinct CTAs, a storing one and a loading
-// one, whose accesses S and L overlap when both use the same %tid. It
-// returns the loading CTA's offset from the storing CTA.
-func crossCTA(s poly, ws int64, l poly, wl int64) (string, bool) {
-	cs, rs, ok := splitCTA(s)
-	if !ok {
-		return "", false
-	}
-	cl, rl, ok := splitCTA(l)
-	if !ok {
-		return "", false
-	}
-	// D = S - L = sum(cs[d]*b[d] - cl[d]*b'[d]) + k, with k free of %ctaid.
-	k := addPoly(rs, rl, -1)
-	var dims []int
-	for d := range 3 {
-		if len(cs[d]) != 0 || len(cl[d]) != 0 {
-			dims = append(dims, d)
-		}
-	}
-	if len(dims) == 0 {
-		return "", false
-	}
-	overlap := func(d int64) bool { return -ws < d && d < wl }
-
-	// A dimension with constant coefficients is searched. One whose
-	// coefficients are the same symbolic stride contributes nothing
-	// when both CTAs share that coordinate.
-	var konst, shared []int
-	sc, lc := make([]int64, 3), make([]int64, 3)
-	for _, d := range dims {
-		a, okA := polyConst(cs[d])
-		b, okB := polyConst(cl[d])
-		switch {
-		case okA && okB:
-			konst = append(konst, d)
-			sc[d], lc[d] = a, b
-		case equalPoly(cs[d], cl[d]):
-			shared = append(shared, d)
-		default:
-			return "", false
-		}
-	}
-
-	if kc, ok := k.constant(); ok {
-		if len(konst) == 0 {
-			return "", false
-		}
-		equal := true
-		for _, d := range konst {
-			equal = equal && sc[d] == lc[d]
-		}
-		if equal {
-			// D = sum(c[d] * n[d]) + k with n = b - b' nonzero.
-			w := int64(crossWindow)
-			if len(konst) > 1 {
-				w = 16
-			}
-			n := make([]int64, len(konst))
-			var rec func(i int, sum int64, nonzero bool) bool
-			rec = func(i int, sum int64, nonzero bool) bool {
-				if i == len(konst) {
-					return nonzero && overlap(sum+kc)
-				}
-				for v := -w; v <= w; v++ {
-					n[i] = v
-					if rec(i+1, sum+sc[konst[i]]*v, nonzero || v != 0) {
-						return true
-					}
-				}
-				return false
-			}
-			if rec(0, 0, false) {
-				return ctaOffset(konst, func(i int) int64 { return -n[i] }), true
-			}
-			return "", false
-		}
-		if len(konst) != 1 {
-			return "", false
-		}
-		d := konst[0]
-		for b := int64(0); b <= crossWindow; b++ {
-			for b2 := int64(0); b2 <= crossWindow; b2++ {
-				if b != b2 && overlap(sc[d]*b-lc[d]*b2+kc) {
-					return ctaOffset(konst, func(int) int64 { return b2 - b }), true
-				}
-			}
-		}
-		return "", false
-	}
-
-	// A shared symbolic stride C: D = C*(b - b') + k vanishes at
-	// b' = b + m when k = m*C. Every other coordinate is shared.
-	for _, d := range shared {
-		c := cs[d]
-		for mono, ck := range c {
-			kk := k[mono]
-			if kk%ck == 0 && equalPoly(k, scalePoly(c, kk/ck)) {
-				return ctaOffset([]int{d}, func(int) int64 { return kk / ck }), true
-			}
-			break
-		}
-	}
-	return "", false
-}
 
 func polyConst(p poly) (int64, bool) {
 	if len(p) == 0 {
 		return 0, true
 	}
 	return p.constant()
-}
-
-func ctaOffset(dims []int, n func(i int) int64) string {
-	var parts []string
-	for i, d := range dims {
-		parts = append(parts, fmt.Sprintf("%s%+d", ctaidAtoms[d], n(i)))
-	}
-	return strings.Join(parts, ", ")
 }

@@ -1,0 +1,20 @@
+// As ww_same_value, but each CTA stores its own index into the flag
+// word: the last CTA to store wins.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry set_flag(
+	.param .u64 flag
+)
+.maxntid 128, 1, 1
+{
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [flag];
+	cvta.to.global.u64 %rd3, %rd1;
+	mov.u32 %r1, %ctaid.x;
+	st.global.u32 [%rd3], %r1; // want cross-cta its own writes by the CTA at %ctaid.x+1
+	ret;
+}

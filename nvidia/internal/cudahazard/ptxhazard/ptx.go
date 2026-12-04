@@ -42,8 +42,9 @@ type PTXFinding struct {
 //
 // Two checks reason about global memory symbolically. uniform-rmw reports a
 // load and store of one CTA-uniform address by every thread of a CTA, and
-// cross-cta reports a store and a load in distinct CTAs of one launch that
-// can touch the same bytes.
+// cross-cta reports a store and a load, or two stores, in distinct CTAs of
+// one launch that can touch the same bytes with no grid synchronization
+// between them.
 //
 // The analysis follows direct branches and both outcomes of predicated
 // instructions. It remembers the most recent guard until a register write
