@@ -65,6 +65,8 @@
 //
 //	arch               a GPU architecture fixed in compile options
 //	gridtrunc          a grid size that rounds down
+//	gridzero           a grid sized by a ceiling division of an extent never tested for zero
+//	gridyz             a computed grid Y or Z dimension never bounded by 65535
 //	blocklimit         a constant block or shared memory size over the hardware limit
 //	pdl                a PDL-enabled launch whose kernel lacks griddepcontrol.wait or has PDL ordering hazards
 //
@@ -178,6 +180,8 @@ var analyzers = []*analysis.Analyzer{
 
 	archAnalyzer,
 	gridTruncAnalyzer,
+	gridZeroAnalyzer,
+	gridYZAnalyzer,
 	blockLimitAnalyzer,
 	pdlAnalyzer,
 
