@@ -65,6 +65,7 @@ type extent struct {
 	slices  map[string]map[string]bool
 	sums    map[string][]term
 	params  map[string]string // register to the parameter it was loaded from
+	ptrs    map[string]bool   // parameters converted to global addresses
 }
 
 func newExtent(f *ptxast.Func) *extent {
@@ -77,6 +78,7 @@ func newExtent(f *ptxast.Func) *extent {
 		slices:  make(map[string]map[string]bool),
 		sums:    make(map[string][]term),
 		params:  make(map[string]string),
+		ptrs:    make(map[string]bool),
 	}
 	for _, b := range e.cfg.Blocks {
 		for _, in := range b.Instrs {
@@ -85,6 +87,13 @@ func newExtent(f *ptxast.Func) *extent {
 	}
 	e.cd = controlDeps(e.cfg)
 	e.loadParams()
+	for _, in := range ptxast.Instrs(f.Body) {
+		if in.Mnemonic == "cvta" && len(in.Args) == 2 {
+			if p := e.paramOf(in.Args[1]); p != "" {
+				e.ptrs[p] = true
+			}
+		}
+	}
 	return e
 }
 
@@ -159,7 +168,7 @@ func (e *extent) unboundedColumn(terms []term, c string) bool {
 				continue
 			}
 			for _, x := range j {
-				if !isParam(x) && e.dataDependent(x) && !e.remBy(x, c) {
+				if !isParam(x) && e.dataDependent(x) && !e.remBy(x, c) && !e.pointer(x) {
 					return true
 				}
 			}
@@ -581,6 +590,18 @@ func (e *extent) dataDependent(x string) bool {
 	}
 	for v := range e.slice(x) {
 		if strings.HasPrefix(v, "load:") || strings.HasPrefix(v, "multi:") {
+			return true
+		}
+	}
+	return false
+}
+
+// pointer reports whether the opaque factor x is computed from a pointer
+// parameter, as a pointer a loop advances is: it is the address base,
+// not a column index.
+func (e *extent) pointer(x string) bool {
+	for v := range e.slice(x) {
+		if e.ptrs[v] {
 			return true
 		}
 	}
