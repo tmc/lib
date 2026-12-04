@@ -1,0 +1,72 @@
+github.com/tmc/lib/nvidia
+Copyright 2026 The lib/nvidia Authors
+
+This module is licensed under the Apache License, Version 2.0 (see LICENSE).
+It includes code derived from or vendored from the following third-party
+components:
+
+================================================================================
+1. NVIDIA NVBit (BSD-3-Clause)
+================================================================================
+
+Files:
+  - x/obs/cuptix/sass_channel.go
+  - x/obs/cuptix/sass_channel_test.go
+  - x/obs/cuptix/sass_channel_native_linux_test.go
+
+Derived from core/utils/channel.hpp and
+tools/record_reg_vals/tool_func/flush_channel.cu in NVIDIA NVBit.
+
+  Copyright (c) 2019 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  SPDX-License-Identifier: BSD-3-Clause
+
+The full BSD-3-Clause license text is preserved at the top of each file above.
+
+================================================================================
+2. The Go Authors (BSD-3-Clause)
+================================================================================
+
+Files:
+  - internal/ffi/vendor_abi_amd64.h
+    Copyright 2021 The Go Authors. All rights reserved.
+    (Vendored via ffi-eject from github.com/ebitengine/purego v0.11.0.)
+  - x/host/bisect/bisect.go
+    Copyright 2023 The Go Authors. All rights reserved.
+    (Vendored verbatim from Go src/internal/bisect/bisect.go.)
+
+Licensed under the Go BSD-3-Clause license
+(https://go.dev/LICENSE).
+
+================================================================================
+3. ebitengine/purego (Apache-2.0)
+================================================================================
+
+Files:
+  - internal/ffi/vendor_*.{go,s,h}
+
+Vendored syscall trampoline and dlfcn loader stubs ejected from
+github.com/ebitengine/purego v0.11.0, licensed under the Apache License,
+Version 2.0.
+
+================================================================================
+4. Third-Party Test Fixtures and Submodule Notices
+================================================================================
+
+Additional third-party test fixtures and submodule notices are documented
+alongside their respective directories:
+
+  - x/fabric/ncclx/testdata/LICENSE.txt
+    NVIDIA NCCL (Apache-2.0 / BSD-3-Clause).
+  - x/ir/lower/testdata/onnx_subset.proto
+    Derived from ONNX (Copyright (c) ONNX Project Contributors, Apache-2.0).
+  - x/obs/telemetry/testdata/LICENSE.*
+    Third-party nvidia-smi and telemetry fixtures (MIT and Apache-2.0).
+  - x/tile/tcgen05/mmaarith/testdata/SOURCES
+    Copyright (c) 2026 San Francisco Tensor Company (MIT License).
+  - x/cmd/testdata/thirdparty/LICENSES.md (x/cmd submodule)
+    Triton (Copyright 2018-2020 Philippe Tillet; Copyright 2020-2022 OpenAI;
+    MIT License) and NVIDIA CUTLASS CuTeDSL (Copyright (c) 2025 - 2026 NVIDIA
+    CORPORATION & AFFILIATES. All rights reserved.; BSD-3-Clause).
+  - x/cmd/internal/kernelfuzz/nvbitcov/NOTICE (x/cmd submodule)
+    NVBit public header interfaces (BSD-3-Clause) and cuFuzz edge-coverage hash
+    design (Apache-2.0).
