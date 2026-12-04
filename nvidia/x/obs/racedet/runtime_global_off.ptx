@@ -1,0 +1,7 @@
+// racedet's global off runtime: the hook does nothing, so an instrumented
+// module computes what the original does.
+
+.func __racedet_gevent(.param .b64 racedet_addr, .param .b32 racedet_word, .param .b32 racedet_line)
+{
+	ret;
+}

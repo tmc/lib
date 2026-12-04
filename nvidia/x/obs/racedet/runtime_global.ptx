@@ -1,0 +1,51 @@
+// racedet's global trace runtime: __racedet_gevent appends a 24-byte
+// event (global.go documents the layout) to the device buffer
+// __racedet_gbuf, at an index taken from a global atomic cursor. When the
+// buffer holds __racedet_gcap events, it counts the event in
+// __racedet_gdropped instead. The host sets __racedet_gbuf and
+// __racedet_gcap and zeroes the counters before a launch.
+
+.visible .global .align 8 .u64 __racedet_gbuf;
+.visible .global .align 4 .u32 __racedet_gcap;
+.visible .global .align 4 .u32 __racedet_gcursor;
+.visible .global .align 4 .u32 __racedet_gdropped;
+
+.func __racedet_gevent(.param .b64 racedet_addr, .param .b32 racedet_word, .param .b32 racedet_line)
+{
+	.reg .pred %racedet_p<2>;
+	.reg .b32 %racedet_r<16>;
+	.reg .b64 %racedet_rd<5>;
+	ld.param.u64 %racedet_rd4, [racedet_addr];
+	ld.param.u32 %racedet_r1, [racedet_word];
+	ld.param.u32 %racedet_r2, [racedet_line];
+	mov.u32 %racedet_r5, %ctaid.x;
+	mov.u32 %racedet_r6, %ctaid.y;
+	mov.u32 %racedet_r7, %ctaid.z;
+	mov.u32 %racedet_r8, %nctaid.x;
+	mov.u32 %racedet_r9, %nctaid.y;
+	mad.lo.u32 %racedet_r10, %racedet_r7, %racedet_r9, %racedet_r6;
+	mad.lo.u32 %racedet_r10, %racedet_r10, %racedet_r8, %racedet_r5;
+	mov.u32 %racedet_r5, %tid.x;
+	mov.u32 %racedet_r6, %tid.y;
+	mov.u32 %racedet_r7, %tid.z;
+	mov.u32 %racedet_r8, %ntid.x;
+	mov.u32 %racedet_r9, %ntid.y;
+	mad.lo.u32 %racedet_r11, %racedet_r7, %racedet_r9, %racedet_r6;
+	mad.lo.u32 %racedet_r11, %racedet_r11, %racedet_r8, %racedet_r5;
+	atom.global.add.u32 %racedet_r12, [__racedet_gcursor], 1;
+	ld.global.u32 %racedet_r13, [__racedet_gcap];
+	setp.ge.u32 %racedet_p1, %racedet_r12, %racedet_r13;
+	@%racedet_p1 bra racedet_gdrop;
+	ld.global.u64 %racedet_rd1, [__racedet_gbuf];
+	mul.wide.u32 %racedet_rd2, %racedet_r12, 24;
+	add.u64 %racedet_rd3, %racedet_rd1, %racedet_rd2;
+	st.global.u32 [%racedet_rd3], %racedet_r1;
+	st.global.u32 [%racedet_rd3+4], %racedet_r10;
+	st.global.u32 [%racedet_rd3+8], %racedet_r11;
+	st.global.u32 [%racedet_rd3+12], %racedet_r2;
+	st.global.u64 [%racedet_rd3+16], %racedet_rd4;
+	ret;
+racedet_gdrop:
+	atom.global.add.u32 %racedet_r14, [__racedet_gdropped], 1;
+	ret;
+}

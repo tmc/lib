@@ -43,6 +43,16 @@
 // trace lives in a racedet-owned buffer, not the IKFR flight ring, whose
 // new record version would need a schema number.
 //
+// The global engine checks races between CTAs in global memory, which
+// the shared memory engines cannot see. [GlobalInstrument] hooks every
+// global load and store and every operation that can order memory
+// between CTAs (atomics, acquire, release and volatile accesses, and
+// gpu-scope fences); [RunGlobal] traces a launch, cooperative if the
+// kernel calls grid.sync(), and [CheckGlobal] reports a [GlobalRace] for
+// two CTAs that touch the same bytes, at least one with a plain store,
+// with no release-acquire chain between them. Its record format is its
+// own, so [Trace] and [Replay] are unchanged.
+//
 // The device tests need -tags racedet_physical and a GPU:
 //
 //	go test -tags racedet_physical -run Physical -count=1 ./x/obs/racedet
