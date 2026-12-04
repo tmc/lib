@@ -1,0 +1,8 @@
+# row	rule	kernel	site	fixsite	bug	fix
+quiet	ptxhazard/index-overflow	^rows$	use:^mul\.lo\.s32 <- ^mov\.u32\s+%r\d+, %ctaid\.x; <- ^ld\.param\.u32	re:^mul\.wide\.s32\s	bug.ptx	fix.ptx
+both	ptxhazard/index-overflow	^rows$	use:^mul\.lo\.s32 <- ^mov\.u32\s+%r\d+, %ctaid\.x; <- ^ld\.param\.u32	re:^mul\.lo\.s32\s	bug.ptx	bug.ptx
+nofix	ptxhazard/index-overflow	^rows$	use:^mul\.lo\.s32 <- ^mov\.u32\s+%r\d+, %ctaid\.x; <- ^ld\.param\.u32	-	bug.ptx	-
+silent	ptxhazard/index-overflow	^rows$	re:^mul\.wide\.s32\s	-	fix.ptx	-
+missing	ptxhazard/index-overflow	^rows$	use:^mul\.lo\.s32 <- ^mov\.u32\s+%r\d+, %ctaid\.x; <- ^ld\.param\.u32	re:^mul\.wide\.s32\s	bug.ptx	absent.ptx
+unlocated	ptxhazard/index-overflow	^rows$	re:^div\.s32\s	-	bug.ptx	-
+nofixsite	ptxhazard/index-overflow	^rows$	use:^mul\.lo\.s32 <- ^mov\.u32\s+%r\d+, %ctaid\.x; <- ^ld\.param\.u32	re:^div\.s32\s	bug.ptx	fix.ptx

@@ -38,6 +38,25 @@
 // its parameters, grid and products in ptxhazard contract symbols. The
 // index-overflow and ctaid-scale checks hold a matched entry to those
 // bounds instead of ptxhazard.DefaultContract.
+//
+// # Pairs
+//
+// The pairs subcommand measures bug and fix builds of the same kernels:
+//
+//	ptxparity pairs -manifest pairs.tsv [-o out.tsv] [-detail dir] [-timeout 300s] [-j 4] [-locate]
+//
+// Each manifest row is tab-separated "row rule kernel site fixsite bug
+// fix". Rule is detector/rule, kernel a regexp on .entry names, and bug
+// and fix are globs of PTX files relative to the manifest; fix is "-" when
+// no fix exists. Site and fixsite are locators (see [locator]): the rule
+// must report at a site, and on the fix side the fixsite locator must
+// match before a silent fix counts as quiet.
+//
+// Every file is measured in a child process under the -timeout limit.
+// Each row gets one outcome: fires-on-bug-quiet-on-fix, fires-on-both,
+// fires-on-bug-only-no-fix, silent, or unmeasured (no file, timeout,
+// crash, or a locator that matched nothing). With -locate no detector
+// runs; the output shows only where the locators match.
 package main
 
 import (
@@ -48,6 +67,19 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "pairs" || os.Args[1] == "pairs-file") {
+		var err error
+		if os.Args[1] == "pairs" {
+			err = pairsMain(os.Args[2:])
+		} else {
+			err = pairsFileMain(os.Args[2:], os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ptxparity: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	corpus := flag.String("corpus", "", "corpus `dir`")
 	labels := flag.String("labels", "", "labelled bug sites `file` (TSV)")
 	entries := flag.String("entries", "", "instance to entry `file` (TSV)")
