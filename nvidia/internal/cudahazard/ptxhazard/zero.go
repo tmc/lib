@@ -17,9 +17,10 @@ import (
 //   - zero-extent-index: n-1 (an add of a negative immediate to n) reaches
 //     a global or generic address while no guard proves n > 0.
 //     The value comes from a kernel parameter.
-//   - zero-divisor: an integer div or rem by a value computed from data
+//   - div-zero: an integer div or rem by a value computed from data
 //     (a global or shared load, an atomic or a float-to-integer
-//     conversion) while no guard or max proves it non-zero.
+//     conversion) while no guard, max or selp clamp proves it non-zero.
+//     PTX leaves the quotient unspecified, and C++ makes it undefined.
 //
 // The analysis tracks a lower bound for each value, assuming every source
 // is non-negative. A guard raises the bound on the path where its
@@ -252,7 +253,7 @@ func (s *zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 	case "div", "rem":
 		if zeroIntOp(in) && len(in.Args) == 3 {
 			if v, _, ok := s.operand(in.Args[2]); ok && v.data && v.lo <= 0 {
-				c.report(pc, ruleZeroDiv, "integer divisor computed from data may be zero")
+				c.report(pc, ruleDiv, "integer divisor computed from data may be zero")
 			}
 		}
 	case "ld", "st", "atom", "red", "cp", "prefetch":

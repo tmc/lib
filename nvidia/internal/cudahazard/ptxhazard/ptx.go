@@ -19,7 +19,6 @@ const (
 	ruleRMW       = "uniform-rmw"
 	ruleCrossCTA  = "cross-cta"
 	ruleZeroIndex = "zero-extent-index"
-	ruleZeroDiv   = "zero-divisor"
 	ruleBudget    = "range-budget"
 )
 
@@ -77,7 +76,6 @@ func CheckPTX(src []byte) ([]PTXFinding, error) {
 		checkScale(c, v)
 		checkCeilDiv(c, v)
 		checkLoop(c, v)
-		checkDiv(c, v)
 		checkZero(c)
 		for finding := range c.findings {
 			out = append(out, finding.PTXFinding)
@@ -185,7 +183,7 @@ func (c *ptxCheck) report(pc int, rule, message string) {
 		f.Scope = cudahazard.ScopeCluster
 	case ruleSmemRace:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
-	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleZeroIndex, ruleZeroDiv, ruleBudget:
+	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleDiv, ruleZeroIndex, ruleBudget:
 		f.Severity = "warning"
 	}
 	c.findings[ptxSite{pc, f}] = true

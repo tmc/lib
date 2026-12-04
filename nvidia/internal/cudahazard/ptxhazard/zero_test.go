@@ -63,21 +63,21 @@ cvt.rzi.ftz.s32.f32 %r9, %f2;
 		{"ceil-div", "mov.u32 %r11, %tid.x;\nadd.s32 %r12, %r5, -1;\nadd.s32 %r13, %r12, %r11;\ndiv.s32 %r6, %r13, %r11;\n" + load, ruleZeroIndex, ""},
 		{"shared-only", "add.s32 %r6, %r5, -1;\nld.shared.u32 %r7, [%r6];\n", ruleZeroIndex, ""},
 		{"loaded-extent", "ld.global.u32 %r5, [%rd1];\nadd.s32 %r6, %r5, -1;\n" + load, ruleZeroIndex, ""},
-		{"3184", divisor + "div.s32 %r10, %r0, %r9;\n", ruleZeroDiv, "div.s32 %r10"},
-		{"3184-rem", divisor + "rem.u32 %r10, %r0, %r9;\n", ruleZeroDiv, "rem.u32 %r10"},
-		{"3184-global", "ld.global.u32 %r9, [%rd1];\ndiv.u32 %r10, %r0, %r9;\n", ruleZeroDiv, "div.u32 %r10"},
-		{"3184-max", divisor + "max.s32 %r9, %r9, 1;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"3184-selp", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, 1, %r9, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"3184-selp-ne", divisor + "setp.ne.s32 %p1, %r9, 0;\nselp.b32 %r9, %r9, 1, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"3184-selp-not", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, %r9, 1, !%p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"3184-selp-swapped", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, %r9, 1, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, "div.s32 %r10"},
-		{"3184-selp-zero", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, 0, %r9, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, "div.s32 %r10"},
-		{"3184-guard", divisor + "setp.eq.s32 %p1, %r9, 0;\n@%p1 bra done;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"3184-guard-taken", divisor + "setp.ne.s32 %p1, %r9, 0;\n@%p1 bra ok;\nbra done;\nok:\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"3184-root-guard", divisor + "shl.b32 %r11, %r9, 4;\nsetp.lt.s32 %p1, %r11, 1;\n@%p1 bra done;\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"param-divisor", "div.s32 %r10, %r0, %r1;\n", ruleZeroDiv, ""},
-		{"generic-load", "ld.u32 %r9, [%rd1+144];\ndiv.s32 %r10, %r0, %r9;\n", ruleZeroDiv, ""},
-		{"float-divide", divisor + "div.approx.ftz.f32 %f3, %f1, %f2;\n", ruleZeroDiv, ""},
+		{"3184", divisor + "div.s32 %r10, %r0, %r9;\n", ruleDiv, "div.s32 %r10"},
+		{"3184-rem", divisor + "rem.u32 %r10, %r0, %r9;\n", ruleDiv, "rem.u32 %r10"},
+		{"3184-global", "ld.global.u32 %r9, [%rd1];\ndiv.u32 %r10, %r0, %r9;\n", ruleDiv, "div.u32 %r10"},
+		{"3184-max", divisor + "max.s32 %r9, %r9, 1;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"3184-selp", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, 1, %r9, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"3184-selp-ne", divisor + "setp.ne.s32 %p1, %r9, 0;\nselp.b32 %r9, %r9, 1, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"3184-selp-not", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, %r9, 1, !%p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"3184-selp-swapped", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, %r9, 1, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, "div.s32 %r10"},
+		{"3184-selp-zero", divisor + "setp.eq.s32 %p1, %r9, 0;\nselp.b32 %r9, 0, %r9, %p1;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, "div.s32 %r10"},
+		{"3184-guard", divisor + "setp.eq.s32 %p1, %r9, 0;\n@%p1 bra done;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"3184-guard-taken", divisor + "setp.ne.s32 %p1, %r9, 0;\n@%p1 bra ok;\nbra done;\nok:\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"3184-root-guard", divisor + "shl.b32 %r11, %r9, 4;\nsetp.lt.s32 %p1, %r11, 1;\n@%p1 bra done;\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"param-divisor", "div.s32 %r10, %r0, %r1;\n", ruleDiv, ""},
+		{"generic-load", "ld.u32 %r9, [%rd1+144];\ndiv.s32 %r10, %r0, %r9;\n", ruleDiv, ""},
+		{"float-divide", divisor + "div.approx.ftz.f32 %f3, %f1, %f2;\n", ruleDiv, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := header + tt.body + "done:\nret;\n}\n"
@@ -87,7 +87,7 @@ cvt.rzi.ftz.s32.f32 %r9, %f2;
 			}
 			var got []PTXFinding
 			for _, f := range findings {
-				if f.Rule == ruleZeroIndex || f.Rule == ruleZeroDiv {
+				if f.Rule == ruleZeroIndex || f.Rule == ruleDiv {
 					got = append(got, f)
 				}
 			}
