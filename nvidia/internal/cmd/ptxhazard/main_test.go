@@ -11,6 +11,7 @@ func TestRun(t *testing.T) {
 	tests := []struct {
 		name       string
 		files      []string
+		stats      bool
 		wantStatus int
 		wantStdout string // regexp; empty means no output
 		wantStderr []string
@@ -35,6 +36,22 @@ func TestRun(t *testing.T) {
 			wantStdout: `error.ptx:5: error: cluster-barrier: k:`,
 			wantStderr: []string{"absent.ptx", "malformed.ptx"},
 		},
+		{
+			name:       "stats",
+			files:      []string{"warning.ptx"},
+			stats:      true,
+			wantStatus: 0,
+			wantStdout: `index-overflow`,
+			wantStderr: []string{"warning.ptx: range pass: 1 index sites: 1 overflow-witness, 0 proved-safe, 0 unranged by analysis, 0 unranged by work budget"},
+		},
+		{
+			name:       "stats budget",
+			files:      []string{"../../../cudahazard/ptxhazard/testdata/range/budget_rotate.ptx"},
+			stats:      true,
+			wantStatus: 0,
+			wantStdout: `warning: range-budget: rotate: range pass work budget exhausted; 21 index sites unranged`,
+			wantStderr: []string{": range pass: 21 index sites: 0 overflow-witness, 0 proved-safe, 0 unranged by analysis, 21 unranged by work budget"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -43,7 +60,7 @@ func TestRun(t *testing.T) {
 				paths = append(paths, filepath.Join("testdata", f))
 			}
 			var stdout, stderr bytes.Buffer
-			if got := run(paths, &stdout, &stderr); got != tt.wantStatus {
+			if got := run(paths, tt.stats, &stdout, &stderr); got != tt.wantStatus {
 				t.Errorf("status = %d, want %d\nstdout:\n%s\nstderr:\n%s", got, tt.wantStatus, &stdout, &stderr)
 			}
 			if tt.wantStdout == "" {

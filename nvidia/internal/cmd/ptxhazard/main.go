@@ -2,11 +2,16 @@
 //
 // Usage:
 //
-//	ptxhazard file.ptx ...
+//	ptxhazard [-stats] file.ptx ...
 //
 // Each diagnostic gives a source file, line, severity, rule and function.
 // The exit status is 0 for clean files or warnings alone, 1 for hazard
 // errors, and 2 for usage, read or parse errors.
+//
+// The -stats flag prints to standard error, for each file, how the range
+// pass classified its index sites. Sites the analysis cannot bound and
+// sites left unranged because a function used up the pass's work budget
+// are counted apart.
 package main
 
 import (
@@ -19,19 +24,20 @@ import (
 )
 
 func main() {
+	stats := flag.Bool("stats", false, "print range-pass site counts to standard error")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ptxhazard file.ptx ...")
+		fmt.Fprintln(os.Stderr, "usage: ptxhazard [-stats] file.ptx ...")
 	}
 	flag.Parse()
 	if flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	os.Exit(run(flag.Args(), os.Stdout, os.Stderr))
+	os.Exit(run(flag.Args(), *stats, os.Stdout, os.Stderr))
 }
 
 // run checks each named file and returns the exit status.
-func run(paths []string, stdout, stderr io.Writer) int {
+func run(paths []string, stats bool, stdout, stderr io.Writer) int {
 	status := 0
 	for _, path := range paths {
 		src, err := os.ReadFile(path)
@@ -52,6 +58,36 @@ func run(paths []string, stdout, stderr io.Writer) int {
 				status = 1
 			}
 		}
+		if stats {
+			if err := printStats(stderr, path, src); err != nil {
+				fmt.Fprintf(stderr, "ptxhazard: %s: %v\n", path, err)
+				status = 2
+			}
+		}
 	}
 	return status
+}
+
+// printStats prints the range pass's verdicts for the index sites of src.
+func printStats(w io.Writer, path string, src []byte) error {
+	sites, err := ptxhazard.CheckRanges(src, nil)
+	if err != nil {
+		return err
+	}
+	var witness, safe, unranged, budget int
+	for _, s := range sites {
+		switch {
+		case s.Verdict == ptxhazard.OverflowWitness:
+			witness++
+		case s.Verdict == ptxhazard.ProvedSafe:
+			safe++
+		case s.Reason == "work budget exhausted":
+			budget++
+		default:
+			unranged++
+		}
+	}
+	fmt.Fprintf(w, "%s: range pass: %d index sites: %d overflow-witness, %d proved-safe, %d unranged by analysis, %d unranged by work budget\n",
+		path, len(sites), witness, safe, unranged, budget)
+	return nil
 }
