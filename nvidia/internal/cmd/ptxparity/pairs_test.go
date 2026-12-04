@@ -68,6 +68,16 @@ func TestPairsOutcome(t *testing.T) {
 			}
 		}
 	}
+	// moved.ptx is bug.ptx indexed by ctaid.y: the rule still reports, but
+	// the site locator, anchored on ctaid.x, no longer matches.
+	src, err := os.ReadFile(filepath.Join("testdata/pairs", "bug.ptx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := strings.Replace(string(src), "%ctaid.x", "%ctaid.y", 1)
+	if err := os.WriteFile(filepath.Join(dir, "one/moved.ptx"), []byte(moved), 0o666); err != nil {
+		t.Fatal(err)
+	}
 	// Distinct base names, so that a fault can hit one copy of a side.
 	if err := os.Rename(filepath.Join(dir, "two/fix.ptx"), filepath.Join(dir, "two/fix2.ptx")); err != nil {
 		t.Fatal(err)
@@ -105,6 +115,7 @@ func TestPairsOutcome(t *testing.T) {
 		{"missing-bug", site, "-", "one/absent.ptx", "-", nil, unmeasured},
 		{"bug-unlocated", `re:^div\.s32\s`, "-", "one/bug.ptx", "-", nil, unmeasured},
 		{"fix-site-unlocated", site, `re:^div\.s32\s`, "one/bug.ptx", "one/fix.ptx", nil, unmeasured},
+		{"fix-fires-off-site", site, `re:^mul\.lo\.s32\s`, "one/bug.ptx", "one/moved.ptx", nil, unmeasured},
 
 		// A hit in one bug file stands even if another bug file timed out.
 		{"bug-hit-and-timeout", site, "-", "*/bug*.ptx", "-",

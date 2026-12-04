@@ -110,7 +110,10 @@ func (s *side) count(n func(*fileResult) int) int {
 // unmeasured. A quiet fix needs every fix file measured, no hit, and the
 // fix-site locator matched, so that a fix whose instruction changed
 // shape is not counted quiet merely because the bug locator no longer
-// matches. A missing fix file is unmeasured, never quiet.
+// matches. When the bug locator matches nothing on the fix, the rule must
+// also report nothing anywhere in the fix's kernels: a finding there may be
+// the same bug at an instruction of a new shape. A missing fix file is
+// unmeasured, never quiet.
 func outcome(bug, fix *side) (string, string) {
 	if !bug.fires() {
 		switch {
@@ -132,6 +135,8 @@ func outcome(bug, fix *side) (string, string) {
 		return unmeasured, "fix side not fully measured"
 	case fix.count(func(f *fileResult) int { return len(f.FixSites) }) == 0:
 		return unmeasured, "fix-site locator matched 0 instructions on the fix side"
+	case fix.count(func(f *fileResult) int { return len(f.Sites) }) == 0 && fix.count(func(f *fileResult) int { return f.Off }) > 0:
+		return unmeasured, "site locator matched 0 instructions on the fix side and the rule reports elsewhere in its kernels"
 	}
 	return firesQuiet, ""
 }
@@ -548,7 +553,7 @@ func writePairs(w io.Writer, rs []*rowResult, rev, detail string) error {
 		fmt.Fprintf(w, "# %s: %d/%d\n", o, counts[o], len(rs))
 	}
 	fmt.Fprintf(w, "# tool: %s\n", rev)
-	fmt.Fprintln(w, "# row\toutcome\trule\tbug_files\tfix_files\tbug_sites\tfix_sites\tfix_fixsites\tbug_hits\tfix_hits\tbug_unmeasured\tfix_unmeasured\tgroups(paired/bug-only/fix-only)\treason\tevidence")
+	fmt.Fprintln(w, "# row\toutcome\trule\tbug_files\tfix_files\tbug_sites\tfix_sites\tfix_fixsites\tbug_hits\tfix_hits\tbug_off\tfix_off\tbug_unmeasured\tfix_unmeasured\tgroups(paired/bug-only/fix-only)\treason\tevidence")
 	for _, r := range rs {
 		nf := func(s *side) string {
 			if s.None {
@@ -562,6 +567,7 @@ func writePairs(w io.Writer, rs []*rowResult, rev, detail string) error {
 			}))
 		}
 		hits := func(s *side) int { return s.count(func(f *fileResult) int { return len(f.Hits) }) }
+		off := func(s *side) int { return s.count(func(f *fileResult) int { return f.Off }) }
 		bad := func(s *side) int {
 			return s.count(func(f *fileResult) int {
 				if f.Err != "" {
@@ -578,12 +584,12 @@ func writePairs(w io.Writer, rs []*rowResult, rev, detail string) error {
 		if reason == "" {
 			reason = noFixColumn
 		}
-		_, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d/%d/%d\t%s\t%s\n",
+		_, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d/%d/%d\t%s\t%s\n",
 			r.Row.Row, r.Outcome, r.Row.Rule, nf(&r.Bug), nf(&r.Fix),
 			r.Bug.count(func(f *fileResult) int { return len(f.Sites) }),
 			r.Fix.count(func(f *fileResult) int { return len(f.Sites) }),
 			r.Fix.count(func(f *fileResult) int { return len(f.FixSites) }),
-			hits(&r.Bug), hits(&r.Fix), bad(&r.Bug), bad(&r.Fix),
+			hits(&r.Bug), hits(&r.Fix), off(&r.Bug), off(&r.Fix), bad(&r.Bug), bad(&r.Fix),
 			r.Groups[0], r.Groups[1], r.Groups[2], reason, ev)
 		if err != nil {
 			return err
