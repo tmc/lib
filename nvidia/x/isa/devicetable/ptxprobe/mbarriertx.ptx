@@ -5,6 +5,7 @@
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 bar)
+.reqntid 128, 1, 1
 {
   .reg .b64 %rd<3>;
   .reg .b32 %r<2>;
@@ -12,7 +13,11 @@
   ld.param.u64 %rd1, [bar];
   cvta.to.shared.u64 %rd1, %rd1;
   mov.u32 %r1, 1024;
-  mbarrier.init.shared::cta.b64 [%rd1], 128;
+  mov.u32 %r0, %tid.x;
+  setp.eq.u32 %p0, %r0, 0;
+  @%p0 mbarrier.init.shared::cta.b64 [%rd1], 128;
+  @%p0 fence.mbarrier_init.release.cluster;
+  bar.sync 0;
   mbarrier.expect_tx.relaxed.cta.shared::cta.b64 [%rd1], %r1;
   mbarrier.arrive.expect_tx.release.cluster.shared::cta.b64 %rd2, [%rd1], %r1;
   mbarrier.try_wait.parity.shared::cta.b64 %p1, [%rd1], 0;

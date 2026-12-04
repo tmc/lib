@@ -171,11 +171,17 @@ func EmitCUDALowerWarpSpecPTXPreview(
 		b.WriteString("    griddepcontrol.wait;\n\n")
 	}
 	fmt.Fprintf(&b, "    // %d-stage SMEM mbarrier ring buffer initialization\n", ringStages)
+	b.WriteString(`    .reg .u32 %thread;
+    .reg .pred %not_first;
+    mov.u32 %thread, %tid.x;
+    setp.ne.u32 %not_first, %thread, 0;
+    @%not_first bra ring_ready;
+`)
 	for s := 0; s < ringStages; s++ {
 		fmt.Fprintf(&b, "    mbarrier.init.shared.b64 [eg_ws_mbar_full+%d], 1;\n", s*8)
 		fmt.Fprintf(&b, "    mbarrier.init.shared.b64 [eg_ws_mbar_empty+%d], 1;\n", s*8)
 	}
-	b.WriteString("    fence.mbarrier_init.release.cluster;\n    bar.sync 0;\n\n")
+	b.WriteString("    fence.mbarrier_init.release.cluster;\nring_ready:\n    bar.sync 0;\n\n")
 	fmt.Fprintf(&b, "    // Warp-specialized dynamic register handoff (producer warps 0..%d vs consumer warps %d..7)\n",
 		prodWarps-1, prodWarps)
 	fmt.Fprintf(&b, "    setmaxnreg.dec.sync.aligned.u32 %d;\n", prodRegs)

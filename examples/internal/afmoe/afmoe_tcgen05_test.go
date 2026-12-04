@@ -209,6 +209,21 @@ func TestAfmoeTCGen05PTXEmission(t *testing.T) {
 			if err != nil {
 				t.Fatalf("EmitAfmoeTCGen05PTX(%s, %v) failed: %v", cfg.DType, tile, err)
 			}
+			if n := strings.Count(ptx, "mbarrier.init."); n != 1 {
+				t.Fatalf("config %s, tile %v: got %d barrier initializers, want 1", cfg.DType, tile, n)
+			}
+			// CheckPTX recognizes an initializer's owner. Also check that
+			// the owner publishes it before the CTA starts using the barrier.
+			_, afterInit, _ := strings.Cut(ptx, "mbarrier.init.")
+			beforeArrive, _, found := strings.Cut(afterInit, "mbarrier.arrive.")
+			if !found || !strings.Contains(beforeArrive, "@%p_init fence.mbarrier_init.release.cluster;\n    bar.sync 0;") {
+				t.Errorf("config %s, tile %v: missing release fence and CTA rendezvous between init and arrive", cfg.DType, tile)
+			}
+			for _, f := range checkPTXHazards(t, ptx) {
+				if f.Rule == "mbarrier-init" {
+					t.Errorf("config %s, tile %v: %s at %s:%d", cfg.DType, tile, f.Rule, f.Function, f.Line)
+				}
+			}
 			for _, token := range []string{
 				".version 8.8",
 				".target sm_103a",
