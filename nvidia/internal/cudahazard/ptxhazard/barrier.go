@@ -15,13 +15,20 @@ func checkInit(c *ptxCheck) {
 	if !slices.ContainsFunc(c.ins, isBarrierInit) {
 		return
 	}
+	// A leader fact says that a register holds value in exactly one
+	// thread. If binary is set, every other thread holds other. A
+	// predicate is binary: value 1 if true selects the thread, 0 if false does.
+	type leader struct {
+		value, other int64
+		binary       bool
+	}
+	pred := func(v int64) leader { return leader{v, 1 - v, true} }
 	type facts struct {
 		single bool
-		// The value selecting one thread: zero for a thread/lane index,
-		// one for a positive leader predicate, zero for its complement.
-		leader map[string]int
+		leader map[string]leader
+		known  map[string]int64 // registers holding one value in every thread
 	}
-	clone := func(s *facts) *facts { return &facts{s.single, maps.Clone(s.leader)} }
+	clone := func(s *facts) *facts { return &facts{s.single, maps.Clone(s.leader), maps.Clone(s.known)} }
 	merge := func(d, s *facts) bool {
 		changed := d.single && !s.single
 		d.single = d.single && s.single
@@ -31,11 +38,67 @@ func checkInit(c *ptxCheck) {
 				changed = true
 			}
 		}
+		for k, v := range d.known {
+			if w, ok := s.known[k]; !ok || w != v {
+				delete(d.known, k)
+				changed = true
+			}
+		}
 		return changed
 	}
+	// selects reports whether a guard holds in exactly the leader (1),
+	// in every other thread (0), or is unknown (-1).
+	selects := func(s *facts, g *ptxast.Guard) int {
+		l, ok := s.leader[g.Pred]
+		if !ok {
+			return -1
+		}
+		if (l.value == 1) != g.Neg {
+			return 1
+		}
+		return 0
+	}
+	// A guarded mov of an immediate over a known value records whether
+	// the guard held. cute::elect_one_sync lowers to "@p mov.s32 r, 1"
+	// over r = 0, and the caller then tests r. Both outcomes of the guard
+	// produce the same fact, so it survives the join.
+	flag := func(s *facts, in *ptxast.Instr) (string, leader, bool) {
+		if in.Guard == nil || in.Mnemonic != "mov" || len(in.Args) != 2 {
+			return "", leader{}, false
+		}
+		reg, ok := in.Args[0].(*ptxast.Reg)
+		if !ok {
+			return "", leader{}, false
+		}
+		before, ok := s.known[reg.Name]
+		after, isImm := immValue(in.Args[1])
+		if !ok || !isImm || before == after {
+			return "", leader{}, false
+		}
+		switch selects(s, in.Guard) {
+		case 1:
+			return reg.Name, leader{after, before, true}, true
+		case 0:
+			return reg.Name, leader{before, after, true}, true
+		}
+		return "", leader{}, false
+	}
+	guarded := map[*ptxast.Guard]*ptxast.Instr{}
+	for _, in := range c.ins {
+		if in.Guard != nil {
+			guarded[in.Guard] = in
+		}
+	}
 	assume := func(s *facts, g *ptxast.Guard, executed bool) {
-		if value, ok := s.leader[g.Pred]; ok && (value == 1) == (executed != g.Neg) {
+		if l, ok := s.leader[g.Pred]; ok && (l.value == 1) == (executed != g.Neg) {
 			s.single = true
+		}
+		if executed {
+			return
+		}
+		if name, l, ok := flag(s, guarded[g]); ok {
+			delete(s.known, name)
+			s.leader[name] = l
 		}
 	}
 	step := func(s *facts, pc int, in *ptxast.Instr) {
@@ -45,61 +108,107 @@ func checkInit(c *ptxCheck) {
 		if len(in.Args) == 0 {
 			return
 		}
-		value := -1
-		source := func(x ptxast.Operand) int {
+		source := func(x ptxast.Operand) (leader, bool) {
 			key := ptxast.FormatOperand(x)
 			if key == "%laneid" || key == "%tid.x" {
-				return 0
+				return leader{}, true
 			}
-			if v, ok := s.leader[key]; ok {
-				return v
-			}
-			return -1
+			l, ok := s.leader[key]
+			return l, ok
 		}
+		isPred := func(x ptxast.Operand, v int64) bool {
+			l, ok := source(x)
+			return ok && l.binary && l == pred(v)
+		}
+		var out leader
+		found := false
+		known, isKnown := int64(0), false
+		_, l, isFlag := flag(s, in)
 		switch {
-		case in.Mnemonic == "mov" && len(in.Args) == 2:
-			value = source(in.Args[1])
+		case isFlag:
+			out, found = l, true
+		case in.Mnemonic == "mov" && len(in.Args) == 2 && in.Guard == nil:
+			out, found = source(in.Args[1])
+			if known, isKnown = immValue(in.Args[1]); !isKnown {
+				known, isKnown = s.known[ptxast.FormatOperand(in.Args[1])]
+			}
 		case in.Mnemonic == "not" && in.HasMod("pred") && len(in.Args) == 2:
-			if v := source(in.Args[1]); v >= 0 {
-				value = 1 - v
+			if l, ok := source(in.Args[1]); ok && l.binary {
+				out, found = pred(1-l.value), true
 			}
 		case in.Mnemonic == "or" && in.HasMod("pred") && len(in.Args) == 3:
 			// If either false input identifies a leader, a false OR does too.
-			if source(in.Args[1]) == 0 || source(in.Args[2]) == 0 {
-				value = 0
+			if isPred(in.Args[1], 0) || isPred(in.Args[2], 0) {
+				out, found = pred(0), true
 			}
 		case in.Mnemonic == "and" && in.HasMod("pred") && len(in.Args) == 3:
-			if source(in.Args[1]) == 1 || source(in.Args[2]) == 1 {
-				value = 1
+			if isPred(in.Args[1], 1) || isPred(in.Args[2], 1) {
+				out, found = pred(1), true
 			}
 		case in.Mnemonic == "and" && len(in.Args) == 3 && in.HasMod("b32"):
 			// tid.x & 31 is a lane index for a 1-D CTA.
-			if source(in.Args[1]) == 0 && barrierImm(in.Args[2], 31) {
-				value = 0
+			if l, ok := source(in.Args[1]); ok && l == (leader{}) && barrierImm(in.Args[2], 31) {
+				out, found = leader{}, true
 			}
 		case in.Mnemonic == "setp" && len(in.Args) == 3 && (in.HasMod("eq") || in.HasMod("ne")) && (in.HasMod("b32") || in.HasMod("s32") || in.HasMod("u32")):
-			if source(in.Args[1]) == 0 && barrierImm(in.Args[2], 0) || source(in.Args[2]) == 0 && barrierImm(in.Args[1], 0) {
-				value = 0
-				if in.HasMod("eq") {
-					value = 1
+			for _, ops := range [][2]ptxast.Operand{{in.Args[1], in.Args[2]}, {in.Args[2], in.Args[1]}} {
+				l, ok := source(ops[0])
+				k, isImm := immValue(ops[1])
+				if !ok || !isImm {
+					continue
+				}
+				// eq selects the leader if k is its value, and every
+				// other thread if k is the value they all hold.
+				eq := int64(-1)
+				switch {
+				case k == l.value:
+					eq = 1
+				case l.binary && k == l.other:
+					eq = 0
+				}
+				if eq < 0 {
+					continue
+				}
+				if in.HasMod("ne") {
+					eq = 1 - eq
+				}
+				out, found = pred(eq), true
+				break
+			}
+		case in.Mnemonic == "selp" && len(in.Args) == 4:
+			a, okA := immValue(in.Args[1])
+			b, okB := immValue(in.Args[2])
+			if p, ok := source(in.Args[3]); ok && p.binary && okA && okB && a != b {
+				if p.value == 1 {
+					out, found = leader{a, b, true}, true
+				} else {
+					out, found = leader{b, a, true}, true
 				}
 			}
 		}
-		barrierDefs(in, func(name string) { delete(s.leader, name) })
+		barrierDefs(in, func(name string) {
+			delete(s.leader, name)
+			delete(s.known, name)
+		})
 		dst := in.Args[0]
 		if pair, ok := dst.(*ptxast.Pair); ok {
 			if in.Mnemonic == "elect" && in.HasMod("sync") {
-				s.leader[ptxast.FormatOperand(pair.B)] = 1
-			} else if in.Mnemonic == "setp" && value >= 0 {
-				s.leader[ptxast.FormatOperand(pair.B)] = 1 - value
+				s.leader[ptxast.FormatOperand(pair.B)] = pred(1)
+			} else if in.Mnemonic == "setp" && found {
+				s.leader[ptxast.FormatOperand(pair.B)] = pred(1 - out.value)
 			}
 			dst = pair.A
 		}
-		if reg, ok := dst.(*ptxast.Reg); ok && value >= 0 {
-			s.leader[reg.Name] = value
+		if reg, ok := dst.(*ptxast.Reg); ok {
+			if found {
+				s.leader[reg.Name] = out
+			}
+			if isKnown {
+				s.known[reg.Name] = known
+			}
 		}
 	}
-	flow(c, &facts{leader: map[string]int{}}, clone, merge, assume, step, nil)
+	flow(c, &facts{leader: map[string]leader{}, known: map[string]int64{}}, clone, merge, assume, step, nil)
 }
 
 func isBarrierInit(in *ptxast.Instr) bool {
@@ -107,12 +216,16 @@ func isBarrierInit(in *ptxast.Instr) bool {
 }
 
 func barrierImm(x ptxast.Operand, want int64) bool {
+	n, ok := immValue(x)
+	return ok && n == want
+}
+
+func immValue(x ptxast.Operand) (int64, bool) {
 	lit, ok := x.(*ptxast.Imm)
 	if !ok {
-		return false
+		return 0, false
 	}
-	n, ok := lit.Int()
-	return ok && n == want
+	return lit.Int()
 }
 
 // barrierDefs visits possible register destinations of instructions that can
@@ -168,6 +281,7 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 	}
 	type state struct {
 		credit, debt        int64 // earlier completion, or outstanding expectation
+		other               bool  // the last operation on the barrier was another expectation
 		addrLost, tokenLost bool
 		wait                string // predicate whose true edge observes this phase
 		phase, expectPhase  int    // 1 for even, 2 for odd, 0 for unknown
@@ -176,6 +290,7 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 	merge := func(d, s *state) bool {
 		old := *d
 		d.credit = min(d.credit, s.credit)
+		d.other = d.other || s.other
 		if d.phase != s.phase {
 			d.phase = 0
 		}
@@ -219,7 +334,7 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 		if pc == site {
 			s.expectPhase, s.phase = s.phase, 0
 			s.debt = max(s.debt, count-s.credit)
-			s.credit, s.addrLost, s.tokenLost, s.wait = 0, false, false, ""
+			s.credit, s.addrLost, s.tokenLost, s.wait, s.other = 0, false, false, "", false
 			return
 		}
 		if x, n := barrierCompletion(in); x != nil && ptxast.FormatOperand(x) == key {
@@ -231,9 +346,11 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 					}
 				}
 			}
+			// A completion after another expectation belongs to
+			// that expectation's phase, not to a later one.
 			if s.debt > 0 && !s.addrLost {
 				s.debt = max(0, s.debt-q)
-			} else {
+			} else if !s.other {
 				s.credit = min(count, s.credit+q)
 			}
 			return
@@ -246,6 +363,7 @@ func checkExpectSite(c *ptxCheck, site int, addr *ptxast.Addr) {
 				continue
 			}
 			s.credit = 0 // no carry through another operation on this phase
+			s.other = in.HasMod("expect_tx")
 			switch {
 			case in.HasMod("init"):
 				s.phase = 1
