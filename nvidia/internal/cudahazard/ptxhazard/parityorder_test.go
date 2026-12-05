@@ -62,8 +62,9 @@ func TestParityOrderUpstream(t *testing.T) {
 // which every lane of the producer warp arrives on after its wait on O
 // (line 15535). A lagging lane therefore holds the chain back. With
 // those arrives deleted, the wait must be reported. The wait at line
-// 8754, in the dynamic-scheduler kernel, is held by the scheduler's
-// named barriers, as in TestParityOrderUpstream.
+// 8754, in the dynamic-scheduler kernel, is held by the same arrives and
+// also by the scheduler's named barrier 5 (line 7810), as in
+// TestParityOrderUpstream; with both deleted, it must be reported too.
 func TestParityOrderFP8(t *testing.T) {
 	path := os.Getenv("PARITY_FP8")
 	if path == "" {
@@ -100,6 +101,16 @@ func TestParityOrderFP8(t *testing.T) {
 	}
 	if got, want := parityOrderLines(t, []byte(strings.Join(lines, "\n"))), []int{15535}; !slices.Equal(got, want) {
 		t.Errorf("without the lanes' arrives: findings at lines %v, want %v", got, want)
+	}
+
+	// Also delete the dynamic scheduler's bar.sync on named barrier 5.
+	const sync = 7810
+	if l := strings.TrimSpace(lines[sync-1]); l != "bar.sync %r1467, %r1470;" {
+		t.Fatalf("line %d is %q, want the named barrier 5 sync", sync, l)
+	}
+	lines[sync-1] = ""
+	if got, want := parityOrderLines(t, []byte(strings.Join(lines, "\n"))), []int{8754, 15535}; !slices.Equal(got, want) {
+		t.Errorf("without the arrives and bar.sync 5: findings at lines %v, want %v", got, want)
 	}
 }
 
