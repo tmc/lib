@@ -113,6 +113,23 @@ type LlamaDecodeConfig struct {
 	// are not all resident fails instead of hanging the device. Zero means
 	// [DefaultBarrierTimeout].
 	BarrierTimeout time.Duration
+
+	// TileReadySync replaces grid-wide barriers with epoch-tagged tile-ready
+	// handoffs aligned with nvidia/x/tile/mega/ready.cuh (release fence +
+	// atomicMax/atomicAdd signal, acquire-poll with bounded spin-abort).
+	// Asymmetric handoffs (out-of-SMEM RMSNorm broadcast and LM-head argmax
+	// fan-in) avoid waiting on CTAs with no dependent work.
+	TileReadySync bool
+
+	// TileReadySysScope promotes tile-ready release/acquire fencing from
+	// GPU scope (.gpu) to system scope (.sys). Requires TileReadySync.
+	TileReadySysScope bool
+
+	// SpinLimit bounds acquire-poll iterations per wait before aborting with
+	// an [*AbortError] matching [ErrSpinExhausted] ([mega.AbortSpinExhausted]).
+	// When TileReadySync is true and SpinLimit is zero, [DefaultSpinLimit] is
+	// used.
+	SpinLimit uint64
 }
 
 // DefaultBarrierTimeout is the [LlamaDecodeConfig.BarrierTimeout] used
@@ -120,6 +137,11 @@ type LlamaDecodeConfig struct {
 // tens of milliseconds while a co-running kernel holds SMs until it is
 // told to yield, so a second leaves room for both.
 const DefaultBarrierTimeout = time.Second
+
+// DefaultSpinLimit is the default poll-iteration bound used when
+// [LlamaDecodeConfig.TileReadySync] is enabled and [LlamaDecodeConfig.SpinLimit]
+// is zero.
+const DefaultSpinLimit uint64 = 1 << 24
 
 // Llama32_1BConfig returns the canonical configuration for
 // unsloth/Llama-3.2-1B-Instruct (rev 5a8abab4a5d6f164389b1079fb721cfab8d7126c).
@@ -187,7 +209,29 @@ func (c LlamaDecodeConfig) Validate() error {
 	if c.BarrierTimeout < 0 {
 		return fmt.Errorf("%w: negative barrier timeout %v", ErrInvalidConfig, c.BarrierTimeout)
 	}
+	if c.TileReadySysScope && !c.TileReadySync {
+		return fmt.Errorf("%w: tile_ready_sys_scope requires tile_ready_sync", ErrInvalidConfig)
+	}
 	return nil
+}
+
+const megaTileReadySlotCount = 9
+
+func (c LlamaDecodeConfig) barSlotWords() int {
+	if c.TileReadySync {
+		return megaTileReadySlotCount
+	}
+	return 1
+}
+
+func (c LlamaDecodeConfig) effectiveSpinLimit() uint64 {
+	if c.SpinLimit > 0 {
+		return c.SpinLimit
+	}
+	if c.TileReadySync {
+		return DefaultSpinLimit
+	}
+	return 0
 }
 
 func (c LlamaDecodeConfig) withDefaults() LlamaDecodeConfig {
@@ -544,6 +588,132 @@ __device__ __forceinline__ float mega_warp_allreduce_sum(float val) {
 // one of the megaBarrierSites on the host, plus one, and the layer.
 #define MEGA_WHERE(site, layer) ((((unsigned int)(layer)) << 8) | ((unsigned int)(site) + 1u))
 
+#define MEGA_SLOT_GRID    0
+#define MEGA_SLOT_RMSNORM 1
+#define MEGA_SLOT_QKV     2
+#define MEGA_SLOT_ROPE    3
+#define MEGA_SLOT_ATTN    4
+#define MEGA_SLOT_OPROJ   5
+#define MEGA_SLOT_GATE_UP 6
+#define MEGA_SLOT_DOWN    7
+#define MEGA_SLOT_LM_HEAD 8
+
+template <bool SYS = false>
+__device__ __forceinline__ void mega_tile_fence_release() {
+#if defined(CUDAHOSTEMU)
+    std::atomic_thread_fence(std::memory_order_release);
+#elif __CUDA_ARCH__ >= 700
+    if (SYS) {
+        asm volatile("fence.acq_rel.sys;" ::: "memory");
+    } else {
+        asm volatile("fence.acq_rel.gpu;" ::: "memory");
+    }
+#else
+    if (SYS) {
+        __threadfence_system();
+    } else {
+        __threadfence();
+    }
+#endif
+}
+
+template <bool SYS = false>
+__device__ __forceinline__ void mega_tile_fence_acquire() {
+#if defined(CUDAHOSTEMU)
+    std::atomic_thread_fence(std::memory_order_acquire);
+#elif __CUDA_ARCH__ >= 700
+    if (SYS) {
+        asm volatile("fence.acq_rel.sys;" ::: "memory");
+    } else {
+        asm volatile("fence.acq_rel.gpu;" ::: "memory");
+    }
+#else
+    if (SYS) {
+        __threadfence_system();
+    } else {
+        __threadfence();
+    }
+#endif
+}
+
+// mega_tile_signal publishes n producer arrivals to epoch-tagged counter *slot
+// ((epoch << 32) | count), matching nvidia/x/tile/mega/ready.cuh semantics:
+// CTA barrier, release fence at GPU or SYS scope, atomicMax to advance the
+// epoch without a reset, and atomicAdd to publish n arrivals.
+template <bool SYS = false>
+__device__ __forceinline__ void mega_tile_signal(
+    unsigned long long* slot,
+    unsigned int epoch,
+    unsigned int n
+) {
+    __syncthreads();
+    if (threadIdx.x == 0u) {
+#if defined(CUDAHOSTEMU)
+        eg_emu_ready_signal(slot, epoch, n);
+#else
+        mega_tile_fence_release<SYS>();
+        atomicMax(slot, (unsigned long long)epoch << 32);
+        atomicAdd(slot, (unsigned long long)n);
+#endif
+    }
+}
+
+// mega_tile_wait waits until epoch-tagged counter *slot reaches at least
+// (epoch << 32) | count, polling with acquire loads (ld.acquire.gpu/sys.global.u64)
+// bounded by both MEGA_SYNC_BUDGET_NS (STEPDESC_ABORT_DEADLINE) and
+// MEGA_SPIN_LIMIT (STEPDESC_ABORT_SPIN_EXHAUSTED). Returns 0 on success or
+// the abort cause uniformly across all threads of the CTA.
+template <bool SYS = false>
+__device__ __forceinline__ unsigned int mega_tile_wait(
+    unsigned long long* slot,
+    unsigned int epoch,
+    unsigned int count,
+    unsigned int* abort,
+    unsigned int where
+) {
+    STEPWAIT_SHARED(unsigned int, s_tile_cause);
+    if (threadIdx.x == 0u) {
+        unsigned int c = 0u;
+        if (count > 0u) {
+            if (abort != nullptr && eg_load_abort(abort) == 0u) {
+                *(volatile unsigned int*)(abort + 4u + blockIdx.x) = epoch;
+            }
+            const unsigned long long want = ((unsigned long long)epoch << 32) | (unsigned long long)count;
+            c = eg_wait_ge<SYS>(slot, want, eg_now_ns() + MEGA_SYNC_BUDGET_NS, abort, MEGA_SPIN_LIMIT);
+            if (c == 0u && abort != nullptr) {
+                c = eg_load_abort(abort);
+            }
+            if (c == 0u) {
+                mega_tile_fence_acquire<SYS>();
+#if defined(CUDAHOSTEMU)
+                eg_emu_ready_wait(slot, epoch, count);
+#endif
+            } else if (abort != nullptr && atomicCAS(abort + 1, 0u, where) == 0u) {
+                const unsigned long long cur = eg_load_acquire_u64<SYS>(slot);
+                abort[2] = epoch;
+                abort[3] = (unsigned int)(cur >> 32) == epoch ? (unsigned int)cur : 0u;
+            }
+        }
+        s_tile_cause[0] = c;
+    }
+    __syncthreads();
+    return s_tile_cause[0];
+}
+
+// mega_tile_handoff performs an all-CTA epoch-tagged tile handoff on *slot:
+// each CTA signals 1 arrival and waits for gridDim.x arrivals with bounded
+// spin-abort.
+template <bool SYS = false>
+__device__ __forceinline__ unsigned int mega_tile_handoff(
+    unsigned long long* slot,
+    unsigned int epoch,
+    unsigned int* abort,
+    unsigned int where
+) {
+    mega_tile_signal<SYS>(slot, epoch, 1u);
+    return mega_tile_wait<SYS>(slot, epoch, gridDim.x, abort, where);
+}
+
 // mega_grid_sync is a grid-wide barrier: eg_grid_barrier on bar_slot with
 // the CTA's next epoch, which *s_epoch counts from zero in each launch, so
 // the host must zero bar_slot before every launch. It waits at most
@@ -569,7 +739,7 @@ __device__ __forceinline__ unsigned int mega_grid_sync(
     if (threadIdx.x == 0u && *(volatile unsigned int*)abort == 0u) {
         *(volatile unsigned int*)(abort + 4u + blockIdx.x) = epoch;
     }
-    const unsigned int c = eg_grid_barrier(bar_slot, epoch, eg_now_ns() + MEGA_SYNC_BUDGET_NS, abort, 0ull);
+    const unsigned int c = eg_grid_barrier(bar_slot, epoch, eg_now_ns() + MEGA_SYNC_BUDGET_NS, abort, MEGA_SPIN_LIMIT);
     if (threadIdx.x == 0u) {
         *s_epoch = epoch;
         if (c != 0u && atomicCAS(abort + 1, 0u, where) == 0u) {
@@ -605,6 +775,7 @@ __device__ __forceinline__ const float* mega_rmsnorm_to_smem(
     unsigned int* abort,
     unsigned int* s_bar_phase,
     unsigned int where,
+    unsigned int norm_epoch,
     bool* out_in_smem
 ) {
     int tid = threadIdx.x;
@@ -644,9 +815,20 @@ __device__ __forceinline__ const float* mega_rmsnorm_to_smem(
         }
     }
     if (!fit_smem) {
+#if MEGA_TILE_READY_SYNC
+        if (blockIdx.x == 0u) {
+            mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u);
+        } else {
+            if (mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u, abort, where) != 0u) {
+                return nullptr;
+            }
+        }
+#else
+        (void)norm_epoch;
         if (mega_grid_sync(bar_slot, abort, s_bar_phase, where) != 0u) {
             return nullptr;
         }
+#endif
         *out_in_smem = false;
         return norm_out_global;
     }
@@ -1211,10 +1393,15 @@ extern "C" __global__ void %s%s(
         if (tok >= VOCAB) tok = VOCAB - 1;
         mega_st_cg(x_buf + idx, mega_load_weight(embed_w, (size_t)tok * (size_t)HIDDEN + (size_t)c, w_dtype, fp8_scale));
     }
+#if MEGA_TILE_READY_SYNC
+    if (mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_GRID, 1u, abort, MEGA_WHERE(0, 0)) != 0u) return;
+#else
     if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(0, 0)) != 0u) return;
+#endif
 
     for (int l = 0; l < LAYERS; ++l) {
         const unsigned int tok_payload = (unsigned int)l;
+        const unsigned int layer_epoch = (unsigned int)l + 1u;
         const float* attn_norm_w = all_attn_norm_w + (size_t)l * (size_t)HIDDEN;
         const float* ffn_norm_w  = all_ffn_norm_w  + (size_t)l * (size_t)HIDDEN;
         const unsigned char* wq_l = reinterpret_cast<const unsigned char*>(all_wq) + (size_t)l * (size_t)Q_DIM * (size_t)HIDDEN * (size_t)elem_bytes;
@@ -1232,7 +1419,7 @@ extern "C" __global__ void %s%s(
         if (wprof != nullptr) tok_rmsnorm_qkv = iket_range_start(wprof, 1u, tok_payload);
 
         bool qkv_smem = false;
-        const float* qkv_x = mega_rmsnorm_to_smem(x_buf, attn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, MEGA_WHERE(1, l), &qkv_smem);
+        const float* qkv_x = mega_rmsnorm_to_smem(x_buf, attn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, MEGA_WHERE(1, l), (unsigned int)(2 * l + 1), &qkv_smem);
         if (qkv_x == nullptr) return;
 
         const int qkv_rows = Q_DIM + 2 * KV_DIM;
@@ -1274,7 +1461,11 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
+#if MEGA_TILE_READY_SYNC
+        if (mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_QKV, layer_epoch, abort, MEGA_WHERE(2, l)) != 0u) return;
+#else
         if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(2, l)) != 0u) return;
+#endif
         if (wprof != nullptr) iket_range_end(wprof, tok_rmsnorm_qkv, tok_payload);
 
         // Stage 2: rope (split-half RoPE + KV cache store).
@@ -1319,7 +1510,11 @@ extern "C" __global__ void %s%s(
                 mega_st_cg(k_cache_l + (size_t)phys_pos * (size_t)KV_DIM + row1, k0 * s + k1 * c);
             }
         }
+#if MEGA_TILE_READY_SYNC
+        if (mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_ROPE, layer_epoch, abort, MEGA_WHERE(3, l)) != 0u) return;
+#else
         if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(3, l)) != 0u) return;
+#endif
         if (wprof != nullptr) iket_range_end(wprof, tok_rope, tok_payload);
 
         // Stage 3: attn (causal GQA online-softmax attention across all M tokens).
@@ -1426,7 +1621,11 @@ extern "C" __global__ void %s%s(
                 if (d < HEAD_DIM) mega_st_cg(out_head + d, acc[j] * inv_l);
             }
         }
+#if MEGA_TILE_READY_SYNC
+        if (mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_ATTN, layer_epoch, abort, MEGA_WHERE(4, l)) != 0u) return;
+#else
         if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(4, l)) != 0u) return;
+#endif
         if (wprof != nullptr) iket_range_end(wprof, tok_attn, tok_payload);
 
         // Stage 4: o_proj (O-projection + residual add into x_attn_buf).
@@ -1466,7 +1665,11 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
+#if MEGA_TILE_READY_SYNC
+        if (mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_OPROJ, layer_epoch, abort, MEGA_WHERE(5, l)) != 0u) return;
+#else
         if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(5, l)) != 0u) return;
+#endif
         if (wprof != nullptr) iket_range_end(wprof, tok_oproj, tok_payload);
 
         // Stage 5: mlp (post-attention RMSNorm + fused Gate/Up SwiGLU + Down projection + residual).
@@ -1474,7 +1677,7 @@ extern "C" __global__ void %s%s(
         if (wprof != nullptr) tok_mlp = iket_range_start(wprof, 5u, tok_payload);
 
         bool ffn_smem = false;
-        const float* ffn_x = mega_rmsnorm_to_smem(x_attn_buf, ffn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, MEGA_WHERE(6, l), &ffn_smem);
+        const float* ffn_x = mega_rmsnorm_to_smem(x_attn_buf, ffn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, MEGA_WHERE(6, l), (unsigned int)(2 * l + 2), &ffn_smem);
         if (ffn_x == nullptr) return;
 
         for (int row = global_warp; row < INTER; row += total_warps) {
@@ -1494,7 +1697,11 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
+#if MEGA_TILE_READY_SYNC
+        if (mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_GATE_UP, layer_epoch, abort, MEGA_WHERE(7, l)) != 0u) return;
+#else
         if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(7, l)) != 0u) return;
+#endif
 
         bool down_smem = false;
         const float* down_x = mega_stage_x_to_smem(hb_buf, s_x, M * INTER, &down_smem);
@@ -1529,13 +1736,17 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
+#if MEGA_TILE_READY_SYNC
+        if (mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_DOWN, layer_epoch, abort, MEGA_WHERE(8, l)) != 0u) return;
+#else
         if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(8, l)) != 0u) return;
+#endif
         if (wprof != nullptr) iket_range_end(wprof, tok_mlp, tok_payload);
     }
 
     // Final RMSNorm + LM Head + per-CTA online argmax + device greedy verification.
     bool lm_smem = false;
-    const float* lm_x = mega_rmsnorm_to_smem(x_buf, final_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, MEGA_WHERE(9, 0), &lm_smem);
+    const float* lm_x = mega_rmsnorm_to_smem(x_buf, final_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, MEGA_WHERE(9, 0), (unsigned int)(2 * LAYERS + 1), &lm_smem);
     if (lm_x == nullptr) return;
 
     float warp_best_val[MEGA_MAX_M];
@@ -1621,7 +1832,19 @@ extern "C" __global__ void %s%s(
             __syncthreads();
         }
     }
+#if MEGA_TILE_READY_SYNC
+    // Fan-in tile handoff: every CTA publishes its per-CTA argmax to CTA 0;
+    // non-zero CTAs exit immediately without waiting on a grid-wide barrier.
+    mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, 1u);
+    if (blockIdx.x != 0u) {
+        return;
+    }
+    if (mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, gridDim.x, abort, MEGA_WHERE(10, 0)) != 0u) {
+        return;
+    }
+#else
     if (mega_grid_sync(bar_slot, abort, &s_bar_phase, MEGA_WHERE(10, 0)) != 0u) return;
+#endif
 
     if (blockIdx.x == 0u && threadIdx.x == 0u) {
         int targets[MEGA_MAX_M];
@@ -1730,12 +1953,21 @@ func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, e
 		timeout = DefaultBarrierTimeout
 	}
 	budget := fmt.Sprintf("#define MEGA_SYNC_BUDGET_NS %dull\n", timeout.Nanoseconds())
+	spinDef := fmt.Sprintf("#define MEGA_SPIN_LIMIT %dull\n", cfg.effectiveSpinLimit())
+	tileSyncDef := "#define MEGA_TILE_READY_SYNC 0\n"
+	if cfg.TileReadySync {
+		tileSyncDef = "#define MEGA_TILE_READY_SYNC 1\n"
+	}
+	tileSysDef := "#define MEGA_TILE_SYS false\n"
+	if cfg.TileReadySysScope {
+		tileSysDef = "#define MEGA_TILE_SYS true\n"
+	}
 	inv, err := cfg.ropeInvFreq()
 	if err != nil {
 		return "", "", err
 	}
 	table := ropeInvFreqTable(inv)
-	src := wDTypeDef + budget + mega.StepWaitHeader() + fmt.Sprintf(
+	src := wDTypeDef + budget + spinDef + tileSyncDef + tileSysDef + mega.StepWaitHeader() + fmt.Sprintf(
 		llamaDecodeMegakernelTemplate,
 		table,
 		bounds,
@@ -2197,6 +2429,11 @@ func int32SliceToBytes(s []int32) []byte {
 // [LlamaDecodeConfig.BarrierTimeout].
 var ErrBarrierTimeout = errors.New("cudalayer: grid barrier timed out")
 
+// ErrSpinExhausted matches an [*AbortError] whose cause is
+// [mega.AbortSpinExhausted]: a tile-ready or barrier wait exhausted its
+// configured [LlamaDecodeConfig.SpinLimit].
+var ErrSpinExhausted = errors.New("cudalayer: tile wait spin limit exhausted")
+
 // An AbortError reports that the decode megakernel stopped early, at a
 // grid barrier, and the [stepdesc] cause its abort word held: the barrier
 // timed out ([stepdesc.AbortDeadline]) or the host raised one. The
@@ -2290,10 +2527,11 @@ func (e *AbortError) Error() string {
 	return msg
 }
 
-// Is reports whether target is [ErrBarrierTimeout] and e's cause is a
-// barrier deadline.
+// Is reports whether target is [ErrBarrierTimeout] or [ErrSpinExhausted] and
+// e's cause matches.
 func (e *AbortError) Is(target error) bool {
-	return target == ErrBarrierTimeout && e.Cause == mega.AbortDeadline
+	return (target == ErrBarrierTimeout && e.Cause == mega.AbortDeadline) ||
+		(target == ErrSpinExhausted && e.Cause == mega.AbortSpinExhausted)
 }
 
 // TraceLlamaDecodeMegakernelHostEmu runs the persistent Llama decode megakernel
@@ -2451,7 +2689,7 @@ func traceLlamaDecodeMegakernelHostEmu(
 			{Name: "logits_out", CType: "float", Data: make([]byte, m*cfg.VocabSize*4)},
 			{Name: "cta_best_val", CType: "float", Data: make([]byte, m*gridCTAs*4)},
 			{Name: "cta_best_idx", CType: "int", Data: make([]byte, m*gridCTAs*4)},
-			{Name: "bar_slot", CType: "unsigned long long", Data: make([]byte, 8)},
+			{Name: "bar_slot", CType: "unsigned long long", Data: make([]byte, cfg.barSlotWords()*8)},
 			{Name: "abort", CType: "unsigned", Data: binary.LittleEndian.AppendUint32(make([]byte, 0, 4*(4+gridCTAs)), opts.abort)[:4*(4+gridCTAs)]},
 		},
 	})
@@ -2848,7 +3086,7 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 	if runner.dCTABestIdx, err = allocInts(Llama1BMaxVerifyM * cfg.GridCTAs); err != nil {
 		return nil, err
 	}
-	if runner.dBarSlot, err = allocUints(2); err != nil {
+	if runner.dBarSlot, err = allocUints(cfg.barSlotWords() * 2); err != nil {
 		return nil, err
 	}
 	if runner.dAbort, err = allocUints(abortWords); err != nil {
@@ -2913,7 +3151,7 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 	if err := g.dPos.CopyFromHost([]int32{int32(pos)}); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
-	if err := g.dBarSlot.CopyFromHost([]uint32{0, 0}); err != nil {
+	if err := g.dBarSlot.CopyFromHost(make([]uint32, g.cfg.barSlotWords()*2)); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
 	if err := g.dAbort.CopyFromHost(make([]uint32, abortWords)); err != nil {
@@ -3609,7 +3847,7 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 	if runner.dCTABestIdx, err = allocInts(Llama1BMaxVerifyM * cfg.GridCTAs); err != nil {
 		return nil, err
 	}
-	if runner.dBarSlot, err = allocUints(2); err != nil {
+	if runner.dBarSlot, err = allocUints(cfg.barSlotWords() * 2); err != nil {
 		return nil, err
 	}
 	if runner.dAbort, err = allocUints(abortWords); err != nil {

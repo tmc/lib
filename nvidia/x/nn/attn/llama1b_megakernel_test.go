@@ -16,6 +16,7 @@ import (
 	nnspec "github.com/tmc/lib/nvidia/x/nn/spec"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 func TestLlama32_1BRoofline(t *testing.T) {
@@ -641,4 +642,168 @@ func measuredReadGBps(t *testing.T, product string) float64 {
 		t.Fatalf("%s memory ceiling is %s, want measured", product, c.MemoryProvenance)
 	}
 	return c.PeakMemoryGBps
+}
+
+func TestLlama1BMegakernelTileReadySource(t *testing.T) {
+	base := Llama32_1BConfig()
+
+	// Refusal control: TileReadySysScope without TileReadySync must fail validation.
+	bad := base
+	bad.TileReadySysScope = true
+	if err := bad.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("TileReadySysScope without TileReadySync: err = %v, want %v", err, ErrInvalidConfig)
+	}
+
+	// Default config preserves grid-sync mode and zero spin limit.
+	defSrc, _, err := LlamaDecodeMegakernelSource(base)
+	if err != nil {
+		t.Fatalf("LlamaDecodeMegakernelSource(default): %v", err)
+	}
+	for _, want := range []string{
+		"#define MEGA_TILE_READY_SYNC 0",
+		"#define MEGA_TILE_SYS false",
+		"#define MEGA_SPIN_LIMIT 0ull",
+	} {
+		if !strings.Contains(defSrc, want) {
+			t.Fatalf("default source missing %q", want)
+		}
+	}
+
+	// Tile-ready GPU scope with default spin limit.
+	gpuCfg := base
+	gpuCfg.TileReadySync = true
+	gpuSrc, _, err := LlamaDecodeMegakernelSource(gpuCfg)
+	if err != nil {
+		t.Fatalf("LlamaDecodeMegakernelSource(tile-ready gpu): %v", err)
+	}
+	for _, want := range []string{
+		"#define MEGA_TILE_READY_SYNC 1",
+		"#define MEGA_TILE_SYS false",
+		fmt.Sprintf("#define MEGA_SPIN_LIMIT %dull", DefaultSpinLimit),
+		"fence.acq_rel.gpu;",
+		"fence.acq_rel.sys;",
+		"ld.acquire.gpu.global.u64",
+		"ld.acquire.sys.global.u64",
+		"atomicMax(slot, (unsigned long long)epoch << 32);",
+		"atomicAdd(slot, (unsigned long long)n);",
+		"STEPDESC_ABORT_SPIN_EXHAUSTED",
+		"STEPDESC_ABORT_DEADLINE",
+		"eg_wait_ge<SYS>(slot, want, eg_now_ns() + MEGA_SYNC_BUDGET_NS, abort, MEGA_SPIN_LIMIT)",
+		"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM",
+		"mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM",
+		"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD",
+		"mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD",
+		"mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_QKV",
+		"mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_ROPE",
+		"mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_ATTN",
+		"mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_OPROJ",
+		"mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_GATE_UP",
+		"mega_tile_handoff<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_DOWN",
+	} {
+		if !strings.Contains(gpuSrc, want) {
+			t.Fatalf("tile-ready gpu source missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"while (true)",
+		"while (1)",
+		"for (;;)",
+		"for ( ; ; )",
+	} {
+		if strings.Contains(gpuSrc, forbidden) {
+			t.Fatalf("tile-ready source contains unbounded spin loop %q", forbidden)
+		}
+	}
+
+	// Tile-ready SYS scope with explicit spin limit.
+	sysCfg := base
+	sysCfg.TileReadySync = true
+	sysCfg.TileReadySysScope = true
+	sysCfg.SpinLimit = 1024
+	sysSrc, _, err := LlamaDecodeMegakernelSource(sysCfg)
+	if err != nil {
+		t.Fatalf("LlamaDecodeMegakernelSource(tile-ready sys): %v", err)
+	}
+	for _, want := range []string{
+		"#define MEGA_TILE_READY_SYNC 1",
+		"#define MEGA_TILE_SYS true",
+		"#define MEGA_SPIN_LIMIT 1024ull",
+	} {
+		if !strings.Contains(sysSrc, want) {
+			t.Fatalf("tile-ready sys source missing %q", want)
+		}
+	}
+}
+
+func TestLlama1BMegakernelTileReadyHostEmu(t *testing.T) {
+	if _, err := nnhostemu.Compiler(); err != nil {
+		t.Skip(err)
+	}
+
+	cfg := smallLlamaTestConfig(WeightDTypeBF16)
+	cfg.TileReadySync = true
+	cfg.SpinLimit = 4096
+
+	weights, err := NewSyntheticLlamaModelWeights(cfg, 42)
+	if err != nil {
+		t.Fatalf("NewSyntheticLlamaModelWeights: %v", err)
+	}
+	ref, err := NewLlamaCPUReference(cfg, weights)
+	if err != nil {
+		t.Fatalf("NewLlamaCPUReference: %v", err)
+	}
+
+	// 1. M=1 greedy parity and IKET DAG verification with tile-ready sync.
+	cpuNext, cpuLogits, err := ref.StepDecode(5, 0)
+	if err != nil {
+		t.Fatalf("ref.StepDecode: %v", err)
+	}
+	trace, res, gotLogits, _, _, err := TraceLlamaDecodeMegakernelHostEmu(
+		context.Background(), cfg, weights, 5, nil, 0, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("TraceLlamaDecodeMegakernelHostEmu(tile-ready): %v", err)
+	}
+	if res.NextTokenID != cpuNext {
+		t.Fatalf("tile-ready NextTokenID = %d, want %d", res.NextTokenID, cpuNext)
+	}
+	if d := maxAbsFloat32SliceDiff(gotLogits, cpuLogits); d > 1e-4 {
+		t.Fatalf("tile-ready max logit diff = %g, want <= 1e-4", d)
+	}
+	dag, err := LlamaMegakernelIKETDAG()
+	if err != nil {
+		t.Fatalf("LlamaMegakernelIKETDAG: %v", err)
+	}
+	if _, viols, err := dag.CheckTraceWithOptions(trace, iket.DAGCheckOptions{
+		Scope:         iket.ScopeBlock,
+		PairByPayload: true,
+	}); err != nil || len(viols) != 0 {
+		t.Fatalf("tile-ready IKET DAG check: err=%v viols=%+v", err, viols)
+	}
+
+	// 2. Bounded spin-abort control: with 2 CTAs on sequential hostemu and
+	// SpinLimit=64, CTA 0 must abort with ErrSpinExhausted rather than hang.
+	spinCfg := cfg
+	spinCfg.SpinLimit = 64
+	_, abortRes, abortLogits, _, _, err := traceLlamaDecodeMegakernelHostEmu(
+		context.Background(), spinCfg, weights, 5, nil, 0, nil, nil, hostEmuOptions{gridCTAs: 2},
+	)
+	var ae *AbortError
+	if !errors.As(err, &ae) || ae.Cause != mega.AbortSpinExhausted {
+		t.Fatalf("spin-abort err = %v, want *AbortError with cause %d", err, mega.AbortSpinExhausted)
+	}
+	if !errors.Is(err, ErrSpinExhausted) {
+		t.Fatalf("errors.Is(%v, ErrSpinExhausted) = false, want true", err)
+	}
+	if ae.Barrier != "embed" || ae.Layer != -1 || ae.Epoch != 1 || ae.Arrived != 1 || !slices.Equal(ae.Missing, []BarrierCTA{{1, 0}}) {
+		t.Fatalf("spin-abort details = %+v, want barrier=embed layer=-1 epoch=1 arrived=1 missing=[{1 0}]", ae)
+	}
+	if abortRes.AcceptedCount != 0 || abortRes.NewPos != 0 {
+		t.Fatalf("after spin-abort AcceptedCount=%d NewPos=%d, want 0, 0", abortRes.AcceptedCount, abortRes.NewPos)
+	}
+	for i, v := range abortLogits {
+		if v != 0 {
+			t.Fatalf("after spin-abort logits[%d] = %g, want 0", i, v)
+		}
+	}
 }
