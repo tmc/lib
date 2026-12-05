@@ -262,3 +262,57 @@ func TestSaturatedReplay(t *testing.T) {
 		t.Errorf("bound %d at %v, want at most %d", r.Value, r.Model, smallCex)
 	}
 }
+
+// scaled is p1*65536 carried to the address by a zero extension: it fits
+// in 2^32-1 exactly when p1 <= 65535.
+const scaled = `.visible .entry scaled(.param .u64 scaled_param_0, .param .u32 scaled_param_1) {
+.reg .b32 %r<6>;
+.reg .b64 %rd<4>;
+ld.param.u64 %rd0, [scaled_param_0];
+ld.param.u32 %r0, [scaled_param_1];
+mul.lo.s32 %r3, %r0, 65536;
+cvt.u64.u32 %rd1, %r3;
+add.s64 %rd2, %rd0, %rd1;
+ld.global.u8 %r4, [%rd2];
+ret;
+}
+`
+
+// TestContractEdge holds scaled to p1 <= Hi on both sides of the edge:
+// PROVED at Hi = 65535 and COUNTEREXAMPLE at 65536, with p1 = 65536 and
+// a replay past the limit. The solver must see the contract's interval
+// exactly: a narrower one proves the unsafe contract, a wider one refutes
+// the safe one.
+func TestContractEdge(t *testing.T) {
+	s := z3(t)
+	for _, tt := range []struct {
+		hi   int64
+		want Verdict
+	}{
+		{65535, Proved},
+		{65536, Counterexample},
+	} {
+		k := contract(map[string]ptxhazard.Interval{"p1": {Lo: 0, Hi: tt.hi}}, ptxhazard.Interval{}, ptxhazard.Interval{})
+		c := &Checker{Solver: s, Contract: func(string) *ptxhazard.Contract { return k }}
+		krs, err := c.Check(context.Background(), []byte(header+scaled), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(krs) != 1 || len(krs[0].Sites) != 1 {
+			t.Fatalf("p1 <= %d: got %+v, want one kernel with one site", tt.hi, krs)
+		}
+		r := krs[0].Sites[0]
+		if r.Verdict != tt.want || krs[0].Verdict != tt.want {
+			t.Fatalf("p1 <= %d: site %v, kernel %v (%s), want %v", tt.hi, r.Verdict, krs[0].Verdict, r.Reason, tt.want)
+		}
+		if tt.want != Counterexample {
+			continue
+		}
+		if r.Model["p1"] != tt.hi {
+			t.Errorf("p1 <= %d: model %v, want p1 = %d", tt.hi, r.Model, tt.hi)
+		}
+		if r.Replay.Hi <= math.MaxUint32 {
+			t.Errorf("p1 <= %d: replay %v, want past %d", tt.hi, r.Replay, uint64(math.MaxUint32))
+		}
+	}
+}
