@@ -80,6 +80,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [isa/ptx/ptxaddr](isa/ptx/ptxaddr/) | Package ptxaddr reports local PTX address hazards for review. |
 | [isa/ptx/ptxast](isa/ptx/ptxast/) | Package ptxast is a typed syntax tree for PTX, with a parser and a printer. |
 | [isa/ptx/ptxbuild](isa/ptx/ptxbuild/) | Package ptxbuild builds PTX modules in Go. |
+| [isa/ptx/ptxdrf](isa/ptx/ptxdrf/) | Package ptxdrf decides, for a bounded unit of a PTX kernel, whether every pair of conflicting shared-memory accesses is ordered by happens-before. |
 | [isa/ptx/ptxequiv](isa/ptx/ptxequiv/) | Package ptxequiv gives PTX kernels a bit-precise semantics for package equiv: Kernel.Effect translates a kernel into the guarded loads and stores of one symbolic thread, and Kernel.Run executes one thread on concrete values to replay counterexamples. |
 | [isa/ptx/ptxpass](isa/ptx/ptxpass/) | Package ptxpass analyses and rewrites PTX syntax trees from package ptxast. |
 | [isa/ptxsync](isa/ptxsync/) | Package ptxsync checks conservative subsets of PTX synchronization. |
@@ -176,3 +177,4 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [tile/prefill](tile/prefill/) | Package prefill lowers block-FP8 prefill projections to Tile IR. |
 | [tile/tcgen05](tile/tcgen05/) | Package tcgen05 implements Blackwell (sm_100a, sm_103a, sm_100f, sm_103f) and Vera Rubin (sm_107a, sm_107f) Tensor Memory (TMEM) Fifth- and Sixth-Generation Tensor Core (tcgen05 / PTX ISA 9.4), FlashAttention-4 paged and absorbed Multi-head Latent Attention (MLA), 2:4 structured sparsity and spcompress, and Cluster Launch Control (CLC) kernel emitters, hardware descriptors, and GB200/GB300/VR200 residency planners. |
 | [tile/tcgen05/mmaarith](tile/tcgen05/mmaarith/) | Package mmaarith models NVIDIA Blackwell tcgen05 dot and accumulator arithmetic with integers. |
+| [tile/tilesync](tile/tilesync/) | Package tilesync models MegaOps-style (arXiv 2611.16248) per-data-tile integer-semaphore synchronization with GB10 forward-progress safety. |
