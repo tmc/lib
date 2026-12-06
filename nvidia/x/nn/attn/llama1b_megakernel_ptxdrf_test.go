@@ -1,0 +1,745 @@
+package attn
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxdrf"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/iket/ring"
+)
+
+// Representative PTX lowered from the tile-ready sync primitives in
+// llama1b_megakernel.go (mega_tile_signal / mega_tile_wait / eg_wait_ge).
+// MEGA_SLOT_RMSNORM = 1 (byte offset +8 on bar_slot);
+// MEGA_SLOT_LM_HEAD = 8 (byte offset +64 on bar_slot).
+const (
+	// RMSNorm 1-to-N producer (CTA 0): multi-thread st.global.cg.f32 into
+	// norm_out_global, CTA gather bar.sync 0, thread-0 fence.acq_rel.gpu +
+	// epoch-tagged atomicMax/atomicAdd on bar_slot + MEGA_SLOT_RMSNORM (+8).
+	llamaRMSNormProdGPUPTX = `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry llama_rmsnorm_prod(
+	.param .u64 tile_data,
+	.param .u64 bar_slot,
+	.param .u32 norm_epoch
+)
+{
+	.reg .pred %p<2>;
+	.reg .b32 %r<4>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<8>;
+	ld.param.u64 %rd1, [tile_data];
+	ld.param.u64 %rd2, [bar_slot];
+	ld.param.u32 %r2, [norm_epoch];
+	mov.f32 %f1, 0f3F800000;
+	st.global.cg.f32 [%rd1], %f1;
+	bar.sync 0;
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra L_done;
+	fence.acq_rel.gpu;
+	cvt.u64.u32 %rd4, %r2;
+	shl.b64 %rd5, %rd4, 32;
+	add.s64 %rd3, %rd2, 8;
+	atom.global.max.u64 %rd6, [%rd3], %rd5;
+	atom.global.add.u64 %rd7, [%rd3], 1;
+L_done:
+	ret;
+}
+`
+
+	// RMSNorm 1-to-N consumer (CTAs 1..N-1): thread-0 bounded acquire-poll
+	// loop (ld.acquire.gpu.global.u64) on bar_slot + 8, fence.acq_rel.gpu,
+	// CTA broadcast bar.sync 0, then all-thread QKV ld.global.cg.f32.
+	llamaRMSNormConsGPUPTX = `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry llama_rmsnorm_cons(
+	.param .u64 tile_data,
+	.param .u64 bar_slot,
+	.param .u32 norm_epoch
+)
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<4>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<8>;
+	ld.param.u64 %rd1, [tile_data];
+	ld.param.u64 %rd2, [bar_slot];
+	ld.param.u32 %r2, [norm_epoch];
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra L_join;
+	cvt.u64.u32 %rd4, %r2;
+	shl.b64 %rd5, %rd4, 32;
+	or.b64 %rd5, %rd5, 1;
+	add.s64 %rd3, %rd2, 8;
+	mov.u64 %rd6, 0;
+L_spin:
+	ld.acquire.gpu.global.u64 %rd7, [%rd3];
+	setp.ge.u64 %p2, %rd7, %rd5;
+	@%p2 bra L_acquired;
+	add.u64 %rd6, %rd6, 1;
+	setp.lt.u64 %p3, %rd6, 16777216;
+	@%p3 bra L_spin;
+	bra L_abort;
+L_acquired:
+	fence.acq_rel.gpu;
+L_join:
+	bar.sync 0;
+	ld.global.cg.f32 %f1, [%rd1];
+L_abort:
+	ret;
+}
+`
+
+	// RMSNorm 1-to-N consumer with rotated spin-wait loop (L_spin placed
+	// textually after L_body, matching nvcc loop rotation on sm_80/sm_90).
+	llamaRMSNormConsRotatedGPUPTX = `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry llama_rmsnorm_cons_rotated(
+	.param .u64 tile_data,
+	.param .u64 bar_slot,
+	.param .u32 norm_epoch
+)
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<4>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<8>;
+	ld.param.u64 %rd1, [tile_data];
+	ld.param.u64 %rd2, [bar_slot];
+	ld.param.u32 %r2, [norm_epoch];
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra L_join;
+	cvt.u64.u32 %rd4, %r2;
+	shl.b64 %rd5, %rd4, 32;
+	or.b64 %rd5, %rd5, 1;
+	add.s64 %rd3, %rd2, 8;
+	mov.u64 %rd6, 0;
+	bra L_spin;
+L_body:
+	ld.global.cg.f32 %f1, [%rd1];
+	ret;
+L_spin:
+	ld.acquire.gpu.global.u64 %rd7, [%rd3];
+	setp.ge.u64 %p2, %rd7, %rd5;
+	@%p2 bra L_acquired;
+	add.u64 %rd6, %rd6, 1;
+	setp.lt.u64 %p3, %rd6, 16777216;
+	@%p3 bra L_spin;
+	ret;
+L_acquired:
+	fence.acq_rel.gpu;
+L_join:
+	bar.sync 0;
+	bra L_body;
+}
+`
+
+	// LM-head N-to-1 fan-in producer (all CTAs): writes cta_best_val, CTA
+	// gather bar.sync 0, thread-0 fence.acq_rel.gpu + epoch-tagged
+	// atomicMax/atomicAdd on bar_slot + MEGA_SLOT_LM_HEAD (+64).
+	llamaLMHeadProdGPUPTX = `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry llama_lmhead_prod(
+	.param .u64 tile_data,
+	.param .u64 bar_slot
+)
+{
+	.reg .pred %p<2>;
+	.reg .b32 %r<4>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<8>;
+	ld.param.u64 %rd1, [tile_data];
+	ld.param.u64 %rd2, [bar_slot];
+	mov.f32 %f1, 0f40000000;
+	st.global.cg.f32 [%rd1], %f1;
+	bar.sync 0;
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra L_done;
+	fence.acq_rel.gpu;
+	mov.u64 %rd5, 4294967296;
+	add.s64 %rd3, %rd2, 64;
+	atom.global.max.u64 %rd6, [%rd3], %rd5;
+	atom.global.add.u64 %rd7, [%rd3], 1;
+L_done:
+	ret;
+}
+`
+
+	// LM-head N-to-1 fan-in consumer (CTA 0): thread-0 bounded acquire-poll
+	// loop on bar_slot + 64 waiting for (1<<32)|gridDim.x, fence.acq_rel.gpu,
+	// CTA broadcast bar.sync 0, then ld.global.cg.f32 from cta_best_val.
+	llamaLMHeadConsGPUPTX = `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry llama_lmhead_cons(
+	.param .u64 tile_data,
+	.param .u64 bar_slot,
+	.param .u32 grid_ctas
+)
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<4>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<8>;
+	ld.param.u64 %rd1, [tile_data];
+	ld.param.u64 %rd2, [bar_slot];
+	ld.param.u32 %r2, [grid_ctas];
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra L_join;
+	cvt.u64.u32 %rd4, %r2;
+	or.b64 %rd5, %rd4, 4294967296;
+	add.s64 %rd3, %rd2, 64;
+	mov.u64 %rd6, 0;
+L_spin:
+	ld.acquire.gpu.global.u64 %rd7, [%rd3];
+	setp.ge.u64 %p2, %rd7, %rd5;
+	@%p2 bra L_acquired;
+	add.u64 %rd6, %rd6, 1;
+	setp.lt.u64 %p3, %rd6, 16777216;
+	@%p3 bra L_spin;
+	bra L_abort;
+L_acquired:
+	fence.acq_rel.gpu;
+L_join:
+	bar.sync 0;
+	ld.global.cg.f32 %f1, [%rd1];
+L_abort:
+	ret;
+}
+`
+
+	// LM-head N-to-1 consumer with rotated spin-wait loop.
+	llamaLMHeadConsRotatedGPUPTX = `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry llama_lmhead_cons_rotated(
+	.param .u64 tile_data,
+	.param .u64 bar_slot,
+	.param .u32 grid_ctas
+)
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<4>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<8>;
+	ld.param.u64 %rd1, [tile_data];
+	ld.param.u64 %rd2, [bar_slot];
+	ld.param.u32 %r2, [grid_ctas];
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra L_join;
+	cvt.u64.u32 %rd4, %r2;
+	or.b64 %rd5, %rd4, 4294967296;
+	add.s64 %rd3, %rd2, 64;
+	mov.u64 %rd6, 0;
+	bra L_spin;
+L_body:
+	ld.global.cg.f32 %f1, [%rd1];
+	ret;
+L_spin:
+	ld.acquire.gpu.global.u64 %rd7, [%rd3];
+	setp.ge.u64 %p2, %rd7, %rd5;
+	@%p2 bra L_acquired;
+	add.u64 %rd6, %rd6, 1;
+	setp.lt.u64 %p3, %rd6, 16777216;
+	@%p3 bra L_spin;
+	ret;
+L_acquired:
+	fence.acq_rel.gpu;
+L_join:
+	bar.sync 0;
+	bra L_body;
+}
+`
+)
+
+func promotePTXToSysScope(ptx string) string {
+	s := strings.ReplaceAll(ptx, "fence.acq_rel.gpu;", "fence.acq_rel.sys;")
+	return strings.ReplaceAll(s, "ld.acquire.gpu.global.u64", "ld.acquire.sys.global.u64")
+}
+
+func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
+	t.Run("source_contract", func(t *testing.T) {
+		base := Llama32_1BConfig()
+		cases := []struct {
+			name     string
+			sysScope bool
+			spin     uint64
+			want     []string
+		}{
+			{
+				name:     "gpu_scope",
+				sysScope: false,
+				want: []string{
+					"#define MEGA_TILE_READY_SYNC 1",
+					"#define MEGA_TILE_SYS false",
+					fmt.Sprintf("#define MEGA_SPIN_LIMIT %dull", DefaultSpinLimit),
+					"fence.acq_rel.gpu;",
+					"ld.acquire.gpu.global.u64",
+					"mega_tile_fence_release<SYS>();",
+					"mega_tile_fence_acquire<SYS>();",
+					"atomicMax(slot, (unsigned long long)epoch << 32);",
+					"atomicAdd(slot, (unsigned long long)n);",
+					"eg_wait_ge<SYS>(slot, want, eg_now_ns() + MEGA_SYNC_BUDGET_NS, abort, MEGA_SPIN_LIMIT)",
+					"STEPDESC_ABORT_SPIN_EXHAUSTED",
+					"STEPDESC_ABORT_DEADLINE",
+					"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u);",
+					"mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u, abort, where)",
+					"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, 1u);",
+					"mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, gridDim.x, abort, MEGA_WHERE(10, 0))",
+				},
+			},
+			{
+				name:     "sys_scope",
+				sysScope: true,
+				spin:     2048,
+				want: []string{
+					"#define MEGA_TILE_READY_SYNC 1",
+					"#define MEGA_TILE_SYS true",
+					"#define MEGA_SPIN_LIMIT 2048ull",
+					"fence.acq_rel.sys;",
+					"ld.acquire.sys.global.u64",
+					"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u);",
+					"mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u, abort, where)",
+					"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, 1u);",
+					"mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, gridDim.x, abort, MEGA_WHERE(10, 0))",
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				cfg := base
+				cfg.TileReadySync = true
+				cfg.TileReadySysScope = tc.sysScope
+				cfg.SpinLimit = tc.spin
+				src, _, err := LlamaDecodeMegakernelSource(cfg)
+				if err != nil {
+					t.Fatalf("LlamaDecodeMegakernelSource: %v", err)
+				}
+				for _, snippet := range tc.want {
+					if !strings.Contains(src, snippet) {
+						t.Errorf("emitted tile-ready CUDA source missing %q", snippet)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("valid_handoffs", func(t *testing.T) {
+		gpuOpt := ptxdrf.HandoffOptions{
+			MinScope:            ptxdrf.ScopeGPU,
+			MultiThreadProducer: true,
+			MultiThreadConsumer: true,
+			SemParam:            "bar_slot",
+			DataParam:           "tile_data",
+		}
+		sysOpt := gpuOpt
+		sysOpt.MinScope = ptxdrf.ScopeSys
+
+		cases := []struct {
+			name      string
+			prod      string
+			cons      string
+			opt       ptxdrf.HandoffOptions
+			wantScope ptxdrf.MemScope
+		}{
+			{
+				name:      "rmsnorm_1_to_N_gpu",
+				prod:      llamaRMSNormProdGPUPTX,
+				cons:      llamaRMSNormConsGPUPTX,
+				opt:       gpuOpt,
+				wantScope: ptxdrf.ScopeGPU,
+			},
+			{
+				name:      "rmsnorm_1_to_N_gpu_rotated_spin",
+				prod:      llamaRMSNormProdGPUPTX,
+				cons:      llamaRMSNormConsRotatedGPUPTX,
+				opt:       gpuOpt,
+				wantScope: ptxdrf.ScopeGPU,
+			},
+			{
+				name:      "rmsnorm_1_to_N_sys",
+				prod:      promotePTXToSysScope(llamaRMSNormProdGPUPTX),
+				cons:      promotePTXToSysScope(llamaRMSNormConsRotatedGPUPTX),
+				opt:       sysOpt,
+				wantScope: ptxdrf.ScopeSys,
+			},
+			{
+				name:      "lmhead_N_to_1_gpu",
+				prod:      llamaLMHeadProdGPUPTX,
+				cons:      llamaLMHeadConsGPUPTX,
+				opt:       gpuOpt,
+				wantScope: ptxdrf.ScopeGPU,
+			},
+			{
+				name:      "lmhead_N_to_1_gpu_rotated_spin",
+				prod:      llamaLMHeadProdGPUPTX,
+				cons:      llamaLMHeadConsRotatedGPUPTX,
+				opt:       gpuOpt,
+				wantScope: ptxdrf.ScopeGPU,
+			},
+			{
+				name:      "lmhead_N_to_1_sys",
+				prod:      promotePTXToSysScope(llamaLMHeadProdGPUPTX),
+				cons:      promotePTXToSysScope(llamaLMHeadConsRotatedGPUPTX),
+				opt:       sysOpt,
+				wantScope: ptxdrf.ScopeSys,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				rep, err := ptxdrf.CheckTileHandoff([]byte(tc.prod), []byte(tc.cons), tc.opt)
+				if err != nil {
+					t.Fatalf("CheckTileHandoff: %v", err)
+				}
+				if rep.Verdict != ptxdrf.Proved || len(rep.Findings) != 0 {
+					t.Fatalf("Verdict = %v, Findings = %+v; want %v with 0 findings", rep.Verdict, rep.Findings, ptxdrf.Proved)
+				}
+				if rep.ProducerSignalLine == 0 || rep.ConsumerAcquireLine == 0 {
+					t.Errorf("signal/acquire lines = (%d, %d), want both non-zero", rep.ProducerSignalLine, rep.ConsumerAcquireLine)
+				}
+				if rep.ProducerScope < tc.wantScope || rep.ConsumerScope < tc.wantScope {
+					t.Errorf("scopes = (prod:%s, cons:%s), want >= %s", rep.ProducerScope, rep.ConsumerScope, tc.wantScope)
+				}
+			})
+		}
+	})
+
+	t.Run("mutated_handoffs", func(t *testing.T) {
+		gpuOpt := ptxdrf.HandoffOptions{
+			MinScope:            ptxdrf.ScopeGPU,
+			MultiThreadProducer: true,
+			MultiThreadConsumer: true,
+			SemParam:            "bar_slot",
+			DataParam:           "tile_data",
+		}
+		sysOpt := gpuOpt
+		sysOpt.MinScope = ptxdrf.ScopeSys
+
+		mustReplace := func(t *testing.T, src, old, repl string) string {
+			t.Helper()
+			if !strings.Contains(src, old) {
+				t.Fatalf("mutation target %q not found in PTX fixture", old)
+			}
+			return strings.Replace(src, old, repl, 1)
+		}
+
+		cases := []struct {
+			name     string
+			prod     string
+			cons     string
+			opt      ptxdrf.HandoffOptions
+			wantSide string
+			wantKind ptxdrf.HandoffFindingKind
+		}{
+			{
+				name:     "rmsnorm_drop_producer_release_fence",
+				prod:     mustReplace(t, llamaRMSNormProdGPUPTX, "fence.acq_rel.gpu;", ""),
+				cons:     llamaRMSNormConsGPUPTX,
+				opt:      gpuOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingMissingRelease,
+			},
+			{
+				name:     "rmsnorm_downgrade_producer_fence_to_cta",
+				prod:     mustReplace(t, llamaRMSNormProdGPUPTX, "fence.acq_rel.gpu;", "fence.acq_rel.cta;"),
+				cons:     llamaRMSNormConsGPUPTX,
+				opt:      gpuOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingUnderscopedSync,
+			},
+			{
+				name:     "rmsnorm_drop_producer_cta_gather",
+				prod:     mustReplace(t, llamaRMSNormProdGPUPTX, "bar.sync 0;", ""),
+				cons:     llamaRMSNormConsGPUPTX,
+				opt:      gpuOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingMissingGather,
+			},
+			{
+				name: "rmsnorm_drop_consumer_acquire_and_fence",
+				prod: llamaRMSNormProdGPUPTX,
+				cons: mustReplace(t,
+					mustReplace(t, llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.relaxed.gpu.global.u64"),
+					"fence.acq_rel.gpu;", "",
+				),
+				opt:      gpuOpt,
+				wantSide: "consumer",
+				wantKind: ptxdrf.FindingWeakConsumerPoll,
+			},
+			{
+				name:     "rmsnorm_volatile_consumer_poll",
+				prod:     llamaRMSNormProdGPUPTX,
+				cons:     mustReplace(t, llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.volatile.global.u64"),
+				opt:      gpuOpt,
+				wantSide: "consumer",
+				wantKind: ptxdrf.FindingWeakConsumerPoll,
+			},
+			{
+				name: "rmsnorm_downgrade_consumer_to_cta",
+				prod: llamaRMSNormProdGPUPTX,
+				cons: mustReplace(t,
+					mustReplace(t, llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.acquire.cta.global.u64"),
+					"fence.acq_rel.gpu;", "fence.acq_rel.cta;",
+				),
+				opt:      gpuOpt,
+				wantSide: "consumer",
+				wantKind: ptxdrf.FindingUnderscopedSync,
+			},
+			{
+				name:     "rmsnorm_drop_consumer_cta_broadcast",
+				prod:     llamaRMSNormProdGPUPTX,
+				cons:     mustReplace(t, llamaRMSNormConsGPUPTX, "bar.sync 0;", ""),
+				opt:      gpuOpt,
+				wantSide: "consumer",
+				wantKind: ptxdrf.FindingMissingBroadcast,
+			},
+			{
+				name:     "lmhead_drop_producer_release_fence",
+				prod:     mustReplace(t, llamaLMHeadProdGPUPTX, "fence.acq_rel.gpu;", ""),
+				cons:     llamaLMHeadConsGPUPTX,
+				opt:      gpuOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingMissingRelease,
+			},
+			{
+				name:     "lmhead_downgrade_producer_fence_to_cta",
+				prod:     mustReplace(t, llamaLMHeadProdGPUPTX, "fence.acq_rel.gpu;", "fence.acq_rel.cta;"),
+				cons:     llamaLMHeadConsRotatedGPUPTX,
+				opt:      gpuOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingUnderscopedSync,
+			},
+			{
+				name: "lmhead_drop_consumer_acquire_and_fence",
+				prod: llamaLMHeadProdGPUPTX,
+				cons: mustReplace(t,
+					mustReplace(t, llamaLMHeadConsRotatedGPUPTX, "ld.acquire.gpu.global.u64", "ld.relaxed.gpu.global.u64"),
+					"fence.acq_rel.gpu;", "",
+				),
+				opt:      gpuOpt,
+				wantSide: "consumer",
+				wantKind: ptxdrf.FindingWeakConsumerPoll,
+			},
+			{
+				name:     "gpu_scope_rejected_under_sys_requirement",
+				prod:     llamaRMSNormProdGPUPTX,
+				cons:     llamaRMSNormConsGPUPTX,
+				opt:      sysOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingUnderscopedSync,
+			},
+			{
+				name:     "mismatched_slot_offset_rmsnorm_vs_lmhead",
+				prod:     llamaRMSNormProdGPUPTX,
+				cons:     llamaLMHeadConsGPUPTX,
+				opt:      gpuOpt,
+				wantSide: "handoff",
+				wantKind: ptxdrf.FindingSemaphoreMismatch,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				rep, err := ptxdrf.CheckTileHandoff([]byte(tc.prod), []byte(tc.cons), tc.opt)
+				if err != nil {
+					t.Fatalf("CheckTileHandoff: %v", err)
+				}
+				if rep.Verdict != ptxdrf.Racy {
+					t.Fatalf("Verdict = %v, want %v (findings = %+v)", rep.Verdict, ptxdrf.Racy, rep.Findings)
+				}
+				found := false
+				for _, f := range rep.Findings {
+					if f.Side == tc.wantSide && f.Kind == tc.wantKind {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("findings = %+v, want finding with Side=%q Kind=%q", rep.Findings, tc.wantSide, tc.wantKind)
+				}
+			})
+		}
+	})
+}
+
+// ptxdrfNativeHarnessEntries appends thin __global__ entry wrappers to the
+// real emitted LlamaDecodeMegakernelSource so nvcc compiles the exact
+// mega_tile_signal<MEGA_TILE_SYS> and mega_tile_wait<MEGA_TILE_SYS> device
+// helpers into standalone producer/consumer PTX entries for CheckTileHandoff.
+const ptxdrfNativeHarnessEntries = `
+extern "C" __global__ void ptxdrf_rmsnorm_prod(
+    float* norm_out,
+    unsigned long long* bar_slot,
+    unsigned int norm_epoch
+) {
+    mega_st_cg(norm_out + threadIdx.x, 1.0f);
+    mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u);
+}
+
+extern "C" __global__ void ptxdrf_rmsnorm_cons(
+    const float* norm_out,
+    unsigned long long* bar_slot,
+    unsigned int norm_epoch,
+    float* dst
+) {
+    if (mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u, nullptr, MEGA_WHERE(1, 0)) != 0u) {
+        return;
+    }
+    dst[threadIdx.x] = mega_ld_cg(norm_out + threadIdx.x);
+}
+
+extern "C" __global__ void ptxdrf_lmhead_prod(
+    float* cta_best_val,
+    unsigned long long* bar_slot
+) {
+    mega_st_cg(cta_best_val + threadIdx.x, 2.0f);
+    mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, 1u);
+}
+
+extern "C" __global__ void ptxdrf_lmhead_cons(
+    const float* cta_best_val,
+    unsigned long long* bar_slot,
+    unsigned int expected_ctas,
+    float* dst
+) {
+    if (expected_ctas == 0u) {
+        return;
+    }
+    if (mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, expected_ctas, nullptr, MEGA_WHERE(10, 0)) != 0u) {
+        return;
+    }
+    dst[threadIdx.x] = mega_ld_cg(cta_best_val + threadIdx.x);
+}
+`
+
+func TestLlama1BMegakernelTileReadyPTXDRFNative(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_PTXDRF_NATIVE_TEST") != "1" {
+		t.Skip("set LLAMA_MEGAKERNEL_PTXDRF_NATIVE_TEST=1 to compile emitted tile-ready CUDA source with nvcc -ptx and run ptxdrf")
+	}
+
+	nvcc, _ := cudatest.NVCC(t)
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cudaprofile.cuh"), []byte(ring.Header), 0o644); err != nil {
+		t.Fatalf("write cudaprofile.cuh: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "iket.cuh"), []byte(iket.Header), 0o644); err != nil {
+		t.Fatalf("write iket.cuh: %v", err)
+	}
+
+	modes := []struct {
+		name      string
+		sysScope  bool
+		wantScope ptxdrf.MemScope
+	}{
+		{name: "gpu_scope", sysScope: false, wantScope: ptxdrf.ScopeGPU},
+		{name: "sys_scope", sysScope: true, wantScope: ptxdrf.ScopeSys},
+	}
+
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			cfg := Llama32_1BConfig()
+			cfg.TileReadySync = true
+			cfg.TileReadySysScope = mode.sysScope
+
+			src, entry, err := LlamaDecodeMegakernelSource(cfg)
+			if err != nil {
+				t.Fatalf("LlamaDecodeMegakernelSource: %v", err)
+			}
+
+			cuPath := filepath.Join(dir, "llama1b_tile_ready_"+mode.name+".cu")
+			ptxPath := filepath.Join(dir, "llama1b_tile_ready_"+mode.name+".ptx")
+			if err := os.WriteFile(cuPath, []byte(src+ptxdrfNativeHarnessEntries), 0o644); err != nil {
+				t.Fatalf("write %s: %v", cuPath, err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+
+			cmd := exec.CommandContext(ctx, nvcc, "-ptx", "-arch=sm_80", "-I", dir, "-o", ptxPath, cuPath)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("nvcc -ptx (%s): %v\n%s", mode.name, err, stderr.String())
+			}
+
+			ptxBytes, err := os.ReadFile(ptxPath)
+			if err != nil {
+				t.Fatalf("read %s: %v", ptxPath, err)
+			}
+
+			// Verify the full emitted megakernel entry is present and parses cleanly.
+			mod, err := ptxast.Parse(ptxBytes)
+			if err != nil {
+				t.Fatalf("ptxast.Parse(%s): %v", mode.name, err)
+			}
+			foundMain := false
+			for _, d := range mod.Decls {
+				if fn, ok := d.(*ptxast.Func); ok && fn.Entry && fn.Name == entry {
+					foundMain = true
+					break
+				}
+			}
+			if !foundMain {
+				t.Fatalf("compiled PTX missing main megakernel entry %q", entry)
+			}
+
+			handoffs := []struct {
+				name string
+				prod string
+				cons string
+			}{
+				{name: "rmsnorm_1_to_N", prod: "ptxdrf_rmsnorm_prod", cons: "ptxdrf_rmsnorm_cons"},
+				{name: "lmhead_N_to_1", prod: "ptxdrf_lmhead_prod", cons: "ptxdrf_lmhead_cons"},
+			}
+			for _, h := range handoffs {
+				t.Run(h.name, func(t *testing.T) {
+					rep, err := ptxdrf.CheckTileHandoff(ptxBytes, nil, ptxdrf.HandoffOptions{
+						ProducerEntry:       h.prod,
+						ConsumerEntry:       h.cons,
+						MinScope:            mode.wantScope,
+						MultiThreadProducer: true,
+						MultiThreadConsumer: true,
+					})
+					if err != nil {
+						t.Fatalf("CheckTileHandoff(%s->%s): %v", h.prod, h.cons, err)
+					}
+					if rep.Verdict != ptxdrf.Proved || len(rep.Findings) != 0 {
+						t.Fatalf("Verdict = %v, Findings = %+v; want %v with 0 findings", rep.Verdict, rep.Findings, ptxdrf.Proved)
+					}
+					if rep.ProducerScope < mode.wantScope || rep.ConsumerScope < mode.wantScope {
+						t.Errorf("scopes = (prod:%s, cons:%s), want >= %s", rep.ProducerScope, rep.ConsumerScope, mode.wantScope)
+					}
+				})
+			}
+		})
+	}
+}
