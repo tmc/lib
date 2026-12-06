@@ -29,3 +29,25 @@ func ExampleSymmBufferManager() {
 	// Output:
 	// largest=ep_prefill:65536 viewOffset=0 sm=24/124
 }
+
+func ExampleLayout_PlanGINWindows() {
+	l, err := ncclx.NewLayout(ncclx.Config{
+		S:      64,
+		H:      1024,
+		K:      4,
+		E:      32,
+		R:      8,
+		NumSMs: 32,
+	}, 1<<21, 1<<21)
+	if err != nil {
+		panic(err)
+	}
+	plan, err := l.PlanGINWindows(4, true)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("windows=%v contexts=%d signals=%d\n",
+		plan.WindowNames, plan.Requirements.GinContexts, plan.Requirements.GinSignals)
+	// Output:
+	// windows=[hidden_buf meta_buf] contexts=4 signals=4
+}
