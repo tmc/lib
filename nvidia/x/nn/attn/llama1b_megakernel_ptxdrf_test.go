@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxdrf"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
@@ -642,12 +643,27 @@ extern "C" __global__ void ptxdrf_lmhead_cons(
 
 func TestLlama1BMegakernelTileReadyPTXDRFNative(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_PTXDRF_NATIVE_TEST") != "1" {
-		t.Skip("set LLAMA_MEGAKERNEL_PTXDRF_NATIVE_TEST=1 to compile emitted tile-ready CUDA source with nvcc -ptx and run ptxdrf")
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_PTXDRF_NATIVE_TEST=1 required")
+	}
+	if _, err := lock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
 
 	nvcc, _ := cudatest.NVCC(t)
 
-	dir := t.TempDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	tmpBase := filepath.Join(home, "tmp")
+	if err := os.MkdirAll(tmpBase, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s): %v", tmpBase, err)
+	}
+	dir, err := os.MkdirTemp(tmpBase, "llama1b-ptxdrf-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	if err := os.WriteFile(filepath.Join(dir, "cudaprofile.cuh"), []byte(ring.Header), 0o644); err != nil {
 		t.Fatalf("write cudaprofile.cuh: %v", err)
 	}
