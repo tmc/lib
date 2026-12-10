@@ -8,8 +8,6 @@
 package cudss
 
 import (
-	"github.com/ebitengine/purego"
-	"sync"
 	"unsafe"
 )
 
@@ -158,38 +156,29 @@ func SetDataArray[T ParamElement](handle Handle, data Data, param DataParam, src
 // value argument typed uintptr. The two bindings call the same code in the
 // library; only the Go type of the argument differs.
 var (
-	addrOnce      sync.Once
-	addrErr       error
 	fnDataSetAddr func(Handle, Data, DataParam, uintptr, uint) Result
 	fnDataGetAddr func(Handle, Data, DataParam, uintptr, uint, *uint) Result
 )
 
-// bindAddrFuncs loads the library and binds the uintptr-valued forms of
-// cudssDataSet and cudssDataGet.
+// bindAddrFuncs reports whether the uintptr-valued forms of cudssDataSet and
+// cudssDataGet are bound. registerFuncs binds them when the library loads and
+// clearFuncs clears them on Close.
 func bindAddrFuncs() error {
 	if err := checkLib(); err != nil {
 		return err
 	}
-	addrOnce.Do(func() {
-		for _, b := range []struct {
-			fn     any
-			symbol string
-		}{
-			{&fnDataSetAddr, "cudssDataSet"},
-			{&fnDataGetAddr, "cudssDataGet"},
-		} {
-			sym, err := purego.Dlsym(lib, b.symbol)
-			if err != nil || sym == 0 {
-				addrErr = &SymbolError{Symbol: b.symbol}
-				return
-			}
-			if !bindSymbol(b.fn, sym) {
-				addrErr = &SymbolError{Symbol: b.symbol, Err: errArgumentSlots}
-				return
-			}
+	for _, b := range []struct {
+		bound  bool
+		symbol string
+	}{
+		{fnDataSetAddr != nil, "cudssDataSet"},
+		{fnDataGetAddr != nil, "cudssDataGet"},
+	} {
+		if !b.bound {
+			return &SymbolError{Symbol: b.symbol, Err: unbound[b.symbol]}
 		}
-	})
-	return addrErr
+	}
+	return nil
 }
 
 // DataArrayAt reads an array-valued data parameter into size bytes at addr.

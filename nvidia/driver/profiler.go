@@ -1,44 +1,27 @@
 package driver
 
-import "sync"
-
 // Profiler control lives in cudaProfiler.h, which the generated bindings do
-// not cover, so these two symbols bind on first use instead of in
-// registerFuncs.
+// not cover. registerFuncs binds these two symbols with the rest and
+// clearFuncs clears them on Close.
 var (
-	profilerOnce    sync.Once
-	profilerErr     error
 	fnProfilerStart func() Result
 	fnProfilerStop  func() Result
 )
 
-// bindProfiler resolves the profiler control symbols once, reporting the same
-// errors as any other call in this package: the load error when the library is
-// unavailable, or *SymbolError when it does not export them.
+// bindProfiler reports the same errors as any other call in this package: the
+// load error when the library is unavailable, or *SymbolError when it does not
+// export the profiler control symbols.
 func bindProfiler() error {
-	profilerOnce.Do(func() {
-		if profilerErr = checkLib(); profilerErr != nil {
-			return
-		}
-		for _, s := range []struct {
-			fn  interface{}
-			sym string
-		}{
-			{&fnProfilerStart, "cuProfilerStart"},
-			{&fnProfilerStop, "cuProfilerStop"},
-		} {
-			addr, err := lookupLibrarySymbol(lib, s.sym)
-			if err != nil || addr == 0 {
-				profilerErr = &SymbolError{Symbol: s.sym}
-				return
-			}
-			if !bindSymbol(s.fn, addr) {
-				profilerErr = &SymbolError{Symbol: s.sym, Err: errArgumentSlots}
-				return
-			}
-		}
-	})
-	return profilerErr
+	if err := checkLib(); err != nil {
+		return err
+	}
+	if fnProfilerStart == nil {
+		return &SymbolError{Symbol: "cuProfilerStart", Err: unbound["cuProfilerStart"]}
+	}
+	if fnProfilerStop == nil {
+		return &SymbolError{Symbol: "cuProfilerStop", Err: unbound["cuProfilerStop"]}
+	}
+	return nil
 }
 
 // ProfilerStart resumes collection by an attached external profiler after

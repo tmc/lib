@@ -18,7 +18,7 @@ func TestGeneratedRegistrationCoverage(t *testing.T) {
 	chains := make(map[string][]string)
 	cleared := make(map[string]bool)
 	guarded := make(map[string]bool)
-	for _, filename := range []string{"funcs.gen.go", "result.gen.go", "init.gen.go"} {
+	for _, filename := range []string{"funcs.gen.go", "result.gen.go", "init.gen.go", "profiler.go"} {
 		f, err := parser.ParseFile(token.NewFileSet(), filename, nil, 0)
 		if err != nil {
 			t.Fatal(err)

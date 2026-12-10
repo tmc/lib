@@ -1,6 +1,7 @@
 package nvjpeg2k
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -363,5 +364,23 @@ func TestParseRejectsEmptyBuffer(t *testing.T) {
 	}
 	if err := Handle(0).Parse([]byte{0xff, 0x4f}, 0); err == nil {
 		t.Error("Parse accepted a zero Bitstream handle")
+	}
+}
+
+func TestBindRejectsOverflow(t *testing.T) {
+	l := &Layout{
+		PixelType:  Uint8,
+		Format:     FormatPlanar,
+		Components: []ComponentLayout{{Width: 1 << 31, Height: 1 << 31}},
+	}
+	if _, err := l.Bind(DeviceBuffer{Ptr: 1, PitchInBytes: math.MaxInt/2 + 1, SizeInBytes: 16}); err == nil {
+		t.Fatal("Bind accepted overflowing layout with undersized buffer")
+	}
+	small := &Layout{PixelType: Uint8, Format: FormatPlanar, Components: []ComponentLayout{{Width: 4, Height: 4}}}
+	if _, err := small.Bind(DeviceBuffer{Ptr: 1, PitchInBytes: math.MaxInt/2 + 1, SizeInBytes: 16}); err == nil {
+		t.Fatal("Bind accepted overflowing pitch with undersized buffer")
+	}
+	if _, err := small.Bind(DeviceBuffer{Ptr: 1, PitchInBytes: 4, SizeInBytes: 16}); err != nil {
+		t.Fatalf("Bind: %v", err)
 	}
 }

@@ -722,6 +722,8 @@ func BoundSymbol(name string) string {
 
 // registerFuncs binds all raw function pointers to their library symbols.
 func registerFuncs() {
+	register(&fnProfilerStart, "cuProfilerStart")
+	register(&fnProfilerStop, "cuProfilerStop")
 	register(&fnGetErrorName, "cuGetErrorName")
 	register(&fnGetErrorString, "cuGetErrorString")
 	symarray3DCreate = registerSym("cuArray3DCreate_v2")
@@ -1263,6 +1265,8 @@ func registerFuncs() {
 
 // clearFuncs unbinds all raw function pointers.
 func clearFuncs() {
+	fnProfilerStart = nil
+	fnProfilerStop = nil
 	fnGetErrorName = nil
 	fnGetErrorString = nil
 	symarray3DCreate = 0

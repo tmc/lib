@@ -3,6 +3,8 @@ package nvjpeg2k
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/bits"
 	"runtime"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -249,23 +251,42 @@ func (l *Layout) Buffers() []BufferRequirement {
 	bps := l.PixelType.BytesPerSample()
 	if l.Format == FormatInterleaved {
 		c := l.Components[0]
-		pitch := int(c.Width) * len(l.Components) * bps
+		pitch, _ := mulInt(int(c.Width), len(l.Components), bps)
+		size, _ := mulInt(pitch, int(c.Height))
 		return []BufferRequirement{{
 			MinPitchInBytes: pitch,
 			Rows:            int(c.Height),
-			MinSizeInBytes:  pitch * int(c.Height),
+			MinSizeInBytes:  size,
 		}}
 	}
 	reqs := make([]BufferRequirement, len(l.Components))
 	for i, c := range l.Components {
-		pitch := int(c.Width) * bps
+		pitch, _ := mulInt(int(c.Width), bps)
+		size, _ := mulInt(pitch, int(c.Height))
 		reqs[i] = BufferRequirement{
 			MinPitchInBytes: pitch,
 			Rows:            int(c.Height),
-			MinSizeInBytes:  pitch * int(c.Height),
+			MinSizeInBytes:  size,
 		}
 	}
 	return reqs
+}
+
+// mulInt returns the product of the non-negative factors. If the product does
+// not fit in an int it returns math.MaxInt and false.
+func mulInt(factors ...int) (int, bool) {
+	prod := uint64(1)
+	for _, f := range factors {
+		if f < 0 {
+			return math.MaxInt, false
+		}
+		hi, lo := bits.Mul64(prod, uint64(f))
+		if hi != 0 || lo > math.MaxInt {
+			return math.MaxInt, false
+		}
+		prod = lo
+	}
+	return int(prod), true
 }
 
 // DeviceBuffer is one caller-owned device allocation that a decode writes
@@ -326,7 +347,14 @@ func (l *Layout) Bind(buffers ...DeviceBuffer) (*Destination, error) {
 			return nil, fmt.Errorf("nvjpeg2k: bind: buffer %d pitch %d is below the required %d bytes",
 				i, b.PitchInBytes, req.MinPitchInBytes)
 		}
-		need := b.PitchInBytes * req.Rows
+		need, ok := mulInt(b.PitchInBytes, req.Rows)
+		if !ok {
+			return nil, fmt.Errorf("nvjpeg2k: bind: buffer %d: pitch %d times %d rows overflows",
+				i, b.PitchInBytes, req.Rows)
+		}
+		if _, ok := mulInt(req.MinPitchInBytes, req.Rows); !ok {
+			return nil, fmt.Errorf("nvjpeg2k: bind: buffer %d: layout dimensions overflow", i)
+		}
 		if b.SizeInBytes < need {
 			return nil, fmt.Errorf("nvjpeg2k: bind: buffer %d is %d bytes, needs %d for %d rows of pitch %d",
 				i, b.SizeInBytes, need, req.Rows, b.PitchInBytes)

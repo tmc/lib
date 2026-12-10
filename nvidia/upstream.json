@@ -1821,7 +1821,7 @@
           },
           {
             "path": "nvidia/cudss/init.gen.go",
-            "sha256": "ddd49750912ec56d50d5b6d742f0b514a5241795346bdace45f875e74ede9b04"
+            "sha256": "26846ff584028c7da664b05e684a507e44999d01a47ae14a749fe04b26846b8c"
           },
           {
             "path": "nvidia/cudss/layout.gen_test.go",
@@ -1837,7 +1837,7 @@
           },
           {
             "path": "nvidia/cudss/params.gen.go",
-            "sha256": "8e0d6a149c0cf6fd7cd1ae91410f286916f93cea9f8e8a59e351ade59100be9f"
+            "sha256": "c6739049289bff108d3043189806c3f2004aa2c2f9a8378ccc10eba34a99c97b"
           },
           {
             "path": "nvidia/cudss/params_abi.gen_test.go",
@@ -2820,7 +2820,7 @@
           },
           {
             "path": "nvidia/cufile/funcs.gen.go",
-            "sha256": "d6fd7dddb915182f175cdf18d61f204d7416144cc56f73153e963faf005c1b34"
+            "sha256": "de449fa19394ca408de1f2da583c62cd079cfe064da352abbe8308de811520fe"
           },
           {
             "path": "nvidia/cufile/handle.gen.go",
@@ -9897,7 +9897,7 @@
           },
           {
             "path": "nvidia/driver/init.gen.go",
-            "sha256": "11c073bf07f24c3e37a4c77bdb63374148726acd36eb5391d5eae82e57a7d16b"
+            "sha256": "5041dc230f74f250987607bc19260b952ce7676908bd81c5b185ab0689e68710"
           },
           {
             "path": "nvidia/driver/kernel.gen.go",
@@ -11402,7 +11402,7 @@
           },
           {
             "path": "nvidia/gdrcopy/api.gen.go",
-            "sha256": "df12e5391fd8477060b4a82edc05678a6b207d4f7736119a7a50f17c43ab9ac4"
+            "sha256": "a03f7c46b446ed2a163aad73424649ce4d6f9b2ed879731ab04256de2fe6e63a"
           },
           {
             "path": "nvidia/gdrcopy/api.gen.txt",
@@ -16570,7 +16570,7 @@
           },
           {
             "path": "nvidia/nvshmem/lifecycle.gen.go",
-            "sha256": "5b59df958e99917b0f4b578395bdae57bd9741a64cbe9ab0c2b08a0a4e17fc7e"
+            "sha256": "80941f2835de9d1d2326325928ee37171bcff7ff88c22ea69cd7079f247c9e69"
           },
           {
             "path": "nvidia/nvshmem/loader.gen_test.go",

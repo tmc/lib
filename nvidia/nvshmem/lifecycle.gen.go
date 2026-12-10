@@ -44,6 +44,11 @@ func InitWithUniqueID(pe, npes int, id *UniqueID) error {
 	if npes <= 0 || pe < 0 || pe >= npes {
 		return ErrorInvalidValue
 	}
+	// attr holds id's address across the blocking HostlibInit, so id must
+	// not be collected or moved until it returns.
+	var pinner runtime.Pinner
+	pinner.Pin(id)
+	defer pinner.Unpin()
 	attr := NewInitAttr()
 	if err := SetAttrUniqueIDArgs(int32(pe), int32(npes), id, &attr); err != nil {
 		return err

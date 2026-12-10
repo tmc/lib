@@ -32,6 +32,9 @@ var (
 	// a new trampoline for every SetLogFunc call would exhaust purego's
 	// fixed callback table.
 	logTrampoline uintptr
+
+	// logRegistered reports whether the library has accepted logTrampoline.
+	logRegistered bool
 )
 
 // SetLogFunc installs fn as the destination for cuDSS log records and reports
@@ -48,14 +51,17 @@ var (
 func SetLogFunc(fn LogFunc) error {
 	logMu.Lock()
 	defer logMu.Unlock()
-	if logTrampoline == 0 {
-		// Register with the library before publishing the trampoline, so a
-		// failure leaves nothing installed.
-		tramp := purego.NewCallback(logCallback)
-		if err := LoggerSetCallback(tramp); err != nil {
+	if !logRegistered {
+		if err := checkLibSym("cudssLoggerSetCallback"); err != nil {
 			return err
 		}
-		logTrampoline = tramp
+		if logTrampoline == 0 {
+			logTrampoline = purego.NewCallback(logCallback)
+		}
+		if err := LoggerSetCallback(logTrampoline); err != nil {
+			return err
+		}
+		logRegistered = true
 	}
 	logFn = fn
 	return nil

@@ -402,9 +402,9 @@ func fnreadAsync(a0 Handle, a1 uintptr, a2 *uint, a3 *int64, a4 *int64, a5 *int6
 }
 
 // fnreadv calls cuFileReadv.
-func fnreadv(a0 Handle, a1 *IOVec, a2 uint, a3 int64, a4 uint32) int64 {
-	r1, _ := ffiCallWidths5(symreadv, 0, 0x300, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4))
-	return int64(r1)
+func fnreadv(a0 Handle, a1 *IOVec, a2 uint, a3 int64, a4 uint32) (int64, int32) {
+	r1, errno := ffiCallErrno5(symreadv, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4))
+	return int64(r1), errno
 }
 
 // fnSetParameterBool calls cuFileSetParameterBool.
@@ -492,9 +492,9 @@ func fnwriteAsync(a0 Handle, a1 uintptr, a2 *uint, a3 *int64, a4 *int64, a5 *int
 }
 
 // fnwritev calls cuFileWritev.
-func fnwritev(a0 Handle, a1 *IOVec, a2 uint, a3 int64, a4 uint32) int64 {
-	r1, _ := ffiCallWidths5(symwritev, 0, 0x300, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4))
-	return int64(r1)
+func fnwritev(a0 Handle, a1 *IOVec, a2 uint, a3 int64, a4 uint32) (int64, int32) {
+	r1, errno := ffiCallErrno5(symwritev, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4))
+	return int64(r1), errno
 }
 
 // These types travel as one 8-byte integer word. Each line fails to
@@ -1418,7 +1418,10 @@ func readv(fh Handle, iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (
 		var zero int64
 		return zero, err
 	}
-	_result := fnreadv(fh, iov, iovcnt, fileOffset, flags)
+	_result, _errno := fnreadv(fh, iov, iovcnt, fileOffset, flags)
+	if _result < 0 {
+		return 0, negativeError(_result, _errno, "cuFileReadv")
+	}
 	return _result, nil
 }
 
@@ -1742,6 +1745,9 @@ func writev(fh Handle, iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) 
 		var zero int64
 		return zero, err
 	}
-	_result := fnwritev(fh, iov, iovcnt, fileOffset, flags)
+	_result, _errno := fnwritev(fh, iov, iovcnt, fileOffset, flags)
+	if _result < 0 {
+		return 0, negativeError(_result, _errno, "cuFileWritev")
+	}
 	return _result, nil
 }

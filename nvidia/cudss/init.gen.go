@@ -622,6 +622,8 @@ func checkLibSym(symbol string) error {
 
 // registerFuncs binds all function pointers to their library symbols.
 func registerFuncs() {
+	register(&fnDataSetAddr, "cudssDataSet")
+	register(&fnDataGetAddr, "cudssDataGet")
 	symConfigCreate = registerSym("cudssConfigCreate")
 	symConfigDestroy = registerSym("cudssConfigDestroy")
 	symConfigGet = registerSym("cudssConfigGet")
@@ -666,6 +668,8 @@ func registerFuncs() {
 
 // clearFuncs unbinds all function pointers.
 func clearFuncs() {
+	fnDataSetAddr = nil
+	fnDataGetAddr = nil
 	symConfigCreate = 0
 	symConfigDestroy = 0
 	symConfigGet = 0
