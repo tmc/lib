@@ -31,30 +31,30 @@ type stLocated struct {
 }
 
 type verifyReceipt struct {
-	Dir                  string    `json:"dir"`
-	Layer                string    `json:"layer"`
-	Format               string    `json:"format"`
-	Rows                 int       `json:"rows"`
-	Cols                 int       `json:"cols"`
-	WeightDType          string    `json:"weight_dtype"`
-	ScaleName            string    `json:"scale_name"`
-	ScaleDType           string    `json:"scale_dtype"`
-	ScaleShape           []int     `json:"scale_shape"`
-	BlockRows            int       `json:"block_rows,omitempty"`
-	BlockCols            int       `json:"block_cols,omitempty"`
-	GroupSize            int       `json:"group_size,omitempty"`
-	Scale2               float32   `json:"scale_2"`
-	QuantizedTensors     int       `json:"quantized_tensors"`
-	UnquantizedTensors   int       `json:"unquantized_tensors"`
-	TotalStoredBytes     int64     `json:"total_stored_bytes"`
-	EquivalentBF16Bytes  int64     `json:"equivalent_bf16_bytes"`
-	OnDiskCompressionX   float64   `json:"on_disk_compression_vs_bf16_x"`
-	ProjRowsEvaluated    int       `json:"proj_rows_evaluated"`
-	YFirst16F32          []float64 `json:"y_first16_f32"`
-	YFirst16BF16         []float64 `json:"y_first16_bf16"`
-	YL2F32               float64   `json:"y_l2_f32"`
-	YL2BF16              float64   `json:"y_l2_bf16"`
-	MaxF32VsBF16AbsDiff  float64   `json:"max_f32_vs_bf16_abs_diff"`
+	Dir                 string    `json:"dir"`
+	Layer               string    `json:"layer"`
+	Format              string    `json:"format"`
+	Rows                int       `json:"rows"`
+	Cols                int       `json:"cols"`
+	WeightDType         string    `json:"weight_dtype"`
+	ScaleName           string    `json:"scale_name"`
+	ScaleDType          string    `json:"scale_dtype"`
+	ScaleShape          []int     `json:"scale_shape"`
+	BlockRows           int       `json:"block_rows,omitempty"`
+	BlockCols           int       `json:"block_cols,omitempty"`
+	GroupSize           int       `json:"group_size,omitempty"`
+	Scale2              float32   `json:"scale_2"`
+	QuantizedTensors    int       `json:"quantized_tensors"`
+	UnquantizedTensors  int       `json:"unquantized_tensors"`
+	TotalStoredBytes    int64     `json:"total_stored_bytes"`
+	EquivalentBF16Bytes int64     `json:"equivalent_bf16_bytes"`
+	OnDiskCompressionX  float64   `json:"on_disk_compression_vs_bf16_x"`
+	ProjRowsEvaluated   int       `json:"proj_rows_evaluated"`
+	YFirst16F32         []float64 `json:"y_first16_f32"`
+	YFirst16BF16        []float64 `json:"y_first16_bf16"`
+	YL2F32              float64   `json:"y_l2_f32"`
+	YL2BF16             float64   `json:"y_l2_bf16"`
+	MaxF32VsBF16AbsDiff float64   `json:"max_f32_vs_bf16_abs_diff"`
 }
 
 var fp4LUT = [16]float32{
