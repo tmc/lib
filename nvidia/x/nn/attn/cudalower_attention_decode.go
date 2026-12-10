@@ -204,12 +204,13 @@ __global__ void %[15]s %[1]s(
         const int h = i / (D / 2), d = 2 * (i %% (D / 2));
         float mx = NEG_INF;
         for (int s = 0; s < nsplit; ++s) mx = fmaxf(mx, eg_ld_cg2(all + ((size_t)s * G + h) * (2 + D)).x);
+        const float base = mx == NEG_INF ? 0.0f : mx;
         float sum = 0.0f;
         float2 acc = {0.0f, 0.0f};
         for (int s = 0; s < nsplit; ++s) {
             const float* const p = all + ((size_t)s * G + h) * (2 + D);
             const float2 ml = eg_ld_cg2(p), v = eg_ld_cg2(p + 2 + d);
-            const float w = exp2f(ml.x - mx);
+            const float w = exp2f(ml.x - base);
             sum += w * ml.y;
             acc.x += w * v.x;
             acc.y += w * v.y;

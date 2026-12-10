@@ -13,7 +13,7 @@ const PDLBarrierWait = `asm volatile("griddepcontrol.wait;":::"memory");`
 
 // PDLBarrierLaunch is the PTX inline assembly trigger that unblocks
 // dependent grid CTAs.
-const PDLBarrierLaunch = `asm volatile("griddepcontrol.launch_dependents;":::);`
+const PDLBarrierLaunch = `asm volatile("griddepcontrol.launch_dependents;":::"memory");`
 
 // KernelSplit represents a kernel partitioned into an independent preamble,
 // a synchronization barrier, and a dependent body.

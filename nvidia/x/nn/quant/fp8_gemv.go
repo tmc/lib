@@ -1,6 +1,9 @@
 package quant
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // FP8Format specifies the 8-bit floating point encoding format.
 type FP8Format int
@@ -19,6 +22,7 @@ const ScaledFP8GEMVTemplate = `
 // Convert uint8 (E4M3) to float in register using bit manipulation
 __device__ __forceinline__ float fp8_e4m3_to_float(unsigned char val) {
     if (val == 0) return 0.0f;
+    if ((val & 0x7f) == 0x7f) return NAN;
     int sign = (val >> 7) & 1;
     int exp = (val >> 3) & 0x0F;
     int mant = val & 0x07;
@@ -90,5 +94,6 @@ func GenerateFP8CUDA(kernelName string) string {
 	if kernelName == "" {
 		kernelName = "ScaledFP8GEMV"
 	}
-	return fmt.Sprintf("// Specialized Scaled FP8 GEMV\n%s\n", ScaledFP8GEMVTemplate)
+	src := strings.ReplaceAll(ScaledFP8GEMVTemplate, "ScaledFP8GEMV(", kernelName+"(")
+	return fmt.Sprintf("// Specialized Scaled FP8 GEMV\n%s\n", src)
 }

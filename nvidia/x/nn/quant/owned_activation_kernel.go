@@ -549,6 +549,7 @@ extern "C" __global__ void cudaquant_act_fp8_per_token(
         }
     }
     float inv_scale = scale > 0.0f ? __fdiv_rn(1.0f, scale) : 0.0f;
+    if (!isfinite(inv_scale)) inv_scale = 0.0f;
     unsigned pairs = cols >> 1;
     for (unsigned p = threadIdx.x; p < pairs; p += blockDim.x) {
         *reinterpret_cast<unsigned short*>(row_out + p * 2u) = cudaquant_f32x2_to_e4m3x2_rn(
@@ -624,6 +625,7 @@ extern "C" __global__ void cudaquant_act_mxfp8_block32(
         }
         float scale = cudaquant_dequant_ue8m0(exp);
         float inv_scale = scale > 0.0f ? __fdiv_rn(1.0f, scale) : 0.0f;
+        if (!isfinite(inv_scale)) inv_scale = 0.0f;
         *reinterpret_cast<unsigned short*>(row_out + col) =
             cudaquant_f32x2_to_e4m3x2_rn(__fmul_rn(lo, inv_scale), __fmul_rn(hi, inv_scale));
     }

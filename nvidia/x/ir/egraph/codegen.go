@@ -184,7 +184,7 @@ __device__ __forceinline__ void egraph_grid_dependency_synchronize(void) {
 
 // Trigger launch of dependent grids for Programmatic Dependent Launch (PDL).
 __device__ __forceinline__ void egraph_trigger_programmatic_launch_completion(void) {
-    asm volatile("griddepcontrol.launch_dependents;":::);
+    asm volatile("griddepcontrol.launch_dependents;":::"memory");
 }
 
 #endif // EGRAPH_COMMON_DEFINED

@@ -98,8 +98,8 @@ func TestDualAxisGradQuantizer(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Source: %v", err)
 			}
-			if !strings.Contains(src, "cvt.rs.satfinite.e2m1x2.f32") {
-				t.Fatalf("Source missing cvt.rs.satfinite.e2m1x2.f32 PTX instruction")
+			if !strings.Contains(src, "cvt.rs.satfinite.e2m1x4.f32") {
+				t.Fatalf("Source missing cvt.rs.satfinite.e2m1x4.f32 PTX instruction")
 			}
 
 			dyF64 := quantizeSlice(tc.dtype, randVals(rng, tc.m*tc.n, 2.5))
@@ -336,7 +336,7 @@ func ExampleTCGen05LinearBackward() {
 	fmt.Printf("err=%v has_tcgen05=%v has_cvt_rs=%v\n",
 		err,
 		strings.Contains(src, "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale"),
-		strings.Contains(src, "cvt.rs.satfinite.e2m1x2.f32"),
+		strings.Contains(src, "cvt.rs.satfinite.e2m1x4.f32"),
 	)
 	// Output:
 	// err=<nil> has_tcgen05=true has_cvt_rs=true

@@ -171,7 +171,7 @@ EG_DEV void eg_cp_async16(void* smem, const void* gmem) {
     eg_emu_cp_async(smem, gmem, 16);
 #else
     const uint32_t s = (uint32_t)__cvta_generic_to_shared(smem);
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" :: "r"(s), "l"(gmem));
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" :: "r"(s), "l"(gmem) : "memory");
 #endif
 }
 
@@ -181,7 +181,7 @@ EG_DEV void eg_cp_async4(void* smem, const void* gmem) {
     eg_emu_cp_async(smem, gmem, 4);
 #else
     const uint32_t s = (uint32_t)__cvta_generic_to_shared(smem);
-    asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" :: "r"(s), "l"(gmem));
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" :: "r"(s), "l"(gmem) : "memory");
 #endif
 }
 
@@ -189,7 +189,7 @@ EG_DEV void eg_cp_async_commit() {
 #if defined(EG_HOST_EMU)
     eg_emu_cp_async_commit();
 #else
-    asm volatile("cp.async.commit_group;");
+    asm volatile("cp.async.commit_group;" ::: "memory");
 #endif
 }
 
@@ -198,7 +198,7 @@ template <int n> EG_DEV void eg_cp_async_wait() {
 #if defined(EG_HOST_EMU)
     eg_emu_cp_async_wait(n);
 #else
-    asm volatile("cp.async.wait_group %0;" :: "n"(n));
+    asm volatile("cp.async.wait_group %0;" :: "n"(n) : "memory");
 #endif
 }
 
@@ -208,7 +208,7 @@ EG_DEV void eg_ldmatrix_x4(uint32_t r[4], const void* row) {
 #else
     const uint32_t s = (uint32_t)__cvta_generic_to_shared(row);
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
-                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(s));
+                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(s) : "memory");
 #endif
 }
 
@@ -218,7 +218,7 @@ EG_DEV void eg_ldmatrix_x4_trans(uint32_t r[4], const void* row) {
 #else
     const uint32_t s = (uint32_t)__cvta_generic_to_shared(row);
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
-                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(s));
+                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(s) : "memory");
 #endif
 }
 
@@ -328,7 +328,7 @@ EG_DEV void eg_pdl_wait() {
 
 EG_DEV void eg_pdl_launch_dependents() {
 #if !defined(EG_HOST_EMU)
-    asm volatile("griddepcontrol.launch_dependents;");
+    asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
 #endif
 }
 

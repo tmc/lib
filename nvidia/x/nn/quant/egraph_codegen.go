@@ -328,6 +328,8 @@ func EmitEGraphSwiGLUQ81(kernelName string) string {
     float d = magnitude / 127.0f;
     if (active) {
         out[blockIdx.x].qs[tid] = magnitude == 0.0f ? 0 : (int8_t)roundf(__fdiv_rn(v, d));
+    } else {
+        out[blockIdx.x].qs[tid] = 0;
     }
     if (tid == 0) {
         out[blockIdx.x].d = float_to_half(d);

@@ -173,9 +173,9 @@ func TestEmitWorkStealDispatchSource(t *testing.T) {
 
 	wantSubstrings := []string{
 		"cudamega_read_smid_ws()",
-		"mov.u32 %0, %smid;",
+		"mov.u32 %0, %%smid;",
 		"cudamega_read_globaltimer_ws()",
-		"mov.u64 %0, %globaltimer;",
+		"mov.u64 %0, %%globaltimer;",
 		"cudamega_serve_slot(uint32_t smid)",
 		"if (smid < 36u || smid >= 44u)",
 		"cudamega_sim_can_steal_tile(uint64_t now_ns, uint64_t next_frame_tick_ns, const unsigned int* yield)",
@@ -186,6 +186,33 @@ func TestEmitWorkStealDispatchSource(t *testing.T) {
 	for _, want := range wantSubstrings {
 		if !strings.Contains(src, want) {
 			t.Errorf("emitted source missing %q\nsource:\n%s", want, src)
+		}
+	}
+}
+
+func TestWorkStealSMIDGlobalTimerEscaped(t *testing.T) {
+	src, err := EmitWorkStealDispatchSource(WorkStealConfig{
+		EntryName:           "cudamega_worksteal_entry",
+		TotalSMs:            48,
+		TrainSMs:            36,
+		ServeSMs:            8,
+		SimSMs:              4,
+		FrameIntervalNs:     28571429,
+		FrameWorkEstimateNs: 2500000,
+		GuardMarginNs:       500000,
+		ServeSlots:          8,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"%%smid", "%%globaltimer"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("source missing %q", want)
+		}
+	}
+	for _, bad := range []string{", %smid", ", %globaltimer"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("source contains unescaped %q", bad)
 		}
 	}
 }

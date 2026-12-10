@@ -22,3 +22,13 @@ func TestGenerateFP8CUDAAndOracle(t *testing.T) {
 		t.Fatalf("ScaledFP8GEMVFloat64 = %v, want %v", got[0], want)
 	}
 }
+
+func TestGenerateFP8CUDAKernelNameAndNaN(t *testing.T) {
+	src := GenerateFP8CUDA("MyFP8Kernel")
+	if !strings.Contains(src, "void MyFP8Kernel(") || strings.Contains(src, "void ScaledFP8GEMV(") {
+		t.Errorf("kernel name not substituted:\n%s", src)
+	}
+	if !strings.Contains(src, "(val & 0x7f) == 0x7f) return NAN;") {
+		t.Errorf("fp8_e4m3_to_float does not map 0x7f/0xff to NaN")
+	}
+}

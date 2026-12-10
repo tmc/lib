@@ -334,3 +334,49 @@ func TestFusedNormRoPEHadamardQuantStoreKV(t *testing.T) {
 		t.Fatalf("non-power-of-two HadamardBlock error = %v, want ErrUnsupported", err)
 	}
 }
+
+func TestFusedNormRoPEHadamardQuantStoreKVFP8Decode(t *testing.T) {
+	cfg := nnattn.NormRoPEHadamardKVConfig{Tokens: 1, NopeDim: 8, RopeDim: 8, HadamardBlock: 8, Eps: 1e-6}
+	ckv := []float32{1, -2, 3, -4, 5, -6, 7, -8}
+	kpe := make([]float32, 8)
+	rms := []float32{1, 1, 1, 1, 1, 1, 1, 1}
+	cosSin := []float32{1, 0, 1, 0, 1, 0, 1, 0}
+	q, scales, _, err := nnattn.FusedNormRoPEHadamardQuantStoreKVCPU(ckv, kpe, rms, cosSin, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recover the unquantized transformed values from FP4-free FP8 bytes:
+	// dequantized magnitudes must reach 448*scale at the block maximum.
+	var max float64
+	for _, b := range q {
+		v := math.Abs(float64(cuda.E4M3frombits(b))) * float64(scales[0])
+		max = math.Max(max, v)
+	}
+	if want := 448 * float64(scales[0]); math.Abs(float64(cuda.E4M3frombits(q[0]))) > 448 || max > want*1.0001 || max < want*0.9 {
+		t.Fatalf("dequantized max = %v, want about %v (bytes %x)", max, want, q)
+	}
+}
+
+func TestFusedNormRoPEHadamardCastStoreKVSourceContract(t *testing.T) {
+	for _, fp4 := range []bool{false, true} {
+		cfg := nnattn.NormRoPEHadamardKVConfig{Tokens: 1, NopeDim: 64, RopeDim: 32, HadamardBlock: 32, Eps: 1e-6, StoreFP4: fp4}
+		src, err := nnattn.FusedNormRoPEHadamardCastStoreKVSource(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "const bool store_fp4 = false;"
+		if fp4 {
+			want = "const bool store_fp4 = true;"
+		}
+		for _, s := range []string{want, "rk[base + j + stride] = a - b;", "rk[base + d] *= inv_sqrt_had;", "mla_f32_to_e2m1", "mla_f32_to_e4m3", "(blockDim.x + 31) >> 5"} {
+			if !strings.Contains(src, s) {
+				t.Errorf("fp4=%v: source missing %q", fp4, s)
+			}
+		}
+		for _, s := range []string{"127.0f / (sc * 448.0f)", "(blockDim.x >> 5))"} {
+			if strings.Contains(src, s) {
+				t.Errorf("fp4=%v: source still contains %q", fp4, s)
+			}
+		}
+	}
+}

@@ -31,7 +31,7 @@ func EncodeE2M1(val float32) uint8 {
 // StochasticRoundE2M1 performs unbiased hardware-equivalent stochastic rounding
 // of val onto the E2M1 grid [0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0] using 16-bit
 // uniform random entropy randBits (u = float32(randBits) / 65536.0), matching
-// Blackwell's cvt.rs.satfinite.e2m1x2.f32 semantics.
+// Blackwell's cvt.rs.satfinite.e2m1x4.f32 semantics.
 //
 // For a magnitude |val| in [q_lo, q_hi], StochasticRoundE2M1 rounds up to q_hi
 // with probability p = (|val| - q_lo) / (q_hi - q_lo) and down to q_lo with
@@ -314,11 +314,11 @@ EG_DEV uint8_t eg_stochastic_round_e2m1(float val, uint16_t rand_bits) {
 }
 
 // eg_cvt_rs_e2m1x2_f32 stochastically rounds (v0, v1) to two packed E2M1 codes
-// using 32-bit entropy rbits (cvt.rs.satfinite.e2m1x2.f32 on sm_100a+).
+// using 32-bit entropy rbits (cvt.rs.satfinite.e2m1x4.f32 on sm_100a+).
 EG_DEV uint8_t eg_cvt_rs_e2m1x2_f32(float v0, float v1, uint32_t rbits) {
-#if !defined(EG_HOST_EMU) && !defined(EG_EMU) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#if !defined(EG_HOST_EMU) && !defined(EG_EMU) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     uint16_t r;
-    asm("{\n.reg .b8 b;\ncvt.rs.satfinite.e2m1x2.f32 b, %1, %2, %3;\ncvt.u16.u8 %0, b;\n}"
+    asm("{\n.reg .b8 b;\ncvt.rs.satfinite.e2m1x4.f32 b, %1, %2, %3;\ncvt.u16.u8 %0, b;\n}"
         : "=h"(r) : "f"(v1), "f"(v0), "r"(rbits));
     return (uint8_t)(r & 0xffu);
 #else
@@ -329,12 +329,14 @@ EG_DEV uint8_t eg_cvt_rs_e2m1x2_f32(float v0, float v1, uint32_t rbits) {
 }
 
 // eg_cvt_rs_e4m3x2_f32 stochastically rounds (v0, v1) to two packed E4M3 bytes
-// using 32-bit entropy rbits (cvt.rs.satfinite.e4m3x2.f32 on sm_100a+).
+// using 32-bit entropy rbits (cvt.rs.satfinite.e4m3x4.f32 on sm_100a+).
 EG_DEV uint16_t eg_cvt_rs_e4m3x2_f32(float v0, float v1, uint32_t rbits) {
-#if !defined(EG_HOST_EMU) && !defined(EG_EMU) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#if !defined(EG_HOST_EMU) && !defined(EG_EMU) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     uint16_t r;
-    asm("cvt.rs.satfinite.e4m3x2.f32 %0, %1, %2, %3;"
-        : "=h"(r) : "f"(v1), "f"(v0), "r"(rbits));
+    uint32_t r4;
+    asm("cvt.rs.satfinite.e4m3x4.f32 %0, {%1, %2, %3, %4}, %5;"
+        : "=r"(r4) : "f"(0.0f), "f"(0.0f), "f"(v1), "f"(v0), "r"(rbits));
+    r = (uint16_t)(r4 & 0xffffu);
     return r;
 #else
     (void)rbits;
@@ -360,7 +362,7 @@ EG_DEV void eg_bwd_tmem_alloc(uint32_t* smem_addr_out, uint32_t num_cols) {
 #elif defined(EG_HOST_EMU)
     (void)num_cols;
     if (threadIdx.x == 0) *smem_addr_out = 0u;
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if ((threadIdx.x >> 5) == 0) {
         const uint32_t s = (uint32_t)__cvta_generic_to_shared(smem_addr_out);
         asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], %1;"
@@ -375,7 +377,7 @@ EG_DEV void eg_bwd_tmem_dealloc(uint32_t tmem_addr, uint32_t num_cols) {
 #elif defined(EG_HOST_EMU)
     (void)tmem_addr;
     (void)num_cols;
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if ((threadIdx.x >> 5) == 0) {
         asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, %1;"
                      :: "r"(tmem_addr), "r"(num_cols) : "memory");
@@ -419,7 +421,7 @@ EG_DEV void eg_bwd_tcgen05_mma_f32(
             }
         }
     }
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint64_t da = eg_wgmma_desc(smem_a, (uint32_t)(K * 4), (uint32_t)(8 * K * 4));
         const uint64_t db = eg_wgmma_desc(smem_b, (uint32_t)(K * 4), (uint32_t)(8 * K * 4));
@@ -463,7 +465,7 @@ EG_DEV void eg_bwd_tcgen05_mma_nvfp4(
             }
         }
     }
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint64_t da = eg_wgmma_desc(smem_a_fp4, (uint32_t)(K / 2), (uint32_t)(8 * (K / 2)));
         const uint64_t db = eg_wgmma_desc(smem_b_fp4, (uint32_t)(K / 2), (uint32_t)(8 * (K / 2)));
@@ -484,7 +486,7 @@ EG_DEV void eg_bwd_tcgen05_commit(uint64_t* mbar) {
     if (threadIdx.x == 0) eg_emu_tcgen05_commit();
 #elif defined(EG_HOST_EMU)
     (void)mbar;
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
         asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];"
@@ -493,13 +495,39 @@ EG_DEV void eg_bwd_tcgen05_commit(uint64_t* mbar) {
 #endif
 }
 
-EG_DEV void eg_bwd_tcgen05_wait() {
+// eg_bwd_mbar_init initializes mbar for one arriving thread (the tcgen05.commit).
+EG_DEV void eg_bwd_mbar_init(uint64_t* mbar) {
+#if defined(EG_EMU) || defined(EG_HOST_EMU)
+    (void)mbar;
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
+    if (threadIdx.x == 0) {
+        const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" :: "r"(s) : "memory");
+        asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+    }
+#endif
+}
+
+// eg_bwd_tcgen05_wait blocks until the commit arrival on mbar completes the
+// phase with the given parity.
+EG_DEV void eg_bwd_tcgen05_wait(uint64_t* mbar, uint32_t parity) {
 #if defined(EG_EMU)
+    (void)mbar;
+    (void)parity;
     eg_emu_tcgen05_wait();
 #elif defined(EG_HOST_EMU)
+    (void)mbar;
+    (void)parity;
     // Synchronized by caller __syncthreads().
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
-    asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
+    const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
+    asm volatile(
+        "{\\n.reg .pred p;\\n"
+        "WAIT_%=:\\n"
+        "mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\\n"
+        "@!p bra WAIT_%=;\\n}"
+        :: "r"(s), "r"(parity) : "memory");
+    asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
 #endif
 }
 
@@ -520,7 +548,7 @@ EG_DEV void eg_bwd_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int warp, 
     for (int i = 0; i < count; ++i) {
         reg_out[i] = tmem[lane * 512u + (taddr & 0xffffu) + (uint32_t)i];
     }
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     for (int c = 0; c < count; c += 4) {
         asm volatile(
             "tcgen05.ld.sync.aligned.32x32b.x4.b32 {%0, %1, %2, %3}, [%4];"
@@ -537,7 +565,7 @@ EG_DEV void eg_bwd_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int warp, 
 // DualAxisGradQuantizer emits a fused Blackwell CUDA C++ kernel that quantizes
 // an upstream gradient matrix dY [M, N] into NVFP4 along both reduction axes
 // in a single shared-memory-staged pass using hardware stochastic rounding
-// (cvt.rs.satfinite.e2m1x2.f32):
+// (cvt.rs.satfinite.e2m1x4.f32):
 //   - Row-quantized dY_row_packed [M, N/2] and dY_row_scales [M, N/16] for dGrad
 //     (dX = dY * W, reducing along N).
 //   - Transposed column-quantized dY_col_packed [N, M/2] and dY_col_scales [N, M/16]
@@ -720,7 +748,7 @@ func (k DualAxisGradQuantizer) Reference(dY []float32) (rowPacked, rowScales, co
 //
 // When QuantizedBlockScaled is true, dY is stochastically rounded along both N
 // (for dGrad) and M (for wGrad) to NVFP4 with UE4M3 block-16 scales via
-// cvt.rs.satfinite.e2m1x2.f32 and accumulated in TMEM via
+// cvt.rs.satfinite.e2m1x4.f32 and accumulated in TMEM via
 // tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale. When false, dX and dW
 // are accumulated in TMEM in FP32.
 type TCGen05LinearBackward struct {
@@ -794,6 +822,7 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
 
     __shared__ uint32_t s_tmem_addr;
     __shared__ uint64_t s_tmem_mbar;
+    eg_bwd_mbar_init(&s_tmem_mbar);
     eg_bwd_tmem_alloc(&s_tmem_addr, 32u);
     __syncthreads();
     const uint32_t tmem_d = s_tmem_addr;
@@ -815,12 +844,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
             eg_fence_proxy_async();
             __syncthreads();
             eg_bwd_tcgen05_mma_f32(tmem_d, s_a, s_b, 16, 16, 16, nb > 0 ? 1 : 0);
+            eg_bwd_tcgen05_commit(&s_tmem_mbar);
+            __syncthreads();
+            eg_bwd_tcgen05_wait(&s_tmem_mbar, (uint32_t)(nb & 1));
             __syncthreads();
         }
-        eg_bwd_tcgen05_commit(&s_tmem_mbar);
-        __syncthreads();
-        eg_bwd_tcgen05_wait();
-        __syncthreads();
         // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
         // loads, and lanes 0..15 hold the 16 rows of the tile.
         float acc[16];
@@ -842,12 +870,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
             eg_fence_proxy_async();
             __syncthreads();
             eg_bwd_tcgen05_mma_f32(tmem_d, s_a, s_b, 16, 16, 16, mb > 0 ? 1 : 0);
+            eg_bwd_tcgen05_commit(&s_tmem_mbar);
+            __syncthreads();
+            eg_bwd_tcgen05_wait(&s_tmem_mbar, (uint32_t)(mb & 1));
             __syncthreads();
         }
-        eg_bwd_tcgen05_commit(&s_tmem_mbar);
-        __syncthreads();
-        eg_bwd_tcgen05_wait();
-        __syncthreads();
         // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
         // loads, and lanes 0..15 hold the 16 rows of the tile.
         float acc[16];
@@ -908,12 +935,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
             eg_fence_proxy_async();
             __syncthreads();
             eg_bwd_tcgen05_mma_nvfp4(tmem_d, s_a_fp4, s_a_sf, s_b_fp4, s_b_sf, 16, 16, 16, nb > 0 ? 1 : 0);
+            eg_bwd_tcgen05_commit(&s_tmem_mbar);
+            __syncthreads();
+            eg_bwd_tcgen05_wait(&s_tmem_mbar, (uint32_t)(nb & 1));
             __syncthreads();
         }
-        eg_bwd_tcgen05_commit(&s_tmem_mbar);
-        __syncthreads();
-        eg_bwd_tcgen05_wait();
-        __syncthreads();
         // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
         // loads, and lanes 0..15 hold the 16 rows of the tile.
         float acc[16];
@@ -964,12 +990,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
             eg_fence_proxy_async();
             __syncthreads();
             eg_bwd_tcgen05_mma_nvfp4(tmem_d, s_a_fp4, s_a_sf, s_b_fp4, s_b_sf, 16, 16, 16, mb > 0 ? 1 : 0);
+            eg_bwd_tcgen05_commit(&s_tmem_mbar);
+            __syncthreads();
+            eg_bwd_tcgen05_wait(&s_tmem_mbar, (uint32_t)(mb & 1));
             __syncthreads();
         }
-        eg_bwd_tcgen05_commit(&s_tmem_mbar);
-        __syncthreads();
-        eg_bwd_tcgen05_wait();
-        __syncthreads();
         // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
         // loads, and lanes 0..15 hold the 16 rows of the tile.
         float acc[16];

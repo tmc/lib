@@ -180,6 +180,7 @@ __device__ __forceinline__ float swiglu_dequant_ue8m0_exp(unsigned char exp) {
 }
 
 __device__ __forceinline__ unsigned char swiglu_f32_to_e4m3(float x) {
+    if (isnan(x)) return 0x7fu;
     unsigned char sign = (unsigned char)((__float_as_uint(x) >> 24) & 0x80u);
     x = fabsf(x);
     if (x >= 448.0f) return sign | 0x7eu;
@@ -190,11 +191,10 @@ __device__ __forceinline__ unsigned char swiglu_f32_to_e4m3(float x) {
     unsigned int fmant = bits.u & 0x7fffffu;
     int e4 = fexp + 7;
     if (e4 <= 0) {
-        int m = (int)roundf(x * 512.0f);
-        if (m > 7) m = 7;
+        int m = (int)rintf(x * 512.0f);
         return sign | (unsigned char)m;
     }
-    unsigned int m3 = (fmant + 0x80000u) >> 20;
+    unsigned int m3 = (fmant + 0x7ffffu + ((fmant >> 20) & 1u)) >> 20;
     if (m3 == 8u) {
         m3 = 0u;
         e4 += 1;
@@ -242,6 +242,7 @@ extern "C" __global__ void fused_swiglu_per_token_fp8_quant(
             scales_out[token * SWIGLU_BLOCKS_PER_ROW + b] = scale;
         }
         float inv_scale = scale > 0.0f ? (1.0f / scale) : 0.0f;
+        if (!isfinite(inv_scale)) inv_scale = 0.0f;
         for (int i = lane; i < SWIGLU_BLOCK_SIZE; i += 32) {
             float g = row_in[base_col + i];
             float u = row_in[SWIGLU_INTERMEDIATE_DIM + base_col + i];

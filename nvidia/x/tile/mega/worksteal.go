@@ -182,13 +182,13 @@ func EmitWorkStealDispatchSource(cfg WorkStealConfig) (string, error) {
 
 	b.WriteString("__device__ __forceinline__ uint32_t cudamega_read_smid_ws() {\n")
 	b.WriteString("    uint32_t smid;\n")
-	b.WriteString("    asm volatile(\"mov.u32 %0, %smid;\" : \"=r\"(smid));\n")
+	b.WriteString("    asm volatile(\"mov.u32 %0, %%smid;\" : \"=r\"(smid));\n")
 	b.WriteString("    return smid;\n")
 	b.WriteString("}\n\n")
 
 	b.WriteString("__device__ __forceinline__ uint64_t cudamega_read_globaltimer_ws() {\n")
 	b.WriteString("    uint64_t now_ns;\n")
-	b.WriteString("    asm volatile(\"mov.u64 %0, %globaltimer;\" : \"=l\"(now_ns));\n")
+	b.WriteString("    asm volatile(\"mov.u64 %0, %%globaltimer;\" : \"=l\"(now_ns));\n")
 	b.WriteString("    return now_ns;\n")
 	b.WriteString("}\n\n")
 

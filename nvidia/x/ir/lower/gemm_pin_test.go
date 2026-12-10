@@ -66,9 +66,9 @@ func pinDigests() map[string]string {
 // parent commit's generator).
 func TestSkinnyGEMMSourcePin(t *testing.T) {
 	want := map[string]string{
-		"bf16":     "384 8948ca080dce3a540e6522220b224aecd0484c24a9863c7e31e8f73b31765080",
-		"bf16hilo": "384 933c380d84b68dc76306361bfd65c1c221bb8c4acbbfef846a984a689f922672",
-		"nvfp4":    "384 43bcb15245ca5596287e4eba02124e2c16420313ae75a295a0024d4a48ebf5bf",
+		"bf16":     "384 90558ea911f3304ab62f36bf4906cd7a3f39de26d5abb07ed578f8f680060f21",
+		"bf16hilo": "384 057bf7803ab0e56bf9ec3cc1c5d6caee7065fbb9339e7232963807fe16afda73",
+		"nvfp4":    "384 c5e4cbcffc7bbd93bfb18be8645f240f7187a16bd0947ef39f20bafa400304a6",
 	}
 	got := pinDigests()
 	for k, w := range want {
