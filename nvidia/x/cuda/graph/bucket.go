@@ -1,11 +1,10 @@
 package graph
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
-
-	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 const (
@@ -39,11 +38,11 @@ type BucketPolicy struct {
 // buckets according to policy.
 func BuildBatchBuckets(policy BucketPolicy) ([]int, error) {
 	if policy.MaxBsz < 0 {
-		return nil, fmt.Errorf("cudagraph: negative MaxBsz %d: %w", policy.MaxBsz, cuda.ErrUnsupported)
+		return nil, fmt.Errorf("cudagraph: negative MaxBsz %d", policy.MaxBsz)
 	}
 	if policy.SmallStep < 0 || policy.MedStep < 0 || policy.LargeStep < 0 {
-		return nil, fmt.Errorf("cudagraph: negative step in bucket policy (small=%d, med=%d, large=%d): %w",
-			policy.SmallStep, policy.MedStep, policy.LargeStep, cuda.ErrUnsupported)
+		return nil, fmt.Errorf("cudagraph: negative step in bucket policy (small=%d, med=%d, large=%d)",
+			policy.SmallStep, policy.MedStep, policy.LargeStep)
 	}
 
 	if len(policy.ExplicitBuckets) > 0 {
@@ -51,7 +50,7 @@ func BuildBatchBuckets(policy BucketPolicy) ([]int, error) {
 		out := make([]int, 0, len(policy.ExplicitBuckets)+1)
 		for _, b := range policy.ExplicitBuckets {
 			if b <= 0 {
-				return nil, fmt.Errorf("cudagraph: non-positive explicit bucket %d: %w", b, cuda.ErrUnsupported)
+				return nil, fmt.Errorf("cudagraph: non-positive explicit bucket %d", b)
 			}
 			if policy.MaxBsz > 0 && b > policy.MaxBsz {
 				continue
@@ -67,15 +66,15 @@ func BuildBatchBuckets(policy BucketPolicy) ([]int, error) {
 			}
 		}
 		if len(out) == 0 {
-			return nil, fmt.Errorf("cudagraph: no valid buckets in policy: %w", cuda.ErrUnsupported)
+			return nil, errors.New("cudagraph: no valid buckets in policy")
 		}
 		sort.Ints(out)
 		return out, nil
 	}
 
 	if policy.MaxBsz <= 0 {
-		return nil, fmt.Errorf("cudagraph: MaxBsz must be > 0 when ExplicitBuckets is empty (got %d): %w",
-			policy.MaxBsz, cuda.ErrUnsupported)
+		return nil, fmt.Errorf("cudagraph: MaxBsz must be > 0 when ExplicitBuckets is empty (got %d)",
+			policy.MaxBsz)
 	}
 
 	smallStep := policy.SmallStep
@@ -144,22 +143,22 @@ type BucketPadding struct {
 }
 
 // ResolveBucket finds the smallest bucket in buckets that is >= actualBsz and
-// returns the corresponding [BucketPadding]. It returns an error wrapping
-// [cuda.ErrUnsupported] if buckets is empty, actualBsz <= 0, or actualBsz
-// exceeds the largest bucket.
+// returns the corresponding [BucketPadding]. It returns an error if buckets is
+// empty, contains a non-positive bucket, actualBsz <= 0, or actualBsz exceeds
+// the largest bucket.
 func ResolveBucket(buckets []int, actualBsz int) (BucketPadding, error) {
 	if len(buckets) == 0 {
-		return BucketPadding{}, fmt.Errorf("cudagraph: empty bucket list: %w", cuda.ErrUnsupported)
+		return BucketPadding{}, errors.New("cudagraph: empty bucket list")
 	}
 	if actualBsz <= 0 {
-		return BucketPadding{}, fmt.Errorf("cudagraph: invalid actualBsz %d: must be > 0: %w", actualBsz, cuda.ErrUnsupported)
+		return BucketPadding{}, fmt.Errorf("cudagraph: invalid actualBsz %d: must be > 0", actualBsz)
 	}
 
 	best := -1
 	maxBucket := -1
 	for _, b := range buckets {
 		if b <= 0 {
-			return BucketPadding{}, fmt.Errorf("cudagraph: invalid bucket size %d: %w", b, cuda.ErrUnsupported)
+			return BucketPadding{}, fmt.Errorf("cudagraph: invalid bucket size %d", b)
 		}
 		if b > maxBucket {
 			maxBucket = b
@@ -169,8 +168,8 @@ func ResolveBucket(buckets []int, actualBsz int) (BucketPadding, error) {
 		}
 	}
 	if best == -1 {
-		return BucketPadding{}, fmt.Errorf("cudagraph: actualBsz %d exceeds max bucket %d: %w",
-			actualBsz, maxBucket, cuda.ErrUnsupported)
+		return BucketPadding{}, fmt.Errorf("cudagraph: actualBsz %d exceeds max bucket %d",
+			actualBsz, maxBucket)
 	}
 	return BucketPadding{
 		ActualBsz: actualBsz,
@@ -191,13 +190,13 @@ type BucketRunner[T any] struct {
 // bucket sizes. The input slice is copied, sorted, and deduplicated.
 func NewBucketRunner[T any](buckets []int) (*BucketRunner[T], error) {
 	if len(buckets) == 0 {
-		return nil, fmt.Errorf("cudagraph: empty bucket list: %w", cuda.ErrUnsupported)
+		return nil, errors.New("cudagraph: empty bucket list")
 	}
 	seen := make(map[int]struct{}, len(buckets))
 	sorted := make([]int, 0, len(buckets))
 	for _, b := range buckets {
 		if b <= 0 {
-			return nil, fmt.Errorf("cudagraph: invalid bucket size %d: %w", b, cuda.ErrUnsupported)
+			return nil, fmt.Errorf("cudagraph: invalid bucket size %d", b)
 		}
 		if _, ok := seen[b]; !ok {
 			seen[b] = struct{}{}
@@ -220,17 +219,17 @@ func NewBucketRunnerFromPolicy[T any](policy BucketPolicy) (*BucketRunner[T], er
 	return NewBucketRunner[T](buckets)
 }
 
-// Register binds handle to bucketBsz. It returns an error wrapping
-// [cuda.ErrUnsupported] if bucketBsz is not a configured bucket in r.
+// Register binds handle to bucketBsz. It returns an error if r is nil or
+// bucketBsz is not a configured bucket in r.
 func (r *BucketRunner[T]) Register(bucketBsz int, handle T) error {
 	if r == nil {
-		return fmt.Errorf("cudagraph: nil BucketRunner: %w", cuda.ErrUnsupported)
+		return errors.New("cudagraph: nil BucketRunner")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	idx := sort.SearchInts(r.buckets, bucketBsz)
 	if idx >= len(r.buckets) || r.buckets[idx] != bucketBsz {
-		return fmt.Errorf("cudagraph: bucket %d is not in configured buckets: %w", bucketBsz, cuda.ErrUnsupported)
+		return fmt.Errorf("cudagraph: bucket %d is not in configured buckets", bucketBsz)
 	}
 	r.handles[bucketBsz] = handle
 	return nil
@@ -240,7 +239,7 @@ func (r *BucketRunner[T]) Register(bucketBsz int, handle T) error {
 // returns its registered handle and [BucketPadding].
 func (r *BucketRunner[T]) Lookup(actualBsz int) (handle T, pad BucketPadding, err error) {
 	if r == nil {
-		return handle, BucketPadding{}, fmt.Errorf("cudagraph: nil BucketRunner: %w", cuda.ErrUnsupported)
+		return handle, BucketPadding{}, errors.New("cudagraph: nil BucketRunner")
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -250,8 +249,8 @@ func (r *BucketRunner[T]) Lookup(actualBsz int) (handle T, pad BucketPadding, er
 	}
 	h, ok := r.handles[pad.BucketBsz]
 	if !ok {
-		return handle, BucketPadding{}, fmt.Errorf("cudagraph: no handle registered for bucket %d: %w",
-			pad.BucketBsz, cuda.ErrUnsupported)
+		return handle, BucketPadding{}, fmt.Errorf("cudagraph: no handle registered for bucket %d",
+			pad.BucketBsz)
 	}
 	return h, pad, nil
 }

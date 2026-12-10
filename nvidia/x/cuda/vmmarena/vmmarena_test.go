@@ -631,3 +631,12 @@ func TestArenaCloseWaitsForInFlightOps(t *testing.T) {
 		}
 	})
 }
+
+func TestArenaCloseNil(t *testing.T) {
+	var nilArena *Arena
+	for range 2 {
+		if err := nilArena.Close(); err != nil {
+			t.Fatalf("nilArena.Close() = %v, want nil", err)
+		}
+	}
+}

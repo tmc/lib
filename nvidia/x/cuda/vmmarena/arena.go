@@ -270,8 +270,11 @@ func (a *Arena) ExportDMABuf(allowMultiHandle bool) (int, error) {
 }
 
 // Close deallocates all remaining live allocations and releases the virtual
-// address reservation. Close is idempotent.
+// address reservation. Close is nil-safe and idempotent.
 func (a *Arena) Close() error {
+	if a == nil {
+		return nil
+	}
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()

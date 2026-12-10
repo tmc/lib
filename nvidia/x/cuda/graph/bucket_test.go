@@ -75,8 +75,11 @@ func TestBuildBatchBuckets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := graph.BuildBatchBuckets(tc.policy)
 			if tc.wantErr {
-				if !errors.Is(err, cuda.ErrUnsupported) {
-					t.Fatalf("BuildBatchBuckets(%+v) error = %v, want wrapping ErrUnsupported", tc.policy, err)
+				if err == nil {
+					t.Fatalf("BuildBatchBuckets(%+v) error = nil, want non-nil error", tc.policy)
+				}
+				if errors.Is(err, cuda.ErrUnsupported) {
+					t.Fatalf("BuildBatchBuckets(%+v) error = %v, must not wrap cuda.ErrUnsupported", tc.policy, err)
 				}
 				return
 			}
@@ -106,14 +109,18 @@ func TestResolveBucketAndRunner(t *testing.T) {
 		t.Fatalf("runner.WarmupOrder() = %v, want %v", got, wantWarmup)
 	}
 
-	// Registering an unknown bucket must fail with ErrUnsupported.
-	if err := runner.Register(7, "graph-7"); !errors.Is(err, cuda.ErrUnsupported) {
-		t.Fatalf("Register(7) error = %v, want wrapping ErrUnsupported", err)
+	// Registering an unknown bucket must fail without wrapping ErrUnsupported.
+	if err := runner.Register(7, "graph-7"); err == nil {
+		t.Fatal("Register(7) error = nil, want error")
+	} else if errors.Is(err, cuda.ErrUnsupported) {
+		t.Fatalf("Register(7) error = %v, must not wrap cuda.ErrUnsupported", err)
 	}
 
-	// Lookup before registration must fail with ErrUnsupported.
-	if _, _, err := runner.Lookup(3); !errors.Is(err, cuda.ErrUnsupported) {
-		t.Fatalf("Lookup(3) before Register error = %v, want wrapping ErrUnsupported", err)
+	// Lookup before registration must fail without wrapping ErrUnsupported.
+	if _, _, err := runner.Lookup(3); err == nil {
+		t.Fatal("Lookup(3) before Register error = nil, want error")
+	} else if errors.Is(err, cuda.ErrUnsupported) {
+		t.Fatalf("Lookup(3) before Register error = %v, must not wrap cuda.ErrUnsupported", err)
 	}
 
 	for _, b := range runner.WarmupOrder() {
@@ -133,13 +140,44 @@ func TestResolveBucketAndRunner(t *testing.T) {
 		t.Fatalf("Lookup(9) = (%q, %+v), want (\"graph-12\", {ActualBsz:9 BucketBsz:12 PadCount:3})", h, pad)
 	}
 
-	// Out-of-range lookups must fail wrapping ErrUnsupported.
+	// Out-of-range lookups must fail without wrapping ErrUnsupported.
 	for _, invalid := range []int{0, -3, 41, 128} {
-		if _, _, err := runner.Lookup(invalid); !errors.Is(err, cuda.ErrUnsupported) {
-			t.Fatalf("Lookup(%d) error = %v, want wrapping ErrUnsupported", invalid, err)
+		if _, _, err := runner.Lookup(invalid); err == nil {
+			t.Fatalf("Lookup(%d) error = nil, want error", invalid)
+		} else if errors.Is(err, cuda.ErrUnsupported) {
+			t.Fatalf("Lookup(%d) error = %v, must not wrap cuda.ErrUnsupported", invalid, err)
 		}
-		if _, err := graph.ResolveBucket(wantBuckets, invalid); !errors.Is(err, cuda.ErrUnsupported) {
-			t.Fatalf("ResolveBucket(%d) error = %v, want wrapping ErrUnsupported", invalid, err)
+		if _, err := graph.ResolveBucket(wantBuckets, invalid); err == nil {
+			t.Fatalf("ResolveBucket(%d) error = nil, want error", invalid)
+		} else if errors.Is(err, cuda.ErrUnsupported) {
+			t.Fatalf("ResolveBucket(%d) error = %v, must not wrap cuda.ErrUnsupported", invalid, err)
 		}
+	}
+}
+
+func TestBucketInvalidArgsNotErrUnsupported(t *testing.T) {
+	var nilRunner *graph.BucketRunner[string]
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"BuildBatchBuckets/negative_max", func() error { _, err := graph.BuildBatchBuckets(graph.BucketPolicy{MaxBsz: -1}); return err }()},
+		{"BuildBatchBuckets/empty", func() error { _, err := graph.BuildBatchBuckets(graph.BucketPolicy{}); return err }()},
+		{"ResolveBucket/empty", func() error { _, err := graph.ResolveBucket(nil, 1); return err }()},
+		{"ResolveBucket/non_positive_bucket", func() error { _, err := graph.ResolveBucket([]int{0, 4}, 2); return err }()},
+		{"NewBucketRunner/empty", func() error { _, err := graph.NewBucketRunner[string](nil); return err }()},
+		{"NewBucketRunner/non_positive", func() error { _, err := graph.NewBucketRunner[string]([]int{-2}); return err }()},
+		{"BucketRunner.Register/nil", nilRunner.Register(1, "h")},
+		{"BucketRunner.Lookup/nil", func() error { _, _, err := nilRunner.Lookup(1); return err }()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.err == nil {
+				t.Fatal("expected non-nil error")
+			}
+			if errors.Is(tc.err, cuda.ErrUnsupported) {
+				t.Fatalf("error = %v, must not wrap cuda.ErrUnsupported", tc.err)
+			}
+		})
 	}
 }

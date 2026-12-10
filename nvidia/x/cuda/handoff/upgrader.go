@@ -903,7 +903,11 @@ func (u *Upgrader) Stop() {
 
 // Close releases all resources owned by the Upgrader, including duplicated
 // slab export FDs, unclaimed adopted listeners, and any unclosed adopted slabs.
+// Close is nil-safe and idempotent.
 func (u *Upgrader) Close() error {
+	if u == nil {
+		return nil
+	}
 	u.signalExit()
 
 	u.mu.Lock()

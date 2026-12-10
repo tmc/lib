@@ -216,19 +216,28 @@ func (p *Partitions) GreenCtx(i int) driver.GreenCtx { return p.ctxs[i] }
 // Stream returns the stream of the i'th partition.
 func (p *Partitions) Stream(i int) driver.Stream { return p.streams[i] }
 
-// Close destroys the streams and green contexts and returns the first error.
+// Close destroys the streams and green contexts and returns any errors joined
+// with [errors.Join]. Close is nil-safe and idempotent.
 func (p *Partitions) Close() error {
-	var first error
-	for i := range p.streams {
-		if err := p.streams[i].Close(); err != nil && first == nil {
-			first = err
+	if p == nil {
+		return nil
+	}
+	var errs []error
+	var remStreams []driver.Stream
+	for _, s := range p.streams {
+		if err := s.Close(); err != nil {
+			errs = append(errs, err)
+			remStreams = append(remStreams, s)
 		}
 	}
-	for i := range p.ctxs {
-		if err := p.ctxs[i].Close(); err != nil && first == nil {
-			first = err
+	p.streams = remStreams
+	var remCtxs []driver.GreenCtx
+	for _, c := range p.ctxs {
+		if err := c.Close(); err != nil {
+			errs = append(errs, err)
+			remCtxs = append(remCtxs, c)
 		}
 	}
-	p.streams, p.ctxs = nil, nil
-	return first
+	p.ctxs = remCtxs
+	return errors.Join(errs...)
 }

@@ -296,7 +296,11 @@ func initInjection() {
 		getInitializer, err := lookupLibrarySymbol(handle, "cuNvtxGetInjectionInitializer")
 		if err == nil && getInitializer != 0 {
 			var genericFn uintptr
+			var pin runtime.Pinner
+			pin.Pin(&genericFn)
+			defer pin.Unpin()
 			r, _, _ := purego.SyscallN(getInitializer, nvtxInjectionInitializerCore, uintptr(unsafe.Pointer(&genericFn)))
+			runtime.KeepAlive(&genericFn)
 			if int32(r) == 0 && genericFn != 0 {
 				initFn = genericFn
 			}

@@ -54,6 +54,19 @@ func TestCloseNilAndRepeatIdempotent(t *testing.T) {
 		}
 	}
 
+	var nilPartitions *Partitions
+	for range 2 {
+		if err := nilPartitions.Close(); err != nil {
+			t.Fatalf("nilPartitions.Close() = %v", err)
+		}
+	}
+	zeroPartitions := &Partitions{}
+	for range 2 {
+		if err := zeroPartitions.Close(); err != nil {
+			t.Fatalf("zeroPartitions.Close() = %v", err)
+		}
+	}
+
 	// Verify active handle repeat-close calls underlying destructor once.
 	graphCloses := 0
 	g := &Graph{raw: 1}

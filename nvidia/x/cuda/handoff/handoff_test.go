@@ -803,3 +803,12 @@ func TestChildExitedBeforeReady(t *testing.T) {
 		t.Fatal("transferAndAwaitReady deadlocked after child exit")
 	}
 }
+
+func TestUpgraderCloseNil(t *testing.T) {
+	var nilUpgrader *Upgrader
+	for range 2 {
+		if err := nilUpgrader.Close(); err != nil {
+			t.Fatalf("nilUpgrader.Close() = %v, want nil", err)
+		}
+	}
+}
