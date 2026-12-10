@@ -5,9 +5,12 @@ on:
     branches:
       - main
       - next
+      - 'release/**'
       - 'work/**'
       - 'lane/**'
       - 'feat/**'
+    tags:
+      - 'nvidia/v*'
   pull_request:
 
 permissions:
@@ -28,17 +31,17 @@ jobs:
       - name: Initialize workspace
         run: |
           go work init ./ebpfhost ./egraphcore ./gguf ./treesitter ./nvidia ./nvidia/x/cmd ./nvidia/x/cmd/cudaeval ./nvidia/x/cmd/cudahotswapmcp ./nvidia/x/cmd/cudalspmcp
-          go work edit \
-            -replace=github.com/tmc/lib/ebpfhost@v0.1.0=./ebpfhost \
-            -replace=github.com/tmc/lib/egraphcore@v0.1.0=./egraphcore \
-            -replace=github.com/tmc/lib/gguf@v0.1.0=./gguf \
-            -replace=github.com/tmc/lib/treesitter@v0.1.0=./treesitter \
-            -replace=github.com/tmc/lib/nvidia@v0.1.0=./nvidia
       - name: Vet companion workspace modules
         run: |
           go vet ./treesitter/...
           (cd nvidia/x/cmd/cudaeval && go vet ./...)
           (cd nvidia/x/cmd/cudalspmcp && go vet ./...)
+      - name: Standalone CGO_ENABLED=0 build
+        working-directory: nvidia
+        env:
+          GOWORK: "off"
+          CGO_ENABLED: "0"
+        run: go build ./...
       - name: Run host CI gate
         working-directory: nvidia
         env:

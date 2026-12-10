@@ -223,10 +223,16 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	}
 
 	var checks []namedCheck
-	checks = append(checks, namedCheck{
-		name: "gofmt",
-		fn:   func() checkResult { return runGofmt(root, "nvidia", "examples") },
-	})
+	checks = append(checks,
+		namedCheck{
+			name: "gofmt",
+			fn:   func() checkResult { return runGofmt(root, "nvidia", "examples") },
+		},
+		namedCheck{
+			name: "nested-gomod",
+			fn:   func() checkResult { return runNestedGoMod(nvidiaDir) },
+		},
+	)
 
 	type modEntry struct {
 		name, dir, scanDir string
@@ -400,13 +406,6 @@ func initRepoWorkspace(root string) (func(), error) {
 			fmt.Fprintf(&b, "\t%q\n", modDir)
 		}
 	}
-	b.WriteString(")\n\nreplace (\n")
-	for _, rel := range []string{"ebpfhost", "egraphcore", "gguf", "nvidia"} {
-		modDir := filepath.Join(root, filepath.FromSlash(rel))
-		if hasGoMod(modDir) {
-			fmt.Fprintf(&b, "\tgithub.com/tmc/lib/%s v0.1.0 => %q\n", rel, modDir)
-		}
-	}
 	b.WriteString(")\n")
 	workFile := filepath.Join(tmpDir, "go.work")
 	if err := os.WriteFile(workFile, []byte(b.String()), 0o600); err != nil {
@@ -436,6 +435,121 @@ func hasMissingLocalReplace(modDir string) bool {
 		}
 	}
 	return false
+}
+
+// runNestedGoMod verifies that no nested go.mod under nvidia/x/cmd commits
+// relative filesystem replace directives.
+func runNestedGoMod(nvidiaDir string) checkResult {
+	xCmdDir := filepath.Join(nvidiaDir, "x", "cmd")
+	if _, err := os.Stat(xCmdDir); errors.Is(err, os.ErrNotExist) {
+		return checkResult{
+			OK:     true,
+			Status: "PASS",
+			Passed: 1,
+			Detail: "0 nested go.mod files checked",
+		}
+	}
+	var checked int
+	var violations []string
+	err := filepath.WalkDir(xCmdDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() != "go.mod" {
+			return nil
+		}
+		checked++
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(nvidiaDir, path)
+		if err != nil {
+			rel = path
+		}
+		rel = filepath.ToSlash(rel)
+		for _, hit := range relativeReplaces(string(raw)) {
+			violations = append(violations, fmt.Sprintf("%s: %s", rel, hit))
+		}
+		return nil
+	})
+	if err != nil {
+		return checkResult{
+			OK:     false,
+			Status: "FAIL",
+			Failed: 1,
+			Detail: fmt.Sprintf("scan nested go.mod files: %v", err),
+		}
+	}
+	if len(violations) > 0 {
+		return checkResult{
+			OK:     false,
+			Status: "FAIL",
+			Failed: len(violations),
+			Detail: fmt.Sprintf("%d relative replace directive(s) in nested go.mod files", len(violations)),
+			Output: strings.Join(violations, "\n"),
+		}
+	}
+	return checkResult{
+		OK:     true,
+		Status: "PASS",
+		Passed: 1,
+		Detail: fmt.Sprintf("%d nested go.mod file(s) clean (0 relative replace directives)", checked),
+	}
+}
+
+func relativeReplaces(raw string) []string {
+	var hits []string
+	inReplace := false
+	for i, line := range strings.Split(raw, "\n") {
+		code, _, _ := strings.Cut(line, "//")
+		trimmed := strings.TrimSpace(code)
+		if trimmed == "" {
+			continue
+		}
+		if inReplace {
+			if trimmed == ")" {
+				inReplace = false
+				continue
+			}
+		} else {
+			if !strings.HasPrefix(trimmed, "replace") {
+				continue
+			}
+			rest := strings.TrimPrefix(trimmed, "replace")
+			if rest == "" || (rest[0] != ' ' && rest[0] != '\t' && rest[0] != '(') {
+				continue
+			}
+			rest = strings.TrimSpace(rest)
+			if strings.HasPrefix(rest, "(") {
+				inReplace = true
+				rest = strings.TrimSpace(strings.TrimPrefix(rest, "("))
+				if rest == "" {
+					continue
+				}
+				if rest == ")" {
+					inReplace = false
+					continue
+				}
+				trimmed = rest
+			} else {
+				trimmed = rest
+			}
+		}
+		_, rhs, ok := strings.Cut(trimmed, "=>")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rhs)
+		if len(fields) == 0 {
+			continue
+		}
+		target := strings.Trim(fields[0], "\"`")
+		if target == "." || target == ".." || strings.HasPrefix(target, "./") || strings.HasPrefix(target, "../") {
+			hits = append(hits, fmt.Sprintf("line %d: %s", i+1, trimmed))
+		}
+	}
+	return hits
 }
 
 func goWorkForModule(dir string) string {

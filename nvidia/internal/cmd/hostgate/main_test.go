@@ -232,6 +232,7 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 		seen[c.name] = true
 	}
 	for _, want := range []string{
+		"nested-gomod",
 		"vet/x/cmd/darwin-arm64",
 		"vet/x/cmd/linux-amd64",
 		"vet/x/cmd/linux-arm64",
@@ -286,5 +287,37 @@ func TestGoBuildWithoutCgo(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cgoonly")); err == nil {
 		t.Error("build check wrote a binary into the module")
+	}
+}
+
+func TestNestedGoMod(t *testing.T) {
+	nvidiaDir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(nvidiaDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("x/cmd/go.mod", "module example.com/x/cmd\n\ngo 1.27.0\n// replace example.com/a => ../a\nreplace example.com/a => example.com/b v1.0.0\n")
+	write("x/cmd/tool/go.mod", "module example.com/x/cmd/tool\n\ngo 1.27.0\n")
+	if res := runNestedGoMod(nvidiaDir); !res.OK || res.Passed != 1 {
+		t.Fatalf("clean nested go.mod files rejected: %+v", res)
+	}
+
+	write("x/cmd/tool/go.mod", "module example.com/x/cmd/tool\n\ngo 1.27.0\n\nreplace github.com/tmc/lib/nvidia => ../../..\n")
+	res := runNestedGoMod(nvidiaDir)
+	if res.OK || res.Failed != 1 || !strings.Contains(res.Output, "x/cmd/tool/go.mod: line 5:") {
+		t.Fatalf("single-line relative replace accepted: %+v", res)
+	}
+
+	write("x/cmd/tool/go.mod", "module example.com/x/cmd/tool\n\ngo 1.27.0\n\nreplace (\n\tgithub.com/tmc/lib/nvidia => ../../..\n\tgithub.com/tmc/lib/gguf => ../../../../gguf\n)\n")
+	res = runNestedGoMod(nvidiaDir)
+	if res.OK || res.Failed != 2 || !strings.Contains(res.Output, "line 6:") || !strings.Contains(res.Output, "line 7:") {
+		t.Fatalf("block relative replace accepted: %+v", res)
 	}
 }

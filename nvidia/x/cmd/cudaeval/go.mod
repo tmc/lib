@@ -22,11 +22,3 @@ require (
 	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
-
-replace (
-	github.com/tmc/lib/ebpfhost => ../../../../ebpfhost
-	github.com/tmc/lib/egraphcore => ../../../../egraphcore
-	github.com/tmc/lib/gguf => ../../../../gguf
-	github.com/tmc/lib/nvidia => ../../..
-	github.com/tmc/lib/treesitter => ../../../../treesitter
-)
