@@ -4,7 +4,11 @@
 
 package ffi
 
-import "unsafe"
+import (
+	"errors"
+	"runtime"
+	"unsafe"
+)
 
 //go:linkname nvidiaffi_dlopen nvidiaffi_dlopen
 var nvidiaffi_dlopen uint8
@@ -13,6 +17,10 @@ var dlopenABI0 = uintptr(unsafe.Pointer(&nvidiaffi_dlopen))
 //go:linkname nvidiaffi_dlsym nvidiaffi_dlsym
 var nvidiaffi_dlsym uint8
 var dlsymABI0 = uintptr(unsafe.Pointer(&nvidiaffi_dlsym))
+
+//go:linkname nvidiaffi_dlerror nvidiaffi_dlerror
+var nvidiaffi_dlerror uint8
+var dlerrorABI0 = uintptr(unsafe.Pointer(&nvidiaffi_dlerror))
 
 //go:linkname nvidiaffi_dlclose nvidiaffi_dlclose
 var nvidiaffi_dlclose uint8
@@ -23,6 +31,9 @@ func Open(path string) (uintptr, error) {
 		return 0, ErrCgoDisabled
 	}
 	b := append([]byte(path), 0)
+	var p runtime.Pinner
+	p.Pin(&b[0])
+	defer p.Unpin()
 	var args [MaxArgs]uintptr
 	args[0] = uintptr(unsafe.Pointer(&b[0]))
 	args[1] = rtldNow | rtldGlobal
@@ -39,6 +50,9 @@ func Sym(handle uintptr, name string) (uintptr, error) {
 		return 0, ErrCgoDisabled
 	}
 	b := append([]byte(name), 0)
+	var p runtime.Pinner
+	p.Pin(&b[0])
+	defer p.Unpin()
 	var args [MaxArgs]uintptr
 	args[0] = handle
 	args[1] = uintptr(unsafe.Pointer(&b[0]))
@@ -54,8 +68,34 @@ func Close(handle uintptr) error {
 	if !cgoReady() {
 		return ErrCgoDisabled
 	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	var args [MaxArgs]uintptr
 	args[0] = handle
-	Call(dlcloseABI0, 1, &args, 0)
+	r1, _, _ := Call(dlcloseABI0, 1, &args, 0)
+	if int32(r1) != 0 {
+		if msg := dlerror(); msg != "" {
+			return errors.New("ffi: dlclose failed: " + msg)
+		}
+		return errors.New("ffi: dlclose failed")
+	}
 	return nil
+}
+
+func dlerror() string {
+	var args [MaxArgs]uintptr
+	r1, _, _ := Call(dlerrorABI0, 0, &args, 0)
+	if r1 == 0 {
+		return ""
+	}
+	p := *(*unsafe.Pointer)(unsafe.Pointer(&r1))
+	var buf []byte
+	for i := uintptr(0); i < 4096; i++ {
+		b := *(*byte)(unsafe.Add(p, i))
+		if b == 0 {
+			break
+		}
+		buf = append(buf, b)
+	}
+	return string(buf)
 }

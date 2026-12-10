@@ -113,8 +113,7 @@ TEXT nvidiaffi_syscallX(SB), NOSPLIT, $0
 	MOVD syscallArgs_fn(R9), R10 // fn
 	BL   (R10)
 
-	MOVD PTR_ADDRESS(RSP), R2 // pop structure pointer
-	ADD  $STACK_SIZE, RSP
+	MOVD PTR_ADDRESS(RSP), R2 // get structure pointer
 
 	MOVD  R0, syscallArgs_a1(R2) // save r1
 	MOVD  R1, syscallArgs_a2(R2) // save r3
@@ -124,9 +123,11 @@ TEXT nvidiaffi_syscallX(SB), NOSPLIT, $0
 	FMOVD F3, syscallArgs_f4(R2) // save f3
 
 #ifdef GOOS_darwin
-	BL   nvidiaffi_purego_error(SB)
-	MOVD (R0), R0
-	MOVD R0, syscallArgs_a3(R2) // save errno
-
+	BL    nvidiaffi_purego_error(SB)
+	MOVD  PTR_ADDRESS(RSP), R2   // reload (R2 clobbered by call)
+	MOVWU (R0), R0               // errno is a C int: load 32 bits, zero-extended
+	MOVD  R0, syscallArgs_a3(R2) // save errno
 #endif
+
+	ADD  $STACK_SIZE, RSP
 	RET

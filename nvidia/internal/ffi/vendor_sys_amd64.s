@@ -125,7 +125,7 @@ TEXT nvidiaffi_syscallX(SB), NOSPLIT, $STACK_SIZE
 #ifdef GOOS_darwin
 	CALL nvidiaffi_purego_error(SB)
 	MOVQ PTR_ADDRESS(SP), DI      // reload (DI clobbered by call)
-	MOVQ (AX), AX
+	MOVL (AX), AX
 	MOVQ AX, syscallArgs_a3(DI) // save errno
 #endif
 
