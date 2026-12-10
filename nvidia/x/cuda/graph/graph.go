@@ -127,13 +127,10 @@ func captureGraphWithDestroy(dev *cuda.Device, run func(func() error) error, beg
 		}
 		capturing := true
 		defer func() {
-			if r := recover(); r != nil {
-				if capturing {
-					if g, err := end(); err == nil && g != 0 && destroy != nil {
-						_ = destroy(g)
-					}
+			if capturing {
+				if g, err := end(); err == nil && g != 0 && destroy != nil {
+					_ = destroy(g)
 				}
-				panic(r)
 			}
 		}()
 		fn()
@@ -545,6 +542,20 @@ func (bm *BucketManager) GetExec(s *cuda.Stream, dim int) (*Exec, int, error) {
 	bm.builds[targetBucket] = build
 	bm.mu.Unlock()
 
+	// If the builder panics or calls runtime.Goexit, remove the build and
+	// release waiters, which would otherwise block on build.done forever.
+	finished := false
+	defer func() {
+		if finished {
+			return
+		}
+		bm.mu.Lock()
+		build.err = fmt.Errorf("cudagraph: build graph for bucket %d did not complete", targetBucket)
+		delete(bm.builds, targetBucket)
+		close(build.done)
+		bm.mu.Unlock()
+	}()
+
 	g, err := bm.builder(s, targetBucket)
 	if err != nil {
 		err = fmt.Errorf("cudagraph: build graph for bucket %d: %w", targetBucket, err)
@@ -581,6 +592,7 @@ func (bm *BucketManager) GetExec(s *cuda.Stream, dim int) (*Exec, int, error) {
 	}
 	bm.mu.Lock()
 	delete(bm.builds, targetBucket)
+	finished = true
 	close(build.done)
 	bm.mu.Unlock()
 	return build.exec, targetBucket, build.err

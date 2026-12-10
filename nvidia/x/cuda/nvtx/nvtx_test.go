@@ -239,7 +239,7 @@ func TestCallbackTableBounds(t *testing.T) {
 	}{
 		// Sizes are NVTX_CBID_*_SIZE from NVIDIA NVTX release-v3.
 		{"core", cbModuleCore, 16, tableCORE[:], &fnNameOsThreadW},
-		{"cuda", cbModuleCUDA, 9, tableCUDA[:], &slotsCUDA[len(slotsCUDA)-1]},
+		{"cuda", cbModuleCUDA, 9, tableCUDA[:], &fnNameCuEventW},
 		{"opencl", cbModuleOpenCL, 15, tableOpenCL[:], &slotsOpenCL[len(slotsOpenCL)-1]},
 		{"cudart", cbModuleCUDART, 7, tableCUDART[:], &slotsCUDART[len(slotsCUDART)-1]},
 		{"core2", cbModuleCore2, 16, tableCORE2[:], &fnInitialize},
@@ -326,5 +326,18 @@ func TestDomainDestroyWaitsForScopedRange(t *testing.T) {
 	<-destroyed
 	if d.Raw() != 0 {
 		t.Fatalf("Raw = %x after Destroy", d.Raw())
+	}
+}
+
+func TestTableCUDASlots(t *testing.T) {
+	initTables()
+	want := []*uintptr{
+		&fnNameCuDeviceA, &fnNameCuDeviceW, &fnNameCuContextA, &fnNameCuContextW,
+		&fnNameCuStreamA, &fnNameCuStreamW, &fnNameCuEventA, &fnNameCuEventW,
+	}
+	for i, p := range want {
+		if got := tableCUDA[i+1]; got != uintptr(unsafe.Pointer(p)) {
+			t.Errorf("tableCUDA[%d] = %#x, want %#x", i+1, got, uintptr(unsafe.Pointer(p)))
+		}
 	}
 }

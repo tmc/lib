@@ -180,10 +180,21 @@ func CaptureTo(s *cuda.Stream, g *Graph, mode driver.StreamCaptureMode, fn func(
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	raw := s.Raw()
 	return captureTo(s.Device().WithContext, g.raw,
-		func() error { return raw.BeginCaptureToGraph(g.raw, nil, nil, 0, mode) },
-		raw.EndCapture, fn)
+		func() error {
+			return s.WithHandle(func(raw driver.Stream) error {
+				return raw.BeginCaptureToGraph(g.raw, nil, nil, 0, mode)
+			})
+		},
+		func() (driver.Graph, error) {
+			var got driver.Graph
+			err := s.WithHandle(func(raw driver.Stream) error {
+				var err error
+				got, err = raw.EndCapture()
+				return err
+			})
+			return got, err
+		}, fn)
 }
 
 func captureTo(run func(func() error) error, into driver.Graph, begin func() error, end func() (driver.Graph, error), fn func()) error {
@@ -191,7 +202,16 @@ func captureTo(run func(func() error) error, into driver.Graph, begin func() err
 		if err := begin(); err != nil {
 			return fmt.Errorf("begin capture: %w", err)
 		}
+		capturing := true
+		// Abort the capture if fn panics or calls runtime.Goexit, so the
+		// stream is not left in capture mode.
+		defer func() {
+			if capturing {
+				_, _ = end()
+			}
+		}()
 		fn()
+		capturing = false
 		got, err := end()
 		if err != nil {
 			return fmt.Errorf("end capture: %w", err)

@@ -76,3 +76,20 @@ func TestAsyncFreeContextOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestFreeAsyncRejectsUnsafeAllocations(t *testing.T) {
+	run := func(fn func(driver.Stream) error) error { return fn(7) }
+	free := func(driver.DevicePtr, driver.Stream) error { t.Fatal("free enqueued"); return nil }
+	cleanup := func(func()) { t.Fatal("cleanup registered") }
+	a := &allocation{ptr: 0x1000, bytes: 32, users: 1}
+	if err := a.freeAsync(run, free, cleanup); !errors.Is(err, ErrInUse) {
+		t.Fatalf("users: err=%v, want ErrInUse", err)
+	}
+	a = &allocation{ptr: 0x1000, bytes: 32, release: func(driver.DevicePtr) error { return nil }}
+	if err := a.freeAsync(run, free, cleanup); err == nil {
+		t.Fatal("custom release: want error")
+	}
+	if a.ptr == 0 {
+		t.Fatal("ptr cleared on rejection")
+	}
+}

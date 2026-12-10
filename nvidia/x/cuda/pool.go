@@ -131,6 +131,9 @@ func (s Slice[T]) FreeAsync(stream *Stream) error {
 		return errors.New("cudamem: async allocation has no ownership record")
 	}
 	dev := stream.Device()
+	if s.alloc.device != dev {
+		return errors.New("cudamem: FreeAsync stream belongs to a different device than the allocation")
+	}
 	return s.alloc.freeAsync(func(fn func(driver.Stream) error) error {
 		return stream.WithHandle(func(handle driver.Stream) error {
 			return dev.WithContext(func() error {
@@ -145,6 +148,12 @@ func (a *allocation) freeAsync(run func(func(driver.Stream) error) error, free f
 	defer a.mu.Unlock()
 	if a.ptr == 0 {
 		return nil
+	}
+	if a.users != 0 {
+		return ErrInUse
+	}
+	if a.release != nil {
+		return errors.New("cudamem: FreeAsync does not support allocations with a custom release")
 	}
 	queued := false
 	err := run(func(stream driver.Stream) error {

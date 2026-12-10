@@ -356,3 +356,42 @@ extern "C" __global__ void increment_pdl(unsigned int *p, int n) {
 		t.Fatalf("Synchronize failed: %v", err)
 	}
 }
+
+func TestBucketManagerBuilderPanic(t *testing.T) {
+	var calls atomic.Int32
+	bm := graph.NewBucketManager([]int{4}, func(*cuda.Stream, int) (*graph.Graph, error) {
+		if calls.Add(1) == 1 {
+			panic("builder panic")
+		}
+		return nil, nil
+	})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("builder panic was swallowed")
+			}
+		}()
+		bm.GetExec(nil, 3)
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := bm.GetExec(nil, 3)
+		if err == nil {
+			done <- errors.New("second GetExec succeeded, want error")
+			return
+		}
+		done <- bm.Close()
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("GetExec or Close deadlocked after builder panic")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("builder calls = %d, want 2 (failed bucket must be retried)", calls.Load())
+	}
+}

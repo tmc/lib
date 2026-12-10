@@ -125,7 +125,6 @@ var (
 	// Slot pointer tables passed to the injection library
 	tableCORE   [cbCoreSize + 1]uintptr
 	tableCUDA   [cbCUDASize + 1]uintptr
-	slotsCUDA   [cbCUDASize - 1]uintptr
 	tableOpenCL [cbOpenCLSize + 1]uintptr
 	slotsOpenCL [cbOpenCLSize - 1]uintptr
 	tableCUDART [cbCUDARTSize + 1]uintptr
@@ -181,17 +180,14 @@ func initTables() {
 	tableCORE2[15] = uintptr(unsafe.Pointer(&fnInitialize))
 	tableCORE2[16] = 0 // null terminator
 
-	slotsCUDA = [cbCUDASize - 1]uintptr{
-		uintptr(unsafe.Pointer(&fnNameCuDeviceA)),
-		uintptr(unsafe.Pointer(&fnNameCuDeviceW)),
-		uintptr(unsafe.Pointer(&fnNameCuContextA)),
-		uintptr(unsafe.Pointer(&fnNameCuContextW)),
-		uintptr(unsafe.Pointer(&fnNameCuStreamA)),
-		uintptr(unsafe.Pointer(&fnNameCuStreamW)),
-		uintptr(unsafe.Pointer(&fnNameCuEventA)),
-		uintptr(unsafe.Pointer(&fnNameCuEventW)),
-	}
-	initCallbackTable(tableCUDA[:], slotsCUDA[:])
+	tableCUDA[1] = uintptr(unsafe.Pointer(&fnNameCuDeviceA))
+	tableCUDA[2] = uintptr(unsafe.Pointer(&fnNameCuDeviceW))
+	tableCUDA[3] = uintptr(unsafe.Pointer(&fnNameCuContextA))
+	tableCUDA[4] = uintptr(unsafe.Pointer(&fnNameCuContextW))
+	tableCUDA[5] = uintptr(unsafe.Pointer(&fnNameCuStreamA))
+	tableCUDA[6] = uintptr(unsafe.Pointer(&fnNameCuStreamW))
+	tableCUDA[7] = uintptr(unsafe.Pointer(&fnNameCuEventA))
+	tableCUDA[8] = uintptr(unsafe.Pointer(&fnNameCuEventW))
 	initCallbackTable(tableOpenCL[:], slotsOpenCL[:])
 	initCallbackTable(tableCUDART[:], slotsCUDART[:])
 	initCallbackTable(tableSync[:], slotsSync[:])
@@ -387,13 +383,49 @@ func cString(s string) *byte {
 	return &b[0]
 }
 
+// callStr calls fn with args followed by a NUL-terminated copy of msg,
+// keeping the copy reachable until the call returns.
+func callStr(fn uintptr, msg string, args ...uintptr) uintptr {
+	b := cString(msg)
+	var pin runtime.Pinner
+	if b != nil {
+		pin.Pin(b)
+	}
+	defer pin.Unpin()
+	r, _, _ := purego.SyscallN(fn, append(args, uintptr(unsafe.Pointer(b)))...)
+	runtime.KeepAlive(b)
+	return r
+}
+
+// callEx calls fn(raw, &attrs) where attrs is an ASCII event attribute
+// block carrying msg. Both attrs and the message stay pinned during the call.
+func callEx(fn, raw uintptr, msg string) uintptr {
+	b := cString(msg)
+	attrs := &eventAttributes{
+		version:     nvtxVersion,
+		size:        uint16(unsafe.Sizeof(eventAttributes{})),
+		messageType: messageTypeAscii,
+		messagePtr:  uintptr(unsafe.Pointer(b)),
+	}
+	var pin runtime.Pinner
+	pin.Pin(attrs)
+	if b != nil {
+		pin.Pin(b)
+	}
+	defer pin.Unpin()
+	r, _, _ := purego.SyscallN(fn, raw, uintptr(unsafe.Pointer(attrs)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(attrs)
+	return r
+}
+
 // Mark records an instantaneous event marker on the global timeline.
 func Mark(msg string) {
 	ensureInit()
 	if !enabled || fnMarkA == 0 {
 		return
 	}
-	purego.SyscallN(fnMarkA, uintptr(unsafe.Pointer(cString(msg))))
+	callStr(fnMarkA, msg)
 }
 
 // RangePush pushes a nested timeline range on the current thread.
@@ -403,7 +435,7 @@ func RangePush(msg string) int {
 	if !enabled || fnRangePushA == 0 {
 		return 0
 	}
-	r, _, _ := purego.SyscallN(fnRangePushA, uintptr(unsafe.Pointer(cString(msg))))
+	r := callStr(fnRangePushA, msg)
 	return int(int32(r))
 }
 
@@ -429,7 +461,7 @@ func ScopedRange(msg string) func() {
 		return func() {}
 	}
 	runtime.LockOSThread()
-	r, _, _ := purego.SyscallN(fnRangePushA, uintptr(unsafe.Pointer(cString(msg))))
+	r := callStr(fnRangePushA, msg)
 	if int32(r) < 0 {
 		runtime.UnlockOSThread()
 		return func() {}
@@ -449,7 +481,7 @@ func RangeStart(msg string) RangeID {
 	if !enabled || fnRangeStartA == 0 {
 		return 0
 	}
-	r, _, _ := purego.SyscallN(fnRangeStartA, uintptr(unsafe.Pointer(cString(msg))))
+	r := callStr(fnRangeStartA, msg)
 	return RangeID(r)
 }
 
@@ -476,7 +508,7 @@ func CreateDomain(name string) *Domain {
 	ensureInit()
 	d := &Domain{name: name}
 	if enabled && fnDomainCreateA != 0 {
-		r, _, _ := purego.SyscallN(fnDomainCreateA, uintptr(unsafe.Pointer(cString(name))))
+		r := callStr(fnDomainCreateA, name)
 		d.raw = r
 	}
 	return d
@@ -509,13 +541,7 @@ func (d *Domain) Mark(msg string) {
 	if d.raw == 0 {
 		return
 	}
-	attrs := eventAttributes{
-		version:     nvtxVersion,
-		size:        uint16(unsafe.Sizeof(eventAttributes{})),
-		messageType: messageTypeAscii,
-		messagePtr:  uintptr(unsafe.Pointer(cString(msg))),
-	}
-	purego.SyscallN(fnDomainMarkEx, d.raw, uintptr(unsafe.Pointer(&attrs)))
+	callEx(fnDomainMarkEx, d.raw, msg)
 }
 
 // RangePush pushes a nested timeline range on the current thread within this domain.
@@ -528,13 +554,7 @@ func (d *Domain) RangePush(msg string) int {
 	if d.raw == 0 {
 		return 0
 	}
-	attrs := eventAttributes{
-		version:     nvtxVersion,
-		size:        uint16(unsafe.Sizeof(eventAttributes{})),
-		messageType: messageTypeAscii,
-		messagePtr:  uintptr(unsafe.Pointer(cString(msg))),
-	}
-	r, _, _ := purego.SyscallN(fnDomainRangePushEx, d.raw, uintptr(unsafe.Pointer(&attrs)))
+	r := callEx(fnDomainRangePushEx, d.raw, msg)
 	return int(int32(r))
 }
 
@@ -567,12 +587,7 @@ func (d *Domain) ScopedRange(msg string) func() {
 	}
 	raw := d.raw
 	runtime.LockOSThread()
-	r, _, _ := purego.SyscallN(fnDomainRangePushEx, raw, uintptr(unsafe.Pointer(&eventAttributes{
-		version:     nvtxVersion,
-		size:        uint16(unsafe.Sizeof(eventAttributes{})),
-		messageType: messageTypeAscii,
-		messagePtr:  uintptr(unsafe.Pointer(cString(msg))),
-	})))
+	r := callEx(fnDomainRangePushEx, raw, msg)
 	if int32(r) < 0 {
 		runtime.UnlockOSThread()
 		d.mu.RUnlock()
@@ -598,13 +613,7 @@ func (d *Domain) RangeStart(msg string) RangeID {
 	if d.raw == 0 {
 		return 0
 	}
-	attrs := eventAttributes{
-		version:     nvtxVersion,
-		size:        uint16(unsafe.Sizeof(eventAttributes{})),
-		messageType: messageTypeAscii,
-		messagePtr:  uintptr(unsafe.Pointer(cString(msg))),
-	}
-	r, _, _ := purego.SyscallN(fnDomainRangeStartEx, d.raw, uintptr(unsafe.Pointer(&attrs)))
+	r := callEx(fnDomainRangeStartEx, d.raw, msg)
 	return RangeID(r)
 }
 
@@ -631,7 +640,7 @@ func (d *Domain) RegisterString(s string) StringHandle {
 	if d.raw == 0 {
 		return 0
 	}
-	r, _, _ := purego.SyscallN(fnDomainRegisterStringA, d.raw, uintptr(unsafe.Pointer(cString(s))))
+	r := callStr(fnDomainRegisterStringA, s, d.raw)
 	return StringHandle(r)
 }
 
@@ -641,7 +650,7 @@ func NameOSThread(threadID uint32, name string) {
 	if !enabled || fnNameOsThreadA == 0 {
 		return
 	}
-	purego.SyscallN(fnNameOsThreadA, uintptr(threadID), uintptr(unsafe.Pointer(cString(name))))
+	callStr(fnNameOsThreadA, name, uintptr(threadID))
 }
 
 // NameCategory assigns a name to a global integer category ID.
@@ -650,7 +659,7 @@ func NameCategory(category uint32, name string) {
 	if !enabled || fnNameCategoryA == 0 {
 		return
 	}
-	purego.SyscallN(fnNameCategoryA, uintptr(category), uintptr(unsafe.Pointer(cString(name))))
+	callStr(fnNameCategoryA, name, uintptr(category))
 }
 
 // NameCUDADevice assigns a name to a CUDA driver device.
@@ -661,7 +670,7 @@ func NameCUDADevice(device int32, name string) {
 	if !enabled || fnNameCuDeviceA == 0 {
 		return
 	}
-	purego.SyscallN(fnNameCuDeviceA, uintptr(device), uintptr(unsafe.Pointer(cString(name))))
+	callStr(fnNameCuDeviceA, name, uintptr(device))
 }
 
 // NameCUDAContext assigns a name to a CUDA driver context.
@@ -673,7 +682,7 @@ func NameCUDAContext(context uintptr, name string) {
 	if !enabled || fnNameCuContextA == 0 {
 		return
 	}
-	purego.SyscallN(fnNameCuContextA, context, uintptr(unsafe.Pointer(cString(name))))
+	callStr(fnNameCuContextA, name, context)
 }
 
 // NameCUDAStream assigns a name to a CUDA driver stream.
@@ -685,7 +694,7 @@ func NameCUDAStream(stream uintptr, name string) {
 	if !enabled || fnNameCuStreamA == 0 {
 		return
 	}
-	purego.SyscallN(fnNameCuStreamA, stream, uintptr(unsafe.Pointer(cString(name))))
+	callStr(fnNameCuStreamA, name, stream)
 }
 
 // NameCUDAEvent assigns a name to a CUDA driver event.
@@ -697,7 +706,7 @@ func NameCUDAEvent(event uintptr, name string) {
 	if !enabled || fnNameCuEventA == 0 {
 		return
 	}
-	purego.SyscallN(fnNameCuEventA, event, uintptr(unsafe.Pointer(cString(name))))
+	callStr(fnNameCuEventA, name, event)
 }
 
 // NameCategory assigns a name to an integer category ID in d.
@@ -710,7 +719,7 @@ func (d *Domain) NameCategory(category uint32, name string) {
 	if d.raw == 0 {
 		return
 	}
-	purego.SyscallN(fnDomainNameCategoryA, d.raw, uintptr(category), uintptr(unsafe.Pointer(cString(name))))
+	callStr(fnDomainNameCategoryA, name, d.raw, uintptr(category))
 }
 
 // Raw returns the underlying native NVTX domain handle.

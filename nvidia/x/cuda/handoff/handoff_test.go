@@ -772,3 +772,34 @@ func TestSubprocessFailureAndRetry(t *testing.T) {
 		t.Fatalf("child response = %q", string(body))
 	}
 }
+
+func TestChildExitedBeforeReady(t *testing.T) {
+	parent, err := New(Options{RunID: "run-exited", VMM: newFakeVMM()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	pfd, cfd, err := socketPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(cfd)
+
+	child := &childWait{done: make(chan struct{}), err: errors.New("exit status 1")}
+	close(child.done)
+	// A second observer must still see the closed channel.
+	<-child.done
+
+	errc := make(chan error, 1)
+	go func() {
+		errc <- parent.transferAndAwaitReady(context.Background(), pfd, child)
+	}()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, ErrChildExited) {
+			t.Fatalf("err = %v, want ErrChildExited", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("transferAndAwaitReady deadlocked after child exit")
+	}
+}

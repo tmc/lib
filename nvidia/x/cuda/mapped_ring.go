@@ -52,6 +52,7 @@ type mappedAllocationState[T any] struct {
 	slice     []T
 	simulated bool
 	freed     bool
+	dev       *Device // owner of the host allocation's context; nil for fakes
 }
 
 // AllocMapped allocates length elements of page-locked host memory with
@@ -104,6 +105,7 @@ func AllocMapped[T any](dev *Device, length int) (MappedAllocation[T], error) {
 			devPtr:  devPtr,
 			length:  length,
 			slice:   slice,
+			dev:     dev,
 		},
 	}, nil
 }
@@ -193,7 +195,14 @@ func (m MappedAllocation[T]) Close() error {
 		return nil
 	}
 	if !m.state.simulated && m.state.hostPtr != 0 {
-		if err := memFreeHostFn(m.state.hostPtr); err != nil {
+		free := func() error { return memFreeHostFn(m.state.hostPtr) }
+		var err error
+		if m.state.dev != nil {
+			err = m.state.dev.WithContext(free)
+		} else {
+			err = free()
+		}
+		if err != nil {
 			return fmt.Errorf("cudamem: free mapped host memory: %w", err)
 		}
 	}

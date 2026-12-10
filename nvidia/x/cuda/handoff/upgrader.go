@@ -601,27 +601,43 @@ func (u *Upgrader) Upgrade(ctx context.Context) error {
 	// Parent no longer needs the child end of the socketpair.
 	_ = childFile.Close()
 
-	waitCh := make(chan error, 1)
+	child := &childWait{done: make(chan struct{})}
 	go func() {
-		waitCh <- cmd.Wait()
+		child.err = cmd.Wait()
+		close(child.done)
 	}()
 
-	err = u.transferAndAwaitReady(ctx, parentFD, waitCh)
+	err = u.transferAndAwaitReady(ctx, parentFD, child)
 	if err != nil {
 		// Ensure child is terminated and reaped on failure so no zombie lingers.
 		select {
-		case <-waitCh:
+		case <-child.done:
 		default:
 			if cmd.Process != nil {
 				_ = cmd.Process.Kill()
 			}
-			<-waitCh
+			<-child.done
 		}
 		return err
 	}
 
 	u.signalExit()
 	return nil
+}
+
+// childWait reports the exit of a child process. done is closed after err is
+// set, so any number of readers observe the result.
+type childWait struct {
+	done chan struct{}
+	err  error
+}
+
+// waitDone returns done, or a nil channel (never ready) if c is nil.
+func (c *childWait) waitDone() <-chan struct{} {
+	if c == nil {
+		return nil
+	}
+	return c.done
 }
 
 // upgradeOverFD performs the parent half of a handoff over an already-created
@@ -654,7 +670,7 @@ func (u *Upgrader) upgradeOverFD(ctx context.Context, parentFD int) error {
 	return nil
 }
 
-func (u *Upgrader) transferAndAwaitReady(ctx context.Context, parentFD int, waitCh <-chan error) error {
+func (u *Upgrader) transferAndAwaitReady(ctx context.Context, parentFD int, child *childWait) error {
 	uc, err := unixConnFromFD(parentFD)
 	if err != nil {
 		return err
@@ -688,8 +704,13 @@ func (u *Upgrader) transferAndAwaitReady(ctx context.Context, parentFD int, wait
 		err error
 	}
 	statusCh := make(chan statusResult, 1)
+	// Set the deadline before starting the reader so the later deadline
+	// changes below cannot be overwritten by a late-starting goroutine.
+	if err := uc.SetReadDeadline(deadline); err != nil {
+		return fmt.Errorf("handoff: set read deadline: %w", err)
+	}
 	go func() {
-		st, err := recvStatus(uc, deadline)
+		st, err := recvStatus(uc, time.Time{})
 		statusCh <- statusResult{st: st, err: err}
 	}()
 
@@ -697,10 +718,10 @@ func (u *Upgrader) transferAndAwaitReady(ctx context.Context, parentFD int, wait
 	case res := <-statusCh:
 		if res.err != nil {
 			// Check if child exited with an error.
-			if waitCh != nil {
+			if child != nil {
 				select {
-				case werr := <-waitCh:
-					return fmt.Errorf("%w: %v (read status: %v)", ErrChildExited, werr, res.err)
+				case <-child.done:
+					return fmt.Errorf("%w: %v (read status: %v)", ErrChildExited, child.err, res.err)
 				default:
 				}
 			}
@@ -716,7 +737,8 @@ func (u *Upgrader) transferAndAwaitReady(ctx context.Context, parentFD int, wait
 		<-statusCh
 		return fmt.Errorf("handoff: upgrade canceled: %w", ctx.Err())
 
-	case werr := <-waitCh:
+	case <-child.waitDone():
+		werr := child.err
 		// Child exited; give statusCh a brief moment in case it wrote an error
 		// status right before exiting.
 		_ = uc.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
@@ -788,13 +810,12 @@ func (u *Upgrader) snapshotForHandoff() (Manifest, []int, error) {
 			continue
 		}
 		ms.mu.Lock()
-		closed := ms.closed
-		origFD := ms.FD
-		ms.mu.Unlock()
-		if closed || origFD < 0 {
+		if ms.closed || ms.FD < 0 {
+			ms.mu.Unlock()
 			continue
 		}
-		dupFD, err := dupCloexec(origFD)
+		dupFD, err := dupCloexec(ms.FD)
+		ms.mu.Unlock()
 		if err != nil {
 			cleanup()
 			return Manifest{}, nil, fmt.Errorf("handoff: dup adopted slab %q: %w", name, err)

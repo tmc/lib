@@ -65,6 +65,7 @@ type Server struct {
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	closed    bool
+	loading   bool // LoadSafetensors in progress
 }
 
 // NewServer constructs a Server configured by cfg. Call [Server.LoadSafetensors]
@@ -138,11 +139,17 @@ func (s *Server) LoadSafetensors(dir, filterGlob string) error {
 		s.mu.Unlock()
 		return errors.New("weightipc: server is closed")
 	}
-	if s.manifest != nil {
+	if s.manifest != nil || s.loading {
 		s.mu.Unlock()
 		return errors.New("weightipc: checkpoint already loaded")
 	}
+	s.loading = true
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.loading = false
+		s.mu.Unlock()
+	}()
 
 	sharded, err := safetensors.OpenSharded(dir)
 	if err != nil {
@@ -501,7 +508,14 @@ func (s *Server) ServeUnix(sockPath string) error {
 			}
 			return fmt.Errorf("weightipc: accept %s: %w", sockPath, err)
 		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			conn.Close()
+			return nil
+		}
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go s.handleConn(conn)
 	}
 }

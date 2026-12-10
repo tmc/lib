@@ -63,6 +63,10 @@ func (s *Stream) Device() *Device {
 
 // AddCleanup registers a host callback to be invoked once the stream is synchronized or destroyed.
 // This is used to tie resource lifetimes (such as host memory pins) to stream completion.
+//
+// Callers must enqueue the GPU work that uses the resource before calling
+// AddCleanup. A concurrent Synchronize may otherwise run the cleanup before
+// the work is enqueued, releasing the resource while the work still needs it.
 func (s *Stream) AddCleanup(fn func()) {
 	if fn == nil {
 		return

@@ -123,6 +123,8 @@ type MappedFile struct {
 	// it is zero after BindDevice alone.
 	reg    cuda.Slice[byte]
 	closed bool
+	// unregister, if set, replaces reg.Close; tests use it to inject failure.
+	unregister func() error
 }
 
 // MapReadOnly maps path read-only with [filemap.Open] and validates its
@@ -265,16 +267,22 @@ func (m *MappedFile) Close() error {
 	if m.closed {
 		return nil
 	}
+	var errs []error
+	if m.reg.Ptr() != 0 || m.unregister != nil {
+		// The device mapping must go before the host mapping it aliases. If
+		// unregistering fails the device may still read the host range, so
+		// keep the mapping and let the caller retry Close.
+		unregister := m.reg.Close
+		if m.unregister != nil {
+			unregister = m.unregister
+		}
+		if err := unregister(); err != nil {
+			return fmt.Errorf("cudammap: unregister: %w", err)
+		}
+	}
 	m.closed = true
 	m.deviceBound = false
 	m.baseDevicePtr = 0
-	var errs []error
-	if m.reg.Ptr() != 0 {
-		// The device mapping must go before the host mapping it aliases.
-		if err := m.reg.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("cudammap: unregister: %w", err))
-		}
-	}
 	m.reg = cuda.Slice[byte]{}
 	m.data = nil
 	if m.fm != nil {
