@@ -6487,6 +6487,7 @@ static const char *install_exit_group(void) { errno = ENOSYS; return "unsupporte
    This is inertness for fork-without-exec, not fork capture: such a child is
    not profiled. A child that execs runs the constructor again and gets a real
    agent of its own. */
+static void cudaprof_fork_child_disarm(void);
 static void cudaprof_after_fork_child(void) {
 	/* Close every entry point first, so a signal or callback arriving during
 	   the rest of this function already finds the agent shut. shutdown_started
@@ -6545,6 +6546,7 @@ static void cudaprof_after_fork_child(void) {
 	worker_dir[0] = '\0';
 	transport_dir[0] = '\0';
 	range_control_armed = 0;
+	cudaprof_fork_child_disarm();
 }
 
 /* set_activity_collection turns every kind this agent owns on or off in one
@@ -10010,6 +10012,21 @@ static void format_api_callbacks(char *buf, size_t size) {
 #include "cupti_metrics.h"
 #include "cupti_plan.h"
 
+/* cudaprof_fork_child_disarm clears sampler and plan state that names threads
+   and descriptors of the parent, which do not exist in a forked child. */
+static void cudaprof_fork_child_disarm(void) {
+	pmsampling_requested = 0;
+	atomic_store(&pmsampling_thread_started, 0);
+	pmsampling_running = 0;
+	pmsampling_configured = 0;
+	pmsampling_obj = NULL;
+	diag_started = 0;
+	pcsampling_requested = 0;
+	pcsampling_running = 0;
+	pcsampling_configured = 0;
+	if (plan_fd >= 0) { (void)close(plan_fd); plan_fd = -1; }
+}
+
 /* Global capture-range coordination (--capture-range=cudaProfilerApi:global).
    When any selected process calls cudaProfilerStart / cuProfilerStart (or Stop),
    it writes a trigger file into the shared transport directory. The controller
@@ -11812,6 +11829,8 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	format_diag(diag, sizeof(diag));
 	char callbacks[512];
 	format_api_callbacks(callbacks, sizeof(callbacks));
+	char gemm_lib_json[256];
+	sanitize_json_str(gemm_lib_json, sizeof gemm_lib_json, gemm_library);
 	const char *state = atomic_load(&producer_failed) ? "producer_failure" : (atomic_load(&activity_count) ? "collected" : "initialized_no_activity");
 	int n = snprintf(payload, sizeof(payload), "{\"state\":\"%s\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64 ",\"queue_dropped\":%" PRIu64 ",\"queue_oversize_dropped\":%" PRIu64 ",\"queue_contention_dropped\":%" PRIu64 ",\"queue_capacity_dropped\":%" PRIu64 ",\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"backpressure_waits\":%" PRIu64 ",\"backpressure_nanos\":%" PRIu64 ",\"backpressure_max_nanos\":%" PRIu64 ",\"drain_batches\":%" PRIu64 ",\"drain_max_batch\":%" PRIu64 ",\"drain_write_nanos\":%" PRIu64 ",\"drain_write_max_nanos\":%" PRIu64 ",\"callbacks\":%" PRIu64 ",\"callback_nanos\":%" PRIu64 ",\"callback_max_nanos\":%" PRIu64 ",\"flushes\":%" PRIu64 ",\"flush_nanos\":%" PRIu64 ",\"flush_max_nanos\":%" PRIu64 ",\"by_kind\":{\"activity\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"external\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"failure\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"host\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"module\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pcsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"gemm\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"window\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_calls\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"args\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"diag\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_callback\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pmsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "}},\"api_calls\":{\"mode\":\"%s\",\"runtime\":%" PRIu64 ",\"driver\":%" PRIu64 "},\"launch_slots\":{\"capacity\":%u,\"launches\":%" PRIu64 ",\"hits\":%" PRIu64 ",\"overwritten\":%" PRIu64 ",\"unfilled\":%" PRIu64 ",\"exit_misses\":%" PRIu64 "},\"windows\":%" PRIu64 ",\"modules_written\":%u,\"modules_omitted\":%u,\"module_bytes\":%" PRIu64 ",\"module_seen_max\":%u,\"modules_unchecked\":%u,\"module_resolution\":%s,\"buffer_pool\":%s,\"args\":%s,\"diag\":%s,\"api_callbacks\":%s,\"host_samples\":%" PRIu64 ",\"host_sample_records\":%" PRIu64 ",\"gemm_calls\":%" PRIu64 ",\"gemm_launches\":%" PRIu64 ",\"gemm_oversize\":%" PRIu64 ",\"gemm_library\":\"%s\"%s%s%s}", state, finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count), atomic_load(&native_dropped_count), atomic_load(&queue_dropped_count), atomic_load(&queue_oversize_dropped), atomic_load(&queue_contention_dropped), atomic_load(&queue_capacity_dropped), atomic_load(&offered_count), atomic_load(&drain_records), atomic_load(&queue_backpressure_waits), atomic_load(&queue_backpressure_nanos), atomic_load(&queue_backpressure_max_nanos), atomic_load(&drain_batches), atomic_load(&drain_max_batch), atomic_load(&drain_write_nanos), atomic_load(&drain_write_max_nanos), atomic_load(&callback_count), atomic_load(&callback_total_nanos), atomic_load(&callback_max_nanos), atomic_load(&flush_count), atomic_load(&flush_total_nanos), atomic_load(&flush_max_nanos),
 		atomic_load(&offered_by_kind[KIND_ACTIVITY]), atomic_load(&retained_by_kind[KIND_ACTIVITY]), atomic_load(&dropped_by_kind[KIND_ACTIVITY]),
@@ -11833,10 +11852,16 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		atomic_load(&launch_slot_unfilled), atomic_load(&launch_slot_exit_misses), window_seq,
 		module_seq - module_omitted, module_omitted, module_total_bytes, (unsigned)MODULE_SEEN_MAX, module_unchecked, resolution, pool, args, diag, callbacks,
 		atomic_load(&host_samples_taken), atomic_load(&host_sample_records),
-		atomic_load(&gemm_calls), atomic_load(&gemm_launches), atomic_load(&gemm_oversize), gemm_library, hw_trace_json, graph_modules_json, sample_json);
+		atomic_load(&gemm_calls), atomic_load(&gemm_launches), atomic_load(&gemm_oversize), gemm_lib_json, hw_trace_json, graph_modules_json, sample_json);
 	/* Publish the sidecar before the finalized frame makes the capture
 	   eligible for packaging. The drain and periodic flushers have joined. */
 	dump_overhead_counters();
+	if (n < 0 || (size_t)n >= sizeof(payload)) {
+		/* The full frame does not fit. Emit a minimal one so the capture is
+		   still marked finalized rather than silently omitted. */
+		atomic_store(&producer_failed, 1);
+		n = snprintf(payload, sizeof(payload), "{\"state\":\"producer_failure\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"truncated\":true}", finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count));
+	}
 	if (n < 0 || (size_t)n >= sizeof(payload) || write_record(KIND_FINALIZED, now_ns(), payload, (size_t)n) != 0) atomic_store(&producer_failed, 1);
 	if (!output_is_socket && fsync(journal_fd) != 0) atomic_store(&producer_failed, 1);
 	if (close(journal_fd) != 0) atomic_store(&producer_failed, 1);

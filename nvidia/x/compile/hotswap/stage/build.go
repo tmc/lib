@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -128,7 +129,7 @@ func (b *Builder) Build(ctx context.Context, source Source) (*Artifact, error) {
 		if flagBytes > 16<<10 {
 			return nil, fmt.Errorf("build stage: compiler flags exceed bounded size")
 		}
-		if flag == "" || !strings.HasPrefix(flag, "-") || flag == "-o" || strings.HasPrefix(flag, "-o=") || flag == "-c" || flag == "-E" || flag == "-S" {
+		if !allowedFlag(flag) {
 			return nil, fmt.Errorf("build stage: unsupported compiler flag %q", flag)
 		}
 	}
@@ -222,4 +223,63 @@ func allocateGeneration() (uint64, error) {
 			return old + 1, nil
 		}
 	}
+}
+
+var (
+	// shortFlag matches -W, -f and -m style single-dash flags with an
+	// optional =value.
+	shortFlag = regexp.MustCompile(`^-[Wfm](no-)?[A-Za-z0-9][A-Za-z0-9_+-]*(=[A-Za-z0-9_.+:,/-]*)?$`)
+	// longFlag matches --name or --name=value.
+	longFlag = regexp.MustCompile(`^--[a-z0-9][a-z0-9_-]*(=[A-Za-z0-9_.+:,/-]*)?$`)
+	// plainFlag matches the fixed optimization and debug flags.
+	plainFlag = regexp.MustCompile(`^(-O([0-3sgz]|fast)?|-g[0-3]?|-ggdb[0-3]?|-w|-pedantic|-pedantic-errors|-pthread|-std=[A-Za-z0-9+:]+|-arch=[a-z0-9_]+|-code=[a-z0-9_,]+|-gencode=[A-Za-z0-9_,=]+|-rdc=(true|false)|-lineinfo|-use_fast_math|-maxrregcount=[0-9]+)$`)
+)
+
+// unsafeFlagPrefixes name -W, -f and -m flags that read or write files or
+// load code, and so are refused although they match shortFlag.
+var unsafeFlagPrefixes = []string{
+	"-fplugin", "-fdump", "-fsave", "-fprofile", "-fstack-usage", "-fopt-info",
+	"-fcallgraph", "-fcompare", "-fdiagnostics-", "-fcrash", "-fsanitize-",
+	"-ftime-report", "-fmem-report", "-fpre-ipa-mem-report", "-fpost-ipa-mem-report",
+	"-fmodule", "-fprebuilt", "-fgnu-", "-fcoverage", "-fembed", "-fpch", "-fno-pch",
+	"-fuse-ld", "-fuse-linker-plugin", "-flto", "-fno-lto", "-fwhopr", "-ffile",
+	"-fmacro-prefix", "-fdebug-prefix", "-fprofile", "-frecord", "-fvisibility-",
+}
+
+// allowedFlag reports whether flag is a compiler flag that Build accepts.
+// The builder owns the input and output files, so the list contains only
+// flags that select language, optimization, diagnostics, target and macros
+// and library search paths. Anything else, including every flag that names
+// an output, dependency or plugin file, is refused.
+func allowedFlag(flag string) bool {
+	if strings.ContainsAny(flag, "\x00\n\r") {
+		return false
+	}
+	switch {
+	case plainFlag.MatchString(flag):
+		return true
+	case len(flag) > 2 && (strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-L")):
+		return true
+	case len(flag) > 2 && strings.HasPrefix(flag, "-l") && !strings.ContainsAny(flag, "/="):
+		return true
+	case len(flag) > 2 && (strings.HasPrefix(flag, "-D") || strings.HasPrefix(flag, "-U")):
+		return true
+	case shortFlag.MatchString(flag):
+		for _, p := range unsafeFlagPrefixes {
+			if strings.HasPrefix(flag, p) {
+				return false
+			}
+		}
+		return true
+	case longFlag.MatchString(flag):
+		switch strings.SplitN(flag[2:], "=", 2)[0] {
+		case "std", "fmad", "use_fast_math", "gpu-architecture", "gpu-code",
+			"generate-code", "maxrregcount", "extra-device-vectorization",
+			"relocatable-device-code", "ftz", "prec-div", "prec-sqrt",
+			"extended-lambda", "expt-extended-lambda", "expt-relaxed-constexpr",
+			"lineinfo", "debug", "device-debug", "optimize", "threads":
+			return true
+		}
+	}
+	return false
 }

@@ -193,3 +193,17 @@ func TestHeaderBytes(t *testing.T) {
 		t.Errorf("reserved bytes %x, frame length %d, HeaderSize %d", b[76:80], len(b), HeaderSize)
 	}
 }
+
+func TestTruncatedPayloadIsUnexpectedEOF(t *testing.T) {
+	var b bytes.Buffer
+	if err := Write(&b, testRecord(1, 7, 1), Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	full := b.Bytes()
+	for _, cut := range []int{1, 2, 4} { // payload is 4 bytes
+		_, err := NewDecoder(bytes.NewReader(full[:len(full)-cut]), Limits{}).Next()
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("cut %d: err = %v, want io.ErrUnexpectedEOF", cut, err)
+		}
+	}
+}

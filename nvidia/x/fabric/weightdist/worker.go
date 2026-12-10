@@ -104,6 +104,9 @@ func (h *WorkerManifestHandler) dropExpiredLocked(now time.Time) {
 	}
 }
 
+// maxActiveLeases caps the number of simultaneously held read leases.
+const maxActiveLeases = 4096
+
 func newLeaseID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -123,6 +126,9 @@ func (h *WorkerManifestHandler) PrepareRead(timeout time.Duration) (TensorReadLe
 	h.dropExpiredLocked(now)
 	if !h.accepting {
 		return TensorReadLease{}, ErrDraining
+	}
+	if len(h.leases) >= maxActiveLeases {
+		return TensorReadLease{}, fmt.Errorf("too many active leases: %w", ErrDraining)
 	}
 	id := newLeaseID()
 	exp := now.Add(timeout)
@@ -240,7 +246,7 @@ func (h *WorkerManifestHandler) handlePrepare(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req prepareLeaseRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+	if err := json.NewDecoder(limitBody(w, r)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 		return
 	}
@@ -248,7 +254,7 @@ func (h *WorkerManifestHandler) handlePrepare(w http.ResponseWriter, r *http.Req
 		writeStoreError(w, fmt.Errorf("timeout_seconds must not be negative: %w", ErrInvalidArgument))
 		return
 	}
-	lease, err := h.PrepareRead(time.Duration(req.TimeoutSeconds) * time.Second)
+	lease, err := h.PrepareRead(clampSeconds(req.TimeoutSeconds))
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -262,7 +268,7 @@ func (h *WorkerManifestHandler) handleRelease(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req releaseLeaseRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(limitBody(w, r)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 		return
 	}

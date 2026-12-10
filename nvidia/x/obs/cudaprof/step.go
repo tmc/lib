@@ -400,7 +400,7 @@ func (p *StepProfiler) startSignalWatcherLocked() {
 		case <-sigDone:
 			return
 		case <-sigCh:
-			p.finalizeOnSIGTERM()
+			p.finalizeOnSIGTERM(sigDone)
 		}
 	}()
 }
@@ -416,8 +416,13 @@ func (p *StepProfiler) stopSignalWatcherLocked() {
 	}
 }
 
-func (p *StepProfiler) finalizeOnSIGTERM() {
+func (p *StepProfiler) finalizeOnSIGTERM(sigDone chan struct{}) {
 	p.mu.Lock()
+	if p.sigDone != sigDone {
+		// The watcher was stopped or replaced while the signal was in flight.
+		p.mu.Unlock()
+		return
+	}
 	if p.sigCh != nil {
 		signal.Stop(p.sigCh)
 		p.sigCh = nil

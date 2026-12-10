@@ -27,6 +27,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -78,12 +79,18 @@ func New(rank, world int, addr string) (*Bootstrap, error) {
 			break
 		}
 		if time.Now().After(deadline) {
+			if b.hub != nil {
+				b.hub.close()
+			}
 			return nil, fmt.Errorf("tcpboot: dial %s: %w", addr, err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	if _, err := fmt.Fprintf(conn, "hello %d\n", rank); err != nil {
 		conn.Close()
+		if b.hub != nil {
+			b.hub.close()
+		}
 		return nil, fmt.Errorf("tcpboot: hello: %w", err)
 	}
 	b.conn = conn
@@ -166,8 +173,11 @@ func (b *Bootstrap) Close() error {
 // hub is rank 0's coordination server: one goroutine that accepts world
 // connections and then relays lockstep rounds.
 type hub struct {
-	ln    net.Listener
-	done  chan struct{}
+	ln   net.Listener
+	done chan struct{}
+	once sync.Once
+
+	mu    sync.Mutex // guards conns
 	conns []net.Conn
 }
 
@@ -182,13 +192,7 @@ func newHub(addr string, world int) (*hub, error) {
 }
 
 func (h *hub) run(world int) {
-	defer func() {
-		for _, c := range h.conns {
-			if c != nil {
-				c.Close()
-			}
-		}
-	}()
+	defer h.closeConns()
 
 	readers := make([]*bufio.Reader, world)
 	for range world {
@@ -204,11 +208,20 @@ func (h *hub) run(world int) {
 			return
 		}
 		rank, err = strconv.Atoi(strings.TrimSpace(line[6:]))
-		if err != nil || rank < 0 || rank >= world || h.conns[rank] != nil {
+		if err != nil || rank < 0 || rank >= world {
 			conn.Close()
 			return
 		}
-		h.conns[rank] = conn
+		h.mu.Lock()
+		dup := h.conns[rank] != nil
+		if !dup {
+			h.conns[rank] = conn
+		}
+		h.mu.Unlock()
+		if dup {
+			conn.Close()
+			return
+		}
 		readers[rank] = r
 	}
 
@@ -245,6 +258,19 @@ func (h *hub) run(world int) {
 }
 
 func (h *hub) close() {
-	close(h.done)
-	h.ln.Close()
+	h.once.Do(func() {
+		close(h.done)
+		h.ln.Close()
+		h.closeConns()
+	})
+}
+
+func (h *hub) closeConns() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.conns {
+		if c != nil {
+			c.Close()
+		}
+	}
 }

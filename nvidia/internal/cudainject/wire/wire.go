@@ -217,6 +217,9 @@ func (d *Decoder) Next() (Record, error) {
 	}
 	p := make([]byte, n)
 	if _, err := io.ReadFull(d.r, p); err != nil {
+		if err == io.EOF && n > 0 {
+			err = io.ErrUnexpectedEOF
+		}
 		return Record{}, err
 	}
 	if binary.BigEndian.Uint32(h[68:72]) != crc32.ChecksumIEEE(h[:68]) || binary.BigEndian.Uint32(h[72:76]) != crc32.ChecksumIEEE(p) {

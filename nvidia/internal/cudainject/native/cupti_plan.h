@@ -167,14 +167,34 @@ static void plan_launch(const CUpti_CallbackData *d, CUpti_CallbackId cbid, cons
 	char buf[768];
 	int n = snprintf(buf, sizeof buf, ",\"function\":%llu,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"smem\":%u,\"stream\":%llu,\"attrs\":[",
 		(unsigned long long)(uintptr_t)f, grid[0], grid[1], grid[2], block[0], block[1], block[2], smem, (unsigned long long)(uintptr_t)stream);
-	for (unsigned i = 0; n > 0 && (size_t)n < sizeof buf && i < nattrs && attrs != NULL; i++) {
-		const unsigned char *v = (const unsigned char *)&attrs[i].value;
-		n += snprintf(buf + n, sizeof buf - (size_t)n, "%s{\"id\":%d,\"hex\":\"", i ? "," : "", (int)attrs[i].id);
-		for (size_t j = 0; j < sizeof attrs[i].value && n > 0 && (size_t)n + 3 < sizeof buf; j++)
-			n += snprintf(buf + n, sizeof buf - (size_t)n, "%02x", v[j]);
-		n += snprintf(buf + n, sizeof buf - (size_t)n, "\"}");
+	if (n < 0 || (size_t)n >= sizeof buf) {
+		atomic_fetch_add(&plan_lost, 1);
+		return;
 	}
-	if (n < 0 || (size_t)n + 2 >= sizeof buf) {
+	for (unsigned i = 0; i < nattrs && attrs != NULL; i++) {
+		const unsigned char *v = (const unsigned char *)&attrs[i].value;
+		int w = snprintf(buf + n, sizeof buf - (size_t)n, "%s{\"id\":%d,\"hex\":\"", i ? "," : "", (int)attrs[i].id);
+		if (w < 0 || (size_t)w >= sizeof buf - (size_t)n) {
+			atomic_fetch_add(&plan_lost, 1);
+			return;
+		}
+		n += w;
+		for (size_t j = 0; j < sizeof attrs[i].value; j++) {
+			w = snprintf(buf + n, sizeof buf - (size_t)n, "%02x", v[j]);
+			if (w < 0 || (size_t)w >= sizeof buf - (size_t)n) {
+				atomic_fetch_add(&plan_lost, 1);
+				return;
+			}
+			n += w;
+		}
+		w = snprintf(buf + n, sizeof buf - (size_t)n, "\"}");
+		if (w < 0 || (size_t)w >= sizeof buf - (size_t)n) {
+			atomic_fetch_add(&plan_lost, 1);
+			return;
+		}
+		n += w;
+	}
+	if ((size_t)n + 2 >= sizeof buf) {
 		atomic_fetch_add(&plan_lost, 1);
 		return;
 	}

@@ -50,6 +50,28 @@ type errorResponse struct {
 	Error string `json:"error"`
 }
 
+// maxRequestBody bounds the JSON body of every POST the handlers accept.
+const maxRequestBody = 1 << 20
+
+// maxLeaseSeconds bounds client-supplied lease durations.
+const maxLeaseSeconds = 7 * 24 * 60 * 60
+
+func limitBody(w http.ResponseWriter, r *http.Request) io.Reader {
+	return http.MaxBytesReader(w, r.Body, maxRequestBody)
+}
+
+// clampSeconds converts a client-supplied seconds count to a Duration without
+// overflowing. Negative values are returned as zero.
+func clampSeconds(s int64) time.Duration {
+	if s < 0 {
+		return 0
+	}
+	if s > maxLeaseSeconds {
+		s = maxLeaseSeconds
+	}
+	return time.Duration(s) * time.Second
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -81,7 +103,7 @@ func NewHTTPHandler(store Store, heartbeatTimeout time.Duration) http.Handler {
 			return
 		}
 		var req publishRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(limitBody(w, r)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
 		}
@@ -99,7 +121,7 @@ func NewHTTPHandler(store Store, heartbeatTimeout time.Duration) http.Handler {
 			return
 		}
 		var filter ListFilter
-		if err := json.NewDecoder(r.Body).Decode(&filter); err != nil && !errors.Is(err, io.EOF) {
+		if err := json.NewDecoder(limitBody(w, r)).Decode(&filter); err != nil && !errors.Is(err, io.EOF) {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
 		}
@@ -134,7 +156,7 @@ func NewHTTPHandler(store Store, heartbeatTimeout time.Duration) http.Handler {
 			return
 		}
 		var req updateStatusRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(limitBody(w, r)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
 		}
@@ -164,11 +186,11 @@ func NewHTTPHandler(store Store, heartbeatTimeout time.Duration) http.Handler {
 			return
 		}
 		var req donorLeaseRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(limitBody(w, r)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
 		}
-		granted, err := store.DonorLease(r.Context(), req.SourceID, req.OwnerToken, req.Action, time.Duration(req.TTLSeconds)*time.Second)
+		granted, err := store.DonorLease(r.Context(), req.SourceID, req.OwnerToken, req.Action, clampSeconds(req.TTLSeconds))
 		if err != nil {
 			writeStoreError(w, err)
 			return
