@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -27,9 +28,13 @@ type fakeBackend struct {
 	allocErrAt   int // 1-indexed call number to fail; 0 disables
 	allocCalls   int
 	deallocErr   error
+	deallocHook  func()
 	releaseErr   error
 	exportFD     int
 	exportErr    error
+	exportHook   func()
+	closeCalls   int
+	closeErr     error
 	nextHandle   uint64
 	reservedSize uint64
 	allocs       []fakeAllocCall
@@ -85,6 +90,12 @@ func (f *fakeBackend) Allocate(va driver.DevicePtr, size uint64) (uint64, error)
 
 func (f *fakeBackend) Deallocate(va driver.DevicePtr, size uint64, handle uint64) error {
 	f.mu.Lock()
+	hook := f.deallocHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deallocs = append(f.deallocs, fakeAllocCall{va: va, size: size, handle: handle})
 	return f.deallocErr
@@ -102,6 +113,12 @@ func (f *fakeBackend) ReleaseReserve(base driver.DevicePtr, totalBytes uint64) e
 
 func (f *fakeBackend) ExportDMABuf(base driver.DevicePtr, size uint64) (int, error) {
 	f.mu.Lock()
+	hook := f.exportHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.exports = append(f.exports, struct {
 		base driver.DevicePtr
@@ -111,6 +128,13 @@ func (f *fakeBackend) ExportDMABuf(base driver.DevicePtr, size uint64) (int, err
 		return -1, f.exportErr
 	}
 	return f.exportFD, nil
+}
+
+func (f *fakeBackend) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closeCalls++
+	return f.closeErr
 }
 
 func TestArenaLifecycleAndHoles(t *testing.T) {
@@ -437,4 +461,173 @@ func TestCoalesceRegions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestArenaFreeFailureRetainsAlloc(t *testing.T) {
+	const gran = 2 << 20
+	fb := newFakeBackend(gran)
+	arena, err := New(4<<20, fb)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	p1, err := arena.Alloc(gran)
+	if err != nil {
+		t.Fatalf("Alloc: %v", err)
+	}
+
+	fb.deallocErr = errors.New("transient unmap failure")
+	if err := arena.Free(p1); err == nil {
+		t.Fatal("Free succeeded with injected error, want error")
+	}
+	if arena.LiveAllocations() != 1 {
+		t.Fatalf("LiveAllocations after failed Free = %d, want 1", arena.LiveAllocations())
+	}
+	if arena.MappedBytes() != gran {
+		t.Fatalf("MappedBytes after failed Free = %d, want %d", arena.MappedBytes(), uint64(gran))
+	}
+
+	// Retry succeeds once error clears, and Close still closes the backend.
+	fb.deallocErr = nil
+	if err := arena.Free(p1); err != nil {
+		t.Fatalf("retry Free: %v", err)
+	}
+	if arena.LiveAllocations() != 0 || arena.MappedBytes() != 0 {
+		t.Fatalf("after retry Free: live=%d mapped=%d, want 0, 0", arena.LiveAllocations(), arena.MappedBytes())
+	}
+	if err := arena.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if fb.closeCalls != 1 {
+		t.Fatalf("backend Close calls = %d, want 1", fb.closeCalls)
+	}
+}
+
+func TestArenaExportDMABufRefusesBaseHole(t *testing.T) {
+	const gran = 2 << 20
+	fb := newFakeBackend(gran)
+	arena, err := New(8<<20, fb)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = arena.Close() }()
+
+	p1, err := arena.Alloc(gran)
+	if err != nil {
+		t.Fatalf("Alloc 1: %v", err)
+	}
+	p2, err := arena.Alloc(gran)
+	if err != nil {
+		t.Fatalf("Alloc 2: %v", err)
+	}
+
+	// Freeing p1 leaves an unmapped hole at a.base while p2 is still live.
+	if err := arena.Free(p1); err != nil {
+		t.Fatalf("Free(p1): %v", err)
+	}
+	if _, err := arena.ExportDMABuf(false); err == nil {
+		t.Fatal("ExportDMABuf(false) succeeded with unmapped hole at base, want error")
+	}
+	if _, err := arena.ExportDMABuf(true); err == nil {
+		t.Fatal("ExportDMABuf(true) succeeded with unmapped hole at base, want error")
+	}
+
+	// Freeing p2 leaves zero live allocations.
+	if err := arena.Free(p2); err != nil {
+		t.Fatalf("Free(p2): %v", err)
+	}
+	if _, err := arena.ExportDMABuf(true); err == nil {
+		t.Fatal("ExportDMABuf succeeded with no live allocations, want error")
+	}
+}
+
+func TestArenaCloseWaitsForInFlightOps(t *testing.T) {
+	const gran = 2 << 20
+	t.Run("Deallocate", func(t *testing.T) {
+		fb := newFakeBackend(gran)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		fb.deallocHook = func() {
+			close(started)
+			<-release
+		}
+		arena, err := New(4<<20, fb)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		p1, err := arena.Alloc(gran)
+		if err != nil {
+			t.Fatalf("Alloc: %v", err)
+		}
+
+		freeDone := make(chan error, 1)
+		go func() { freeDone <- arena.Free(p1) }()
+		<-started
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- arena.Close() }()
+
+		select {
+		case err := <-closeDone:
+			t.Fatalf("Close returned before in-flight Deallocate finished: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+
+		close(release)
+		if err := <-freeDone; err != nil {
+			t.Fatalf("Free: %v", err)
+		}
+		if err := <-closeDone; err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if len(fb.deallocs) != 1 {
+			t.Fatalf("dealloc calls = %d, want 1", len(fb.deallocs))
+		}
+		if len(fb.released) != 1 {
+			t.Fatalf("release calls = %d, want 1", len(fb.released))
+		}
+	})
+
+	t.Run("ExportDMABuf", func(t *testing.T) {
+		fb := newFakeBackend(gran)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		fb.exportHook = func() {
+			close(started)
+			<-release
+		}
+		arena, err := New(4<<20, fb)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if _, err := arena.Alloc(gran); err != nil {
+			t.Fatalf("Alloc: %v", err)
+		}
+
+		exportDone := make(chan error, 1)
+		go func() {
+			_, err := arena.ExportDMABuf(false)
+			exportDone <- err
+		}()
+		<-started
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- arena.Close() }()
+
+		select {
+		case err := <-closeDone:
+			t.Fatalf("Close returned before in-flight ExportDMABuf finished: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+
+		close(release)
+		if err := <-exportDone; err != nil {
+			t.Fatalf("ExportDMABuf: %v", err)
+		}
+		if err := <-closeDone; err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if len(fb.released) != 1 {
+			t.Fatalf("release calls = %d, want 1", len(fb.released))
+		}
+	})
 }

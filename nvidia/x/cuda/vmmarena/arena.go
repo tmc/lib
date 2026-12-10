@@ -43,9 +43,10 @@ func setGPUDirectRDMACapable(prop *driver.MemAllocationProp) {
 }
 
 type liveAlloc struct {
-	va     driver.DevicePtr
-	size   uint64
-	handle uint64
+	va      driver.DevicePtr
+	size    uint64
+	handle  uint64
+	freeing bool
 }
 
 // Arena is a per-allocation-handle CUDA VMM bump allocator.
@@ -54,6 +55,7 @@ type liveAlloc struct {
 // for concurrent use.
 type Arena struct {
 	mu          sync.Mutex
+	cond        *sync.Cond
 	backend     Backend
 	base        driver.DevicePtr
 	totalBytes  uint64
@@ -61,6 +63,7 @@ type Arena struct {
 	usedBytes   uint64
 	mappedBytes uint64
 	allocs      map[driver.DevicePtr]liveAlloc
+	inFlight    int
 	closed      bool
 }
 
@@ -88,13 +91,15 @@ func New(totalBytes uint64, backend Backend) (*Arena, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vmmarena: reserve %d bytes: %w", rounded, err)
 	}
-	return &Arena{
+	a := &Arena{
 		backend:     backend,
 		base:        base,
 		totalBytes:  rounded,
 		granularity: gran,
 		allocs:      make(map[driver.DevicePtr]liveAlloc),
-	}, nil
+	}
+	a.cond = sync.NewCond(&a.mu)
+	return a, nil
 }
 
 // Base returns the base virtual address of the reserved arena.
@@ -152,20 +157,43 @@ func (a *Arena) Alloc(size uint64) (driver.DevicePtr, error) {
 // while leaving the high-water bump range [Arena.RegisteredRange] unchanged.
 func (a *Arena) Free(ptr driver.DevicePtr) error {
 	a.mu.Lock()
-	if a.closed {
-		a.mu.Unlock()
-		return errors.New("vmmarena: arena is closed")
+	var rec liveAlloc
+	for {
+		if a.closed {
+			a.mu.Unlock()
+			return errors.New("vmmarena: arena is closed")
+		}
+		var ok bool
+		rec, ok = a.allocs[ptr]
+		if !ok {
+			a.mu.Unlock()
+			return nil
+		}
+		if !rec.freeing {
+			break
+		}
+		a.cond.Wait()
 	}
-	rec, ok := a.allocs[ptr]
-	if !ok {
-		a.mu.Unlock()
-		return nil
-	}
-	delete(a.allocs, ptr)
-	a.mappedBytes -= rec.size
+	rec.freeing = true
+	a.allocs[ptr] = rec
+	a.inFlight++
 	a.mu.Unlock()
 
-	if err := a.backend.Deallocate(rec.va, rec.size, rec.handle); err != nil {
+	err := a.backend.Deallocate(rec.va, rec.size, rec.handle)
+
+	a.mu.Lock()
+	if err == nil {
+		delete(a.allocs, ptr)
+		a.mappedBytes -= rec.size
+	} else {
+		rec.freeing = false
+		a.allocs[ptr] = rec
+	}
+	a.inFlight--
+	a.cond.Broadcast()
+	a.mu.Unlock()
+
+	if err != nil {
 		return fmt.Errorf("vmmarena: free 0x%x (%d bytes): %w", uint64(rec.va), rec.size, err)
 	}
 	return nil
@@ -210,15 +238,31 @@ func (a *Arena) ExportDMABuf(allowMultiHandle bool) (int, error) {
 		return -1, errors.New("vmmarena: cannot export dmabuf for empty arena")
 	}
 	live := len(a.allocs)
+	if live == 0 {
+		a.mu.Unlock()
+		return -1, errors.New("vmmarena: cannot export dmabuf with no live allocations")
+	}
+	baseRec, baseMapped := a.allocs[a.base]
+	if !baseMapped || baseRec.freeing {
+		a.mu.Unlock()
+		return -1, errors.New("vmmarena: cannot export dmabuf with unmapped hole at arena base")
+	}
 	if live > 1 && !allowMultiHandle {
 		a.mu.Unlock()
 		return -1, fmt.Errorf("vmmarena: refuse single-handle export with %d live allocations (set allowMultiHandle for dmabuf/IB)", live)
 	}
 	base := a.base
 	used := a.usedBytes
+	a.inFlight++
 	a.mu.Unlock()
 
 	fd, err := a.backend.ExportDMABuf(base, used)
+
+	a.mu.Lock()
+	a.inFlight--
+	a.cond.Broadcast()
+	a.mu.Unlock()
+
 	if err != nil {
 		return -1, fmt.Errorf("vmmarena: export dmabuf [0x%x, +%d): %w", uint64(base), used, err)
 	}
@@ -234,6 +278,9 @@ func (a *Arena) Close() error {
 		return nil
 	}
 	a.closed = true
+	for a.inFlight > 0 {
+		a.cond.Wait()
+	}
 	drained := make([]liveAlloc, 0, len(a.allocs))
 	for _, rec := range a.allocs {
 		drained = append(drained, rec)
@@ -250,6 +297,11 @@ func (a *Arena) Close() error {
 	}
 	if err := a.backend.ReleaseReserve(a.base, a.totalBytes); err != nil {
 		errs = append(errs, fmt.Errorf("vmmarena: close release reserve 0x%x: %w", uint64(a.base), err))
+	}
+	if c, ok := a.backend.(interface{ Close() error }); ok {
+		if err := c.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("vmmarena: close backend: %w", err))
+		}
 	}
 	return errors.Join(errs...)
 }

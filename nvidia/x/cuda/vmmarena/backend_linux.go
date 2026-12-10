@@ -24,7 +24,8 @@ const (
 type cudaBackend struct {
 	mu          sync.Mutex
 	device      int
-	dev         driver.Device
+	dev         *cuda.Device
+	rawDev      driver.Device
 	granularity uint64
 	fabric      fabricState
 }
@@ -35,28 +36,21 @@ func defaultBackend(device int) (Backend, error) {
 		return nil, fmt.Errorf("vmmarena: open cuda device %d: %w", device, err)
 	}
 	raw := cdev.Raw()
-	ctx, err := raw.PrimaryCtxRetain()
-	if err != nil {
-		_ = cdev.Close()
-		return nil, fmt.Errorf("vmmarena: retain primary ctx on device %d: %w", device, err)
-	}
-	if err := ctx.SetCurrent(); err != nil {
-		_ = raw.PrimaryCtxRelease()
-		_ = cdev.Close()
-		return nil, fmt.Errorf("vmmarena: set current ctx on device %d: %w", device, err)
-	}
 
 	vmmSupp, err := raw.Attribute(driver.DevAttrVirtualMemoryManagementSupported)
 	if err != nil {
+		_ = cdev.Close()
 		return nil, fmt.Errorf("vmmarena: query VMM attribute on device %d: %w", device, err)
 	}
 	if vmmSupp == 0 {
+		_ = cdev.Close()
 		return nil, fmt.Errorf("vmmarena: device %d VMM: %w", device, cuda.ErrUnsupported)
 	}
 
 	b := &cudaBackend{
 		device: device,
-		dev:    raw,
+		dev:    cdev,
+		rawDev: raw,
 		fabric: fabricUnprobed,
 	}
 	if fabSupp, err := raw.Attribute(driver.DevAttrHandleTypeFabricSupported); err == nil && fabSupp == 0 {
@@ -64,15 +58,43 @@ func defaultBackend(device int) (Backend, error) {
 	}
 
 	prop := b.allocProp(0)
-	gran, err := driver.MemGetAllocationGranularity(&prop, driver.MemAllocGranularityMinimum)
+	var gran uint
+	err = cdev.WithContext(func() error {
+		var err error
+		gran, err = driver.MemGetAllocationGranularity(&prop, driver.MemAllocGranularityMinimum)
+		return err
+	})
 	if err != nil {
+		_ = cdev.Close()
 		return nil, fmt.Errorf("vmmarena: cuMemGetAllocationGranularity: %w", err)
 	}
 	if gran == 0 {
+		_ = cdev.Close()
 		return nil, errors.New("vmmarena: cuMemGetAllocationGranularity returned 0")
 	}
 	b.granularity = uint64(gran)
 	return b, nil
+}
+
+func (b *cudaBackend) withContext(fn func() error) error {
+	b.mu.Lock()
+	dev := b.dev
+	b.mu.Unlock()
+	if dev == nil {
+		return errors.New("vmmarena: backend is closed")
+	}
+	return dev.WithContext(fn)
+}
+
+func (b *cudaBackend) Close() error {
+	b.mu.Lock()
+	dev := b.dev
+	b.dev = nil
+	b.mu.Unlock()
+	if dev == nil {
+		return nil
+	}
+	return dev.Close()
 }
 
 func (b *cudaBackend) allocProp(handleType driver.MemAllocationHandleType) driver.MemAllocationProp {
@@ -81,7 +103,7 @@ func (b *cudaBackend) allocProp(handleType driver.MemAllocationHandleType) drive
 		RequestedHandleTypes: handleType,
 		Location: driver.MemLocation{
 			Type: driver.MemLocationTypeDevice,
-			Id:   int32(b.dev),
+			Id:   int32(b.rawDev),
 		},
 	}
 	setGPUDirectRDMACapable(&prop)
@@ -97,7 +119,12 @@ func (b *cudaBackend) Reserve(totalBytes uint64) (driver.DevicePtr, error) {
 	if err != nil {
 		return 0, err
 	}
-	base, err := driver.DevicePtr(0).MemAddressReserve(uint(rounded), uint(b.granularity), 0)
+	var base driver.DevicePtr
+	err = b.withContext(func() error {
+		var err error
+		base, err = driver.DevicePtr(0).MemAddressReserve(uint(rounded), uint(b.granularity), 0)
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("cuMemAddressReserve(%d): %w", rounded, err)
 	}
@@ -114,75 +141,87 @@ func (b *cudaBackend) Allocate(va driver.DevicePtr, size uint64) (uint64, error)
 	b.mu.Unlock()
 
 	var handle uint64
-	var createErr error
-	if fab != fabricUnsupported {
-		prop := b.allocProp(driver.MemHandleTypeFabric)
-		handle, createErr = driver.MemCreate(uint(size), &prop, 0)
-		if createErr == nil {
-			if fab == fabricUnprobed {
+	err := b.withContext(func() error {
+		if fab != fabricUnsupported {
+			prop := b.allocProp(driver.MemHandleTypeFabric)
+			h, createErr := driver.MemCreate(uint(size), &prop, 0)
+			if createErr == nil {
+				handle = h
+				if fab == fabricUnprobed {
+					b.mu.Lock()
+					b.fabric = fabricSupported
+					b.mu.Unlock()
+				}
+			} else if fab == fabricUnprobed && (errors.Is(createErr, driver.ErrNotSupported) || errors.Is(createErr, driver.ErrNotPermitted)) {
 				b.mu.Lock()
-				b.fabric = fabricSupported
+				b.fabric = fabricUnsupported
 				b.mu.Unlock()
+			} else {
+				return fmt.Errorf("cuMemCreate(fabric, %d): %w", size, createErr)
 			}
-		} else if fab == fabricUnprobed && (errors.Is(createErr, driver.ErrNotSupported) || errors.Is(createErr, driver.ErrNotPermitted)) {
-			b.mu.Lock()
-			b.fabric = fabricUnsupported
-			b.mu.Unlock()
+		}
+
+		if handle == 0 {
+			prop := b.allocProp(0)
+			var err error
+			handle, err = driver.MemCreate(uint(size), &prop, 0)
+			if err != nil {
+				return fmt.Errorf("cuMemCreate(%d): %w", size, err)
+			}
+		}
+
+		if err := va.MemMap(uint(size), 0, handle, 0); err != nil {
+			_ = driver.MemRelease(handle)
 			handle = 0
-			createErr = nil
-		} else {
-			return 0, fmt.Errorf("cuMemCreate(fabric, %d): %w", size, createErr)
+			return fmt.Errorf("cuMemMap(0x%x, %d): %w", uint64(va), size, err)
 		}
-	}
 
-	if handle == 0 {
-		prop := b.allocProp(0)
-		var err error
-		handle, err = driver.MemCreate(uint(size), &prop, 0)
-		if err != nil {
-			return 0, fmt.Errorf("cuMemCreate(%d): %w", size, err)
+		desc := driver.MemAccessDesc{
+			Location: driver.MemLocation{
+				Type: driver.MemLocationTypeDevice,
+				Id:   int32(b.rawDev),
+			},
+			Flags: driver.MemAccessFlagsProtReadwrite,
 		}
-	}
-
-	if err := va.MemMap(uint(size), 0, handle, 0); err != nil {
-		_ = driver.MemRelease(handle)
-		return 0, fmt.Errorf("cuMemMap(0x%x, %d): %w", uint64(va), size, err)
-	}
-
-	desc := driver.MemAccessDesc{
-		Location: driver.MemLocation{
-			Type: driver.MemLocationTypeDevice,
-			Id:   int32(b.dev),
-		},
-		Flags: driver.MemAccessFlagsProtReadwrite,
-	}
-	if err := va.MemSetAccess(uint(size), &desc, 1); err != nil {
-		_ = va.MemUnmap(uint(size))
-		_ = driver.MemRelease(handle)
-		return 0, fmt.Errorf("cuMemSetAccess(0x%x, %d): %w", uint64(va), size, err)
+		if err := va.MemSetAccess(uint(size), &desc, 1); err != nil {
+			_ = va.MemUnmap(uint(size))
+			_ = driver.MemRelease(handle)
+			handle = 0
+			return fmt.Errorf("cuMemSetAccess(0x%x, %d): %w", uint64(va), size, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
 	return handle, nil
 }
 
 func (b *cudaBackend) Deallocate(va driver.DevicePtr, size uint64, handle uint64) error {
-	return errors.Join(va.MemUnmap(uint(size)), driver.MemRelease(handle))
+	return b.withContext(func() error {
+		return errors.Join(va.MemUnmap(uint(size)), driver.MemRelease(handle))
+	})
 }
 
 func (b *cudaBackend) ReleaseReserve(base driver.DevicePtr, totalBytes uint64) error {
-	return base.MemAddressFree(uint(totalBytes))
+	return b.withContext(func() error {
+		return base.MemAddressFree(uint(totalBytes))
+	})
 }
 
 func (b *cudaBackend) ExportDMABuf(base driver.DevicePtr, size uint64) (int, error) {
 	var fd32 int32 = -1
-	var pin runtime.Pinner
-	pin.Pin(&fd32)
-	err := base.MemGetHandleForAddressRange(
-		unsafe.Pointer(&fd32),
-		uint(size),
-		driver.MemRangeHandleTypeDmaBufFd,
-		0,
-	)
-	pin.Unpin()
+	err := b.withContext(func() error {
+		var pin runtime.Pinner
+		pin.Pin(&fd32)
+		defer pin.Unpin()
+		return base.MemGetHandleForAddressRange(
+			unsafe.Pointer(&fd32),
+			uint(size),
+			driver.MemRangeHandleTypeDmaBufFd,
+			0,
+		)
+	})
 	if err != nil {
 		if errors.Is(err, driver.ErrNotSupported) {
 			return -1, fmt.Errorf("cuMemGetHandleForAddressRange(dmabuf): %w", cuda.ErrUnsupported)
