@@ -151,17 +151,17 @@ func Close() error {
 	if lib == 0 {
 		return nil
 	}
-	err := closeLibrary(lib)
+	h := lib
+	ready.Store(false)
+	clearFuncs()
 	lib = 0
 	libErr = nil
 	libPath = ""
 	attempted = false
 	explicitLoad = false
-	ready.Store(false)
 	present = make(map[string]bool)
 	unbound = make(map[string]error)
-	clearFuncs()
-	if err != nil {
+	if err := closeLibrary(h); err != nil {
 		return fmt.Errorf("nvjitlink: close: %w", err)
 	}
 	return nil

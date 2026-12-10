@@ -152,15 +152,15 @@ func Close() error {
 	if lib == 0 {
 		return nil
 	}
-	err := closeLibrary(lib)
+	h := lib
+	ready.Store(false)
+	clearFuncs()
 	lib = 0
 	libErr = nil
 	libPath = ""
 	attempted = false
-	ready.Store(false)
 	present = make(map[string]bool)
-	clearFuncs()
-	if err != nil {
+	if err := closeLibrary(h); err != nil {
 		return fmt.Errorf("nvenc: close: %w", err)
 	}
 	return nil

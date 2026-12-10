@@ -153,17 +153,17 @@ func Close() error {
 	if lib == 0 {
 		return nil
 	}
-	err := purego.Dlclose(lib)
+	h := lib
+	ready.Store(false)
+	clearFuncs()
 	lib = 0
 	libErr = nil
 	libPath = ""
 	attempted = false
 	explicitLoad = false
-	ready.Store(false)
 	present = make(map[string]bool)
 	unbound = make(map[string]error)
-	clearFuncs()
-	if err != nil {
+	if err := purego.Dlclose(h); err != nil {
 		return fmt.Errorf("cudss: close: %w", err)
 	}
 	return nil
