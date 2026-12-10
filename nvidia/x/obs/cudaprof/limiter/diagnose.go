@@ -200,6 +200,7 @@ func (s *signals) readDRAM() {
 	m := s.in.Metrics
 	var bytes float64
 	var from []string
+	var fromL2Miss bool
 	if name, v, ok := first(m, dramBytesMetrics); ok {
 		bytes, from = v, []string{name}
 	} else {
@@ -210,12 +211,12 @@ func (s *signals) readDRAM() {
 			bytes, from = read+write, dramReadWrite
 		case !haveRead && !haveWrite:
 			if v, ok := m[l2MissMetric]; ok && valid(v) {
-				bytes, from = 32*v, []string{l2MissMetric}
+				bytes, from, fromL2Miss = 32*v, []string{l2MissMetric}, true
 			} else {
 				_, readMisses, haveReadMisses := first(m, l2MissReadWrite[:1])
 				_, writeMisses, haveWriteMisses := first(m, l2MissReadWrite[1:])
 				if haveReadMisses && haveWriteMisses {
-					bytes, from = 32*(readMisses+writeMisses), l2MissReadWrite
+					bytes, from, fromL2Miss = 32*(readMisses+writeMisses), l2MissReadWrite, true
 				}
 			}
 		}
@@ -241,7 +242,7 @@ func (s *signals) readDRAM() {
 			e.Basis = BasisMeasured
 		}
 		s.dram = e.Fraction
-		if from[0] != l2MissMetric {
+		if !fromL2Miss {
 			break
 		}
 		if e.Fraction > overCeiling {

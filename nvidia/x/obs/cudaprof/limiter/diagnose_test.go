@@ -173,6 +173,59 @@ func TestDiagnoseL2Resident(t *testing.T) {
 	}
 }
 
+// TestDiagnoseL2ResidentReadWrite checks that the l2MissReadWrite fallback
+// applies the same overCeiling guard and upper-bound note as l2MissMetric.
+func TestDiagnoseL2ResidentReadWrite(t *testing.T) {
+	const ns = 1e6
+	tests := []struct {
+		name            string
+		dram            float64
+		want            Limiter
+		evidence        string
+		note            string
+		wantUnavailable bool
+	}{
+		{"above ceiling", 280.4 / 239.6, Latency, "l2_miss_bandwidth", "some were served without reaching memory", true},
+		{"below ceiling", 0.9, MemoryBandwidth, "dram_bandwidth", "an upper bound on memory traffic", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			totalSectors := tt.dram * 239.6 * ns / 32
+			m := map[string]float64{
+				"gpu__time_duration.sum": ns,
+				l2MissReadWrite[0]:       0.6 * totalSectors,
+				l2MissReadWrite[1]:       0.4 * totalSectors,
+				"lts__t_sectors.avg.pct_of_peak_sustained_elapsed":    30,
+				"smsp__issue_active.avg.pct_of_peak_sustained_active": 20,
+				occupancyMetric: 80,
+			}
+			v, err := Diagnose(Input{
+				Kernel:    "k",
+				Device:    "NVIDIA GB10",
+				Residency: "device",
+				Metrics:   m,
+				Stalls:    map[string]uint64{"long_scoreboard": 800, "selected": 100},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Limiter != tt.want {
+				t.Errorf("limiter = %s, want %s", v.Limiter, tt.want)
+			}
+			if !slices.ContainsFunc(v.Evidence, func(e Evidence) bool { return e.Name == tt.evidence }) {
+				t.Errorf("no %s evidence in %v", tt.evidence, v.Evidence)
+			}
+			if !slices.ContainsFunc(v.Notes, func(n string) bool { return strings.Contains(n, tt.note) }) {
+				t.Errorf("no note containing %q in %q", tt.note, v.Notes)
+			}
+			gotUnavail := slices.Contains(v.Unavailable, "dram_bandwidth")
+			if gotUnavail != tt.wantUnavailable {
+				t.Errorf("dram_bandwidth in Unavailable = %v, want %v (unavailable=%v)", gotUnavail, tt.wantUnavailable, v.Unavailable)
+			}
+		})
+	}
+}
+
 // TestDiagnoseRefusesOverPeak checks that a percent-of-peak reading far
 // above 100, such as 356% achieved occupancy, is refused, not used.
 func TestDiagnoseRefusesOverPeak(t *testing.T) {
