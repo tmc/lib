@@ -9478,45 +9478,77 @@ static void hw_trace_drain_before_forced_flush(void) {
 	   so in-flight graph replays finish on the GPU before the HES worker thread
 	   drains its hardware event buffer. When finalization runs on a background
 	   thread (e.g., exit_watcher under --finalize exit-group or terminator_thread
-	   under SIGTERM), that thread has no CUDA context bound unless it retains and
-	   binds the primary context before synchronizing and flushing CUPTI. */
+	   under SIGTERM), that thread has no CUDA context bound; only synchronize
+	   devices that already have an active primary context (via
+	   cuDevicePrimaryCtxGetState) so we never create a ~300MB context on an idle
+	   GPU, and release every primary context we retain. */
 	const char *bind_ctx_env = getenv("CUDAPROF_HW_TRACE_BIND_CTX_ON_DRAIN");
 	int allow_bind = bind_ctx_env == NULL || strcmp(bind_ctx_env, "0") != 0;
 	typedef int (*pfn_cu_ctx_get_current)(void **);
+	typedef int (*pfn_cu_device_get_count)(int *);
 	typedef int (*pfn_cu_device_get)(int *, int);
+	typedef int (*pfn_cu_primary_ctx_get_state)(int, unsigned int *, int *);
 	typedef int (*pfn_cu_primary_ctx_retain)(void **, int);
+	typedef int (*pfn_cu_primary_ctx_release)(int);
 	typedef int (*pfn_cu_ctx_set_current)(void *);
 	typedef int (*pfn_cu_ctx_sync)(void);
 	typedef int (*pfn_cuda_dev_sync)(void);
 	pfn_cu_ctx_get_current fn_ctx_get = NULL;
+	pfn_cu_device_get_count fn_dev_count = NULL;
 	pfn_cu_device_get fn_dev_get = NULL;
+	pfn_cu_primary_ctx_get_state fn_ctx_get_state = NULL;
 	pfn_cu_primary_ctx_retain fn_ctx_retain = NULL;
+	pfn_cu_primary_ctx_release fn_ctx_release = NULL;
 	pfn_cu_ctx_set_current fn_ctx_set = NULL;
 	pfn_cu_ctx_sync fn_ctx_sync = NULL;
 	pfn_cuda_dev_sync fn_cuda_sync = NULL;
 	*(void **)(&fn_ctx_get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
+	*(void **)(&fn_dev_count) = dlsym(RTLD_DEFAULT, "cuDeviceGetCount");
 	*(void **)(&fn_dev_get) = dlsym(RTLD_DEFAULT, "cuDeviceGet");
+	*(void **)(&fn_ctx_get_state) = dlsym(RTLD_DEFAULT, "cuDevicePrimaryCtxGetState");
 	*(void **)(&fn_ctx_retain) = dlsym(RTLD_DEFAULT, "cuDevicePrimaryCtxRetain");
+	*(void **)(&fn_ctx_release) = dlsym(RTLD_DEFAULT, "cuDevicePrimaryCtxRelease_v2");
+	if (fn_ctx_release == NULL) {
+		*(void **)(&fn_ctx_release) = dlsym(RTLD_DEFAULT, "cuDevicePrimaryCtxRelease");
+	}
 	*(void **)(&fn_ctx_set) = dlsym(RTLD_DEFAULT, "cuCtxSetCurrent");
 	*(void **)(&fn_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
 	*(void **)(&fn_cuda_sync) = dlsym(RTLD_DEFAULT, "cudaDeviceSynchronize");
 	int synced = 0;
+	int checked_devices = 0;
 	void *cur_ctx = NULL;
 	if (fn_ctx_get != NULL && fn_ctx_get(&cur_ctx) == 0 && cur_ctx != NULL && fn_ctx_sync != NULL) {
 		if (fn_ctx_sync() == 0) synced = 1;
 	}
-	if (!synced && allow_bind) {
-		int dev = 0;
-		void *ctx = NULL;
-		if (fn_dev_get != NULL && fn_ctx_retain != NULL && fn_ctx_set != NULL &&
-		    fn_dev_get(&dev, 0) == 0 && fn_ctx_retain(&ctx, dev) == 0 && ctx != NULL) {
-			(void)fn_ctx_set(ctx);
-			if (fn_ctx_sync != NULL && fn_ctx_sync() == 0) synced = 1;
-		} else if (fn_ctx_sync != NULL && fn_ctx_sync() == 0) {
+	if (allow_bind) {
+		if (fn_dev_count != NULL && fn_dev_get != NULL && fn_ctx_get_state != NULL &&
+		    fn_ctx_retain != NULL && fn_ctx_release != NULL && fn_ctx_set != NULL &&
+		    fn_ctx_sync != NULL) {
+			int dev_count = 0;
+			if (fn_dev_count(&dev_count) == 0) {
+				checked_devices = 1;
+				for (int i = 0; i < dev_count; i++) {
+					int dev = 0;
+					unsigned int flags = 0;
+					int active = 0;
+					if (fn_dev_get(&dev, i) != 0) continue;
+					if (fn_ctx_get_state(dev, &flags, &active) != 0 || !active) continue;
+					void *ctx = NULL;
+					if (fn_ctx_retain(&ctx, dev) == 0 && ctx != NULL) {
+						if (!(synced && ctx == cur_ctx)) {
+							(void)fn_ctx_set(ctx);
+							if (fn_ctx_sync() == 0) synced = 1;
+							(void)fn_ctx_set(cur_ctx);
+						}
+						(void)fn_ctx_release(dev);
+					}
+				}
+			}
+		} else if (!synced && fn_ctx_sync != NULL && fn_ctx_sync() == 0) {
 			synced = 1;
 		}
 	}
-	if (!synced && allow_bind && fn_cuda_sync != NULL) {
+	if (!synced && allow_bind && !checked_devices && fn_cuda_sync != NULL) {
 		(void)fn_cuda_sync();
 	}
 	/* Under HES, CUPTI's background HES worker thread triggers the GPU hardware
