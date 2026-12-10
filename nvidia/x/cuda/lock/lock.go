@@ -882,8 +882,28 @@ func ownerHeldBy(dir string, pid int) (Owner, string, error) {
 	return owner, string(data), nil
 }
 
+// runEnv returns base with any existing GPU_LOCK_HELD (and, when setDir is
+// true, GPU_LOCKDIR) entries removed, then appends the new values.
+func runEnv(base []string, pid int, dir string, setDir bool) []string {
+	env := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "GPU_LOCK_HELD=") {
+			continue
+		}
+		if setDir && strings.HasPrefix(kv, "GPU_LOCKDIR=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, fmt.Sprintf("GPU_LOCK_HELD=%d", pid))
+	if setDir {
+		env = append(env, fmt.Sprintf("GPU_LOCKDIR=%s", dir))
+	}
+	return env
+}
+
 // Run executes command args under the GPU lock, exporting GPU_LOCK_HELD.
-func Run(ctx context.Context, args []string, opts ...Option) (int, error) {
+func Run(ctx context.Context, args []string, opts ...Option) (exitCode int, runErr error) {
 	if len(args) == 0 {
 		return 2, errors.New("cudalock: no command given")
 	}
@@ -892,18 +912,26 @@ func Run(ctx context.Context, args []string, opts ...Option) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	defer handle.Release()
+	defer func() {
+		if rerr := handle.Release(); rerr != nil {
+			runErr = errors.Join(runErr, rerr)
+			if exitCode == 0 {
+				exitCode = 1
+			}
+		}
+	}()
 
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	configureRunCmd(cmd)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(), fmt.Sprintf("GPU_LOCK_HELD=%d", handle.Owner().PID))
-	if !isDefaultDir(handle.dir) {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("GPU_LOCKDIR=%s", handle.dir))
-	}
+	cmd.Env = runEnv(os.Environ(), handle.Owner().PID, handle.dir, !isDefaultDir(handle.dir))
 
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return 1, ctx.Err()
+		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return exitErr.ExitCode(), nil
