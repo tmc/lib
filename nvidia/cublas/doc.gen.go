@@ -8,10 +8,12 @@
 //
 // The central type is [Handle], which manages a cuBLAS context. All BLAS
 // operations are methods on Handle. Create one with [Create] and clean up
-// with [Handle.Destroy].
+// with [Handle.Close].
 //
 // This package provides bindings generated from cublas_api.h using
-// [github.com/ebitengine/purego] for cgo-free dynamic loading of libcublas.
+// [github.com/ebitengine/purego] for dynamic loading of libcublas without
+// NVIDIA headers (native calls require CGO_ENABLED=1; CGO_ENABLED=0 is
+// supported for host builds and tests).
 // Functions returning a C status report errors wrapping cublasStatus_t with descriptive messages
 // from cublasGetStatusName.
 //

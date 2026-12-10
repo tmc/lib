@@ -8,7 +8,9 @@
 // [Window.PutSignal]/[Comm.Signal]/[Comm.WaitSignal] operations.
 //
 // This package provides bindings generated from nccl.h using
-// [github.com/ebitengine/purego] for cgo-free dynamic loading of libnccl.
+// [github.com/ebitengine/purego] for dynamic loading of libnccl without
+// NVIDIA headers (native calls require CGO_ENABLED=1; CGO_ENABLED=0 is
+// supported for host builds and tests).
 // Functions returning a C status report errors wrapping ncclResult_t with descriptive messages
 // from ncclGetErrorString.
 //

@@ -17,15 +17,15 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [compile/cudakorrect](compile/cudakorrect/) | Package cudakorrect implements a staged kernel correctness harness and deterministic txtar iteration bundle emitter for CUDA C, PTX, Tile IR, and SASS candidates. |
 | [compile/cudalsp](compile/cudalsp/) | Package cudalsp implements a pure-Go Language Server Protocol (LSP 3.17) server and multi-language analysis engine for GPU kernel development. |
 | [compile/fatbin](compile/fatbin/) | Package fatbin packs and unpacks CUDA fatbinary containers via libnvfatbin and loads ahead-of-time precompiled fatbinaries with runtime NVRTC fallback. |
-| [compile/hotswap](compile/hotswap/) | Package cudahotswap checks and replaces CUDA kernels in a retained service. |
-| [compile/hotswap/httpapi](compile/hotswap/httpapi/) | Package httpapi exposes cudahotswap.Service as bounded JSON over HTTP. |
+| [compile/hotswap](compile/hotswap/) | Package hotswap checks and replaces CUDA kernels in a retained service. |
+| [compile/hotswap/httpapi](compile/hotswap/httpapi/) | Package httpapi exposes [github.com/tmc/lib/nvidia/x/compile/hotswap.Service] as bounded JSON over HTTP. |
 | [compile/hotswap/stage](compile/hotswap/stage/) | Package stage builds and pins CUDA host-glue libraries with the entry ABI int stage(struct stage_ctx *). |
 | [compile/kernelhub](compile/kernelhub/) | Package kernelhub reads GPU kernels published on the Hugging Face kernel hub, so that Go programs can check and launch them. |
 | [compile/nvjitlink](compile/nvjitlink/) | Package nvjitlink links device PTX, CUBIN, fatbin, and LTO-IR inputs via libnvJitLink. |
 | [compile/nvrtc](compile/nvrtc/) | Package nvrtc compiles CUDA C++ sources via libnvrtc and provides a content-addressed on-disk artifact cache for compiled PTX, CUBIN, and LTO-IR outputs. |
 | [compile/nvvm](compile/nvvm/) | Package nvvm lowers NVVM IR modules and compiles them to PTX via libnvvm, including address-space def-use specialization passes. |
 | [compile/ptxcubin](compile/ptxcubin/) | Package ptxcubin compiles PTX to a CUBIN for one physical target. |
-| [cuda](cuda/) | Package cuda provides Idiomatic Go device, context, stream, event, module, memory, kernel launch, data-type, and capability-sentinel primitives over the NVIDIA CUDA Driver API. |
+| [cuda](cuda/) | Package cuda provides idiomatic Go device, context, stream, event, module, memory, kernel launch, data-type, and capability-sentinel primitives over the NVIDIA CUDA Driver API. |
 | [cuda/checkpoint](cuda/checkpoint/) | Package checkpoint coordinates NVIDIA CUDA process checkpointing and restoration using the CUDA Driver Process Checkpoint API. |
 | [cuda/cublaslt](cuda/cublaslt/) | Package cublaslt provides an owning cuBLASLt matrix multiplication engine. |
 | [cuda/cudatest](cuda/cudatest/) | Package cudatest provides owned CUDA device fixtures, toolchain provenance helpers, liveness controls, event-timed benchmarks, write-domain coverage contracts, PTX memory-model litmus tests, and device struct layout checks. |
@@ -49,19 +49,19 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [host/bisect](host/bisect/) | Package bisect implements the target side of golang.org/x/tools/cmd/bisect for deterministic change bisection. |
 | [host/cubin](host/cubin/) | Package cubin reads, edits and writes CUDA ELF images (cubins). |
 | [host/devloop](host/devloop/) | Package devloop implements a model-agnostic GPU kernel hot-reload dev-loop engine with layered security controls, compare-and-swap (CAS) generation management, redacted audit receipts, a live SSE event bus, append-only txtar session notebooks, and a canonical kernel slot registry. |
-| [host/elf](host/elf/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
+| [host/elf](host/elf/) | Package elf reads ELF headers, sections, segments, and symbol tables. |
 | [host/equiv](host/equiv/) | Package equiv proves, with an SMT solver, that a candidate GPU kernel computes bit for bit what a reference kernel computes, for every input a launch contract allows. |
 | [host/eval](host/eval/) | Package eval provides numerical parity verdicts, floating-point bit sweeps, blind permutation evaluation gates, multi-gate change admission receipts, and determinism auditing inside parity bisection. |
 | [host/eval/agenttrace](host/eval/agenttrace/) | Package agenttrace reads, replays and scores agent workload traces in the replay format of the Evolving Infra benchmarks (the Trie client's schema-v2 traces and schema-v3 tasks, one JSON object per line). |
-| [host/grammar](host/grammar/) | Package cudagrammar constrains language model generation to JSON that conforms to a schema. |
+| [host/grammar](host/grammar/) | Package grammar constrains language model generation to JSON that conforms to a schema. |
 | [host/otlp](host/otlp/) | Package otlp provides hardware-neutral OpenTelemetry trace wire encoding, schema validation, span tracing, claim checking, and collector test sinks. |
 | [host/perfetto](host/perfetto/) | Package perfetto implements a streaming wire-format encoder for Perfetto trace files (.pftrace) compatible with the Chrome / Perfetto UI trace viewer. |
 | [host/receipt](host/receipt/) | Package receipt defines the vendor-neutral kernelreceipt/v0 wire format, structural and statistical validation rules, gate definition digests, and re-execution verification engine for checked GPU kernels. |
 | [host/safetensors](host/safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
-| [host/shape](host/shape/) | Package cudashape provides checked multi-dimensional tensor shapes, overflow-checked byte size calculation, stride and layout analysis, and bounded symbolic dimension binding with equality and divisibility constraints. |
+| [host/shape](host/shape/) | Package shape provides checked multi-dimensional tensor shapes, overflow-checked byte size calculation, stride and layout analysis, and bounded symbolic dimension binding with equality and divisibility constraints. |
 | [host/shape/rope](host/shape/rope/) | Package rope computes rotary position embedding inverse frequencies the way Hugging Face transformers does. |
 | [host/sys](host/sys/) | Package sys provides read-only file mapping, CLI flag hygiene checks, keyed text redaction, run identifiers, and deterministic virtual and test clocks. |
-| [host/taskgraph](host/taskgraph/) | Package cudataskgraph validates finite task DAGs and tracks epoch-scoped publication and abort state. |
+| [host/taskgraph](host/taskgraph/) | Package taskgraph validates finite task DAGs and tracks epoch-scoped publication and abort state. |
 | [host/timing](host/timing/) | Package timing provides paired ABBA timing, trial receipts, statistical estimators, co-run and goodput harnesses, load and judge profiles, and host quietness checks. |
 | [host/traysup](host/traysup/) | Package traysup implements a hardened local process supervisor for GPU development pods. |
 | [host/txtar](host/txtar/) | Package txtar implements a pure-stdlib reader, formatter, manifest builder, and versioned in-memory virtual workspace ([VFS]) for txtar archives. |
@@ -73,7 +73,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [ir/lower](ir/lower/) | Package lower provides tensor-term lowering, graph fusion, ONNX/StableHLO/TileIR frontends, tensor/expert-parallel megakernel builders, and KernelSpec candidate discovery. |
 | [ir/plan](ir/plan/) | Package plan provides executable DAG plans, multi-backend agreement checking, cross-layer serving step plans, AOT multi-arch bundles, and multi-bucket decode orchestration. |
 | [ir/rank](ir/rank/) | Package rank provides kernel ranking, roofline cost forms, beam/MCTS schedule search, hardware-in-the-loop autotuning, PGO qualification, and precision Pareto search. |
-| [isa/devicetable](isa/devicetable/) | Package cudadevicetable holds GPU device facts that were read from a real device, separated from the ones that were not. |
+| [isa/devicetable](isa/devicetable/) | Package devicetable holds GPU device facts that were read from a real device, separated from the ones that were not. |
 | [isa/devicetable/instrument](isa/devicetable/instrument/) | Package instrument says, for each hardware value the planners in this module read, what measures it on the device it describes. |
 | [isa/lineinfo](isa/lineinfo/) | Package lineinfo attributes PTX and SASS instructions back to host and CUDA source lines, wraps cuobjdump/nvdisasm extraction, and inspects compiled kernel resource provenance. |
 | [isa/ptx](isa/ptx/) | Package ptx parses and audits NVIDIA PTX modules, parses ptxas -v resource diagnostics, and verifies PTX barrier/fence schedules and recorded-run campaign verdicts. |
@@ -86,7 +86,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [isa/sass](isa/sass/) | Package sass parses and analyzes NVIDIA SASS disassemblies, models SM occupancy and memory-hierarchy residency, extracts kernel parameter memory effects, wait bounds, and cubin contracts, audits PTX/LLVM-to-SASS lowering, and checks trace-free bounded SASS equivalence. |
 | [isa/tileir](isa/tileir/) | Package tileir builds, parses, validates, assembles, and disassembles CUDA Tile IR modules and bytecode. |
 | [isa/tileir/refmath](isa/tileir/refmath/) | Package refmath has the float64 mathematical functions that the Tile IR interpreter and CPU implementations of Tile IR operations compute with as the reference for what a device computes. |
-| [isa/tileir/tilebuild](isa/tileir/tilebuild/) | Package tilebuild constructs CUDA Tile IR operations for [github.com/tmc/lib/nvidia/x/tileir] modules. |
+| [isa/tileir/tilebuild](isa/tileir/tilebuild/) | Package tilebuild constructs CUDA Tile IR operations for [github.com/tmc/lib/nvidia/x/isa/tileir] modules. |
 | [isa/tileir/tileprintf](isa/tileir/tileprintf/) | Package tileprintf formats what the Tile IR operation print_tko prints: a C printf format whose expressions each print a tile of integers or floats. |
 | [nn/attn](nn/attn/) | Package attn provides scaled dot-product, paged GQA, Multi-head Latent Attention (MLA), split-K decode, Gated DeltaNet, Kimi Delta Attention (KDA), tree attention, manifold-constrained hyper-connections (mHC), attention residuals, context-parallel 3D pipelines, and fused transformer layers. |
 | [nn/attnres](nn/attnres/) | Package attnres implements attention over residual sources on the host and CUDA. |
@@ -136,7 +136,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag/bwprobe](obs/diag/bwprobe/) | Package bwprobe measures device memory and cache bandwidth ceilings, block shapes, stream/owned mixes, and read/write mixes using calibrated GPU microbenchmarks. |
 | [obs/diag/dieprobe](obs/diag/dieprobe/) | Package dieprobe measures GPU locality-domain topology, access latency, bandwidth, allocation cost, and compute binding. |
 | [obs/diag/errbound](obs/diag/errbound/) | Package errbound checks kernel outputs against error bounds derived from a reference computation graph at a declared precision. |
-| [obs/diag/errbound/errboundcuda](obs/diag/errbound/errboundcuda/) | Package errboundcuda runs CUDA kernels as [errbound.Kernel] values, on a GPU through NVRTC or on the host CPU through cudahostemu, so that [errbound.Check] can certify them. |
+| [obs/diag/errbound/errboundcuda](obs/diag/errbound/errboundcuda/) | Package errboundcuda runs CUDA kernels as [errbound.Kernel] values, on a GPU through NVRTC or on the host CPU through [github.com/tmc/lib/nvidia/x/nn/hostemu], so that [errbound.Check] can certify them. |
 | [obs/diag/errbound/plant](obs/diag/errbound/plant/) | Package plant holds a corpus of CUDA kernels that cheat kernel correctness checks, with honest controls, for testing checkers such as [github.com/tmc/lib/nvidia/x/obs/diag/errbound]. |
 | [obs/diag/gemmrate](obs/diag/gemmrate/) | Package gemmrate measures the dense tensor-core GEMM rate a device achieves on one shape. |
 | [obs/diag/hotcold](obs/diag/hotcold/) | Package hotcold measures what one SASS instruction costs by timing a kernel against a copy of itself with that instruction replaced by a NOP. |
@@ -154,7 +154,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag/streamread](obs/diag/streamread/) | Package streamread measures sustained device global-memory read bandwidth across configurable streaming access patterns. |
 | [obs/diag/syncprobe](obs/diag/syncprobe/) | Package syncprobe measures device, stream, and event synchronization latency. |
 | [obs/iket](obs/iket/) | Package iket provides intra-kernel execution tracing (IKET), device ring buffers, CUDA phase markers, and GPU flight-recorder bundles. |
-| [obs/iket/ikettrace](obs/iket/ikettrace/) | Package obsiket implements the core in-kernel event trace and phase analysis layer. |
+| [obs/iket/ikettrace](obs/iket/ikettrace/) | Package ikettrace implements the core in-kernel event trace and phase analysis layer. |
 | [obs/iket/ring](obs/iket/ring/) | Package ring decodes device-side in-kernel %globaltimer event ring buffers. |
 | [obs/racedet](obs/racedet/) | Package racedet reports shared memory data races in CUDA kernels in one form, whichever engine found them. |
 | [obs/sanpatch](obs/sanpatch/) | Package sanpatch provides an in-process CUDA Compute Sanitizer device-patching oracle built on the Compute Sanitizer public API. |

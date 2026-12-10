@@ -1,4 +1,4 @@
-// Package cudagrammar constrains language model generation to JSON that
+// Package grammar constrains language model generation to JSON that
 // conforms to a schema.
 //
 // [Compile] turns a schema into a [Grammar]; [Grammar.Match] starts a

@@ -51,36 +51,18 @@ cuFile, for example, is a Linux-only package.
 | [nscq](nscq/) | NSCQ (`libnvidia-nscq`) | NVSwitch state, temperatures, NVLink port status and counters |
 | x/... | — | idiomatic layer over the raw bindings; see the [generated package inventory](x/README.md) |
 
-## Depending on this module
-
-`nvidia` requires three sibling modules in this repository (`ebpfhost`,
-`egraphcore`, and `gguf`) at `v0.1.0` and carries no committed relative
-`replace` directives in `go.mod`.
-
-Until the `v0.1.0` module tags (`ebpfhost/v0.1.0`, `egraphcore/v0.1.0`,
-`gguf/v0.1.0`, and `nvidia/v0.1.0`) are published, build against a local
-checkout with a Go workspace that includes the consumer and the repository
-modules:
+## Quick start
 
 ```sh
-go work init . ../lib/ebpfhost ../lib/egraphcore ../lib/gguf ../lib/nvidia
-go work edit \
-  -replace=github.com/tmc/lib/ebpfhost@v0.1.0=../lib/ebpfhost \
-  -replace=github.com/tmc/lib/egraphcore@v0.1.0=../lib/egraphcore \
-  -replace=github.com/tmc/lib/gguf@v0.1.0=../lib/gguf \
-  -replace=github.com/tmc/lib/nvidia@v0.1.0=../lib/nvidia
+go get github.com/tmc/lib/nvidia@v0.1.1
 ```
 
-Or add local `replace` directives in the consumer's `go.mod`, adjusting the
-paths to your layout:
-
 ```go
-replace (
-	github.com/tmc/lib/ebpfhost => ../lib/ebpfhost
-	github.com/tmc/lib/egraphcore => ../lib/egraphcore
-	github.com/tmc/lib/gguf => ../lib/gguf
-	github.com/tmc/lib/nvidia => ../lib/nvidia
-)
+if err := nvml.Init(); err != nil {
+	log.Fatal(err)
+}
+defer nvml.Shutdown()
+count, err := nvml.DeviceGetCount()
 ```
 
 ## Loading libraries
@@ -175,3 +157,11 @@ public trees and release module archives, and generated locally on demand via
 `SASSGEN_CACHE`; see [x/isa/sass/README.md](x/isa/sass/README.md).
 When absent, `sass.Decode` returns `sass.ErrNoISATables` and callers fall back
 to `.sass` listings or `nvdisasm`.
+
+## Developing locally
+
+To develop against a local checkout alongside the sibling repository modules
+(`ebpfhost`, `egraphcore`, `gguf`, `treesitter`), initialize a workspace from
+the repository root with
+`go work init ./ebpfhost ./egraphcore ./gguf ./treesitter ./nvidia`
+(add `./nvidia/x/cmd` and its submodules as needed).

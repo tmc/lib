@@ -1,4 +1,4 @@
-// Package cudadevicetable holds GPU device facts that were read from a real
+// Package devicetable holds GPU device facts that were read from a real
 // device, separated from the ones that were not.
 //
 // Device tables in this module have been hand-written from datasheets: an

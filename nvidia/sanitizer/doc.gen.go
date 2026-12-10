@@ -195,8 +195,9 @@
 // succeeds outside the launcher is the caller's to establish.
 //
 // This package provides host bindings generated from the sanitizer.h header family
-// using [github.com/ebitengine/purego] for cgo-free dynamic
-// loading. Functions returning a C status report errors wrapping SanitizerResult with
+// using [github.com/ebitengine/purego] for dynamic loading without NVIDIA
+// headers (native calls require CGO_ENABLED=1; CGO_ENABLED=0 is supported for
+// host builds and tests). Functions returning a C status report errors wrapping SanitizerResult with
 // descriptive messages from sanitizerGetResultString.
 //
 // # Patching API

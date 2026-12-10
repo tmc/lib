@@ -13,7 +13,9 @@
 // the corresponding Destroy methods.
 //
 // This package provides bindings generated from cudnn.h using
-// [github.com/ebitengine/purego] for cgo-free dynamic loading of libcudnn.
+// [github.com/ebitengine/purego] for dynamic loading of libcudnn without
+// NVIDIA headers (native calls require CGO_ENABLED=1; CGO_ENABLED=0 is
+// supported for host builds and tests).
 // Functions returning a C status report errors wrapping cudnnStatus_t with descriptive messages
 // from cudnnGetErrorString.
 //

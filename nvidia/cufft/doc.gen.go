@@ -11,7 +11,9 @@
 // methods (e.g., [Handle.ExecC2C]), and clean up with [Handle.Destroy].
 //
 // This package provides bindings generated from cufft.h using
-// [github.com/ebitengine/purego] for cgo-free dynamic loading of libcufft.
+// [github.com/ebitengine/purego] for dynamic loading of libcufft without
+// NVIDIA headers (native calls require CGO_ENABLED=1; CGO_ENABLED=0 is
+// supported for host builds and tests).
 // Functions returning a C status report errors wrapping cufftResult.
 //
 // # Plan Creation

@@ -1,4 +1,4 @@
-// Package cudashape provides checked multi-dimensional tensor shapes,
+// Package shape provides checked multi-dimensional tensor shapes,
 // overflow-checked byte size calculation, stride and layout analysis, and
 // bounded symbolic dimension binding with equality and divisibility constraints.
 //

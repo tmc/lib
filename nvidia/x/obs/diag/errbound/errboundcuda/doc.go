@@ -1,5 +1,5 @@
 // Package errboundcuda runs CUDA kernels as [errbound.Kernel] values, on a
-// GPU through NVRTC or on the host CPU through cudahostemu, so that
+// GPU through NVRTC or on the host CPU through [github.com/tmc/lib/nvidia/x/nn/hostemu], so that
 // [errbound.Check] can certify them.
 //
 // A [Launch] gives the kernel source, its entry point and launch shape,

@@ -3,7 +3,9 @@
 // Package nvml provides low-level Go bindings for the NVIDIA Management Library (NVML).
 //
 // This package provides bindings generated from nvml.h using
-// [github.com/ebitengine/purego] for cgo-free dynamic loading of libnvidia-ml.
+// [github.com/ebitengine/purego] for dynamic loading of libnvidia-ml without
+// NVIDIA headers (native calls require CGO_ENABLED=1; CGO_ENABLED=0 is
+// supported for host builds and tests).
 // Functions returning a C status report errors wrapping [Result], whose Error method
 // describes the status with nvmlErrorString.
 //

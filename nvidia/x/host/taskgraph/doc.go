@@ -1,4 +1,4 @@
-// Package cudataskgraph validates finite task DAGs and tracks epoch-scoped
+// Package taskgraph validates finite task DAGs and tracks epoch-scoped
 // publication and abort state.
 //
 // This package is outside the compatibility promise of

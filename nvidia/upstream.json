@@ -76,7 +76,7 @@
           },
           {
             "path": "nvidia/cublas/doc.gen.go",
-            "sha256": "790627ae6d8dda66ce67436b6bac14b297433e41a997b8986a40c2a89861fdfd"
+            "sha256": "9f1b4dea17612581a4320f2faf289bb3e6c73dabca0c4e23589f5d54bb7d0b14"
           },
           {
             "path": "nvidia/cublas/enums.gen.go",
@@ -1211,7 +1211,7 @@
           },
           {
             "path": "nvidia/cudnn/doc.gen.go",
-            "sha256": "3e0ff3887e3da8c1658d84701ad5024a84cd41dbac1772b5e5272743839d6535"
+            "sha256": "de1dca95528498c8576e5cb1dbf441c8bb7d04dc4e71a74dc3c9c09b38e2b6f5"
           },
           {
             "path": "nvidia/cudnn/dropout_descriptor.gen.go",
@@ -2074,7 +2074,7 @@
           },
           {
             "path": "nvidia/cufft/doc.gen.go",
-            "sha256": "477956f03c9994391c57533a76f6a7083597f99ba66d52c5b6bfe703516a713b"
+            "sha256": "3e4bb050a0739cbf67809c0e23bb13192b92365521f366c6eae2ae3c68f19a66"
           },
           {
             "path": "nvidia/cufft/enums.gen.go",
@@ -3793,7 +3793,7 @@
           },
           {
             "path": "nvidia/cupti/doc.gen.go",
-            "sha256": "15e7e95299b64760806752d997c56015306be400c59403ca0c2dc88f976f3f27"
+            "sha256": "cc80d2f0380e878c7e46567fc6edbb2cb339b4d39a396fb414524e609a3ce40c"
           },
           {
             "path": "nvidia/cupti/enums.gen.go",
@@ -9821,7 +9821,7 @@
           },
           {
             "path": "nvidia/driver/doc.gen.go",
-            "sha256": "80616d8c3c0df90c4f1e8cc971c9a08b89b646b42be7ab2769442d29dfe486b3"
+            "sha256": "4d26bf7755728aeaf1c2193108d2e4d3ecd98de06b7c616623ce8fb1f0e9a9d9"
           },
           {
             "path": "nvidia/driver/enums.gen.go",
@@ -12058,7 +12058,7 @@
           },
           {
             "path": "nvidia/nccl/doc.gen.go",
-            "sha256": "91dd6a6df7f9d9053b0ba25dda4700ae46fe75d9a33c70f4dfe0c0e2d2d5d72a"
+            "sha256": "287bdb550f73b997a49ed7f52aedccf2ed4d342551c24e5eee20bfac54393197"
           },
           {
             "path": "nvidia/nccl/enums.gen.go",
@@ -16110,7 +16110,7 @@
           },
           {
             "path": "nvidia/nvml/doc.gen.go",
-            "sha256": "477e9e1c8e9022a541158c366aef843a0e3a5480d64a6201f49a8b0e84691791"
+            "sha256": "71154c3556cad56b6ebe79954bd6416d4aace537ef2d927b3d308fbc5a22bc6d"
           },
           {
             "path": "nvidia/nvml/enums.gen.go",
@@ -16362,7 +16362,7 @@
           },
           {
             "path": "nvidia/nvrtc/doc.gen.go",
-            "sha256": "ecbec3d3017ad68c02245e38965c3880f910f332b5f11e0e909be099d82fd1d8"
+            "sha256": "a60ec77955675ad6dba67ea5f68cc63f08cb129520c6fdb2660b5a941c098d4a"
           },
           {
             "path": "nvidia/nvrtc/enums.gen.go",
@@ -17188,7 +17188,7 @@
           },
           {
             "path": "nvidia/sanitizer/doc.gen.go",
-            "sha256": "3e59e888731e9e240f2ad104175876b789f4f5865cd87f0bd18288a80a2bf57a"
+            "sha256": "7a0aa136609404c5453008e935f2fd406051b9e68d3f47ff77fc7a61ea954bb1"
           },
           {
             "path": "nvidia/sanitizer/enums.gen.go",

@@ -1,5 +1,5 @@
 // Package tilebuild constructs CUDA Tile IR operations for
-// [github.com/tmc/lib/nvidia/x/tileir] modules.
+// [github.com/tmc/lib/nvidia/x/isa/tileir] modules.
 //
 // A [Builder] appends operations in order and names their results. Each
 // method emits one operation, or a short fixed sequence, with the result

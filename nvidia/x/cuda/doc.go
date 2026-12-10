@@ -1,4 +1,4 @@
-// Package cuda provides Idiomatic Go device, context, stream, event, module,
+// Package cuda provides idiomatic Go device, context, stream, event, module,
 // memory, kernel launch, data-type, and capability-sentinel primitives over
 // the NVIDIA CUDA Driver API.
 //

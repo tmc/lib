@@ -24,8 +24,9 @@
 // performance counter permissions for most counter APIs.
 //
 // This package provides bindings generated from the cupti.h header family
-// using [github.com/ebitengine/purego] for cgo-free dynamic
-// loading of libcupti. Functions returning a C status report errors wrapping CUptiResult
+// using [github.com/ebitengine/purego] for dynamic loading of libcupti without
+// NVIDIA headers (native calls require CGO_ENABLED=1; CGO_ENABLED=0 is
+// supported for host builds and tests). Functions returning a C status report errors wrapping CUptiResult
 // with descriptive messages from cuptiGetResultString.
 //
 // # V1 and V2 APIs

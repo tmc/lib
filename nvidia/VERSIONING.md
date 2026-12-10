@@ -56,14 +56,9 @@ Two consequences follow:
   gets.
 
   Decided 2026-09-27 (tmc): x/ stays in this module. This reverses the
-  earlier decision to split it. The exemption therefore has to be
-  stated where a consumer reads it: each importable x/ package's doc
-  comment says the package is outside the compatibility promise, and
-  that is a precondition of the next tag. Today it is carried by this
-  file alone. It is not carried by `x/DESIGN.md`, which is excluded by
-  `.git/info/exclude`, is in no clone, and does not discuss API
-  stability in any case; nor by the x/ package docs, 0 of the 49
-  importable ones stating it. See "Release line".
+  earlier decision to split it. The exemption is stated where a consumer
+  reads it: each importable x/ package's doc comment says the package is
+  outside the compatibility promise. See "Release line".
 
 ## Problems in the current pipeline
 
@@ -626,11 +621,6 @@ check passes before and after. Under the release line the old Go name
 cannot be dropped, since `CheckAPIRemoval` refuses it, so libgen keeps
 it as a deprecated alias of the new one.
 
-Nothing is published yet. `git ls-remote --tags origin` lists no
-`nvidia/` tag, and `proxy.golang.org` has no versions of this module.
-Until the first push to
-a public remote, the API can still change without cost to anyone.
-
 Rules that keep regenerations additive:
 
 - Deprecated declarations stay bound and marked `Deprecated:`
@@ -919,19 +909,3 @@ rest is planned for `v0.2.0`:
 - Initialisms keep their C casing (`FieldId`, `GpuId`). A rename
   touches about 1,210 names and every caller; it is revisited for
   `v0.2.0`.
-
-## What to do first
-
-1. Bring the candidate up to date with main. Fix the plain names that
-   bind `_v2` where the floor declares v1 (`nvml` memory info, fan
-   speed, retired pages, power limit and CUDA driver version; `driver`
-   `MemAdvise`, `MemPrefetchAsync` and `DeviceGetUuid`) and nvdec's
-   status, in the generators.
-2. Meet gates 1, 3 and 6: transitive header capture, `Note:` on
-   announced deprecations, and the x/ exemption in every importable x/
-   package. Gate 7 (`api.gen.txt` with `CUDA-API.md`) has its checking
-   tooling; it still needs the generator to write `api.gen.txt`.
-3. Regenerate every package with its recorded recipe, restamp, and run
-   the reproduce gate and the hardware gates on the signed candidate.
-4. Tag `nvidia/v0.1.0` and publish in the order under "Publishing"
-   (tmc/ffi before lib), on tmc's go.

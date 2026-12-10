@@ -4,6 +4,67 @@ All notable changes to `github.com/tmc/lib/nvidia` are documented in this file.
 Versioning and compatibility rules are defined in [VERSIONING.md](VERSIONING.md)
 and [doc.go](doc.go).
 
+## v0.1.1
+
+Bug-fix and packaging release for `github.com/tmc/lib/nvidia` (host-gated;
+GB10 `sm_121a` native smoke qualification pending).
+
+### FFI, bindings & library teardown
+
+- Fixed arm64/amd64 darwin errno reads, `runtime.Pinner` pinning in `Open`/`Sym`,
+  and thread-pinned `dlclose`/`dlerror` checking in `internal/ffi`.
+- Reordered `Close()` across all 36 generated `*/init.gen.go` packages to clear
+  `ready` and function pointers before unloading the shared library.
+- Fixed GC pinning in `nvshmem.InitWithUniqueID`, TOCTOU unmap locking in
+  `gdrcopy`, integer overflow bounds checking in `nvjpeg2k`, negative-error
+  and `errno` reporting in `cufile` `Readv`/`Writev`, `Close()` reload safety
+  in `driver/profiler.go` and `cudss/params.gen.go`, and callback-slot leaks in
+  `cudss.SetLogFunc`.
+
+### Silicon, compiler, native CUPTI & profiling
+
+- Fixed `bar.sync` memory clobber in `x/tile/mega`, escaped `%%smid`/`%%globaltimer`
+  in `x/tile/mega/worksteal`, added `"memory"` clobbers to `cp.async`/`ldmatrix`/
+  `griddepcontrol.launch_dependents` inline PTX, tightened `tcgen05` and
+  `blackwell_bwd` `__CUDA_ARCH__ < 1200` guards and `mbarrier`/`cvt.rs` PTX,
+  fixed MLA FP8/FP4 quantization & Hadamard transforms, fixed FP8 NaN/subnormal
+  quantization and `GenerateFP8CUDA` kernel naming, and guarded cross-split
+  `-Inf` softmax merges and trailing Q8_1 lanes.
+- Fixed `cupti_plan.h` `snprintf` stack overflow, post-`fork()` child `atexit`
+  crash and multi-GPU primary-context draining in `cupti_agent.c`, `KIND_FINALIZED`
+  payload overflow fallback, journal boundary EOF detection in `wire`, stale
+  `SIGTERM` watcher guards in `x/obs/cudaprof`, and `l2MissReadWrite`
+  `overCeiling` checks in `x/obs/cudaprof/limiter`.
+- Hardened `x/fabric/weightdist` HTTP body/duration/lease limits, `tcpboot`
+  error/close cleanup, and `x/compile/hotswap/stage` compiler flag validation.
+
+### Higher-level `x/cuda` wrapper
+
+- Fixed `Stream.Synchronize` locking with monotonic cleanup epochs (preventing
+  premature unpinning of concurrent `AddCleanup` registrations), `Slice.FreeAsync`
+  `ErrInUse`/device/release checks, `lock.Run` process-group isolation and
+  release error propagation, `vmmarena` context/close/export safety, `graph`
+  `Capture`/`CaptureTo`/`BucketManager` panic/Goexit safety, `Pool` guards,
+  retryable `cuda.Init()`, `Kernel` shared-memory caching, `handoff.Upgrader`
+  early-exit deadlock, `nvtx` `tableCUDA` callbacks and string pinning,
+  `weightipc` context/lifecycle races, `mmap.MappedFile.Close` unregister
+  failure handling, and `MappedAllocation.Close` context binding.
+
+### Documentation & packaging
+
+- Updated [README.md](README.md) with a tagged `go get` quick start and moved
+  multi-module workspace instructions to `Developing locally`.
+- Removed stale pre-release scratch notes from [VERSIONING.md](VERSIONING.md).
+- Replaced inaccurate `"cgo-free dynamic loading"` wording in 9 binding
+  `doc.gen.go` files and fixed `cublas` `[Handle.Close]` doc link.
+- Aligned stale `x/*/doc.go` package comments/links and regenerated
+  [x/README.md](x/README.md).
+- Removed committed relative `replace` directives from nested `x/cmd` modules,
+  repaired `x/cmd`, `x/cmd/cudaeval`, and `x/cmd/cudalspmcp` `go.sum` files,
+  added a `nested-gomod` check to `hostgate`, switched workspace replaces to
+  versionless paths, added `release/**` and `nvidia/v*` CI triggers, and added
+  a standalone `GOWORK=off CGO_ENABLED=0 go build ./...` step to CI.
+
 ## v0.1.0
 
 Initial release of `github.com/tmc/lib/nvidia` (requires Go 1.27.0 and sibling

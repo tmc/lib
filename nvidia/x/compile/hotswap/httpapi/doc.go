@@ -1,4 +1,4 @@
-// Package httpapi exposes cudahotswap.Service as bounded JSON over HTTP.
+// Package httpapi exposes [github.com/tmc/lib/nvidia/x/compile/hotswap.Service] as bounded JSON over HTTP.
 //
 // New accepts an application service and registries of named native resources.
 // Clients receive opaque lifetime handles, never raw CUDA pointers. The

@@ -1,4 +1,4 @@
-// Package cudahotswap checks and replaces CUDA kernels in a retained service.
+// Package hotswap checks and replaces CUDA kernels in a retained service.
 //
 // Register retains an original kernel. Push compiles and checks the actual PTX
 // ABI, runs configured replay and application checks, and publishes a new
