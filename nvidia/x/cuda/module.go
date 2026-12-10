@@ -14,7 +14,7 @@ import (
 // Module owns a driver module and a retained primary context. Its zero value
 // is closed. A Module must not be copied after first use.
 type Module struct {
-	mu  sync.Mutex
+	mu  sync.RWMutex
 	raw driver.Module
 	ctx *Context
 }
@@ -86,6 +86,12 @@ func (m *Module) close(run func(func() error) error, synchronize, unload, releas
 type Kernel struct {
 	module *Module
 	raw    driver.Function
+
+	smemMu           sync.Mutex
+	staticSmemCached bool
+	staticSmem       int
+	maxDynamicCached bool
+	maxDynamicSmem   int
 }
 
 // Device returns the device whose context owns the kernel.
@@ -94,8 +100,8 @@ func (k *Kernel) Device() *Device {
 		return nil
 	}
 	m := k.module
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if m.ctx == nil {
 		return nil
 	}
@@ -200,6 +206,11 @@ func (k *Kernel) SetAttribute(attrib driver.FunctionAttribute, value int) error 
 	if err := k.run(func() error { return k.raw.SetAttribute(attrib, int32(value)) }); err != nil {
 		return fmt.Errorf("cuda: kernel set attribute %v: %w", attrib, err)
 	}
+	if attrib == driver.FuncAttributeMaxDynamicSharedSizeBytes {
+		k.smemMu.Lock()
+		k.maxDynamicCached = false
+		k.smemMu.Unlock()
+	}
 	return nil
 }
 
@@ -209,12 +220,12 @@ func (k *Kernel) run(fn func() error) error {
 		return fmt.Errorf("cuda: closed module")
 	}
 	m := k.module
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if m.raw == 0 {
 		return fmt.Errorf("cuda: closed module")
 	}
-	return m.ctx.Run(fn)
+	return m.ctx.run(fn, false)
 }
 
 // Launch submits a kernel with grid and block dimensions in x, y, z order.
@@ -226,8 +237,8 @@ func (k *Kernel) LaunchRaw(grid, block [3]uint32, sharedBytes uint32, stream dri
 		return fmt.Errorf("cuda: closed module")
 	}
 	m := k.module
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if m.raw == 0 {
 		return fmt.Errorf("cuda: closed module")
 	}
@@ -258,8 +269,8 @@ func (k *Kernel) LaunchEx(config *driver.LaunchConfig, args []unsafe.Pointer) er
 		return fmt.Errorf("cuda: closed module")
 	}
 	m := k.module
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if m.raw == 0 {
 		return fmt.Errorf("cuda: closed module")
 	}

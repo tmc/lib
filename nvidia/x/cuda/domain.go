@@ -195,7 +195,9 @@ func NewLocalizedPool(dev *Device, domain int) (*Pool, error) {
 // MempoolAttrLocalityDomainId reports it, or [NotLocalized].
 func (p *Pool) LocalityDomain() (int, error) {
 	var d int32
-	if err := p.raw.Attribute(driver.MempoolAttrLocalityDomainId, unsafe.Pointer(&d)); err != nil {
+	if err := p.withRaw(func(raw driver.MemoryPool) error {
+		return raw.Attribute(driver.MempoolAttrLocalityDomainId, unsafe.Pointer(&d))
+	}); err != nil {
 		return 0, fmt.Errorf("cudamem: pool locality domain: %w", err)
 	}
 	return int(d), nil
@@ -242,6 +244,11 @@ func AllocFromPool[T any](p *Pool, stream *Stream, length int) (Slice[T], error)
 			return dev.WithContext(func() error { return fn(handle) })
 		})
 	}, func(s driver.Stream, n uint) (driver.DevicePtr, error) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.closed || p.raw == 0 {
+			return 0, errors.New("cudamem: pool is closed")
+		}
 		return p.raw.MemAllocFromPoolAsyncBytes(n, s)
 	})
 }

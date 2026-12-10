@@ -95,3 +95,29 @@ func TestDefaultPoolCloseIsNoOp(t *testing.T) {
 		t.Fatalf("Close of a default pool = %v, want nil", err)
 	}
 }
+
+func TestPoolClosedAndNilGuards(t *testing.T) {
+	var nilPool *Pool
+	if err := nilPool.TrimTo(0); err == nil || !strings.Contains(err.Error(), "nil pool") {
+		t.Fatalf("nil Pool.TrimTo = %v, want nil pool error", err)
+	}
+	if _, err := nilPool.LocalityDomain(); err == nil || !strings.Contains(err.Error(), "nil pool") {
+		t.Fatalf("nil Pool.LocalityDomain = %v, want nil pool error", err)
+	}
+
+	closed := &Pool{raw: driver.MemoryPool(1), closed: true}
+	if err := closed.TrimTo(0); err == nil || !strings.Contains(err.Error(), "pool is closed") {
+		t.Fatalf("closed Pool.TrimTo = %v, want closed error", err)
+	}
+	if _, err := closed.LocalityDomain(); err == nil || !strings.Contains(err.Error(), "pool is closed") {
+		t.Fatalf("closed Pool.LocalityDomain = %v, want closed error", err)
+	}
+
+	noDev := &Pool{raw: driver.MemoryPool(1)}
+	if err := noDev.TrimTo(0); err == nil || !strings.Contains(err.Error(), "nil pool device") {
+		t.Fatalf("nil-device Pool.TrimTo = %v, want nil pool device error", err)
+	}
+	if _, err := noDev.LocalityDomain(); err == nil || !strings.Contains(err.Error(), "nil pool device") {
+		t.Fatalf("nil-device Pool.LocalityDomain = %v, want nil pool device error", err)
+	}
+}

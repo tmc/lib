@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/driver"
 )
 
 func TestStreamCleanupDirect(t *testing.T) {
@@ -217,5 +219,77 @@ func TestStreamSynchronizeCancelWhileWaiting(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("cleanup calls = %d, want 1", calls)
+	}
+}
+
+func TestStreamSynchronizeDoesNotBlockReaders(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &Stream{isDefault: true}
+	var beforeCleaned bool
+	s.AddCleanup(func() { beforeCleaned = true })
+	started := make(chan struct{})
+	release := make(chan struct{})
+	syncDone := make(chan error, 1)
+	go func() {
+		syncDone <- s.synchronizeWith(ctx, func() (bool, error) { return false, nil }, func() error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
+
+	// WithHandle and AddCleanup must not block while Synchronize waits.
+	handleDone := make(chan error, 1)
+	go func() {
+		handleDone <- s.WithHandle(func(_ driver.Stream) error { return nil })
+	}()
+	select {
+	case err := <-handleDone:
+		if err != nil {
+			t.Fatalf("WithHandle during Synchronize: %v", err)
+		}
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("WithHandle blocked while Synchronize was waiting")
+	}
+
+	cleanupDone := make(chan struct{})
+	var duringCleaned bool
+	go func() {
+		s.AddCleanup(func() { duringCleaned = true })
+		close(cleanupDone)
+	}()
+	select {
+	case <-cleanupDone:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("AddCleanup blocked while Synchronize was waiting")
+	}
+
+	// Close (write lock) must still be excluded while Synchronize waits.
+	if s.lifeMu.TryLock() {
+		s.lifeMu.Unlock()
+		close(release)
+		t.Fatal("lifeMu.TryLock succeeded while Synchronize was waiting")
+	}
+
+	close(release)
+	if err := <-syncDone; err != nil {
+		t.Fatalf("synchronizeWith: %v", err)
+	}
+	if !beforeCleaned {
+		t.Fatal("cleanup registered before Synchronize did not run")
+	}
+	if duringCleaned {
+		t.Fatal("cleanup registered during Synchronize ran prematurely")
+	}
+	// A subsequent Synchronize must drain the cleanup registered during the first wait.
+	if err := s.synchronizeWith(ctx, func() (bool, error) { return true, nil }, func() error { return nil }); err != nil {
+		t.Fatalf("second synchronizeWith: %v", err)
+	}
+	if !duringCleaned {
+		t.Fatal("cleanup registered during first Synchronize did not run on subsequent Synchronize")
 	}
 }

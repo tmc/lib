@@ -9,15 +9,21 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 )
 
+type streamCleanup struct {
+	seq uint64
+	fn  func()
+}
+
 // Stream represents an asynchronous sequence of GPU commands.
 type Stream struct {
-	raw       driver.Stream
-	device    *Device
-	isDefault bool
-	mu        sync.Mutex
-	cleanups  []func()
-	lifeMu    sync.RWMutex
-	destroyed bool
+	raw        driver.Stream
+	device     *Device
+	isDefault  bool
+	mu         sync.Mutex
+	cleanupSeq uint64
+	cleanups   []streamCleanup
+	lifeMu     sync.RWMutex
+	destroyed  bool
 }
 
 // Raw returns the underlying driver.Stream handle. The handle is invalid after
@@ -68,9 +74,17 @@ func (s *Stream) AddCleanup(fn func()) {
 		return
 	}
 	s.mu.Lock()
-	s.cleanups = append(s.cleanups, fn)
+	s.cleanupSeq++
+	s.cleanups = append(s.cleanups, streamCleanup{seq: s.cleanupSeq, fn: fn})
 	s.mu.Unlock()
 	s.lifeMu.RUnlock()
+}
+
+func (s *Stream) cleanupSnapshot() uint64 {
+	s.mu.Lock()
+	seq := s.cleanupSeq
+	s.mu.Unlock()
+	return seq
 }
 
 func (s *Stream) drainCleanups() {
@@ -81,10 +95,33 @@ func (s *Stream) drainCleanups() {
 
 func (s *Stream) takeCleanups() []func() {
 	s.mu.Lock()
-	cleanups := s.cleanups
+	entries := s.cleanups
 	s.cleanups = nil
 	s.mu.Unlock()
+	if len(entries) == 0 {
+		return nil
+	}
+	cleanups := make([]func(), len(entries))
+	for i, e := range entries {
+		cleanups[i] = e.fn
+	}
 	return cleanups
+}
+
+func (s *Stream) takeCleanupsThrough(maxSeq uint64) []func() {
+	s.mu.Lock()
+	var due []func()
+	var keep []streamCleanup
+	for _, e := range s.cleanups {
+		if e.seq <= maxSeq {
+			due = append(due, e.fn)
+		} else {
+			keep = append(keep, e)
+		}
+	}
+	s.cleanups = keep
+	s.mu.Unlock()
+	return due
 }
 
 // Query reports whether all previously enqueued operations on the stream have completed.
@@ -126,9 +163,10 @@ func (s *Stream) query() (bool, error) {
 // as soon as the driver reports it. Cancellation returns the context error
 // without waiting for the driver; it does not cancel GPU work or run cleanup
 // callbacks. Retained resources must remain live until a later successful
-// Synchronize or Close. After a cancelled Synchronize, the next operation on
-// the stream waits until the abandoned driver wait returns, that is, until
-// the device work enqueued before the cancelled call has finished.
+// Synchronize or Close. After a cancelled Synchronize, Close waits until the
+// abandoned driver wait returns, that is, until the device work enqueued before
+// the cancelled call has finished. Cleanups registered concurrently while
+// Synchronize is waiting are retained for a subsequent Synchronize or Close.
 // Cancellation cannot interrupt waiting for another stream operation's
 // lifecycle lock or cleanup callbacks. If completion is observed before
 // cancellation, Synchronize succeeds.
@@ -141,45 +179,49 @@ func (s *Stream) Synchronize(ctx context.Context) error {
 // synchronizeWith implements Synchronize with the driver query and blocking
 // wait passed in, so the lock handoff can be tested without a device.
 func (s *Stream) synchronizeWith(ctx context.Context, query func() (bool, error), wait func() error) error {
-	s.lifeMu.Lock()
+	s.lifeMu.RLock()
 	if s.destroyed {
-		s.lifeMu.Unlock()
+		s.lifeMu.RUnlock()
 		return errors.New("cuda: stream is destroyed")
 	}
 	if ctx == nil || ctx.Done() == nil {
-		return s.finishSynchronize(wait())
+		snap := s.cleanupSnapshot()
+		return s.finishSynchronize(wait(), snap)
 	}
 	if err := ctx.Err(); err != nil {
-		s.lifeMu.Unlock()
+		s.lifeMu.RUnlock()
 		return err
 	}
+	snap := s.cleanupSnapshot()
 	idle, err := query()
 	if err != nil {
-		s.lifeMu.Unlock()
+		s.lifeMu.RUnlock()
 		return err
 	}
 	if idle {
-		return s.finishSynchronize(nil)
+		return s.finishSynchronize(nil, snap)
 	}
 
-	// The waiter owns lifeMu until the driver returns. On cancellation it
-	// releases the lock itself, leaving the cleanups for a later call.
-	done, err := waitInDriver(ctx, wait, s.lifeMu.Unlock)
+	// The waiter owns the lifeMu read lock until the driver returns. On
+	// cancellation it releases the lock itself, leaving the cleanups for a
+	// later call.
+	done, err := waitInDriver(ctx, wait, s.lifeMu.RUnlock)
 	if !done {
 		return err
 	}
-	return s.finishSynchronize(err)
+	return s.finishSynchronize(err, snap)
 }
 
-// finishSynchronize completes a Synchronize holding s.lifeMu: on success it
-// takes the cleanups before releasing the lock and runs them after.
-func (s *Stream) finishSynchronize(err error) error {
+// finishSynchronize completes a Synchronize holding s.lifeMu.RLock: on success
+// it takes cleanups registered at or before snap before releasing the lock and
+// runs them after.
+func (s *Stream) finishSynchronize(err error, snap uint64) error {
 	if err != nil {
-		s.lifeMu.Unlock()
+		s.lifeMu.RUnlock()
 		return fmt.Errorf("cuda: stream synchronize: %w", err)
 	}
-	cleanups := s.takeCleanups()
-	s.lifeMu.Unlock()
+	cleanups := s.takeCleanupsThrough(snap)
+	s.lifeMu.RUnlock()
 	for _, fn := range cleanups {
 		fn()
 	}

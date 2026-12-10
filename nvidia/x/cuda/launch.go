@@ -208,35 +208,7 @@ func (l *Launcher) PrepareSharedMem(targetDev ...*Device) error {
 		}
 		dev = ownedDev
 
-		staticSmem, err := l.owned.Attribute(driver.FuncAttributeSharedSizeBytes)
-		if err != nil {
-			return fmt.Errorf("cudalaunch: query kernel static shared memory: %w", err)
-		}
-
-		if _, err := CheckSharedMemLimit(dev, staticSmem, int(l.shmem)); err != nil {
-			return err
-		}
-
-		currentDynamic, err := l.owned.Attribute(driver.FuncAttributeMaxDynamicSharedSizeBytes)
-		if err != nil {
-			return fmt.Errorf("cudalaunch: query kernel dynamic shared memory limit: %w", err)
-		}
-
-		if int(l.shmem) <= currentDynamic {
-			return nil
-		}
-
-		if err := l.owned.SetAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, int(l.shmem)); err != nil {
-			return fmt.Errorf("cudalaunch: set max dynamic shared memory: %w", err)
-		}
-		readback, err := l.owned.Attribute(driver.FuncAttributeMaxDynamicSharedSizeBytes)
-		if err != nil {
-			return fmt.Errorf("cudalaunch: read dynamic shared memory limit: %w", err)
-		}
-		if readback < int(l.shmem) {
-			return fmt.Errorf("cudalaunch: dynamic shared memory readback %d below requested %d", readback, l.shmem)
-		}
-		return nil
+		return l.owned.prepareSharedMem(dev, int(l.shmem))
 	}
 
 	// Raw function handle path:
@@ -287,6 +259,76 @@ func (l *Launcher) PrepareSharedMem(targetDev ...*Device) error {
 	}
 	if readback < int32(l.shmem) {
 		return fmt.Errorf("cudalaunch: dynamic shared memory readback %d below requested %d", readback, l.shmem)
+	}
+	return nil
+}
+
+func (k *Kernel) prepareSharedMem(dev *Device, reqShmem int) error {
+	return k.prepareSharedMemWith(
+		reqShmem,
+		func() (int, error) { return k.Attribute(driver.FuncAttributeSharedSizeBytes) },
+		func(staticSmem, req int) (int, error) { return CheckSharedMemLimit(dev, staticSmem, req) },
+		func() (int, error) { return k.Attribute(driver.FuncAttributeMaxDynamicSharedSizeBytes) },
+		func(val int) error {
+			return k.run(func() error {
+				return k.raw.SetAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, int32(val))
+			})
+		},
+	)
+}
+
+func (k *Kernel) prepareSharedMemWith(
+	reqShmem int,
+	getStatic func() (int, error),
+	checkLimit func(staticSmem, req int) (int, error),
+	getMaxDynamic func() (int, error),
+	setMaxDynamic func(int) error,
+) error {
+	k.smemMu.Lock()
+	defer k.smemMu.Unlock()
+
+	if k.maxDynamicCached && reqShmem <= k.maxDynamicSmem {
+		return nil
+	}
+
+	if !k.staticSmemCached {
+		staticSmem, err := getStatic()
+		if err != nil {
+			return fmt.Errorf("cudalaunch: query kernel static shared memory: %w", err)
+		}
+		k.staticSmem = staticSmem
+		k.staticSmemCached = true
+	}
+
+	if _, err := checkLimit(k.staticSmem, reqShmem); err != nil {
+		return err
+	}
+
+	if !k.maxDynamicCached {
+		currentDynamic, err := getMaxDynamic()
+		if err != nil {
+			return fmt.Errorf("cudalaunch: query kernel dynamic shared memory limit: %w", err)
+		}
+		k.maxDynamicSmem = currentDynamic
+		k.maxDynamicCached = true
+	}
+
+	if reqShmem <= k.maxDynamicSmem {
+		return nil
+	}
+
+	if err := setMaxDynamic(reqShmem); err != nil {
+		return fmt.Errorf("cudalaunch: set max dynamic shared memory: %w", err)
+	}
+	readback, err := getMaxDynamic()
+	if err != nil {
+		k.maxDynamicCached = false
+		return fmt.Errorf("cudalaunch: read dynamic shared memory limit: %w", err)
+	}
+	k.maxDynamicSmem = readback
+	k.maxDynamicCached = true
+	if readback < reqShmem {
+		return fmt.Errorf("cudalaunch: dynamic shared memory readback %d below requested %d", readback, reqShmem)
 	}
 	return nil
 }

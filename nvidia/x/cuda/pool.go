@@ -191,10 +191,32 @@ func DefaultPool(dev *Device) (*Pool, error) {
 	}, nil
 }
 
+// withRaw executes fn with p's driver handle under p.mu and p.device's
+// context, excluding Close.
+func (p *Pool) withRaw(fn func(driver.MemoryPool) error) error {
+	if p == nil {
+		return errors.New("cudamem: nil pool")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.raw == 0 {
+		return errors.New("cudamem: pool is closed")
+	}
+	if p.device == nil {
+		return errors.New("cudamem: nil pool device")
+	}
+	raw := p.raw
+	return p.device.WithContext(func() error {
+		return fn(raw)
+	})
+}
+
 // TrimTo releases unallocated memory held by the pool back to the OS until
 // at most minBytesToKeep remain reserved.
 func (p *Pool) TrimTo(minBytesToKeep uint64) error {
-	if err := p.raw.TrimTo(uint(minBytesToKeep)); err != nil {
+	if err := p.withRaw(func(raw driver.MemoryPool) error {
+		return raw.TrimTo(uint(minBytesToKeep))
+	}); err != nil {
 		return fmt.Errorf("cudamem: trim pool to %d bytes: %w", minBytesToKeep, err)
 	}
 	return nil

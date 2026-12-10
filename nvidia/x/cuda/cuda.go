@@ -9,20 +9,26 @@ import (
 )
 
 var (
-	initOnce sync.Once
-	initErr  error
+	initMu sync.Mutex
+	inited bool
+	initFn = func() error { return driver.Init(0) }
 )
 
-// Init initializes the CUDA driver API. Calling Init multiple times is safe and returns
-// the result of the first initialization attempt. Most functions in this package call
-// Init automatically if it has not already been called.
+// Init initializes the CUDA driver API. Calling Init multiple times is safe;
+// once initialization succeeds, subsequent calls return nil without calling
+// the driver again. If initialization fails, a later call retries. Most
+// functions in this package call Init automatically if it has not already
+// been called.
 func Init() error {
-	initOnce.Do(func() {
-		initErr = driver.Init(0)
-	})
-	if initErr != nil {
-		return fmt.Errorf("cuda: init: %w", initErr)
+	initMu.Lock()
+	defer initMu.Unlock()
+	if inited {
+		return nil
 	}
+	if err := initFn(); err != nil {
+		return fmt.Errorf("cuda: init: %w", err)
+	}
+	inited = true
 	return nil
 }
 

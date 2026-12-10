@@ -50,6 +50,12 @@ func moduleLoadErrLog(image, elog []byte) (driver.Module, error) {
 		driver.JITErrorLogBuffer,
 		driver.JITErrorLogBufferSizeBytes,
 	}
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+	pinner.Pin(&elog[0])
+	if len(image) > 0 {
+		pinner.Pin(&image[0])
+	}
 	vals := [2]uintptr{
 		uintptr(unsafe.Pointer(&elog[0])),
 		uintptr(len(elog)),
