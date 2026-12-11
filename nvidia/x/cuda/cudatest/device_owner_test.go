@@ -684,11 +684,11 @@ func TestDeviceOwnerSource(t *testing.T) {
 	want := map[string]string{
 		"load": `func() error { return driver.Load("") }`,
 		"acquire": "func(ctx context.Context, label string) (func() error, error) {\n" +
-			"\t\th, err := lock.Acquire(ctx, lock.WithLabel(label))\n" +
+			"\t\th, err := lock.Ensure(ctx, lock.WithLabel(label))\n" +
 			"\t\tif err != nil {\n" +
 			"\t\t\treturn nil, err\n" +
 			"\t\t}\n" +
-			"\t\treturn h.Release, nil\n" +
+			"\t\treturn h.Close, nil\n" +
 			"\t}",
 		"init":        "cuda.Init",
 		"count":       "cuda.DeviceCount",

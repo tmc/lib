@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -44,11 +46,13 @@ var toolkitSubdirs = []string{"bin", "compute-sanitizer"}
 // one that shipped against different libraries fails to start at all rather
 // than reporting that it is too old. Checking the toolkit first picks the build
 // that matches the libraries beside it.
-func SearchPaths(tool string) []string { return searchPaths(tool, runtime.GOOS, os.Getenv) }
+func SearchPaths(tool string) []string {
+	return searchPaths(tool, runtime.GOOS, os.Getenv, filepath.Glob)
+}
 
-// searchPaths is SearchPaths with the platform and environment injected, so the
-// Linux ordering can be tested on any host.
-func searchPaths(tool, goos string, getenv func(string) string) []string {
+// searchPaths is SearchPaths with the platform, environment, and globber
+// injected, so the Linux ordering can be tested on any host.
+func searchPaths(tool, goos string, getenv func(string) string, glob func(string) ([]string, error)) []string {
 	if goos != "linux" || tool == "" {
 		return nil
 	}
@@ -56,6 +60,15 @@ func searchPaths(tool, goos string, getenv func(string) string) []string {
 	for _, env := range toolkitEnvVars {
 		if v := getenv(env); v != "" {
 			roots = append(roots, v)
+		}
+	}
+	roots = append(roots, "/usr/local/cuda")
+	if glob != nil {
+		if matches, err := glob("/usr/local/cuda-*"); err == nil && len(matches) > 0 {
+			sort.Slice(matches, func(i, j int) bool {
+				return compareToolkitVersionsDesc(matches[i], matches[j])
+			})
+			roots = append(roots, matches...)
 		}
 	}
 	roots = append(roots, toolkitRoots...)
@@ -73,6 +86,51 @@ func searchPaths(tool, goos string, getenv func(string) string) []string {
 		}
 	}
 	return paths
+}
+
+// compareToolkitVersionsDesc orders /usr/local/cuda-X.Y directories in
+// descending numeric version order (e.g. cuda-13.10 > cuda-13.2 > cuda-13.0 > cuda-12.9).
+func compareToolkitVersionsDesc(a, b string) bool {
+	va, okA := parseToolkitDirVersion(a)
+	vb, okB := parseToolkitDirVersion(b)
+	if okA != okB {
+		return okA
+	}
+	if okA {
+		if va[0] != vb[0] {
+			return va[0] > vb[0]
+		}
+		if va[1] != vb[1] {
+			return va[1] > vb[1]
+		}
+		if va[2] != vb[2] {
+			return va[2] > vb[2]
+		}
+	}
+	return a > b
+}
+
+// parseToolkitDirVersion parses the trailing version from a path like
+// "/usr/local/cuda-13.2" or "/usr/local/cuda-12" into [major, minor, hasMinor].
+func parseToolkitDirVersion(path string) ([3]int, bool) {
+	base := filepath.Base(path)
+	rest, ok := strings.CutPrefix(base, "cuda-")
+	if !ok || rest == "" {
+		return [3]int{}, false
+	}
+	majStr, minStr, hasDot := strings.Cut(rest, ".")
+	maj, err := strconv.Atoi(majStr)
+	if err != nil {
+		return [3]int{}, false
+	}
+	if !hasDot {
+		return [3]int{maj, 0, 0}, true
+	}
+	min, err := strconv.Atoi(minStr)
+	if err != nil {
+		return [3]int{}, false
+	}
+	return [3]int{maj, min, 1}, true
 }
 
 // LookTool returns the executable to run for a CUDA tool.

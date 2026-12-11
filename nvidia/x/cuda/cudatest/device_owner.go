@@ -31,11 +31,27 @@ type operations struct {
 var driverOperations = operations{
 	load: func() error { return driver.Load("") },
 	acquire: func(ctx context.Context, label string) (func() error, error) {
-		h, err := lock.Acquire(ctx, lock.WithLabel(label))
+		h, err := lock.Ensure(ctx, lock.WithLabel(label))
 		if err != nil {
 			return nil, err
 		}
-		return h.Release, nil
+		return h.Close, nil
+	},
+	init:        cuda.Init,
+	count:       cuda.DeviceCount,
+	open:        cuda.NewDevice,
+	closeDevice: (*cuda.Device).Close,
+	closeStream: (*cuda.Stream).Close,
+}
+
+var benchmarkDriverOperations = operations{
+	load: func() error { return driver.Load("") },
+	acquire: func(ctx context.Context, label string) (func() error, error) {
+		h, err := lock.Ensure(ctx, lock.WithHostExclusive(), lock.WithLabel(label))
+		if err != nil {
+			return nil, err
+		}
+		return h.Close, nil
 	},
 	init:        cuda.Init,
 	count:       cuda.DeviceCount,
@@ -56,9 +72,8 @@ var driverOperations = operations{
 // Admission runs in a fixed order. A nil or canceled ctx fails the test
 // before the driver library is loaded. Loading the library may run its
 // constructors; a library that cannot be loaded skips the test before any
-// lease is taken. RequireOwned then always acquires the canonical lease with
-// [lock.Acquire], labeled with t.Name(), before any other CUDA call; it
-// does not honor GPU_LOCK_DISABLED or CUDATEST_NO_LOCK. Only then is the
+// lease is taken. RequireOwned then acquires the GPU lease via [lock.Ensure],
+// labeled with t.Name(), before any other CUDA call. Only then is the
 // driver initialized and are devices opened and filtered.
 //
 // ctx bounds only the lease wait and the checks between admission stages.
@@ -84,6 +99,41 @@ func RequireOwned(ctx context.Context, t testing.TB, reqs ...Requirement) (*cuda
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	return dev, o
+}
+
+// RequireBenchmarkOwned is the Tier-2 admission helper for timing, memory-delta,
+// and benchmark tests. It acquires a host-wide exclusive GPU lease via
+// [lock.WithHostExclusive] before initializing CUDA, admits a device matching
+// reqs, and verifies that the device is idle via [CheckDeviceIdle].
+//
+// If another compute process is active on the device ([IdleContended]), the
+// test fails. If NVML cannot verify idleness ([IdleUnverified], for example due
+// to NVML ErrNotSupported, MPS, or a container PID-namespace mismatch), a
+// structured warning is logged and the test proceeds.
+func RequireBenchmarkOwned(ctx context.Context, t testing.TB, reqs ...Requirement) (*cuda.Device, *DeviceOwner) {
+	t.Helper()
+	return requireBenchmarkOwned(ctx, t, &benchmarkDriverOperations, CheckDeviceIdle, reqs)
+}
+
+func requireBenchmarkOwned(ctx context.Context, t testing.TB, ops *operations, checkIdle func(*cuda.Device) IdleReport, reqs []Requirement) (*cuda.Device, *DeviceOwner) {
+	t.Helper()
+	dev, o, err := admit(ctx, t.Name(), ops, reqs)
+	o.register(t)
+	if errors.Is(err, errNotVerified) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := checkIdle(dev)
+	switch report.Status {
+	case IdleVerified:
+	case IdleContended:
+		t.Fatalf("cudatest: benchmark device %d is contended by other compute process(es) %v: %s", dev.Ordinal(), report.OtherPIDs, report.Reason)
+	case IdleUnverified:
+		t.Logf("cudatest: benchmark device %d idle check unverified: %s", dev.Ordinal(), report.Reason)
 	}
 	return dev, o
 }

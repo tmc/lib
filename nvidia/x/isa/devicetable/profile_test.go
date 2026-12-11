@@ -388,14 +388,14 @@ func TestValidateUnknown(t *testing.T) {
 }
 
 func TestProfileMemoryModel(t *testing.T) {
-	wantUnified := map[string]bool{
-		"GB10":        true,
-		"Orin":        true,
-		"Thor":        true,
-		"GB200":       true,
-		"GB300":       true,
-		"GB300 Max-Q": true,
-		"Rubin":       true,
+	wantModel := map[string]cuda.MemoryModel{
+		"GB10":        cuda.MemoryIntegrated,
+		"Orin":        cuda.MemoryIntegrated,
+		"Thor":        cuda.MemoryIntegrated,
+		"GB200":       cuda.MemoryCoherentC2C,
+		"GB300":       cuda.MemoryCoherentC2C,
+		"GB300 Max-Q": cuda.MemoryCoherentC2C,
+		"Rubin":       cuda.MemoryCoherentC2C,
 	}
 
 	seen := map[string]bool{}
@@ -406,16 +406,16 @@ func TestProfileMemoryModel(t *testing.T) {
 			t.Fatalf("LookupProfile(%q): %v", p.Product, err)
 		}
 		want := cuda.MemoryDiscrete
-		if wantUnified[p.Product] {
-			want = cuda.MemoryUnified
+		if m, ok := wantModel[p.Product]; ok {
+			want = m
 		}
 		if got.MemoryModel != want {
 			t.Errorf("LookupProfile(%q).MemoryModel = %v, want %v", p.Product, got.MemoryModel, want)
 		}
 	}
-	for name := range wantUnified {
+	for name := range wantModel {
 		if !seen[name] {
-			t.Errorf("expected unified product %q not found in datasheet", name)
+			t.Errorf("expected non-discrete product %q not found in datasheet", name)
 		}
 	}
 }

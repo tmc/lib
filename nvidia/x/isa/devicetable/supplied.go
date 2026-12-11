@@ -232,10 +232,10 @@ func (f Facts) overlay(p *Profile) {
 		}
 	}
 	if a, ok := f.Attributes["integrated"]; ok && a.Value != 0 {
-		p.MemoryModel = cuda.MemoryUnified
+		p.MemoryModel = cuda.MemoryIntegrated
 	} else if pt, ok1 := f.Attributes["pageableMemoryAccessUsesHostPageTables"]; ok1 && pt.Value != 0 {
-		if ha, ok2 := f.Attributes["hostNativeAtomicSupported"]; ok2 && ha.Value != 0 {
-			p.MemoryModel = cuda.MemoryUnified
+		if pm, ok2 := f.Attributes["pageableMemoryAccess"]; (ok2 && pm.Value != 0) || (!ok2 && f.Attributes["hostNativeAtomicSupported"].Value != 0) {
+			p.MemoryModel = cuda.MemoryCoherentC2C
 		}
 	}
 	if m := f.Memory; m != nil && m.Instrument == "cuDeviceTotalMem" {

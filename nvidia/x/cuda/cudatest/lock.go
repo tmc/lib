@@ -45,3 +45,33 @@ func RequireInheritedLock(t testing.TB) lock.Owner {
 	}
 	return owner
 }
+
+// EnsureLock acquires a GPU lock via [lock.Ensure] (honoring GPU_LOCK_REQUIRE,
+// GPU_LOCK_DISABLED, CUDATEST_NO_LOCK, SLURM_JOB_ID, KUBERNETES_SERVICE_HOST,
+// and inherited GPU_LOCK_HELD) and registers a cleanup that verifies Close.
+func EnsureLock(t testing.TB) *lock.Handle {
+	t.Helper()
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
+		t.Fatalf("cudatest: acquire GPU lock: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu lock: %v", err)
+		}
+	})
+	return h
+}
+
+// IsolateCache sets CUDA_CACHE_PATH to a per-test temporary directory when it
+// is currently unset, preventing parallel tests from contending on a shared
+// JIT cache. It returns the active CUDA_CACHE_PATH value.
+func IsolateCache(t testing.TB) string {
+	t.Helper()
+	if v := os.Getenv("CUDA_CACHE_PATH"); v != "" {
+		return v
+	}
+	dir := t.TempDir()
+	t.Setenv("CUDA_CACHE_PATH", dir)
+	return dir
+}

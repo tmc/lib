@@ -98,7 +98,16 @@ var featureNames = map[string]func(*TargetInfo, bool){
 // FeatureSource, which is the honest record of "not measured" rather than
 // a row of confident falses.
 func init() {
-	for _, arch := range devicetable.Targets() {
+	candidates := append([]string(nil), devicetable.Targets()...)
+	candidates = append(candidates,
+		"sm_75", "sm_80", "sm_86",
+		"sm_100f", "sm_103", "sm_103a", "sm_103f",
+		"sm_120", "sm_120a", "sm_120f",
+	)
+	for _, arch := range candidates {
+		if _, ok := knownTargets[arch]; ok {
+			continue
+		}
 		info, err := profileTarget(arch)
 		if err != nil {
 			continue

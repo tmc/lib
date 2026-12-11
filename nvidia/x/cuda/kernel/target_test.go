@@ -124,11 +124,11 @@ func TestKnownTargetsDerivedFromDeviceTable(t *testing.T) {
 	wantTargets := []string{
 		"sm_75", "sm_80", "sm_86", "sm_87", "sm_89",
 		"sm_90", "sm_90a",
-		"sm_100", "sm_100a",
-		"sm_103", "sm_103a",
+		"sm_100", "sm_100a", "sm_100f",
+		"sm_103", "sm_103a", "sm_103f",
 		"sm_107", "sm_107a",
 		"sm_110", "sm_110a",
-		"sm_120", "sm_120a",
+		"sm_120", "sm_120a", "sm_120f",
 		"sm_121", "sm_121a",
 	}
 	for _, target := range wantTargets {

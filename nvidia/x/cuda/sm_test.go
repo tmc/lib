@@ -1,6 +1,9 @@
 package cuda
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestParseSM(t *testing.T) {
 	tests := []struct {
@@ -155,6 +158,44 @@ func TestSMFormattingAndMethods(t *testing.T) {
 	}
 }
 
+func TestSMNumberAndFamily(t *testing.T) {
+	if got := (SM{}).Number(); got != 0 {
+		t.Errorf("zero SM.Number() = %d, want 0", got)
+	}
+	if got := (SM{Major: 12, Minor: 1, Suffix: "a"}).Number(); got != 121 {
+		t.Errorf("sm_121a.Number() = %d, want 121", got)
+	}
+	if got := (SM{Major: 8, Minor: 9}).Number(); got != 89 {
+		t.Errorf("sm_89.Number() = %d, want 89", got)
+	}
+
+	tests := []struct {
+		sm        SM
+		cudaMajor int
+		cudaMinor int
+		want      SM
+	}{
+		{SM{Major: 8, Minor: 9}, 12, 9, SM{Major: 8, Minor: 9}},
+		{SM{Major: 8, Minor: 0}, 13, 0, SM{Major: 8, Minor: 0}},
+		{SM{Major: 9, Minor: 0}, 12, 9, SM{Major: 9, Minor: 0, Suffix: "a"}},
+		{SM{Major: 9, Minor: 0}, 12, 8, SM{Major: 9, Minor: 0, Suffix: "a"}},
+		{SM{Major: 10, Minor: 0}, 12, 8, SM{Major: 10, Minor: 0, Suffix: "a"}},
+		{SM{Major: 10, Minor: 0}, 12, 9, SM{Major: 10, Minor: 0, Suffix: "f"}},
+		{SM{Major: 10, Minor: 3, Suffix: "a"}, 12, 9, SM{Major: 10, Minor: 0, Suffix: "f"}},
+		{SM{Major: 10, Minor: 3}, 13, 0, SM{Major: 10, Minor: 0, Suffix: "f"}},
+		{SM{Major: 12, Minor: 0}, 12, 8, SM{Major: 12, Minor: 0, Suffix: "a"}},
+		{SM{Major: 12, Minor: 0}, 12, 9, SM{Major: 12, Minor: 0, Suffix: "f"}},
+		{SM{Major: 12, Minor: 1, Suffix: "a"}, 12, 9, SM{Major: 12, Minor: 0, Suffix: "f"}},
+		{SM{Major: 12, Minor: 1}, 13, 1, SM{Major: 12, Minor: 0, Suffix: "f"}},
+		{SM{}, 13, 0, SM{}},
+	}
+	for _, tt := range tests {
+		if got := tt.sm.Family(tt.cudaMajor, tt.cudaMinor); got != tt.want {
+			t.Errorf("%+v.Family(%d, %d) = %+v, want %+v", tt.sm, tt.cudaMajor, tt.cudaMinor, got, tt.want)
+		}
+	}
+}
+
 func TestSMAtLeast(t *testing.T) {
 	sm := SM{Major: 9, Minor: 0, Suffix: "a"}
 	if !sm.AtLeast(8, 9) {
@@ -190,6 +231,7 @@ func TestMinPTXVersion(t *testing.T) {
 		{"sm_100f", "8.8"},
 		{"sm_103", "8.8"},
 		{"sm_103a", "8.8"},
+		{"sm_103f", "8.8"},
 		{"sm_107", "9.4"},
 		{"sm_107a", "9.4"},
 		{"sm_107f", "9.4"},
@@ -208,9 +250,16 @@ func TestMinPTXVersion(t *testing.T) {
 		if got := MinPTXVersion(sm); got != tt.want {
 			t.Errorf("MinPTXVersion(%s) = %q, want %q", tt.target, got, tt.want)
 		}
+		maj, min := sm.MinPTXVersion()
+		if got := fmt.Sprintf("%d.%d", maj, min); got != tt.want {
+			t.Errorf("%s.MinPTXVersion() = (%d, %d), want %s", tt.target, maj, min, tt.want)
+		}
 	}
 	if got := MinPTXVersion(SM{}); got != "" {
 		t.Errorf("MinPTXVersion(zero) = %q, want empty", got)
+	}
+	if maj, min := (SM{}).MinPTXVersion(); maj != 0 || min != 0 {
+		t.Errorf("(SM{}).MinPTXVersion() = (%d, %d), want (0, 0)", maj, min)
 	}
 }
 

@@ -2,26 +2,41 @@ package cudatest
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // ArchFromComputeCap returns the nvcc target for a compute capability such
-// as "12.1" or "10.3": the architecture-specific form (sm_121a) for the
-// Hopper and Blackwell parts that have one, the plain form otherwise. It
-// returns "" if cc is not a major.minor pair.
+// as "12.1" or "10.3": the architecture-specific form (sm_121a) for Hopper
+// and newer architectures, the plain form otherwise. It returns "" if cc is
+// not a valid compute capability.
 func ArchFromComputeCap(cc string) string {
-	major, minor, ok := strings.Cut(strings.TrimSpace(cc), ".")
-	if !ok || major == "" || minor == "" || strings.Trim(major+minor, "0123456789") != "" {
+	sm, err := cuda.ParseSM(cc)
+	if err != nil {
 		return ""
 	}
-	switch v := major + minor; v {
-	case "90", "100", "103", "120", "121":
-		return "sm_" + v + "a"
-	default:
-		return "sm_" + v
+	return sm.ArchAccelerated().Target()
+}
+
+// DeviceArchFor returns the architecture-accelerated nvcc target (e.g.
+// "sm_89", "sm_90a", "sm_100a", "sm_121a") for dev.
+func DeviceArchFor(dev *cuda.Device) (string, error) {
+	if dev == nil {
+		return "", fmt.Errorf("cudatest: nil device")
 	}
+	sm, err := dev.SM()
+	if err != nil {
+		return "", fmt.Errorf("cudatest: compute capability of device %d: %w", dev.Ordinal(), err)
+	}
+	return deviceArchForSM(sm)
+}
+
+func deviceArchForSM(sm cuda.SM) (string, error) {
+	if target := sm.ArchAccelerated().Target(); target != "" {
+		return target, nil
+	}
+	return "", fmt.Errorf("cudatest: invalid compute capability %d.%d", sm.Major, sm.Minor)
 }
 
 // DeviceArch returns the nvcc target of CUDA logical device 0, the device a

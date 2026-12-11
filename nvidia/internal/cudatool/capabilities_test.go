@@ -179,7 +179,7 @@ func TestSearchPaths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := searchPaths(tt.tool, tt.goos, env(tt.env))
+			got := searchPaths(tt.tool, tt.goos, env(tt.env), nil)
 			if tt.empty {
 				if len(got) != 0 {
 					t.Fatalf("searchPaths = %q, want none", got)
@@ -202,6 +202,61 @@ func TestSearchPaths(t *testing.T) {
 				seen[p] = true
 			}
 		})
+	}
+}
+
+func TestSearchPathsVersionGlob(t *testing.T) {
+	glob := func(pattern string) ([]string, error) {
+		if pattern != "/usr/local/cuda-*" {
+			t.Fatalf("unexpected glob pattern %q", pattern)
+		}
+		return []string{
+			"/usr/local/cuda-12.8",
+			"/usr/local/cuda-13.2",
+			"/usr/local/cuda-12.9",
+			"/usr/local/cuda-13.10",
+			"/usr/local/cuda-13.0",
+			"/usr/local/cuda-13",
+		}, nil
+	}
+	got := searchPaths("nvcc", "linux", func(k string) string {
+		if k == "CUDA_HOME" {
+			return "/opt/custom-cuda"
+		}
+		return ""
+	}, glob)
+	wantPrefix := []string{
+		"/opt/custom-cuda/bin/nvcc",
+		"/opt/custom-cuda/compute-sanitizer/nvcc",
+		"/usr/local/cuda/bin/nvcc",
+		"/usr/local/cuda/compute-sanitizer/nvcc",
+		"/usr/local/cuda-13.10/bin/nvcc",
+		"/usr/local/cuda-13.10/compute-sanitizer/nvcc",
+		"/usr/local/cuda-13.2/bin/nvcc",
+		"/usr/local/cuda-13.2/compute-sanitizer/nvcc",
+		"/usr/local/cuda-13.0/bin/nvcc",
+		"/usr/local/cuda-13.0/compute-sanitizer/nvcc",
+		"/usr/local/cuda-13/bin/nvcc",
+		"/usr/local/cuda-13/compute-sanitizer/nvcc",
+		"/usr/local/cuda-12.9/bin/nvcc",
+		"/usr/local/cuda-12.9/compute-sanitizer/nvcc",
+		"/usr/local/cuda-12.8/bin/nvcc",
+		"/usr/local/cuda-12.8/compute-sanitizer/nvcc",
+	}
+	if len(got) < len(wantPrefix) {
+		t.Fatalf("searchPaths = %q, want prefix %q", got, wantPrefix)
+	}
+	for i, want := range wantPrefix {
+		if got[i] != want {
+			t.Fatalf("searchPaths[%d] = %q, want %q\ngot %q", i, got[i], want, got)
+		}
+	}
+	seen := map[string]bool{}
+	for _, p := range got {
+		if seen[p] {
+			t.Errorf("duplicate path %q in %q", p, got)
+		}
+		seen[p] = true
 	}
 }
 

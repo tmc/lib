@@ -375,3 +375,218 @@ func TestEnsureDisabledReturnsNoopHandle(t *testing.T) {
 		t.Errorf("second no-op Close() = %v", err)
 	}
 }
+
+func TestDefaultDirNeverContainsMLExplore(t *testing.T) {
+	t.Setenv("GPU_LOCKDIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	if got := DefaultDir(); strings.Contains(got, "ml-explore") {
+		t.Errorf("DefaultDir() = %q, must never contain ml-explore", got)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	if got := DefaultDir(); strings.Contains(got, "ml-explore") {
+		t.Errorf("DefaultDir() with XDG_RUNTIME_DIR = %q, must never contain ml-explore", got)
+	}
+}
+
+func TestDisabledZeroValuesDoNotBypass(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{"GPU_LOCK_DISABLED=0", map[string]string{"GPU_LOCK_DISABLED": "0"}, false},
+		{"CUDATEST_NO_LOCK=0", map[string]string{"CUDATEST_NO_LOCK": "0"}, false},
+		{"GPU_LOCK_DISABLED=1", map[string]string{"GPU_LOCK_DISABLED": "1"}, true},
+		{"CUDATEST_NO_LOCK=1", map[string]string{"CUDATEST_NO_LOCK": "1"}, true},
+		{"GPU_LOCK_REQUIRE=1 overrides all", map[string]string{
+			"GPU_LOCK_REQUIRE":        "1",
+			"GPU_LOCK_DISABLED":       "1",
+			"CUDATEST_NO_LOCK":        "1",
+			"SLURM_JOB_ID":            "123",
+			"KUBERNETES_SERVICE_HOST": "10.0.0.1",
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Disabled(mapEnv(tc.env)); got != tc.want {
+				t.Errorf("Disabled(%v) = %v, want %v", tc.env, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCUDAVisibleDevicesIsolation(t *testing.T) {
+	base := t.TempDir()
+	hostLock := filepath.Join(base, "lock")
+	t.Setenv("GPU_LOCKDIR", hostLock)
+	t.Setenv("GPU_LOCK_HELD", "")
+	t.Setenv("GPU_LOCK_DISABLED", "")
+	t.Setenv("CUDATEST_NO_LOCK", "")
+	t.Setenv("SLURM_JOB_ID", "")
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+
+	t.Setenv("CUDA_VISIBLE_DEVICES", "0")
+	h0, err := Acquire(context.Background(), WithLabel("dev-0-holder"))
+	if err != nil {
+		t.Fatalf("Acquire(CVD=0) = %v", err)
+	}
+	defer func() { _ = h0.Close() }()
+
+	// Distinct device 1 must acquire concurrently without blocking on device 0.
+	t.Setenv("CUDA_VISIBLE_DEVICES", "1")
+	t.Setenv("GPU_LOCK_HELD", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	h1, err := Acquire(ctx, WithLabel("dev-1-holder"), WithPollInterval(10*time.Millisecond))
+	if err != nil {
+		t.Fatalf("Acquire(CVD=1) blocked on CVD=0: %v", err)
+	}
+	defer func() { _ = h1.Close() }()
+
+	if h0.Dir() == h1.Dir() {
+		t.Fatalf("CVD=0 and CVD=1 resolved to the same lock dir %q", h0.Dir())
+	}
+}
+
+func TestTempBaseDirRejectsSymlink(t *testing.T) {
+	tmp := t.TempDir()
+	target := t.TempDir()
+	base := filepath.Join(tmp, fmt.Sprintf("cuda-gpu-lock-%d", os.Getuid()))
+	if err := os.Symlink(target, base); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+
+	t.Setenv("GPU_LOCKDIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("CUDA_VISIBLE_DEVICES", "")
+	t.Setenv("GPU_LOCK_HELD", "")
+	t.Setenv("TMPDIR", tmp)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	h, err := Acquire(ctx, WithLabel("symlink-test"))
+	if err == nil {
+		_ = h.Close()
+		t.Fatal("Acquire succeeded through symlinked temp baseDir, want error")
+	}
+	if !errors.Is(err, ErrParentUnwritable) {
+		t.Errorf("Acquire err = %v, want wrapping ErrParentUnwritable", err)
+	}
+}
+
+func TestHostWideLockAuthorizesChildUnderCUDAVisibleDevices(t *testing.T) {
+	if os.Getenv("CUDALOCK_HOST_CHILD") == "1" {
+		if _, err := Inherited(os.Getenv); err != nil {
+			fmt.Fprintf(os.Stderr, "child Inherited under CVD failed: %v\n", err)
+			os.Exit(21)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		h, err := Ensure(ctx, WithPollInterval(10*time.Millisecond))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "child Ensure under CVD failed: %v\n", err)
+			os.Exit(22)
+		}
+		if !h.IsNested() {
+			fmt.Fprintf(os.Stderr, "child Ensure under CVD was not nested\n")
+			os.Exit(23)
+		}
+		if err := h.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "child Close failed: %v\n", err)
+			os.Exit(24)
+		}
+		os.Exit(0)
+	}
+
+	base := t.TempDir()
+	t.Setenv("GPU_LOCKDIR", filepath.Join(base, "lock"))
+	t.Setenv("CUDA_VISIBLE_DEVICES", "")
+	t.Setenv("GPU_LOCK_HELD", "")
+	t.Setenv("GPU_LOCK_DISABLED", "")
+	t.Setenv("CUDATEST_NO_LOCK", "")
+	t.Setenv("SLURM_JOB_ID", "")
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("GPU_LOCK_REQUIRE", "")
+
+	h, err := Acquire(context.Background(), WithHostExclusive(), WithLabel("host-parent"))
+	if err != nil {
+		t.Fatalf("parent Acquire(WithHostExclusive) = %v", err)
+	}
+	defer func() { _ = h.Close() }()
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHostWideLockAuthorizesChildUnderCUDAVisibleDevices$")
+	cmd.Env = append(os.Environ(), "CUDA_VISIBLE_DEVICES=0,1", "CUDALOCK_HOST_CHILD=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child under CVD with host-wide parent lock failed: %v\n%s", err, out)
+	}
+}
+
+func TestLeaseFlockCrashReclaimImmediate(t *testing.T) {
+	if lockDir := os.Getenv("CUDALOCK_CRASH_HOLD_DIR"); lockDir != "" {
+		readyFile := os.Getenv("CUDALOCK_CRASH_READY_FILE")
+		h, err := Acquire(context.Background(), WithDir(lockDir), WithLabel("crash-holder"))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "child Acquire failed: %v\n", err)
+			os.Exit(31)
+		}
+		_ = h
+		// Corrupt owner file to empty so legacy fallback would wait 15s emptyOwnerGrace;
+		// hybrid <dir>.lease flock must reclaim immediately after SIGKILL anyway.
+		_ = os.WriteFile(filepath.Join(lockDir, "owner"), nil, 0644)
+		_ = os.WriteFile(readyFile, []byte("ready"), 0644)
+		time.Sleep(time.Hour)
+	}
+
+	base := t.TempDir()
+	lockDir := filepath.Join(base, "lock")
+	readyFile := filepath.Join(base, "ready")
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLeaseFlockCrashReclaimImmediate$")
+	cmd.Env = append(os.Environ(),
+		"CUDALOCK_CRASH_HOLD_DIR="+lockDir,
+		"CUDALOCK_CRASH_READY_FILE="+readyFile,
+	)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("Start crash holder: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(readyFile); err != nil {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		t.Fatalf("crash holder did not become ready: %v", err)
+	}
+
+	// While child is alive, contender must NOT reclaim (flock EWOULDBLOCK => leaseHeld).
+	busyCtx, busyCancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer busyCancel()
+	if h, err := Acquire(busyCtx, WithDir(lockDir), WithPollInterval(10*time.Millisecond)); err == nil {
+		_ = h.Close()
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		t.Fatal("Acquire succeeded while live child held <dir>.lease flock")
+	}
+
+	// SIGKILL child: kernel immediately releases flock on <dir>.lease.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("Kill crash holder: %v", err)
+	}
+	_, _ = cmd.Process.Wait()
+
+	// Contender must reclaim immediately (far faster than 15s emptyOwnerGrace).
+	start := time.Now()
+	reclaimCtx, reclaimCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer reclaimCancel()
+	h, err := Acquire(reclaimCtx, WithDir(lockDir), WithLabel("reclaimer"), WithPollInterval(10*time.Millisecond))
+	if err != nil {
+		t.Fatalf("Acquire after SIGKILL failed (took %v): %v", time.Since(start), err)
+	}
+	defer func() { _ = h.Close() }()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("reclaim took %v, want immediate reclaim", elapsed)
+	}
+}

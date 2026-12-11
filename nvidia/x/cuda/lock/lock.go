@@ -48,6 +48,11 @@ type dirHold struct {
 	// priorHeld is the GPU_LOCK_HELD value a root acquisition replaced
 	// when it exported its own, restored on release.
 	priorHeld string
+
+	// leaseFile holds an exclusive flock(2) on <dir>.lease for the entire
+	// lifetime of a root hold so contenders can distinguish live Go holders
+	// from SIGKILL'd holders immediately without PID-reuse or 15s grace hazards.
+	leaseFile *os.File
 }
 
 var (
@@ -110,6 +115,26 @@ func defaultDirs(env func(string) string) []string {
 		}
 	}
 	return []string{hostDir}
+}
+
+func ensureTempBaseDir(base string) error {
+	fi, err := os.Lstat(base)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(base, 0700); err != nil {
+			return err
+		}
+		fi, err = os.Lstat(base)
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("cudalock: temp base %s is not a physical directory", base)
+	}
+	if !dirOwnedByCurrentUser(fi) {
+		return fmt.Errorf("cudalock: temp base %s is not owned by uid %d", base, os.Getuid())
+	}
+	return nil
 }
 
 func isTempFallbackPath(dir string, env func(string) string) bool {
@@ -195,9 +220,11 @@ func deviceLockDirs(base string, devs []string) []string {
 	return dirs
 }
 
-// Disabled reports whether cooperative host locking is bypassed via
-// GPU_LOCK_DISABLED, CUDATEST_NO_LOCK, or an external exclusive scheduler
-// (SLURM_JOB_ID, KUBERNETES_SERVICE_HOST) unless GPU_LOCK_REQUIRE=1.
+// Disabled reports whether cooperative host locking is bypassed:
+//  1. GPU_LOCK_REQUIRE=1 forces enabled (returns false),
+//  2. GPU_LOCK_DISABLED=1 or CUDATEST_NO_LOCK=1 bypasses (returns true),
+//  3. SLURM_JOB_ID != "" or KUBERNETES_SERVICE_HOST != "" bypasses (returns true),
+//  4. otherwise enabled (returns false).
 func Disabled(env func(string) string) bool {
 	if env == nil {
 		return false
@@ -205,15 +232,11 @@ func Disabled(env func(string) string) bool {
 	if strings.TrimSpace(env("GPU_LOCK_REQUIRE")) == "1" {
 		return false
 	}
-	for _, key := range []string{
-		"GPU_LOCK_DISABLED",
-		"CUDATEST_NO_LOCK",
-		"SLURM_JOB_ID",
-		"KUBERNETES_SERVICE_HOST",
-	} {
-		if strings.TrimSpace(env(key)) != "" {
-			return true
-		}
+	if strings.TrimSpace(env("GPU_LOCK_DISABLED")) == "1" || strings.TrimSpace(env("CUDATEST_NO_LOCK")) == "1" {
+		return true
+	}
+	if strings.TrimSpace(env("SLURM_JOB_ID")) != "" || strings.TrimSpace(env("KUBERNETES_SERVICE_HOST")) != "" {
+		return true
 	}
 	return false
 }
@@ -490,9 +513,19 @@ func (h *Handle) releaseRoot(g *namespaceGuard, hold *dirHold, removeDir func(st
 	if err := removeRetired(hold, removeDir); err != nil {
 		primary := fmt.Errorf("cudalock: remove retired lock: %w", err)
 		if restoreErr := restoreRetired(g, hold); restoreErr != nil {
+			if hold.leaseFile != nil {
+				_ = os.Remove(leasePath(h.dir))
+				_ = closeLeaseFile(hold.leaseFile)
+				hold.leaseFile = nil
+			}
 			return errors.Join(primary, fmt.Errorf("cudalock: no canonical ownership; cleanup pending at %s: %w", hold.retired, restoreErr))
 		}
 		return primary
+	}
+	if hold.leaseFile != nil {
+		_ = os.Remove(leasePath(h.dir))
+		_ = closeLeaseFile(hold.leaseFile)
+		hold.leaseFile = nil
 	}
 	delete(processHolds, h.dir)
 	hold.count = 0
@@ -648,6 +681,21 @@ func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *
 	}
 
 	dirs := resolveDirs(cfg, os.Getenv)
+	// When inheriting a host-wide lock from an ancestor (GPU_LOCK_HELD) under
+	// CUDA_VISIBLE_DEVICES, authorize directly against the host-wide lock
+	// instead of creating per-device locks or deadlocking.
+	if cfg.dir == "" && !cfg.hostExclusive && len(cfg.devices) == 0 {
+		if held := strings.TrimSpace(os.Getenv("GPU_LOCK_HELD")); held != "" {
+			if pid, err := strconv.Atoi(held); err == nil && pid > 0 {
+				hostDir := defaultDir(os.Getenv)
+				if len(dirs) != 1 || dirs[0] != hostDir {
+					if _, err := inheritedDir(hostDir, pid); err == nil {
+						dirs = []string{hostDir}
+					}
+				}
+			}
+		}
+	}
 	if len(dirs) > 1 {
 		return acquireMulti(ctx, ops, cfg, dirs)
 	}
@@ -656,6 +704,9 @@ func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *
 	perm := os.FileMode(0755)
 	if isTempFallbackPath(cfg.dir, os.Getenv) {
 		perm = 0700
+		if err := ensureTempBaseDir(tempBaseDir(os.Getenv)); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrParentUnwritable, err)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.dir), perm); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrParentUnwritable, err)
@@ -810,25 +861,37 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 			if err := ctx.Err(); err != nil {
 				return nil, fmt.Errorf("cudalock: %w", err)
 			}
+			leaseFile, leaseErr := acquireLeaseFile(cfg.dir)
+			if leaseErr != nil {
+				if guardBusy(leaseErr) {
+					return nil, nil
+				}
+				return nil, fmt.Errorf("cudalock: acquire lease: %w", leaseErr)
+			}
 			if mkdirErr := os.Mkdir(cfg.dir, 0755); mkdirErr == nil {
 				owner := Owner{PID: myPID, Host: myHost, Label: cfg.label, Epoch: time.Now().Unix(), At: time.Now()}
 				f, err := os.OpenFile(filepath.Join(cfg.dir, "owner"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 				if err != nil {
+					_ = closeLeaseFile(leaseFile)
 					return nil, fmt.Errorf("cudalock: owner publication failed, directory retained: %w", err)
 				}
 				_, writeErr := f.WriteString(owner.String())
 				syncErr := f.Sync()
 				closeErr := f.Close()
 				if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+					_ = closeLeaseFile(leaseFile)
 					return nil, fmt.Errorf("cudalock: owner publication failed, directory retained: %w", err)
 				}
 				processMu.Lock()
-				hold := &dirHold{count: 1, holderPID: myPID, owner: owner, namespace: &g.namespace, ownerData: owner.String()}
+				hold := &dirHold{count: 1, holderPID: myPID, owner: owner, namespace: &g.namespace, ownerData: owner.String(), leaseFile: leaseFile}
 				processHolds[cleanDir] = hold
 				processMu.Unlock()
 				return &Handle{dir: cfg.dir, owner: owner, hold: hold}, nil
-			} else if !errors.Is(mkdirErr, os.ErrExist) {
-				return nil, fmt.Errorf("cudalock: create lock directory: %w", mkdirErr)
+			} else {
+				_ = closeLeaseFile(leaseFile)
+				if !errors.Is(mkdirErr, os.ErrExist) {
+					return nil, fmt.Errorf("cudalock: create lock directory: %w", mkdirErr)
+				}
 			}
 		} else {
 			if _, err := os.Lstat(cfg.dir); errors.Is(err, os.ErrNotExist) {
@@ -852,6 +915,14 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 							_ = os.RemoveAll(staging)
 							return nil, fmt.Errorf("cudalock: %w", err)
 						}
+						leaseFile, leaseErr := acquireLeaseFile(cfg.dir)
+						if leaseErr != nil {
+							_ = os.RemoveAll(staging)
+							if guardBusy(leaseErr) {
+								return nil, nil
+							}
+							return nil, fmt.Errorf("cudalock: acquire lease: %w", leaseErr)
+						}
 						if renameErr := os.Rename(staging, cfg.dir); renameErr == nil {
 							// Successfully acquired directory mutex
 							processMu.Lock()
@@ -862,6 +933,7 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 								owner:     owner,
 								namespace: &g.namespace,
 								ownerData: owner.String(),
+								leaseFile: leaseFile,
 							}
 							processHolds[cleanDir] = hold
 							processMu.Unlock()
@@ -872,6 +944,7 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 								hold:  hold,
 							}, nil
 						}
+						_ = closeLeaseFile(leaseFile)
 					}
 					_ = os.RemoveAll(staging)
 				}
@@ -882,15 +955,45 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 			// Mutex directory already exists: check owner record
 			ownerFile := filepath.Join(cfg.dir, "owner")
 			data, readErr := os.ReadFile(ownerFile)
+			var existingOwner Owner
+			var parseErr error
 			if readErr == nil {
-				existingOwner, parseErr := ParseOwner(data)
+				existingOwner, parseErr = ParseOwner(data)
 				if parseErr == nil {
 					// Safety check 1: Foreign host locks are NEVER reclaimed.
 					if existingOwner.Host != "" && existingOwner.Host != myHost {
 						return nil, nil
 					}
+				}
+			}
 
-					// Safety check 2: Process liveness check.
+			// Hybrid <dir>.lease flock(2) liveness check:
+			//   - EWOULDBLOCK (leaseHeld) => live Go holder (even across PID namespaces).
+			//   - LOCK_EX acquired (leaseDead) => previous Go holder SIGKILL'd => reclaim
+			//     immediately with zero 15s grace wait, immune to PID reuse.
+			//   - ENOENT (leaseAbsent) => legacy gpu-lock.sh fallback below.
+			switch probeLeaseFile(cfg.dir) {
+			case leaseHeld:
+				return nil, nil
+			case leaseDead:
+				var expectedData []byte
+				if readErr == nil {
+					expectedData = data
+				}
+				reclaimed, reclaimErr := reclaimChecked(cfg.dir, expectedData, g.check)
+				if reclaimErr != nil {
+					return nil, reclaimErr
+				}
+				if reclaimed {
+					_ = os.Remove(leasePath(cfg.dir))
+					continue
+				}
+				return nil, nil
+			}
+
+			if readErr == nil {
+				if parseErr == nil {
+					// Safety check 2: Process liveness check (legacy gpu-lock.sh fallback).
 					// If the process or its recorded process group is alive,
 					// never reclaim regardless of age!
 					if holderAlive(existingOwner) {
@@ -1059,6 +1162,9 @@ func clearAdmissionAuthority(h *Handle) {
 }
 
 func isDefaultDir(dir string) bool {
+	if canonicalLockDir(defaultDir(os.Getenv)) == dir {
+		return true
+	}
 	for _, d := range defaultDirs(os.Getenv) {
 		if canonicalLockDir(d) == dir {
 			return true

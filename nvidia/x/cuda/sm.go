@@ -104,6 +104,15 @@ func (s SM) Compute() string {
 	return fmt.Sprintf("compute_%d%d%s", s.Major, s.Minor, s.Suffix)
 }
 
+// Number returns the compact numeric compute capability (major*10 + minor),
+// or 0 for a zero or invalid [SM].
+func (s SM) Number() int {
+	if s.Major <= 0 || s.Minor < 0 {
+		return 0
+	}
+	return s.Major*10 + s.Minor
+}
+
 // ArchAccelerated returns the architecture-accelerated ("a") form of s for
 // Hopper and newer architectures (major >= 9, such as 90, 100, 103, 107, 110, 120, 121),
 // and the unsuffixed form for earlier architectures.
@@ -115,6 +124,29 @@ func (s SM) ArchAccelerated() SM {
 		return SM{Major: s.Major, Minor: s.Minor, Suffix: "a"}
 	}
 	return SM{Major: s.Major, Minor: s.Minor}
+}
+
+// Family returns the portable family-specific target for s given the CUDA
+// toolkit version cudaMajor.cudaMinor. For CUDA >= 12.9, Blackwell datacenter
+// (10.x) maps to sm_100f and Blackwell workstation/edge (12.x) maps to sm_120f.
+// For Hopper (9.x) or CUDA < 12.9, Family falls back to [SM.ArchAccelerated].
+// For architectures earlier than 9.0, Family returns the unsuffixed base SM.
+func (s SM) Family(cudaMajor, cudaMinor int) SM {
+	if s.Major <= 0 || s.Minor < 0 {
+		return SM{}
+	}
+	if s.Major < 9 {
+		return SM{Major: s.Major, Minor: s.Minor}
+	}
+	if cudaMajor > 12 || (cudaMajor == 12 && cudaMinor >= 9) {
+		switch s.Major {
+		case 10:
+			return SM{Major: 10, Minor: 0, Suffix: "f"}
+		case 12:
+			return SM{Major: 12, Minor: 0, Suffix: "f"}
+		}
+	}
+	return s.ArchAccelerated()
 }
 
 // AtLeast reports whether s has compute capability greater than or equal to major.minor.
@@ -139,77 +171,90 @@ func (d *Device) SM() (SM, error) {
 	return SM{Major: major, Minor: minor}, nil
 }
 
-// MinPTXVersion returns the minimum PTX ISA version required to target sm.
-// It returns "" for a zero or unrecognized [SM].
-func MinPTXVersion(sm SM) string {
-	if sm.Major <= 0 || sm.Minor < 0 {
-		return ""
+// MinPTXVersion returns the minimum PTX ISA version (major, minor) required to
+// target s. It returns (0, 0) for a zero or invalid [SM].
+func (s SM) MinPTXVersion() (major, minor int) {
+	if s.Major <= 0 || s.Minor < 0 {
+		return 0, 0
 	}
-	code := sm.Major*10 + sm.Minor
+	code := s.Number()
 	switch code {
 	case 70:
-		return "6.0"
+		return 6, 0
 	case 72:
-		return "6.1"
+		return 6, 1
 	case 75:
-		return "6.3"
+		return 6, 3
 	case 80:
-		return "7.0"
+		return 7, 0
 	case 86:
-		return "7.1"
+		return 7, 1
 	case 87:
-		return "7.4"
+		return 7, 4
 	case 89:
-		return "7.8"
+		return 7, 8
 	case 90:
-		if sm.Suffix != "" {
-			return "8.0"
+		if s.Suffix != "" {
+			return 8, 0
 		}
-		return "7.8"
+		return 7, 8
 	case 100, 101:
-		if sm.Suffix == "f" {
-			return "8.8"
+		if s.Suffix == "f" {
+			return 8, 8
 		}
-		return "8.6"
+		return 8, 6
 	case 103:
-		return "8.8"
+		return 8, 8
 	case 107:
-		return "9.4"
+		return 9, 4
 	case 110:
-		return "9.0"
+		return 9, 0
 	case 120:
-		if sm.Suffix == "f" {
-			return "8.8"
+		if s.Suffix == "f" {
+			return 8, 8
 		}
-		return "8.7"
+		return 8, 7
 	case 121:
-		return "8.8"
+		return 8, 8
 	}
 
 	switch {
-	case sm.Major >= 13:
-		return "9.4"
-	case sm.Major == 12:
-		return "8.8"
-	case sm.Major == 11:
-		return "9.0"
-	case sm.Major == 10:
-		if sm.Minor >= 7 {
-			return "9.4"
+	case s.Major >= 13:
+		return 9, 4
+	case s.Major == 12:
+		return 8, 8
+	case s.Major == 11:
+		return 9, 0
+	case s.Major == 10:
+		if s.Minor >= 7 {
+			return 9, 4
 		}
-		return "8.8"
-	case sm.Major == 9:
-		if sm.Suffix != "" {
-			return "8.0"
+		return 8, 8
+	case s.Major == 9:
+		if s.Suffix == "f" {
+			return 8, 8
 		}
-		return "7.8"
-	case sm.Major == 8:
-		return "7.8"
-	case sm.Major == 7:
-		return "6.3"
-	case sm.Major == 6:
-		return "5.0"
+		if s.Suffix != "" {
+			return 8, 0
+		}
+		return 7, 8
+	case s.Major == 8:
+		return 7, 8
+	case s.Major == 7:
+		return 6, 3
+	case s.Major == 6:
+		return 5, 0
 	default:
-		return "4.0"
+		return 4, 0
 	}
+}
+
+// MinPTXVersion returns the minimum PTX ISA version required to target sm as a
+// "major.minor" string. It returns "" for a zero or invalid [SM].
+func MinPTXVersion(sm SM) string {
+	maj, min := sm.MinPTXVersion()
+	if maj == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d", maj, min)
 }

@@ -36,16 +36,29 @@ func Inherited(env func(string) string) (Owner, error) {
 	}
 	dirs := defaultDirs(env)
 	var first Owner
+	var firstErr error
 	for i, dir := range dirs {
 		o, err := inheritedDir(dir, pid)
 		if err != nil {
-			return Owner{}, err
+			firstErr = err
+			break
 		}
 		if i == 0 {
 			first = o
 		}
 	}
-	return first, nil
+	if firstErr == nil {
+		return first, nil
+	}
+	// An ancestor holding the host-wide lock (<baseDir>/lock) also authorizes
+	// children running under CUDA_VISIBLE_DEVICES without nested self-deadlock.
+	hostDir := defaultDir(env)
+	if len(dirs) != 1 || dirs[0] != hostDir {
+		if o, err := inheritedDir(hostDir, pid); err == nil {
+			return o, nil
+		}
+	}
+	return Owner{}, firstErr
 }
 
 func inheritedDir(dir string, pid int) (owner Owner, retErr error) {

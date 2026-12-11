@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // Requirement represents a device hardware precondition for running a test.
@@ -28,6 +28,66 @@ func MinCompute(major, minor int) Requirement {
 		}
 		return nil
 	}
+}
+
+// ExactCompute returns a Requirement ensuring the device has compute capability
+// equal to major.minor.
+func ExactCompute(major, minor int) Requirement {
+	return func(d *cuda.Device) error {
+		sm, err := d.SM()
+		if err != nil {
+			return err
+		}
+		return exactComputeForSM(sm, major, minor)
+	}
+}
+
+func exactComputeForSM(sm cuda.SM, major, minor int) error {
+	if sm.Major != major || sm.Minor != minor {
+		return fmt.Errorf("device %s does not match required sm_%d%d", sm.Base(), major, minor)
+	}
+	return nil
+}
+
+// RequireFeature returns a Requirement ensuring the device's architecture-accelerated
+// target supports the named devicetable feature (for example "tcgen05", "wgmma",
+// or "tmamulticast"). Unprobed targets are treated as absent.
+func RequireFeature(feat string) Requirement {
+	return func(d *cuda.Device) error {
+		sm, err := d.SM()
+		if err != nil {
+			return err
+		}
+		return requireFeatureForSM(sm, feat)
+	}
+}
+
+func requireFeatureForSM(sm cuda.SM, feat string) error {
+	target := sm.ArchAccelerated().Target()
+	ans := devicetable.Ask(target, feat)
+	if !ans.Or(devicetable.AssumeAbsent) {
+		return fmt.Errorf("device %s lacks required feature %q (%s)", target, feat, ans.Why())
+	}
+	return nil
+}
+
+// RequireMemoryModel returns a Requirement ensuring the device's live hardware
+// memory model matches m.
+func RequireMemoryModel(m cuda.MemoryModel) Requirement {
+	return func(d *cuda.Device) error {
+		caps, err := d.Caps()
+		if err != nil {
+			return err
+		}
+		return requireMemoryModelForCaps(caps, m)
+	}
+}
+
+func requireMemoryModelForCaps(caps cuda.DeviceCaps, m cuda.MemoryModel) error {
+	if caps.MemoryModel != m {
+		return fmt.Errorf("device memory model is %s, required %s", caps.MemoryModel, m)
+	}
+	return nil
 }
 
 // MinVRAM returns a Requirement ensuring the device has at least bytes of total global memory.
@@ -92,15 +152,15 @@ func Require(t testing.TB, reqs ...Requirement) *cuda.Device {
 		}
 
 		if matched {
-			if os.Getenv("GPU_LOCK_DISABLED") == "" && os.Getenv("CUDATEST_NO_LOCK") == "" {
-				handle, err := lock.Acquire(context.Background(), lock.WithLabel(t.Name()))
-				if err != nil {
-					t.Fatalf("cudatest: could not acquire GPU lock: %v", err)
-				}
-				t.Cleanup(func() {
-					_ = handle.Release()
-				})
+			handle, err := lock.Ensure(context.Background(), lock.WithLabel(t.Name()))
+			if err != nil {
+				t.Fatalf("cudatest: could not acquire GPU lock: %v", err)
 			}
+			t.Cleanup(func() {
+				if err := handle.Close(); err != nil {
+					t.Errorf("cudatest: release GPU lock: %v", err)
+				}
+			})
 			return dev
 		}
 	}

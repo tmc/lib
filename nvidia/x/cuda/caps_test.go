@@ -11,8 +11,11 @@ func TestMemoryModelString(t *testing.T) {
 	if got := MemoryDiscrete.String(); got != "discrete" {
 		t.Errorf("MemoryDiscrete.String() = %q, want %q", got, "discrete")
 	}
-	if got := MemoryUnified.String(); got != "unified" {
-		t.Errorf("MemoryUnified.String() = %q, want %q", got, "unified")
+	if got := MemoryCoherentC2C.String(); got != "coherent-c2c" {
+		t.Errorf("MemoryCoherentC2C.String() = %q, want %q", got, "coherent-c2c")
+	}
+	if got := MemoryIntegrated.String(); got != "integrated" {
+		t.Errorf("MemoryIntegrated.String() = %q, want %q", got, "integrated")
 	}
 	if got := MemoryModel(42).String(); got != "MemoryModel(42)" {
 		t.Errorf("MemoryModel(42).String() = %q, want %q", got, "MemoryModel(42)")
@@ -28,11 +31,12 @@ func TestDeviceCapsFrom(t *testing.T) {
 		attrs     map[driver.DeviceAttribute]int
 		attrErrs  map[driver.DeviceAttribute]error
 		wantModel MemoryModel
+		wantHMM   bool
 		wantClust bool
 		wantMcast bool
 	}{
 		{
-			name:     "H100 discrete with multicast and cluster",
+			name:     "H100 discrete with HMM, multicast and cluster",
 			sm:       SM{Major: 9, Minor: 0},
 			devName:  "NVIDIA H100 80GB HBM3",
 			totalMem: 80 << 30,
@@ -48,15 +52,16 @@ func TestDeviceCapsFrom(t *testing.T) {
 				driver.DevAttrUnifiedAddressing:                      1,
 				driver.DevAttrPageableMemoryAccess:                   1,
 				driver.DevAttrPageableMemoryAccessUsesHostPageTables: 0,
-				driver.DevAttrHostNativeAtomicSupported:              0,
+				driver.DevAttrConcurrentManagedAccess:                1,
 				driver.DevAttrMulticastSupported:                     1,
 			},
 			wantModel: MemoryDiscrete,
+			wantHMM:   true,
 			wantClust: true,
 			wantMcast: true,
 		},
 		{
-			name:     "GB10 integrated unified",
+			name:     "GB10 integrated SoC",
 			sm:       SM{Major: 12, Minor: 1},
 			devName:  "NVIDIA GB10",
 			totalMem: 128 << 30,
@@ -72,15 +77,16 @@ func TestDeviceCapsFrom(t *testing.T) {
 				driver.DevAttrUnifiedAddressing:                      1,
 				driver.DevAttrPageableMemoryAccess:                   1,
 				driver.DevAttrPageableMemoryAccessUsesHostPageTables: 1,
-				driver.DevAttrHostNativeAtomicSupported:              1,
+				driver.DevAttrConcurrentManagedAccess:                1,
 				driver.DevAttrMulticastSupported:                     0,
 			},
-			wantModel: MemoryUnified,
+			wantModel: MemoryIntegrated,
+			wantHMM:   false,
 			wantClust: true,
 			wantMcast: false,
 		},
 		{
-			name:     "GH200 coherent host page tables + native atomics",
+			name:     "GH200 coherent NVLink-C2C ATS",
 			sm:       SM{Major: 9, Minor: 0},
 			devName:  "NVIDIA GH200 480GB",
 			totalMem: 96 << 30,
@@ -96,15 +102,16 @@ func TestDeviceCapsFrom(t *testing.T) {
 				driver.DevAttrUnifiedAddressing:                      1,
 				driver.DevAttrPageableMemoryAccess:                   1,
 				driver.DevAttrPageableMemoryAccessUsesHostPageTables: 1,
-				driver.DevAttrHostNativeAtomicSupported:              1,
+				driver.DevAttrConcurrentManagedAccess:                1,
 				driver.DevAttrMulticastSupported:                     1,
 			},
-			wantModel: MemoryUnified,
+			wantModel: MemoryCoherentC2C,
+			wantHMM:   false,
 			wantClust: true,
 			wantMcast: true,
 		},
 		{
-			name:     "A100 pre-Hopper discrete with unsupported multicast attr",
+			name:     "A100 pre-Hopper discrete without HMM and unsupported multicast attr",
 			sm:       SM{Major: 8, Minor: 0},
 			devName:  "NVIDIA A100-SXM4-80GB",
 			totalMem: 80 << 30,
@@ -118,14 +125,15 @@ func TestDeviceCapsFrom(t *testing.T) {
 				driver.DevAttrMaxBlocksPerMultiprocessor:             32,
 				driver.DevAttrIntegrated:                             0,
 				driver.DevAttrUnifiedAddressing:                      1,
-				driver.DevAttrPageableMemoryAccess:                   1,
-				driver.DevAttrPageableMemoryAccessUsesHostPageTables: 1,
-				driver.DevAttrHostNativeAtomicSupported:              0,
+				driver.DevAttrPageableMemoryAccess:                   0,
+				driver.DevAttrPageableMemoryAccessUsesHostPageTables: 0,
+				driver.DevAttrConcurrentManagedAccess:                1,
 			},
 			attrErrs: map[driver.DeviceAttribute]error{
 				driver.DevAttrMulticastSupported: driver.ErrInvalidValue,
 			},
 			wantModel: MemoryDiscrete,
+			wantHMM:   false,
 			wantClust: false,
 			wantMcast: false,
 		},
@@ -179,6 +187,12 @@ func TestDeviceCapsFrom(t *testing.T) {
 			}
 			if caps.MemoryModel != tt.wantModel {
 				t.Errorf("MemoryModel = %v, want %v", caps.MemoryModel, tt.wantModel)
+			}
+			if caps.HasHMM != tt.wantHMM {
+				t.Errorf("HasHMM = %v, want %v", caps.HasHMM, tt.wantHMM)
+			}
+			if caps.ConcurrentManaged != (tt.attrs[driver.DevAttrConcurrentManagedAccess] != 0) {
+				t.Errorf("ConcurrentManaged = %v, want %v", caps.ConcurrentManaged, tt.attrs[driver.DevAttrConcurrentManagedAccess] != 0)
 			}
 			if caps.ClusterLaunch != tt.wantClust {
 				t.Errorf("ClusterLaunch = %v, want %v", caps.ClusterLaunch, tt.wantClust)

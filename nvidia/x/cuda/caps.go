@@ -7,15 +7,18 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 )
 
-// MemoryModel describes whether a CUDA device has dedicated discrete VRAM or
-// shares coherent unified memory with the host CPU.
+// MemoryModel describes a CUDA device's host-device memory architecture.
 type MemoryModel uint8
 
 const (
-	// MemoryDiscrete indicates dedicated device VRAM (e.g. T4, A100, H100, L40S, RTX 4090/5090, B200).
+	// MemoryDiscrete indicates dedicated device VRAM (PCIe/SXM, e.g. T4, A100, H100, L40S, RTX 4090/5090, B200).
+	// Check DeviceCaps.HasHMM for Linux HMM pageable memory access.
 	MemoryDiscrete MemoryModel = iota
-	// MemoryUnified indicates a coherent unified-memory SoC or integrated device (e.g. GB10, GH200, Orin).
-	MemoryUnified
+	// MemoryCoherentC2C indicates NVLink-C2C ATS coherent memory (GH200, GB200, GB300):
+	// Integrated == 0 && PageableMemoryAccess && HostPageTables.
+	MemoryCoherentC2C
+	// MemoryIntegrated indicates shared SoC RAM (GB10, Jetson Orin, Thor): Integrated == 1.
+	MemoryIntegrated
 )
 
 // String returns a human-readable name for the memory model.
@@ -23,8 +26,10 @@ func (m MemoryModel) String() string {
 	switch m {
 	case MemoryDiscrete:
 		return "discrete"
-	case MemoryUnified:
-		return "unified"
+	case MemoryCoherentC2C:
+		return "coherent-c2c"
+	case MemoryIntegrated:
+		return "integrated"
 	default:
 		return fmt.Sprintf("MemoryModel(%d)", m)
 	}
@@ -42,10 +47,12 @@ type DeviceCaps struct {
 	MaxSharedPerSM         int // DevAttrMaxSharedMemoryPerMultiprocessor
 	MaxThreadsPerSM        int
 	MaxBlocksPerSM         int
-	MemoryModel            MemoryModel // DevAttrIntegrated || (PageableMemoryAccessUsesHostPageTables && HostNativeAtomicSupported)
+	MemoryModel            MemoryModel
+	HasHMM                 bool // MemoryDiscrete && PageableMemoryAccess && !HostPageTables
 	UnifiedAddressing      bool
 	PageableMemoryAccess   bool
 	HostPageTables         bool
+	ConcurrentManaged      bool // DevAttrConcurrentManagedAccess
 	MulticastSupported     bool // DevAttrMulticastSupported
 	ClusterLaunch          bool // SM.AtLeast(9, 0)
 }
@@ -128,7 +135,7 @@ func deviceCapsFrom(src capsSource) (DeviceCaps, error) {
 	if err != nil {
 		return DeviceCaps{}, err
 	}
-	hostNativeAtomic, err := src.attr(driver.DevAttrHostNativeAtomicSupported)
+	concurrentManaged, err := optionalAttr(src.attr, driver.DevAttrConcurrentManagedAccess)
 	if err != nil {
 		return DeviceCaps{}, err
 	}
@@ -138,9 +145,13 @@ func deviceCapsFrom(src capsSource) (DeviceCaps, error) {
 	}
 
 	memModel := MemoryDiscrete
-	if integrated != 0 || (hostPageTables != 0 && hostNativeAtomic != 0) {
-		memModel = MemoryUnified
+	switch {
+	case integrated != 0:
+		memModel = MemoryIntegrated
+	case pageable != 0 && hostPageTables != 0:
+		memModel = MemoryCoherentC2C
 	}
+	hasHMM := memModel == MemoryDiscrete && pageable != 0 && hostPageTables == 0
 
 	return DeviceCaps{
 		SM:                     sm,
@@ -154,9 +165,11 @@ func deviceCapsFrom(src capsSource) (DeviceCaps, error) {
 		MaxThreadsPerSM:        maxThreadsSM,
 		MaxBlocksPerSM:         maxBlocksSM,
 		MemoryModel:            memModel,
+		HasHMM:                 hasHMM,
 		UnifiedAddressing:      unifiedAddr != 0,
 		PageableMemoryAccess:   pageable != 0,
 		HostPageTables:         hostPageTables != 0,
+		ConcurrentManaged:      concurrentManaged != 0,
 		MulticastSupported:     multicast != 0,
 		ClusterLaunch:          sm.AtLeast(9, 0),
 	}, nil
