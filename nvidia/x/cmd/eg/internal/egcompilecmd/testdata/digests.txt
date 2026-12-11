@@ -6,19 +6,19 @@
 # output, or to add a case with an empty sha256:, run
 #	go test -run TestOutputDigests -update
 # and review the digests that changed.
-llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA H200" | sha256:5ee5ead0915f3950514d343fa9a036268302569d21e845fded504d415ffeb3e8
-llama-3.2-1b-instruct.facts.json | -format tvmffi -device "NVIDIA H200" | sha256:9bb7514566dd42149e4db84a3a0dd286353caab50005956f1c440c097f49008f
-llama-3.2-1b-instruct.facts.json | -format json -device "NVIDIA H200" | sha256:40756655b3d4022012b279863a7da8be010384c5798ce7380bff3c318cdb3421
-llama-3.2-1b-instruct.facts.json | -format cuda -m 1,64 -seq 4096 -device "NVIDIA H200" | sha256:2e2ded92951c773e392d8ff403c4fc33fe86d570a6980adfd65e51aece1abc11
-llama-3.2-1b-instruct.facts.json | -format cuda -beam 2 -device "NVIDIA H200" | sha256:bf42efbe1688b756e5677b56ce782447fa3598d38bc79b109907d35ace2cab80
-llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer -device "NVIDIA H200" | sha256:69f92f41923f4743642ed2024d690699d67399301e1b388085e0c235ba6fc965
-llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 -device "NVIDIA H200" | sha256:21fd536882533d36a1fb00642fcde430db22d85134cf296dfc2ce83b33cf0c90
-llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer -device "NVIDIA H200" | sha256:4350b0a19701c158097bfe5d1e63761574eace3e4841a5173f769f77a47156b7
-llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA GB10" | sha256:bba2f0b4b73432fc846e8cd4373d8b49a0380ab8eae429957563c8dab82489ea
-llama-3.2-1b-instruct.facts.json | -format json | refused: no -device
-moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:623a16ae9ab176e7afa2effaaa118176ddf2abb2f5f6edb359faf73a8ca8a456
-moe-sigmoid.facts.json | -format tvmffi -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:49a507219886c4f5f0f06da6b22a4eba0de303ecbba5033c25818b8081d602f9
-moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:3787497725889b5e0a579a483729670d105cfe62ef9e1fe9119fa32f8a10ad08
+llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA H200" | sha256:7e757d218a5c49d9dfc1bc6e5de92e6ff99c08bb601bbf69c7195c7a34b58dc9
+llama-3.2-1b-instruct.facts.json | -format tvmffi -device "NVIDIA H200" | sha256:6402c2d21f344edda7c6e5d3f596becd9fc8a24ba14d28cce94d2f7d52033f30
+llama-3.2-1b-instruct.facts.json | -format json -device "NVIDIA H200" | sha256:4c805ac50a1493bfa4ab67e966060cf5ce735a279b0e4e74b549b7b61226b8c7
+llama-3.2-1b-instruct.facts.json | -format cuda -m 1,64 -seq 4096 -device "NVIDIA H200" | sha256:5791ca8417f959b971564b451d548bc75cabf6cb3a4230673b9258d8aa182efc
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 2 -device "NVIDIA H200" | sha256:c23ffcecc80968bcfcc5f921e7b2d8b3c5df55e0574dfe29b5f54798e74fe537
+llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer -device "NVIDIA H200" | sha256:7a18735b76a1d92598a225f1dc7e237bdc2bb8a8380d1028abb305b7c73f52ab
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 -device "NVIDIA H200" | sha256:e6dfe51b3318e0828929ff600fe7d8a51c497d26a9a96e1e9269e8fc4e59d588
+llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer -device "NVIDIA H200" | sha256:0410e027a09a10309314f8683b2436d001aa91411fefcf481f213984463f1e73
+llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA GB10" | sha256:f43b1b746b17c889bc4e7324d7f04c585d2c352d39616dc251e95b345bf380df
+llama-3.2-1b-instruct.facts.json | -format json | refused: no -device; name the target GPU product (NVIDIA GB10, NVIDIA GB300, NVIDIA GB300 Max-Q, NVIDIA H200, NVIDIA L4) or architecture (sm_90a)
+moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:87c87983a18e5dbd7e3cac749abebaf8541684a5ecb6319fe2bd7e45efea884c
+moe-sigmoid.facts.json | -format tvmffi -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:174d780a6c05defeb22f4a776fc8e048b32591071f2e1704b02ba65d1b58e3bf
+moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:2c8343e593b8fc609dafc8b0053210568e0f10679f5ecfff89cbca45c2e70ee2
 llama-3.2-1b-instruct.facts.json | -format instances -device "NVIDIA H200" | sha256:f887dd1f2414f52067feb791b53916720083a579cfea7c56af7ac9edb2e0603d
 moe-sigmoid.facts.json | -format instances -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:2e8c2d7d1f87ab2385697c2d975ca2ab6427072da4ed1b39cf48672c7bf8dd9a
 mixtral-8x7b-instruct.facts.json | -format cuda -device "NVIDIA H200" | refused: testdata/mixtral-8x7b-instruct.facts.json: arch config: layer 0: layers.head_dim 128 is not lowered; arch config: layer 0: layers.attention.scale 0.08838834764831843 is not lowered; arch config: layer 0: layers.mlp.experts.score softmax is not lowered
