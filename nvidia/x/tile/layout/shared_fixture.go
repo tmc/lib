@@ -3,6 +3,10 @@ package layout
 import (
 	"fmt"
 	"math"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // StagedCopyFixtureSource returns a synchronous global-to-shared-to-global
@@ -22,7 +26,11 @@ func StagedCopyFixtureSource(target string, elements int) (string, error) {
 }
 
 func checkStagedCopyResources(target string, static, dynamic, total int64) error {
-	if target != "sm_100a" && target != "sm_121a" {
+	sm, err := cuda.ParseSM(target)
+	if err != nil || !strings.HasPrefix(target, "sm_") || sm.Target() != target {
+		return fmt.Errorf("unsupported target %q", target)
+	}
+	if _, ok := devicetable.Lookup(target); !ok {
 		return fmt.Errorf("unsupported target %q", target)
 	}
 	limits, err := LimitsFromDevice(target)

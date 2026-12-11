@@ -5,6 +5,9 @@ package quant
 import (
 	"fmt"
 	"math"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Target names accepted by the host layout transformers.
@@ -113,13 +116,24 @@ type BoxDescriptor struct {
 	Interleave     InterleaveMode // Byte interleaving layout
 }
 
+func parsePrepackSM(arch string) (cuda.SM, error) {
+	if !strings.HasPrefix(arch, "sm_") {
+		return cuda.SM{}, fmt.Errorf("cudaprepack: unsupported target architecture %q", arch)
+	}
+	sm, err := cuda.ParseSM(arch)
+	if err != nil || sm.Target() != arch || !sm.AtLeast(9, 0) {
+		return cuda.SM{}, fmt.Errorf("cudaprepack: unsupported target architecture %q", arch)
+	}
+	return sm, nil
+}
+
 // Validate checks the host storage contract for a named transformer target.
 // It checks shape, known formats and modes, aligned nonoverlapping strides,
 // representable storage and address extents. It does not verify payload bytes,
 // encode a tensor map, or establish eligibility for a device operation.
 func (b *BoxDescriptor) Validate(arch string) error {
-	if arch != ArchSM121a && arch != ArchSM100a {
-		return fmt.Errorf("cudaprepack: unsupported target architecture %q", arch)
+	if _, err := parsePrepackSM(arch); err != nil {
+		return err
 	}
 	_, _, err := b.storageBytes()
 	return err

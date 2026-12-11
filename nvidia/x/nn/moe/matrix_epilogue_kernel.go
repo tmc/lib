@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -14,12 +15,11 @@ import (
 )
 
 func validMatrixEpilogueTarget(target string) bool {
-	switch target {
-	case "sm_90", "sm_90a", "sm_100a", "sm_121a":
-		return true
-	default:
+	if !strings.HasPrefix(target, "sm_") {
 		return false
 	}
+	sm, err := cuda.ParseSM(target)
+	return err == nil && sm.Target() == target && sm.AtLeast(9, 0)
 }
 
 func compileMatrixEpilogue(target, source, entry string, schema kernel.Schema) (*kernel.Artifact, error) {
@@ -84,7 +84,7 @@ func ProjSpecVerifyEpilogueBF16Source() (source string, entry string) {
 }
 
 // SharedInputMultiProjBF16Artifact compiles [SharedInputMultiProjBF16Source]
-// for target ("sm_90", "sm_90a", "sm_100a", or "sm_121a").
+// for any physical sm_90+ target.
 func SharedInputMultiProjBF16Artifact(target string) (*kernel.Artifact, error) {
 	schema, err := sharedInputMultiProjBF16Schema()
 	if err != nil {
@@ -94,8 +94,8 @@ func SharedInputMultiProjBF16Artifact(target string) (*kernel.Artifact, error) {
 	return compileMatrixEpilogue(target, src, entry, schema)
 }
 
-// SmallMMatMulBF16Artifact compiles [SmallMMatMulBF16Source] for target
-// ("sm_90", "sm_90a", "sm_100a", or "sm_121a").
+// SmallMMatMulBF16Artifact compiles [SmallMMatMulBF16Source] for any physical
+// sm_90+ target.
 func SmallMMatMulBF16Artifact(target string) (*kernel.Artifact, error) {
 	schema, err := smallMMatMulBF16Schema()
 	if err != nil {
@@ -106,7 +106,7 @@ func SmallMMatMulBF16Artifact(target string) (*kernel.Artifact, error) {
 }
 
 // ProjArgmaxEpilogueBF16Artifact compiles [ProjArgmaxEpilogueBF16Source] for
-// target ("sm_90", "sm_90a", "sm_100a", or "sm_121a").
+// any physical sm_90+ target.
 func ProjArgmaxEpilogueBF16Artifact(target string) (*kernel.Artifact, error) {
 	schema, err := projArgmaxEpilogueBF16Schema()
 	if err != nil {
@@ -117,7 +117,7 @@ func ProjArgmaxEpilogueBF16Artifact(target string) (*kernel.Artifact, error) {
 }
 
 // ProjTopKEpilogueBF16Artifact compiles [ProjTopKEpilogueBF16Source] for
-// target ("sm_90", "sm_90a", "sm_100a", or "sm_121a").
+// any physical sm_90+ target.
 func ProjTopKEpilogueBF16Artifact(target string) (*kernel.Artifact, error) {
 	schema, err := projTopKEpilogueBF16Schema()
 	if err != nil {
@@ -128,7 +128,7 @@ func ProjTopKEpilogueBF16Artifact(target string) (*kernel.Artifact, error) {
 }
 
 // ProjSpecVerifyEpilogueBF16Artifact compiles [ProjSpecVerifyEpilogueBF16Source]
-// for target ("sm_90", "sm_90a", "sm_100a", or "sm_121a").
+// for any physical sm_90+ target.
 func ProjSpecVerifyEpilogueBF16Artifact(target string) (*kernel.Artifact, error) {
 	schema, err := projSpecVerifyEpilogueBF16Schema()
 	if err != nil {

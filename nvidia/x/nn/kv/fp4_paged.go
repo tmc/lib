@@ -42,8 +42,8 @@ func (l FP4PagedLayout) Bytes() (packed, scales int, err error) {
 	return rows * fp4HeadDim, rows * (2 * fp4HeadDim / block), nil
 }
 
-// FP4PagedKernels binds append and decode kernels to an sm_121a device and
-// layout. A caller owns the cache and sequencing of reads and writes.
+// FP4PagedKernels binds append and decode kernels to a Blackwell (sm_100+)
+// device and layout. A caller owns the cache and sequencing of reads and writes.
 type FP4PagedKernels struct {
 	layout  FP4PagedLayout
 	module  *cuda.Module
@@ -62,14 +62,15 @@ func NewFP4PagedKernels(dev *cuda.Device, l FP4PagedLayout) (*FP4PagedKernels, e
 	if dev == nil {
 		return nil, errors.New("kv: missing FP4 device")
 	}
-	major, minor, err := dev.ComputeCapability()
+	sm, err := dev.SM()
 	if err != nil {
 		return nil, fmt.Errorf("kv: query FP4 device: %w", err)
 	}
-	if major != 12 || minor != 1 {
-		return nil, fmt.Errorf("kv: paged FP4 requires sm_121a, got %d.%d", major, minor)
+	target, err := fp4PagedTarget(sm)
+	if err != nil {
+		return nil, err
 	}
-	program, err := nvrtc.Compile(fp4PagedSource, nvrtc.WithName("fp4_paged.cu"), nvrtc.WithPhysicalArchTarget("sm_121a"))
+	program, err := nvrtc.Compile(fp4PagedSource, nvrtc.WithName("fp4_paged.cu"), nvrtc.WithPhysicalArchTarget(target))
 	if err != nil {
 		return nil, fmt.Errorf("kv: compile paged FP4: %w", err)
 	}
@@ -103,6 +104,16 @@ func NewFP4PagedKernels(dev *cuda.Device, l FP4PagedLayout) (*FP4PagedKernels, e
 		return nil, err
 	}
 	return k, nil
+}
+
+// fp4PagedTarget validates sm for the Blackwell FP4 conversion instructions
+// (cvt.rn.satfinite.e2m1x2.f32) used by fp4_paged.cu and returns the
+// architecture-accelerated NVRTC physical target.
+func fp4PagedTarget(sm cuda.SM) (string, error) {
+	if !sm.AtLeast(10, 0) {
+		return "", fmt.Errorf("kv: paged FP4 requires sm_100a or newer, got %s: %w", sm, cuda.ErrUnsupported)
+	}
+	return sm.ArchAccelerated().Target(), nil
 }
 
 // Close releases the kernel module. The caller must finish work using the

@@ -93,8 +93,15 @@ func TestMoEWeightTypedRefusals(t *testing.T) {
 			t.Fatal("invalid shape admitted", c)
 		}
 	}
-	if _, err := MoEWeightSource(MoEWeightConfig{3, 2, 16, 17}, SM121a); err == nil {
-		t.Fatal("unqualified target admitted")
+	for _, badTarget := range []Target{"", "sm_75", "compute_121", "12.1"} {
+		if _, err := MoEWeightSource(MoEWeightConfig{3, 2, 16, 17}, badTarget); err == nil {
+			t.Fatalf("invalid target %q admitted", badTarget)
+		}
+	}
+	for _, goodTarget := range []Target{SM80, SM90, "sm_90a", "sm_100a", "sm_120a", "sm_121", SM121a} {
+		if _, err := MoEWeightSource(MoEWeightConfig{3, 2, 16, 17}, goodTarget); err != nil {
+			t.Fatalf("valid target %q rejected: %v", goodTarget, err)
+		}
 	}
 	g, _ := taskgraph.New([]taskgraph.Task{{ID: "gate-up", Scope: taskgraph.ScopeDevice}})
 	if _, err := NewProgram(g, map[string]Operation{"gate-up": {Kind: MoEGateUp}}, Grid{CTAs: 1, ThreadsPerCTA: 32, MaxElements: 16}, "sm_121"); err == nil {

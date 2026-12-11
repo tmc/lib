@@ -87,7 +87,7 @@ func TestMatrixEpilogueKernelSourcesAndSchemas(t *testing.T) {
 			if len(schema.Params) != tc.wantCount {
 				t.Fatalf("len(schema.Params) = %d, want %d", len(schema.Params), tc.wantCount)
 			}
-			for _, badTarget := range []string{"", "sm_80", "sm_100", "sm_121", "compute_121a"} {
+			for _, badTarget := range []string{"", "sm_75", "sm_80", "sm_89", "compute_121a", "12.1"} {
 				if _, err := tc.compileFn(badTarget); err == nil || !strings.Contains(err.Error(), "unsupported matrix epilogue target") {
 					t.Fatalf("compile(%q) = %v, want unsupported matrix epilogue target error", badTarget, err)
 				}

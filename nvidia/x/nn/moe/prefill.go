@@ -3,8 +3,10 @@ package moe
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
@@ -30,7 +32,7 @@ func PrefillW256Layouts(k, n int) ([3]layout.Tile, error) {
 	return tiles, nil
 }
 
-// PrefillW256Artifact compiles the W=256 kernel for sm_100a or sm_121a.
+// PrefillW256Artifact compiles the W=256 kernel for any physical sm_70+ target.
 // It requires NVRTC and CUDA headers but does not load or launch GPU work.
 // Input values must be finite. FP32 accumulation may differ from a scalar
 // reference by rounding; this kernel does not promise bitwise equivalence.
@@ -45,9 +47,20 @@ func PrefillW256ScalarArtifact(target string) (*kernel.Artifact, error) {
 	return compilePrefill(target, prefillW256ScalarSource, "moe_prefill_scalar")
 }
 
+func validatePrefillTarget(target string) error {
+	if !strings.HasPrefix(target, "sm_") {
+		return fmt.Errorf("cudamoe: unsupported prefill target %q", target)
+	}
+	sm, err := cuda.ParseSM(target)
+	if err != nil || sm.Target() != target || !sm.AtLeast(7, 0) {
+		return fmt.Errorf("cudamoe: unsupported prefill target %q", target)
+	}
+	return nil
+}
+
 func compilePrefill(target, source, entry string) (*kernel.Artifact, error) {
-	if target != "sm_100a" && target != "sm_121a" {
-		return nil, fmt.Errorf("cudamoe: unsupported prefill target %q", target)
+	if err := validatePrefillTarget(target); err != nil {
+		return nil, err
 	}
 	schema, err := prefillW256Schema()
 	if err != nil {

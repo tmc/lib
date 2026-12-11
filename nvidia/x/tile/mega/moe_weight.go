@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -29,12 +30,24 @@ func (c MoEWeightConfig) validate() error {
 	return nil
 }
 
+func parseMoEWeightTarget(target Target) (cuda.SM, error) {
+	s := string(target)
+	if !strings.HasPrefix(s, "sm_") {
+		return cuda.SM{}, fmt.Errorf("cudamega: unsupported shared-weight target %q", target)
+	}
+	sm, err := cuda.ParseSM(s)
+	if err != nil || sm.Target() != s || !sm.AtLeast(8, 0) {
+		return cuda.SM{}, fmt.Errorf("cudamega: unsupported shared-weight target %q", target)
+	}
+	return sm, nil
+}
+
 func moeWeightProgram(c MoEWeightConfig, target Target) (*Program, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	if target != "sm_121" {
-		return nil, errors.New("cudamega: shared-weight consumer requires sm_121")
+	if _, err := parseMoEWeightTarget(target); err != nil {
+		return nil, err
 	}
 	g, err := taskgraph.New([]taskgraph.Task{{ID: "gate-up", Scope: taskgraph.ScopeDevice}})
 	if err != nil {
@@ -131,15 +144,20 @@ func MoEWeightSchema() (cudakernel.Schema, error) {
 }
 
 func checkedMoEArtifact(config MoEWeightConfig, a *cudakernel.Artifact) (*cudakernel.Artifact, error) {
-	s, err := MoEWeightSource(config, "sm_121")
-	if err != nil {
-		return nil, err
-	}
 	if err := a.Validate(); err != nil {
 		return nil, err
 	}
+	target := a.Target()
+	if _, err := parseMoEWeightTarget(Target(target)); err != nil {
+		return nil, errors.New("cudamega: typed weight artifact identity differs")
+	}
+	s, err := MoEWeightSource(config, Target(target))
+	if err != nil {
+		return nil, err
+	}
 	schema, _ := MoEWeightSchema()
-	if a.Kind() != cudakernel.KindCUBIN || a.Target() != "sm_121" || a.EntryPoint() != "moe_weight_worker" || !reflect.DeepEqual(a.Schema(), schema) || !reflect.DeepEqual(a.CompilerOptions(), []string{"--gpu-architecture=sm_121", "--std=c++17", "--fmad=false", "--ftz=false"}) {
+	wantOpts := []string{"--gpu-architecture=" + target, "--std=c++17", "--fmad=false", "--ftz=false"}
+	if a.Kind() != cudakernel.KindCUBIN || a.EntryPoint() != "moe_weight_worker" || !reflect.DeepEqual(a.Schema(), schema) || !reflect.DeepEqual(a.CompilerOptions(), wantOpts) {
 		return nil, errors.New("cudamega: typed weight artifact identity differs")
 	}
 	count := 0
@@ -204,12 +222,16 @@ func loadMoEWeightImage(dev *cuda.Device, config MoEWeightConfig, owned *cudaker
 	if dev == nil {
 		return nil, errors.New("cudamega: nil weight device")
 	}
-	major, minor, err := dev.ComputeCapability()
+	devSM, err := dev.SM()
 	if err != nil {
 		return nil, err
 	}
-	if major != 12 || minor != 1 {
-		return nil, errors.New("cudamega: typed weight device differs")
+	artSM, err := parseMoEWeightTarget(Target(owned.Target()))
+	if err != nil {
+		return nil, err
+	}
+	if devSM.Major != artSM.Major || devSM.Minor != artSM.Minor {
+		return nil, fmt.Errorf("cudamega: typed weight artifact target %s does not match device %s", artSM, devSM)
 	}
 	c := &MoEWeightConsumer{device: dev, config: config, tasks: 1}
 	c.raw, err = owned.Load(dev)

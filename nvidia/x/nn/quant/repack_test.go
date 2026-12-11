@@ -138,6 +138,33 @@ func TestBoxDescriptorAlignment(t *testing.T) {
 	}
 }
 
+func TestLayoutTransformerMultiSM(t *testing.T) {
+	for _, arch := range []string{"sm_90", "sm_90a", "sm_100a", "sm_103a", "sm_120a", "sm_120f", "sm_121a"} {
+		lt, err := NewLayoutTransformer(arch, TypeFloat16)
+		if err != nil {
+			t.Fatalf("NewLayoutTransformer(%q) unexpected err: %v", arch, err)
+		}
+		if lt.arch != arch {
+			t.Fatalf("NewLayoutTransformer(%q).arch = %q", arch, lt.arch)
+		}
+	}
+	for _, arch := range []string{"", "sm_75", "sm_80", "sm_89", "compute_100a", "12.1"} {
+		if _, err := NewLayoutTransformer(arch, TypeFloat16); err == nil {
+			t.Fatalf("NewLayoutTransformer(%q) = nil, want error", arch)
+		}
+	}
+	for _, arch := range []string{"sm_120a", "sm_121a"} {
+		if _, err := NewLayoutTransformer(arch, TypeFloat16, WithSwizzle(Swizzle128BAtom32B)); err == nil {
+			t.Fatalf("NewLayoutTransformer(%q, Swizzle128BAtom32B) = nil, want error", arch)
+		}
+	}
+	for _, arch := range []string{"sm_90a", "sm_100a"} {
+		if _, err := NewLayoutTransformer(arch, TypeFloat16, WithSwizzle(Swizzle128BAtom32B)); err != nil {
+			t.Fatalf("NewLayoutTransformer(%q, Swizzle128BAtom32B) unexpected err: %v", arch, err)
+		}
+	}
+}
+
 func TestBoxStrideCalculations(t *testing.T) {
 	// 2D Transformer test
 	t.Run("Transform2D Padding and Strides", func(t *testing.T) {

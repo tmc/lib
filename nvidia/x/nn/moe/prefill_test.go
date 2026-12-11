@@ -45,12 +45,25 @@ func TestPrefillArtifactsRefuseTargets(t *testing.T) {
 		{"wmma", PrefillW256Artifact},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, target := range []string{"", "sm_90", "sm_90a", "sm_100", "sm_121", "compute_100a"} {
+			for _, target := range []string{"", "sm_60", "sm_61", "compute_100a", "12.1", "sm_121a\n"} {
 				if _, err := tc.compile(target); err == nil || !strings.Contains(err.Error(), "unsupported prefill target") {
 					t.Fatalf("compile %q = %v, want unsupported prefill target", target, err)
 				}
 			}
 		})
+	}
+}
+
+func TestValidatePrefillTarget(t *testing.T) {
+	for _, target := range []string{"sm_70", "sm_75", "sm_80", "sm_89", "sm_90", "sm_90a", "sm_100a", "sm_103a", "sm_120a", "sm_120f", "sm_121a"} {
+		if err := validatePrefillTarget(target); err != nil {
+			t.Errorf("validatePrefillTarget(%q) = %v, want nil", target, err)
+		}
+	}
+	for _, target := range []string{"", "sm_60", "compute_100a", "12.1", "SM_121A", "sm_121a "} {
+		if err := validatePrefillTarget(target); err == nil {
+			t.Errorf("validatePrefillTarget(%q) = nil, want error", target)
+		}
 	}
 }
 

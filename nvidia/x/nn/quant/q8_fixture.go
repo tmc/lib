@@ -2,6 +2,9 @@ package quant
 
 import (
 	"fmt"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 	tilelayout "github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
@@ -40,7 +43,8 @@ func StagedQ8CopyFixture(plan *tilelayout.Plan, tensor *PrepackedTensor) (Q8Copy
 	if err != nil {
 		return Q8CopyFixture{}, fmt.Errorf("q8 copy storage: %w", err)
 	}
-	if tensor.Arch != "sm_100a" && tensor.Arch != "sm_121a" {
+	sm, err := cuda.ParseSM(tensor.Arch)
+	if err != nil || !strings.HasPrefix(tensor.Arch, "sm_") || sm.Target() != tensor.Arch {
 		return Q8CopyFixture{}, fmt.Errorf("unsupported q8 copy target %q", tensor.Arch)
 	}
 	limits, err := tilelayout.LimitsFromDevice(tensor.Arch)

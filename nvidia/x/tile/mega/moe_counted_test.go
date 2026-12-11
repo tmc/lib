@@ -82,9 +82,14 @@ func TestMoECountedGraph(t *testing.T) {
 	if p.grid.Policy != CountedPolicy || p.grid.CTAs != 2 || len(p.steps) != 2 || p.steps[0].Task.Rank != p.steps[1].Task.Rank || p.steps[0].Owner.Count() != 1 || p.steps[1].Owner.Count() != 1 || p.steps[0].Owner.Lo == p.steps[1].Owner.Lo {
 		t.Fatal("real expert tasks do not have disjoint counted owners")
 	}
-	for _, target := range []Target{SM80, SM90, "sm_121a"} {
+	for _, target := range []Target{"", "sm_75", "compute_121", "12.1"} {
 		if _, err := MoECountedWeightSource(config, target); err == nil {
-			t.Fatalf("unqualified target %s accepted", target)
+			t.Fatalf("invalid target %q accepted", target)
+		}
+	}
+	for _, target := range []Target{SM80, SM90, "sm_90a", "sm_100a", "sm_120a", "sm_121", SM121a} {
+		if _, err := MoECountedWeightSource(config, target); err != nil {
+			t.Fatalf("valid target %q rejected: %v", target, err)
 		}
 	}
 	for _, tc := range []struct {

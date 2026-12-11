@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
@@ -159,7 +161,7 @@ func LaunchDeviceActivationQuant(
 		return nil, err
 	}
 	if !validOwnedActivationTarget(target) {
-		return nil, fmt.Errorf("cudaquant: invalid owned activation target %q (want sm_90, sm_90a, sm_100a, or sm_121a)", target)
+		return nil, fmt.Errorf("cudaquant: invalid owned activation target %q (want physical sm_90+ target)", target)
 	}
 	if dev == nil {
 		return nil, errors.New("cudaquant: nil cuda device")
@@ -285,7 +287,7 @@ func LaunchOwnedActivationQuant(ctx context.Context, dev *cuda.Device, stream *c
 		return nil, err
 	}
 	if !validOwnedActivationTarget(target) {
-		return nil, fmt.Errorf("cudaquant: invalid owned activation target %q (want sm_90, sm_90a, sm_100a, or sm_121a)", target)
+		return nil, fmt.Errorf("cudaquant: invalid owned activation target %q (want physical sm_90+ target)", target)
 	}
 	if len(input) != layout.Rows*layout.Cols {
 		return nil, fmt.Errorf("cudaquant: activation input length %d does not match rows*cols (%d)", len(input), layout.Rows*layout.Cols)
@@ -333,17 +335,16 @@ func ownedActivationBlockSize(cols int) uint32 {
 }
 
 func validOwnedActivationTarget(target string) bool {
-	switch target {
-	case "sm_90", "sm_90a", "sm_100a", "sm_121a":
-		return true
-	default:
+	if !strings.HasPrefix(target, "sm_") {
 		return false
 	}
+	sm, err := cuda.ParseSM(target)
+	return err == nil && sm.Target() == target && sm.AtLeast(9, 0)
 }
 
 func ownedActivationArtifact(target string, format ActivationFormat, compile func(string, ...nvrtc.Option) (normQuantModule, error)) (*cudakernel.Artifact, error) {
 	if !validOwnedActivationTarget(target) {
-		return nil, fmt.Errorf("cudaquant: invalid owned activation target %q (want sm_90, sm_90a, sm_100a, or sm_121a)", target)
+		return nil, fmt.Errorf("cudaquant: invalid owned activation target %q (want physical sm_90+ target)", target)
 	}
 	source, entry, err := OwnedActivationKernelSource(format)
 	if err != nil {

@@ -21,12 +21,14 @@ type Program struct {
 	config  cuda.Config
 	facts   elf.Kernel
 	shape   BlockFP8
+	sm      cuda.SM
 	dynamic bool
 	panel   bool
 }
 
-// Compile assembles the projection for compute capability 12.1. The options
-// configure tileiras, for example [tileir.WithPath]. Compile never opens a GPU.
+// Compile assembles the projection for the target architecture configured in
+// opts (pass [tileir.WithArch] or [tileir.WithGPUName] with [cuda.SM.Base] to
+// select a specific device architecture). Compile never opens a GPU.
 func (p BlockFP8) Compile(ctx context.Context, opts ...tileir.Option) (*Program, error) {
 	return p.compile(ctx, false, false, opts...)
 }
@@ -80,7 +82,7 @@ func (p BlockFP8) compileWithPanelWidth(ctx context.Context, dynamic, panel, ove
 	if err != nil {
 		return nil, fmt.Errorf("prefill: encode block FP8: %w", err)
 	}
-	result, err := tileir.Assemble(ctx, code, append(append([]tileir.Option(nil), opts...), tileir.WithArch(12, 1))...)
+	result, err := tileir.Assemble(ctx, code, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("prefill: assemble block FP8: %w", err)
 	}
@@ -89,8 +91,9 @@ func (p BlockFP8) compileWithPanelWidth(ctx context.Context, dynamic, panel, ove
 	if err != nil {
 		return nil, fmt.Errorf("prefill: read block FP8 cubin architecture: %w", err)
 	}
-	if arch != 121 {
-		return nil, fmt.Errorf("prefill: block FP8 cubin records sm_%d, want sm_121", arch)
+	sm, err := parseBlockFP8Arch(arch)
+	if err != nil {
+		return nil, err
 	}
 	f, err := elf.OpenCubin(image)
 	if err != nil {
@@ -109,7 +112,7 @@ func (p BlockFP8) compileWithPanelWidth(ctx context.Context, dynamic, panel, ove
 		if err != nil {
 			return nil, err
 		}
-		return &Program{cubin: result.CUBIN, config: cfg, facts: k, shape: p, dynamic: dynamic, panel: panel}, nil
+		return &Program{cubin: result.CUBIN, config: cfg, facts: k, shape: p, sm: sm, dynamic: dynamic, panel: panel}, nil
 	}
 	return nil, fmt.Errorf("prefill: cubin has no kernel %s", blockFP8Entry)
 }
@@ -122,17 +125,36 @@ type Kernel struct {
 	dev     *cuda.Device
 }
 
-// Load loads a compiled projection on a compute capability 12.1 device.
+func parseBlockFP8Arch(arch int) (cuda.SM, error) {
+	sm, err := cuda.ParseSM(fmt.Sprintf("sm_%d", arch))
+	if err != nil || !sm.AtLeast(9, 0) {
+		return cuda.SM{}, fmt.Errorf("prefill: block FP8 cubin records unsupported architecture sm_%d: %w", arch, cuda.ErrUnsupported)
+	}
+	return sm, nil
+}
+
+func checkBlockFP8DeviceSM(progSM, devSM cuda.SM) error {
+	if !devSM.AtLeast(9, 0) {
+		return fmt.Errorf("prefill: block FP8 requires sm_90 or newer, got %s: %w", devSM.Base(), cuda.ErrUnsupported)
+	}
+	if progSM.Major != 0 && (devSM.Major != progSM.Major || devSM.Minor != progSM.Minor) {
+		return fmt.Errorf("prefill: block FP8 program compiled for %s cannot load on %s", progSM.Base(), devSM.Base())
+	}
+	return nil
+}
+
+// Load loads a compiled projection on a device matching the compiled program's
+// compute capability (sm_90 or newer).
 func (p *Program) Load(dev *cuda.Device) (*Kernel, error) {
 	if p == nil || len(p.cubin) == 0 || dev == nil {
 		return nil, errors.New("prefill: load requires a compiled program and device")
 	}
-	major, minor, err := dev.ComputeCapability()
+	devSM, err := dev.SM()
 	if err != nil {
 		return nil, err
 	}
-	if major != 12 || minor != 1 {
-		return nil, fmt.Errorf("prefill: block FP8 requires sm_121, got sm_%d%d", major, minor)
+	if err := checkBlockFP8DeviceSM(p.sm, devSM); err != nil {
+		return nil, err
 	}
 	module, err := cuda.LoadModule(dev, p.cubin)
 	if err != nil {

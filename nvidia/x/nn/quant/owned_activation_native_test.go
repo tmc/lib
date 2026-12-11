@@ -121,9 +121,14 @@ func TestOwnedActivationKernelSourceHost(t *testing.T) {
 		}
 	}
 
-	for _, badTarget := range []string{"", "compute_90", "sm_80", "sm_89", "sm_120", "sm_121a\x00"} {
+	for _, badTarget := range []string{"", "compute_90", "sm_80", "sm_89", "12.1", "sm_121a\x00"} {
 		if _, err := OwnedActivationArtifact(badTarget, ActFormatBF16); err == nil {
 			t.Fatalf("OwnedActivationArtifact(%q, ActFormatBF16) succeeded, want error", badTarget)
+		}
+	}
+	for _, goodTarget := range []string{"sm_90", "sm_90a", "sm_100a", "sm_103a", "sm_120a", "sm_120f", "sm_121a"} {
+		if !validOwnedActivationTarget(goodTarget) {
+			t.Fatalf("validOwnedActivationTarget(%q) = false, want true", goodTarget)
 		}
 	}
 

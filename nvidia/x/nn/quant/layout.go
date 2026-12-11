@@ -5,6 +5,8 @@ package quant
 import (
 	"fmt"
 	"math"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Option configures a LayoutTransformer.
@@ -51,6 +53,7 @@ func WithBaseAddress(addr uint64) Option {
 // LayoutTransformer prepares tensor layouts into hardware-aligned TMA 2D/3D boxes.
 type LayoutTransformer struct {
 	arch        string
+	sm          cuda.SM
 	dataType    DataType
 	boxDims     [3]uint32
 	customBox   bool
@@ -62,7 +65,8 @@ type LayoutTransformer struct {
 
 // NewLayoutTransformer creates a transformer for the target architecture and data type.
 func NewLayoutTransformer(arch string, dt DataType, opts ...Option) (*LayoutTransformer, error) {
-	if arch != ArchSM121a && arch != ArchSM100a {
+	sm, err := parsePrepackSM(arch)
+	if err != nil {
 		return nil, fmt.Errorf("cudaprepack: unsupported architecture %q", arch)
 	}
 	if dt.BitsPerElement() == 0 {
@@ -71,6 +75,7 @@ func NewLayoutTransformer(arch string, dt DataType, opts ...Option) (*LayoutTran
 
 	lt := &LayoutTransformer{
 		arch:       arch,
+		sm:         sm,
 		dataType:   dt,
 		alignBytes: MinAddressAlignment,
 	}
@@ -79,7 +84,7 @@ func NewLayoutTransformer(arch string, dt DataType, opts ...Option) (*LayoutTran
 		opt(lt)
 	}
 
-	if arch == ArchSM121a && lt.swizzle == Swizzle128BAtom32B {
+	if sm.Major == 12 && lt.swizzle == Swizzle128BAtom32B {
 		return nil, fmt.Errorf("cudaprepack: host layout transformer does not support swizzle %s on %s", lt.swizzle, arch)
 	}
 	if lt.baseAddress%MinAddressAlignment != 0 {
@@ -123,12 +128,12 @@ func (lt *LayoutTransformer) Transform2D(src []byte, rows, cols int) (*Prepacked
 	// Determine TMA box dimensions
 	boxDims := lt.boxDims
 	if !lt.customBox {
-		// Box width in bytes must be a multiple of 16 bytes and <= 128 bytes for sm_121a
+		// Box width in bytes must be a multiple of 16 bytes and <= 128 bytes for sm_12x
 		boxWidthBytes := 128
 		if rawRowBytes < 128 {
 			boxWidthBytes = ((rawRowBytes + 15) / 16) * 16
 		}
-		if lt.arch == ArchSM121a && boxWidthBytes > MaxBoxWidthBytesSM121a {
+		if lt.sm.Major == 12 && boxWidthBytes > MaxBoxWidthBytesSM121a {
 			boxWidthBytes = MaxBoxWidthBytesSM121a
 		}
 
@@ -221,7 +226,7 @@ func (lt *LayoutTransformer) Transform3D(src []byte, depth, rows, cols int) (*Pr
 		if rawRowBytes < 128 {
 			boxWidthBytes = ((rawRowBytes + 15) / 16) * 16
 		}
-		if lt.arch == ArchSM121a && boxWidthBytes > MaxBoxWidthBytesSM121a {
+		if lt.sm.Major == 12 && boxWidthBytes > MaxBoxWidthBytesSM121a {
 			boxWidthBytes = MaxBoxWidthBytesSM121a
 		}
 		box0 := uint32((boxWidthBytes * 8) / bitsPerElem)

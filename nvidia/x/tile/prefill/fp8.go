@@ -18,7 +18,8 @@ const (
 	scaleGroup     = 128
 )
 
-// BlockFP8 describes a static token-major prefill projection for sm_121a.
+// BlockFP8 describes a static token-major prefill projection for Tile IR
+// devices (sm_90+).
 // Grid returns the required launch geometry. There are five device pointers,
 // in this order:
 //

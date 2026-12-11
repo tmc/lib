@@ -19,8 +19,8 @@ func moeCountedProgram(config MoEWeightConfig, target Target) (*Program, error) 
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
-	if target != "sm_121" {
-		return nil, errors.New("cudamega: counted weight consumer requires sm_121")
+	if _, err := parseMoEWeightTarget(target); err != nil {
+		return nil, err
 	}
 	g, err := taskgraph.New([]taskgraph.Task{
 		{ID: "expert-0", Scope: taskgraph.ScopeDevice, Extent: uint64(config.Intermediate)},
@@ -113,15 +113,20 @@ func MoECountedWeightSource(config MoEWeightConfig, target Target) (string, erro
 }
 
 func checkedMoECountedArtifact(config MoEWeightConfig, a *kernel.Artifact) (*kernel.Artifact, error) {
-	source, err := MoECountedWeightSource(config, "sm_121")
-	if err != nil {
-		return nil, err
-	}
 	if err := a.Validate(); err != nil {
 		return nil, err
 	}
+	target := a.Target()
+	if _, err := parseMoEWeightTarget(Target(target)); err != nil {
+		return nil, errors.New("cudamega: counted weight artifact identity differs")
+	}
+	source, err := MoECountedWeightSource(config, Target(target))
+	if err != nil {
+		return nil, err
+	}
 	schema, _ := MoEWeightSchema()
-	if a.Kind() != kernel.KindCUBIN || a.Target() != "sm_121" || a.EntryPoint() != "moe_weight_counted_worker" || !reflect.DeepEqual(a.Schema(), schema) || !reflect.DeepEqual(a.CompilerOptions(), []string{"--gpu-architecture=sm_121", "--std=c++17", "--fmad=false", "--ftz=false"}) {
+	wantOpts := []string{"--gpu-architecture=" + target, "--std=c++17", "--fmad=false", "--ftz=false"}
+	if a.Kind() != kernel.KindCUBIN || a.EntryPoint() != "moe_weight_counted_worker" || !reflect.DeepEqual(a.Schema(), schema) || !reflect.DeepEqual(a.CompilerOptions(), wantOpts) {
 		return nil, errors.New("cudamega: counted weight artifact identity differs")
 	}
 	want, count := fmt.Sprintf("%x", sha256.Sum256([]byte(source))), 0
