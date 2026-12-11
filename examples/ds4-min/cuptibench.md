@@ -76,7 +76,7 @@ read through host memory.
 
 Do not sum leaves into a model latency or interpret `launches` as a host API
 call count: its native counter is `sm__ctas_launched.sum`. See the
-[cuptibench documentation](../../nvidia/x/cuptibench/README.md) for metric,
+[cuptibench documentation](../../nvidia/x/obs/cuptix/README.md) for metric,
 replay, export, and hardware-admission contracts.
 
 ## Validation status

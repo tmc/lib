@@ -76,7 +76,7 @@ stdout '^timeout -k 5 90s rm -rf /tmp/cudacompilecheck-'
 
 # Compiles also hold a lock on the compiling host, so concurrent users
 # queue; the local limit grows by -lock-wait.
-stdout '^flock -E 75 -w 1800 /tmp/cudacompilecheck.lock timeout -k 5 90s .*/nvcc '
+stdout '^flock -E 75 -w 1800 .*/cudacompilecheck(-[0-9]+)?\.lock timeout -k 5 90s .*/nvcc '
 ! stdout 'flock .* mkdir'
 rm pfxlog
 exec cudacompilecheck -exec $WORK/pfx -lock '' -nvcc $WORK/nvcc k.cu

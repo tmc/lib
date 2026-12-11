@@ -89,7 +89,7 @@ A terminal token covers this metric history traversal, not a stable snapshot of
 an entire run. With single-page acquisition, inspect `NextPageToken` before
 calling a response complete. Workload `Raw` is base64 in JSON output and retains
 its original bytes when decoded. Provider/version support is listed in
-[WORKLOADS.md](../../nvtelemetry/WORKLOADS.md).
+[WORKLOADS.md](../../obs/telemetry/WORKLOADS.md).
 
 For managed exporter acquisition, supply `managed` mappings and, when serving,
 explicit `devices`. Example power-only mapping:
@@ -118,7 +118,7 @@ set are refused. Device metadata is an explicit caller declaration, not a
 physical inventory receipt. Query bounds and wall observation are acquired
 locally; managed sensor timestamps and clock calibration stay unknown.
 Mappings, exact integers, original numeric spelling and source digests survive.
-See [MANAGED.md](../../nvtelemetry/MANAGED.md).
+See [MANAGED.md](../../obs/telemetry/MANAGED.md).
 
 ## OTLP metrics and logs
 

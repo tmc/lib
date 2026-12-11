@@ -41,6 +41,6 @@ single SGLang operator override on the host.
 
 ## Live SGLang integration
 
-Use [Exact4BisectOverlay](../bisect/py/sglang_exact4_overlay.py) to choose
+Use [Exact4BisectOverlay](../../nvidia/x/host/bisect/py/sglang_exact4_overlay.py) to choose
 between existing fast and stock kernels. Call `begin_request()` outside
 CUDA graph replay and use the actual layer, op, and variant at each site.

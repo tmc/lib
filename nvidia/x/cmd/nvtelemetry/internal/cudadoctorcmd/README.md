@@ -51,7 +51,7 @@ allows access while the device cgroup denies it. By itself `-health` runs
 only these checks, so a host without NVRTC or a toolkit (one that only runs
 a container image) still passes; add `-workflow` or `-smoke` to include
 those checks. See package
-[gpuhealth](../../../../gpuhealth/).
+[gpuhealth](../../../../obs/telemetry/).
 
 ## Smoke tests
 

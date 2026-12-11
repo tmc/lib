@@ -61,7 +61,7 @@ contradictory capability evidence.
 `cudabpfdev` accepts its documented bounded instruction dialect, not arbitrary
 Linux eBPF or general bpftime input. The native fixtures have numerical,
 counter, guard and private-module isolation receipts on GB10 with CUDA 13.
-See [device qualification](cudabpfdev/QUALIFICATION.md) for the candidate pins
+See [device qualification](obs/bpf/QUALIFICATION.md) for the candidate pins
 and limits. Those receipts do not qualify H100, active driver policies,
 shared staging, concurrent hardware execution or collection overhead.
 
@@ -75,9 +75,9 @@ exports. Kubernetes and Slurm assignments require supplied authoritative
 identity and process-generation evidence. Node observations require an explicit
 node/device join. Workload readers cover Triton, vLLM, Ray, PyTorch, W&B, MLflow
 and ClearML; source-derived fixtures do not establish authenticated deployment
-compatibility with every provider. See [workload contracts](nvtelemetry/WORKLOADS.md),
-[managed sources](nvtelemetry/MANAGED.md) and
-[governed collection](nvtelemetry/operations.md).
+compatibility with every provider. See [workload contracts](obs/telemetry/WORKLOADS.md),
+[managed sources](obs/telemetry/MANAGED.md) and
+[governed collection](obs/telemetry/operations.md).
 
 The native GB10-host NVML receipt compares a frozen sampler and health reader with
 independent compiled C reads. Unsupported memory, ECC and remap fields remain

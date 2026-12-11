@@ -430,22 +430,14 @@ func runLocalGPUBenchmark(ctx context.Context, benchSrc, arch string, cfg LiveGP
 	return stdout.String(), runProv, nil
 }
 
-func runRemoteSSHGPUBenchmark(ctx context.Context, benchSrc, arch string, cfg LiveGPUConfig, warmup, timed int) (rawStdout, runProv string, err error) {
-	host := strings.TrimSpace(cfg.SSHHost)
-	if !validSSHHost(host) {
-		return "", "", fmt.Errorf("invalid ssh host %q", host)
-	}
-	nvcc := strings.TrimSpace(cfg.NVCC)
-	if nvcc == "" {
-		nvcc = "/usr/local/cuda/bin/nvcc"
-	}
-
-	remoteScript := fmt.Sprintf(`set -euo pipefail
+const remoteGPUBenchmarkScript = `set -euo pipefail
+NVCC=$1
+ARCH=$2
 mkdir -p "$HOME/tmp/egserve"
 WDIR=$(mktemp -d "$HOME/tmp/egserve/live-gpu.XXXXXX")
 trap 'rm -rf "$WDIR"' EXIT
 cat > "$WDIR/benchmark.cu"
-%s -O3 -arch=%s "$WDIR/benchmark.cu" -o "$WDIR/benchmark_bin" 2>&1
+"$NVCC" -O3 "-arch=$ARCH" "$WDIR/benchmark.cu" -o "$WDIR/benchmark_bin" 2>&1
 PRE_PIDS=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | tr -d ' ' || true)
 if [ -n "$PRE_PIDS" ]; then
     echo "refusing gpu run: foreign compute pids before launch: $PRE_PIDS" >&2
@@ -467,9 +459,38 @@ if [ -n "$POST_PIDS" ]; then
     echo "contaminated gpu run: foreign compute pids after launch: $POST_PIDS" >&2
     exit 3
 fi
-`, nvcc, arch)
+`
 
-	cmd := exec.CommandContext(ctx, "ssh", "--", host, "bash", "-c", quoteForSSH(remoteScript))
+func buildRemoteSSHGPUBenchmarkArgs(host, nvcc, arch string) ([]string, error) {
+	if !validSSHHost(host) {
+		return nil, fmt.Errorf("invalid ssh host %q", host)
+	}
+	if !validCUDAArch(arch) {
+		return nil, fmt.Errorf("invalid cuda arch %q", arch)
+	}
+	if strings.ContainsRune(nvcc, 0) {
+		return nil, fmt.Errorf("invalid nvcc path %q", nvcc)
+	}
+	return []string{
+		"--", host,
+		"bash", "-c", quoteForSSH(remoteGPUBenchmarkScript),
+		"egserve", quoteForSSH(nvcc), quoteForSSH(arch),
+	}, nil
+}
+
+func runRemoteSSHGPUBenchmark(ctx context.Context, benchSrc, arch string, cfg LiveGPUConfig, warmup, timed int) (rawStdout, runProv string, err error) {
+	host := strings.TrimSpace(cfg.SSHHost)
+	nvcc := strings.TrimSpace(cfg.NVCC)
+	if nvcc == "" {
+		nvcc = "/usr/local/cuda/bin/nvcc"
+	}
+
+	sshArgs, err := buildRemoteSSHGPUBenchmarkArgs(host, nvcc, arch)
+	if err != nil {
+		return "", "", err
+	}
+
+	cmd := exec.CommandContext(ctx, "ssh", sshArgs...)
 	cmd.Stdin = strings.NewReader(benchSrc)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

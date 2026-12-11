@@ -191,3 +191,19 @@ func TestRenderRemote(t *testing.T) {
 	u.render(s)
 	golden(t, "render/remote.golden", []byte(s.String()))
 }
+
+func TestSSHCommandValidatesHostAndUsesDoubleDash(t *testing.T) {
+	for _, bad := range []string{"", "-V", "-oProxyCommand=id", "--"} {
+		if _, err := sshCommand(bad, "nvtop -x -record -"); err == nil {
+			t.Errorf("sshCommand(%q) succeeded, want error", bad)
+		}
+	}
+	cmd, err := sshCommand("gpu-host", "nvtop -x -record -")
+	if err != nil {
+		t.Fatalf("sshCommand(gpu-host): %v", err)
+	}
+	want := []string{"ssh", "-T", "-o", "BatchMode=yes", "--", "gpu-host", "nvtop -x -record -"}
+	if !slices.Equal(cmd.Args, want) {
+		t.Errorf("cmd.Args = %v, want %v", cmd.Args, want)
+	}
+}

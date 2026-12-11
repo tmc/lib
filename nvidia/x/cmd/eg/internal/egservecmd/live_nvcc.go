@@ -266,11 +266,63 @@ func validSSHHost(host string) bool {
 	return true
 }
 
+// validCUDAArch reports whether arch is a safe CUDA architecture identifier
+// (e.g. sm_121a, compute_90) containing only ASCII letters, digits, and '_'.
+func validCUDAArch(arch string) bool {
+	if arch == "" || len(arch) > 64 {
+		return false
+	}
+	for i := 0; i < len(arch); i++ {
+		c := arch[i]
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+const remoteNVCCScript = `set -euo pipefail
+NVCC=$1
+NVDISASM=$2
+ARCH=$3
+mkdir -p "$HOME/tmp/egserve"
+WDIR=$(mktemp -d "$HOME/tmp/egserve/live-nvcc.XXXXXX")
+trap 'rm -rf "$WDIR"' EXIT
+cat > "$WDIR/trajectory.cu"
+echo "===EG_VERSION==="
+"$NVCC" --version | tail -n 2
+echo "===EG_PTXAS==="
+"$NVCC" --cubin -lineinfo "-arch=$ARCH" -Xptxas -v "$WDIR/trajectory.cu" -o "$WDIR/trajectory.cubin" 2>&1
+echo "===EG_PTX==="
+"$NVCC" --ptx -lineinfo "-arch=$ARCH" "$WDIR/trajectory.cu" -o "$WDIR/trajectory.ptx" 2>/dev/null && cat "$WDIR/trajectory.ptx"
+echo "===EG_SASS==="
+"$NVDISASM" -c -g "$WDIR/trajectory.cubin" 2>/dev/null
+`
+
+func buildRemoteSSHNVCCArgs(host, nvcc, nvdisasm, arch string) ([]string, error) {
+	if !validSSHHost(host) {
+		return nil, fmt.Errorf("invalid ssh host %q", host)
+	}
+	if !validCUDAArch(arch) {
+		return nil, fmt.Errorf("invalid cuda arch %q", arch)
+	}
+	if strings.ContainsRune(nvcc, 0) {
+		return nil, fmt.Errorf("invalid nvcc path %q", nvcc)
+	}
+	if strings.ContainsRune(nvdisasm, 0) {
+		return nil, fmt.Errorf("invalid nvdisasm path %q", nvdisasm)
+	}
+	return []string{
+		"--", host,
+		"bash", "-c", quoteForSSH(remoteNVCCScript),
+		"egserve", quoteForSSH(nvcc), quoteForSSH(nvdisasm), quoteForSSH(arch),
+	}, nil
+}
+
 func runRemoteSSHNVCCPipeline(ctx context.Context, cudaSrc, arch string, cfg LiveNVCCConfig) (ptxasOut, ptxText, sassText, provenance string, err error) {
 	host := strings.TrimSpace(cfg.SSHHost)
-	if !validSSHHost(host) {
-		return "", "", "", "", fmt.Errorf("invalid ssh host %q", host)
-	}
 	nvcc := strings.TrimSpace(cfg.NVCC)
 	if nvcc == "" {
 		nvcc = "/usr/local/cuda/bin/nvcc"
@@ -280,23 +332,13 @@ func runRemoteSSHNVCCPipeline(ctx context.Context, cudaSrc, arch string, cfg Liv
 		nvdisasm = "/usr/local/cuda/bin/nvdisasm"
 	}
 
-	// CPU-only compiler & ELF disassembler invocation on remote host under ~/tmp/egserve.
-	remoteScript := fmt.Sprintf(`set -euo pipefail
-mkdir -p "$HOME/tmp/egserve"
-WDIR=$(mktemp -d "$HOME/tmp/egserve/live-nvcc.XXXXXX")
-trap 'rm -rf "$WDIR"' EXIT
-cat > "$WDIR/trajectory.cu"
-echo "===EG_VERSION==="
-%s --version | tail -n 2
-echo "===EG_PTXAS==="
-%s --cubin -lineinfo -arch=%s -Xptxas -v "$WDIR/trajectory.cu" -o "$WDIR/trajectory.cubin" 2>&1
-echo "===EG_PTX==="
-%s --ptx -lineinfo -arch=%s "$WDIR/trajectory.cu" -o "$WDIR/trajectory.ptx" 2>/dev/null && cat "$WDIR/trajectory.ptx"
-echo "===EG_SASS==="
-%s -c -g "$WDIR/trajectory.cubin" 2>/dev/null
-`, nvcc, nvcc, arch, nvcc, arch, nvdisasm)
+	sshArgs, err := buildRemoteSSHNVCCArgs(host, nvcc, nvdisasm, arch)
+	if err != nil {
+		return "", "", "", "", err
+	}
 
-	cmd := exec.CommandContext(ctx, "ssh", "--", host, "bash", "-c", quoteForSSH(remoteScript))
+	// CPU-only compiler & ELF disassembler invocation on remote host under ~/tmp/egserve.
+	cmd := exec.CommandContext(ctx, "ssh", sshArgs...)
 	cmd.Stdin = strings.NewReader(cudaSrc)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

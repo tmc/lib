@@ -179,6 +179,16 @@ func (s *remoteSource) close() error {
 	return nil
 }
 
+// sshCommand builds the ssh exec.Cmd for host and remote command cmd.
+// It rejects empty hosts and hosts beginning with "-" so they cannot be
+// interpreted as ssh options, and places "--" before host.
+func sshCommand(host, cmd string) (*exec.Cmd, error) {
+	if host == "" || strings.HasPrefix(host, "-") {
+		return nil, fmt.Errorf("invalid ssh host %q", host)
+	}
+	return exec.Command("ssh", "-T", "-o", "BatchMode=yes", "--", host, cmd), nil
+}
+
 // sshDialer returns a dialer that runs cmd (by default nvtop) on each
 // host with ssh, asking it to record every delay.
 func sshDialer(cmd string, delay time.Duration) dialer {
@@ -190,7 +200,10 @@ func sshDialer(cmd string, delay time.Duration) dialer {
 		cmd += fmt.Sprintf(" -d %d", delay/(100*time.Millisecond))
 	}
 	return func(host string) (io.ReadCloser, error) {
-		c := exec.Command("ssh", "-T", "-o", "BatchMode=yes", host, cmd)
+		c, err := sshCommand(host, cmd)
+		if err != nil {
+			return nil, err
+		}
 		c.WaitDelay = time.Second
 		s := &sshStream{cmd: c}
 		c.Stderr = &s.stderr

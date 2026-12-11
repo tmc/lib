@@ -238,7 +238,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	var wantEntries string
 	fs.StringVar(&wantEntries, "want-entries", "", "fail if an entry `name` is missing: a comma-separated list or a file, one per line; exact or regexp")
 	fs.DurationVar(&c.timeout, "timeout", 5*time.Minute, "limit for each tool run")
-	fs.StringVar(&c.lock, "lock", "/tmp/cudacompilecheck.lock", "with -exec, `file` on the compiling host that compiles hold with flock(1), so concurrent users queue; empty disables")
+	fs.StringVar(&c.lock, "lock", defaultLockPath(), "with -exec, `file` on the compiling host that compiles hold with flock(1), so concurrent users queue; empty disables")
 	fs.DurationVar(&c.lockWait, "lock-wait", 30*time.Minute, "limit on waiting for -lock")
 	fs.StringVar(&c.torch, "torch", "", "site-packages `directory` holding torch on the compiling host, for .py sources")
 	fs.StringVar(&c.python, "python", "python3", "local `python` that reads load_inline calls from .py sources")
@@ -804,6 +804,15 @@ func (c *config) compile(ctx context.Context, args ...string) ([]byte, error) {
 
 // lockBusy is flock's exit status when -lock-wait expires.
 const lockBusy = 75
+
+// defaultLockPath returns a per-user lock path, preferring XDG_RUNTIME_DIR
+// when set and otherwise falling back to a UID-scoped file in os.TempDir.
+func defaultLockPath() string {
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		return filepath.Join(dir, "cudacompilecheck.lock")
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("cudacompilecheck-%d.lock", os.Getuid()))
+}
 
 // runOn runs args with stdin as its standard input. Paths in its output
 // that name a sent copy of a local file name the local file.

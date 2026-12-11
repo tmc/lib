@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -83,5 +84,63 @@ func TestCompileHandlersRejectGET(t *testing.T) {
 func TestDefaultAddrIsLoopback(t *testing.T) {
 	if got, want := (ServerConfig{}).withDefaults().Addr, "127.0.0.1:8080"; got != want {
 		t.Errorf("default Addr = %q, want %q", got, want)
+	}
+}
+
+func TestRemoteSSHArgsRejectsBadArchAndQuotesMetacharacters(t *testing.T) {
+	for _, badArch := range []string{"", "sm_121a; id", "$(id)", "`id`", "-arch", "sm_121a\nid"} {
+		if _, err := buildRemoteSSHNVCCArgs("gpu-host", "/usr/local/cuda/bin/nvcc", "/usr/local/cuda/bin/nvdisasm", badArch); err == nil {
+			t.Errorf("buildRemoteSSHNVCCArgs accepted bad arch %q", badArch)
+		}
+		if _, err := buildRemoteSSHGPUBenchmarkArgs("gpu-host", "/usr/local/cuda/bin/nvcc", badArch); err == nil {
+			t.Errorf("buildRemoteSSHGPUBenchmarkArgs accepted bad arch %q", badArch)
+		}
+	}
+
+	// Tool paths containing shell metacharacters must be passed as single-quoted
+	// positional arguments to bash -c, never interpolated into the script body.
+	evilNVCC := "/opt/weird $(echo PWNED) `echo PWNED`; echo PWNED 'q'/nvcc"
+	evilDisasm := "/opt/weird; echo PWNED2/nvdisasm"
+
+	nvccArgs, err := buildRemoteSSHNVCCArgs("gpu-host", evilNVCC, evilDisasm, "sm_121a")
+	if err != nil {
+		t.Fatalf("buildRemoteSSHNVCCArgs: %v", err)
+	}
+	if strings.Contains(nvccArgs[4], "PWNED") {
+		t.Fatalf("nvcc path was interpolated into remote script body")
+	}
+	// Simulate ssh joining remote args with spaces and passing to sh -c.
+	// Replace the script body with a probe that prints $1, $2, $3 verbatim.
+	probe := strings.Join([]string{
+		"bash", "-c", quoteForSSH(`printf '%s\n%s\n%s\n' "$1" "$2" "$3"`),
+		nvccArgs[5], nvccArgs[6], nvccArgs[7], nvccArgs[8],
+	}, " ")
+	out, err := exec.Command("sh", "-c", probe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("simulated remote sh failed: %v\n%s", err, out)
+	}
+	want := evilNVCC + "\n" + evilDisasm + "\nsm_121a\n"
+	if string(out) != want {
+		t.Errorf("remote positional args = %q, want %q", string(out), want)
+	}
+
+	gpuArgs, err := buildRemoteSSHGPUBenchmarkArgs("gpu-host", evilNVCC, "sm_121a")
+	if err != nil {
+		t.Fatalf("buildRemoteSSHGPUBenchmarkArgs: %v", err)
+	}
+	if strings.Contains(gpuArgs[4], "PWNED") {
+		t.Fatalf("nvcc path was interpolated into remote gpu benchmark script body")
+	}
+	gpuProbe := strings.Join([]string{
+		"bash", "-c", quoteForSSH(`printf '%s\n%s\n' "$1" "$2"`),
+		gpuArgs[5], gpuArgs[6], gpuArgs[7],
+	}, " ")
+	gpuOut, err := exec.Command("sh", "-c", gpuProbe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("simulated remote gpu sh failed: %v\n%s", err, gpuOut)
+	}
+	wantGPU := evilNVCC + "\nsm_121a\n"
+	if string(gpuOut) != wantGPU {
+		t.Errorf("remote gpu positional args = %q, want %q", string(gpuOut), wantGPU)
 	}
 }

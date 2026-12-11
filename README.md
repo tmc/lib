@@ -7,8 +7,9 @@ build time.
 ## Repository layout
 
 There is no root module. Each directory below is an independent Go module.
-Only `lldb`, `rocm`, and `treesitter` have release tags (`<dir>/vX.Y.Z`);
-the others are unreleased.
+Published release tags (`<dir>/vX.Y.Z`) exist for `nvidia` (`nvidia/v0.1.0`..`v0.1.2`),
+`nvidia/x/cmd/cudahotswapmcp` (`v0.1.0`, `v0.1.2`), `ebpfhost`, `egraphcore`, `gguf`,
+`lldb`, `rocm`, and `treesitter`; the others are unreleased.
 
 | Module | Import path | Description |
 |---|---|---|
@@ -60,7 +61,7 @@ cd examples && GOWORK=off go run ./nvidia/vet-triton-cubin
 ## Development
 
 `go.work` is not checked in. Create one that uses the NVIDIA workspace modules
-(plus workspace `replace` entries until `v0.1.0` module tags are published):
+(adding workspace `replace` entries when developing against local changes across modules):
 
 ```bash
 go work init ./ebpfhost ./egraphcore ./gguf ./nvidia ./nvidia/x/cmd ./nvidia/x/cmd/cudahotswapmcp
@@ -85,9 +86,9 @@ cache, run `go generate -run gensasstables ./x/isa/sass` inside `nvidia` (see
 `nvidia/x/isa/sass/README.md`).
 
 `nvidia`, `nvidia/x/cmd`, and `nvidia/x/cmd/cudahotswapmcp` carry no committed
-relative `replace` directives; until their `v0.1.0` tags and sibling leaf tags
-(`ebpfhost`, `egraphcore`, `gguf`) are published, local builds resolve sibling
-modules through `go.work`. Leaf modules can also be checked without workspace
+relative `replace` directives; `nvidia` (`v0.1.0`..`v0.1.2`) and its sibling leaf
+modules (`ebpfhost`, `egraphcore`, `gguf`) have published tags, while local
+cross-module development resolves sibling modules through `go.work`. Leaf modules can also be checked without workspace
 dependency selection:
 
 ```bash
