@@ -191,23 +191,19 @@ main() {
 	for m in $all; do
 		[ -n "$(missing_replace_target "$m")" ] || wsmods="$wsmods $m"
 	done
-	{
-		echo "go 1.27.0"
-		echo
-		echo "use ("
-		for m in $wsmods; do
-			printf '\t"%s/%s"\n' "$root" "$m"
-		done
-		echo ")"
-		echo
-		echo "replace ("
-		for m in ebpfhost egraphcore gguf nvidia; do
-			if [ -f "$root/$m/go.mod" ]; then
-				printf '\tgithub.com/tmc/lib/%s v0.1.0 => "%s/%s"\n' "$m" "$root" "$m"
-			fi
-		done
-		echo ")"
-	} >"$workfile"
+	if [ -f "$root/scripts/gowork.sh" ]; then
+		bash "$root/scripts/gowork.sh" --root "$root" --out "$workfile" --all >/dev/null || exit 2
+	else
+		{
+			echo "go 1.27.0"
+			echo
+			echo "use ("
+			for m in $wsmods; do
+				printf '\t"%s/%s"\n' "$root" "$m"
+			done
+			echo ")"
+		} >"$workfile"
+	fi
 
 	pkgtests=${ALLBASH_PKGTESTS:-1}
 	[ "$pkgtests" = 0 ] || pkgtests=1
@@ -241,8 +237,9 @@ main() {
 		fi
 		missing_sib=""
 		vet_gowork="off"
+		has_sib=0
 		for sib in $(sibling_requires "$m"); do
-			vet_gowork="$workfile"
+			has_sib=1
 			if [ ! -f "$sib/go.mod" ]; then
 				missing_sib="$sib"
 				break
@@ -252,6 +249,18 @@ main() {
 			echo "SKIP  $m  (missing sibling module $missing_sib)"
 			skip=$((skip + 1))
 			continue
+		fi
+		if [ "$has_sib" -eq 1 ]; then
+			mod_work="$ALL_BASH_WORKDIR/go.work.$(printf '%s' "$m" | tr '/' '_')"
+			if [ -f "$root/scripts/gowork.sh" ]; then
+				vet_gowork=$(bash "$root/scripts/gowork.sh" --root "$root" --out "$mod_work" "$m") || {
+					echo "FAIL  $m  (per-module workspace)"
+					fail=$((fail + 1))
+					continue
+				}
+			else
+				vet_gowork="$workfile"
+			fi
 		fi
 		t0=$(date +%s)
 		if out=$(cd "$m" && GOWORK="$vet_gowork" go vet ./... 2>&1); then

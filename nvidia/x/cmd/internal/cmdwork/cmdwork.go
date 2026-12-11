@@ -4,6 +4,7 @@
 package cmdwork
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,20 +13,53 @@ import (
 	"testing"
 )
 
-var repoModules = []string{
+var defaultRepoModules = []string{
 	"ebpfhost",
 	"egraphcore",
 	"gguf",
 	"nvidia",
 	"nvidia/x/cmd",
+	"nvidia/x/cmd/cudaeval",
 	"nvidia/x/cmd/cudahotswapmcp",
+	"nvidia/x/cmd/cudalspmcp",
+	"treesitter",
 }
 
-var preReleaseReplaces = []string{
+var localReplaces = []string{
 	"ebpfhost",
 	"egraphcore",
 	"gguf",
 	"nvidia",
+	"treesitter",
+}
+
+func readModuleList(root string) []string {
+	f, err := os.Open(filepath.Join(root, "scripts", "modules.txt"))
+	if err != nil {
+		return defaultRepoModules
+	}
+	defer f.Close()
+	var mods []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line, _, _ := strings.Cut(sc.Text(), "#")
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		dir, tier := fields[0], fields[1]
+		if tier == "dev" {
+			continue
+		}
+		if dir == "nvidia" || strings.HasPrefix(dir, "nvidia/") ||
+			dir == "ebpfhost" || dir == "egraphcore" || dir == "gguf" || dir == "treesitter" {
+			mods = append(mods, dir)
+		}
+	}
+	if len(mods) == 0 {
+		return defaultRepoModules
+	}
+	return mods
 }
 
 // Env returns base environment entries with GOWORK set to a hermetic workspace
@@ -86,14 +120,14 @@ func workspaceFileFromWD(t testing.TB, wd string) string {
 	}
 	var b strings.Builder
 	b.WriteString("go 1.27.0\n\nuse (\n")
-	for _, rel := range repoModules {
+	for _, rel := range readModuleList(root) {
 		modDir := filepath.Join(root, filepath.FromSlash(rel))
 		if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err == nil {
 			fmt.Fprintf(&b, "\t%q\n", modDir)
 		}
 	}
 	b.WriteString(")\n\nreplace (\n")
-	for _, rel := range preReleaseReplaces {
+	for _, rel := range localReplaces {
 		modDir := filepath.Join(root, filepath.FromSlash(rel))
 		if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err == nil {
 			fmt.Fprintf(&b, "\tgithub.com/tmc/lib/%s v0.1.0 => %q\n", rel, modDir)

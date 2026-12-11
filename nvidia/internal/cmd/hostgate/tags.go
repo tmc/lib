@@ -278,6 +278,10 @@ func runVetTagsSubdir(dir, walkDir string, targets []target) checkResult {
 		}
 		res.Passed++
 	}
+	if scan.files > 0 && res.Passed == 0 && res.Failed == 0 {
+		res.Failed = 1
+		fmt.Fprintf(&out, "0 of %d tagged file(s) built across %d tag build(s)\n", scan.files, len(scan.builds))
+	}
 	res.OK = res.Failed == 0
 	res.Status = "PASS"
 	if !res.OK {

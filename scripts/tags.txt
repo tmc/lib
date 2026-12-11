@@ -1,0 +1,25 @@
+# Published module tags and their immutable peeled commit SHAs.
+# Checked by scripts/check-tag-immutability.sh.
+ebpfhost/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
+egraphcore/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
+fuse/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+ggml/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+gguf/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
+gonccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+gopccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+gorccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+kvm/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+libp2p/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+lldb/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+mgccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+nbd/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+nvidia/v0.1.0 db75d1fd96b505a72fcf53e1c5faecfeeba4e686
+nvidia/v0.1.1 0968136f4db8d9603ad5d17e0f9a04e884331da8
+nvidia/v0.1.2 804412f3577cb853352753ef13aeeabcc5e77fbd
+nvidia/x/cmd/cudahotswapmcp/v0.1.0 c10e5482d971debd2fcad4a0446b515f0be90422
+nvidia/x/cmd/cudahotswapmcp/v0.1.2 bf477dffaed93dc7bfdf4cbfac993157c3529c07
+pccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+rocm/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+treesitter/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
+virtiofs/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+vulkan/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f

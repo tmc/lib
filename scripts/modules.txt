@@ -1,0 +1,28 @@
+# Single source of truth for tracked Go modules in github.com/tmc/lib.
+# Membership must match `git ls-files '*go.mod'` exactly.
+#
+# Columns (whitespace-separated):
+#   <module_dir>  <tier: released|dev>  <gpu_gated: yes|no>  <platforms: comma-separated GOOS/GOARCH>
+
+apple				released	no	darwin/arm64,darwin/amd64
+ebpfhost			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
+egraphcore			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
+examples			dev		yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+examples/costress		dev		no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+examples/otr-chdb		dev		no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+gguf				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
+hf/hfcache			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
+hf/hfsync			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
+hf/hftokenizer			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
+kernelsearch			dev		yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+lldb				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+lm				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
+nvidia				released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+nvidia/x/cmd			released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+nvidia/x/cmd/cudaeval		released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+nvidia/x/cmd/cudahotswapmcp	released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+nvidia/x/cmd/cudalspmcp		released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+openxla				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+rocm				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+tpu				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
+treesitter			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64

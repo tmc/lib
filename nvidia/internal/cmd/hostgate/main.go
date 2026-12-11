@@ -66,6 +66,7 @@ func main() {
 		testRunFlag         = flag.String("test-run", "", "regexp passed to go test -run by test/nvidia (and test/examples with -include-examples)")
 		includeExamplesFlag = flag.Bool("include-examples", false, "include the examples module in the temporary workspace and checks")
 		jsonFlag            = flag.Bool("json", false, "emit final summary as JSON in addition to the table")
+		raceFlag            = flag.Bool("race", false, "pass -race to all go test checks (in addition to the race/nvidia tier)")
 		stressFlag          = flag.Bool("stress", false, "run only the go test checks, unstressed, with GOMAXPROCS=1 and under CPU contention, and report tests whose result changes")
 		burnFlag            = flag.Int("stress-burn", 2, "busy processes per CPU in the contended and parallel arms of -stress")
 		countFlag           = flag.Int("stress-count", 1, "times each arm of -stress runs go test")
@@ -96,7 +97,7 @@ func main() {
 	}
 
 	var checks []namedCheck
-	for _, c := range buildChecks(root, *pkgFlag, *testRunFlag, *includeExamplesFlag) {
+	for _, c := range buildChecks(root, *pkgFlag, *testRunFlag, *includeExamplesFlag, *raceFlag) {
 		if !matchFilter(c.name, filters) {
 			continue
 		}
@@ -180,8 +181,12 @@ type namedCheck struct {
 }
 
 func goTestCheck(name, dir, run string, pkgs ...string) namedCheck {
+	return goTestCheckOpts(name, dir, run, false, pkgs...)
+}
+
+func goTestCheckOpts(name, dir, run string, race bool, pkgs ...string) namedCheck {
 	test := func(count, parallel int, env []string) checkResult {
-		return runGoTest(dir, run, count, parallel, env, pkgs...)
+		return runGoTest(dir, run, count, parallel, race, env, pkgs...)
 	}
 	return namedCheck{name: name, fn: func() checkResult { return test(1, 1, nil) }, test: test}
 }
@@ -191,26 +196,39 @@ func hasGoMod(dir string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func buildChecks(root, pkgOverride, testRun string, includeExamples bool) []namedCheck {
+var raceNvidiaCandidates = []string{
+	"./x/cuda",
+	"./x/cuda/lock",
+	"./x/compile/hotswap",
+	"./x/obs/telemetry",
+	"./x/obs/internal/obsprofcore",
+	"./x/fabric/...",
+}
+
+func existingRacePkgs(nvidiaDir, pkgOverride string) []string {
+	if pkgOverride != "" {
+		return strings.Split(pkgOverride, ",")
+	}
+	var out []string
+	for _, pat := range raceNvidiaCandidates {
+		rel := strings.TrimSuffix(strings.TrimPrefix(pat, "./"), "/...")
+		if info, err := os.Stat(filepath.Join(nvidiaDir, filepath.FromSlash(rel))); err == nil && info.IsDir() {
+			out = append(out, pat)
+		}
+	}
+	return out
+}
+
+func checkNameForModule(rel string) string {
+	return strings.TrimPrefix(rel, "nvidia/")
+}
+
+func buildChecks(root, pkgOverride, testRun string, includeExamples, raceAll bool) []namedCheck {
 	nvidiaDir := filepath.Join(root, "nvidia")
-	xCmdDir := filepath.Join(nvidiaDir, "x", "cmd")
-	mcpDir := filepath.Join(xCmdDir, "cudahotswapmcp")
 	examplesDir := filepath.Join(root, "examples")
-	nvidiaPkgs := []string{"./..."}
-	xCmdPkgs := []string{"./..."}
-	mcpPkgs := []string{"./..."}
 	examplesPkgs := []string{"./mk/...", "./llama-infer/...", "./nvidia/...", "./x/...", "./internal/...", "./sglangbridge/...", "./hotreloaddemo/..."}
 	examplesVetPkgs := []string{"./..."}
-	examplesScanDir := examplesDir
-	if includeExamples && hasMissingLocalReplace(examplesDir) {
-		examplesPkgs = []string{"./nvidia/..."}
-		examplesVetPkgs = []string{"./nvidia/..."}
-		examplesScanDir = filepath.Join(examplesDir, "nvidia")
-	}
 	if pkgOverride != "" {
-		nvidiaPkgs = strings.Split(pkgOverride, ",")
-		xCmdPkgs = strings.Split(pkgOverride, ",")
-		mcpPkgs = strings.Split(pkgOverride, ",")
 		examplesPkgs = strings.Split(pkgOverride, ",")
 		examplesVetPkgs = examplesPkgs
 	}
@@ -236,21 +254,61 @@ func buildChecks(root, pkgOverride, testRun string, includeExamples bool) []name
 			name: "nested-gomod",
 			fn:   func() checkResult { return runNestedGoMod(nvidiaDir) },
 		},
+		namedCheck{
+			name: "portability",
+			fn:   func() checkResult { return runPortability(root) },
+		},
 	)
+	if _, err := os.Stat(filepath.Join(root, "scripts", "check-tag-immutability.sh")); err == nil {
+		checks = append(checks, namedCheck{
+			name: "tag-immutability",
+			fn:   func() checkResult { return runTagImmutability(root) },
+		})
+	}
+
+	// Never silently shrink examples/ when local replace targets are missing;
+	// fail closed so CI cannot report a false green on a reduced subset.
+	if includeExamples {
+		if missing := firstMissingLocalReplace(examplesDir); missing != "" {
+			checks = append(checks, namedCheck{
+				name: "examples/replaces",
+				fn: func() checkResult {
+					return checkResult{
+						OK:     false,
+						Status: "FAIL",
+						Failed: 1,
+						Detail: fmt.Sprintf("examples/go.mod has missing local replace target %q (refusing to shrink examples scope)", missing),
+					}
+				},
+			})
+		}
+	}
 
 	type modEntry struct {
 		name, dir, scanDir string
 		vetPkgs            []string
+		testPkgs           []string
 	}
-	mods := []modEntry{{"nvidia", nvidiaDir, nvidiaDir, []string{"./..."}}}
-	if hasGoMod(xCmdDir) {
-		mods = append(mods, modEntry{"x/cmd", xCmdDir, xCmdDir, []string{"./..."}})
-	}
-	if hasGoMod(mcpDir) {
-		mods = append(mods, modEntry{"x/cmd/cudahotswapmcp", mcpDir, mcpDir, []string{"./..."}})
-	}
-	if includeExamples {
-		mods = append(mods, modEntry{"examples", examplesDir, examplesScanDir, examplesVetPkgs})
+	var mods []modEntry
+	for _, rel := range gatedModulePaths(root, includeExamples) {
+		dir := filepath.Join(root, filepath.FromSlash(rel))
+		name := checkNameForModule(rel)
+		vetPkgs := []string{"./..."}
+		testPkgs := []string{"./..."}
+		if pkgOverride != "" {
+			testPkgs = strings.Split(pkgOverride, ",")
+		}
+		if rel == "examples" {
+			vetPkgs = examplesVetPkgs
+			testPkgs = examplesPkgs
+		}
+		mods = append(mods, modEntry{
+			name:     name,
+			dir:      dir,
+			scanDir:  dir,
+			vetPkgs:  vetPkgs,
+			testPkgs: testPkgs,
+		})
 	}
 
 	for _, mod := range mods {
@@ -282,16 +340,12 @@ func buildChecks(root, pkgOverride, testRun string, includeExamples bool) []name
 			fn:   func() checkResult { return runXInventory(nvidiaDir) },
 		},
 		goTestCheck("upstream/TestUpstreamOutputs", nvidiaDir, "^TestUpstreamOutputs$", "."),
-		goTestCheck("test/nvidia", nvidiaDir, testRun, nvidiaPkgs...),
 	)
-	if hasGoMod(xCmdDir) {
-		checks = append(checks, goTestCheck("test/x/cmd", xCmdDir, testRun, xCmdPkgs...))
+	for _, mod := range mods {
+		checks = append(checks, goTestCheckOpts("test/"+mod.name, mod.dir, testRun, raceAll, mod.testPkgs...))
 	}
-	if hasGoMod(mcpDir) {
-		checks = append(checks, goTestCheck("test/x/cmd/cudahotswapmcp", mcpDir, testRun, mcpPkgs...))
-	}
-	if includeExamples {
-		checks = append(checks, goTestCheck("test/examples", examplesDir, testRun, examplesPkgs...))
+	if racePkgs := existingRacePkgs(nvidiaDir, pkgOverride); len(racePkgs) > 0 {
+		checks = append(checks, goTestCheckOpts("race/nvidia", nvidiaDir, testRun, true, racePkgs...))
 	}
 	return checks
 }
@@ -383,86 +437,26 @@ func runGofmt(root string, dirs ...string) checkResult {
 	}
 }
 
-var activeGoWork = "off"
-
-func workspaceModules(includeExamples bool) []string {
-	mods := []string{
-		"ebpfhost",
-		"egraphcore",
-		"gguf",
-		"nvidia",
-		"nvidia/x/cmd",
-		"nvidia/x/cmd/cudaeval",
-		"nvidia/x/cmd/cudahotswapmcp",
-		"nvidia/x/cmd/cudalspmcp",
-		"treesitter",
-	}
-	if includeExamples {
-		mods = append(mods,
-			"apple",
-			"examples",
-			"hf/hfsync",
-			"hf/hftokenizer",
-			"kernelsearch",
-			"lldb",
-			"lm",
-			"openxla",
-			"rocm",
-			"tpu",
-		)
-	}
-	return mods
-}
-
-func initRepoWorkspace(root string, includeExamples bool) (func(), error) {
-	if realRoot, err := filepath.EvalSymlinks(root); err == nil {
-		root = realRoot
-	}
-	if !hasGoMod(filepath.Join(root, "egraphcore")) {
-		return func() {}, nil
-	}
-	_ = os.Unsetenv("PWD")
-	tmpDir, err := os.MkdirTemp("", "hostgate-work-*")
+// runTagImmutability invokes scripts/check-tag-immutability.sh in offline mode.
+func runTagImmutability(root string) checkResult {
+	cmd := exec.Command("bash", filepath.Join(root, "scripts", "check-tag-immutability.sh"), "--offline")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, err
-	}
-	var b strings.Builder
-	b.WriteString("go 1.27.0\n\nuse (\n")
-	for _, rel := range workspaceModules(includeExamples) {
-		modDir := filepath.Join(root, filepath.FromSlash(rel))
-		if hasGoMod(modDir) && !hasMissingLocalReplace(modDir) {
-			fmt.Fprintf(&b, "\t%q\n", modDir)
+		return checkResult{
+			OK:     false,
+			Status: "FAIL",
+			Failed: 1,
+			Detail: "published module tag immutability check failed",
+			Output: strings.TrimSpace(string(out)),
 		}
 	}
-	b.WriteString(")\n")
-	workFile := filepath.Join(tmpDir, "go.work")
-	if err := os.WriteFile(workFile, []byte(b.String()), 0o600); err != nil {
-		_ = os.RemoveAll(tmpDir)
-		return nil, err
+	return checkResult{
+		OK:     true,
+		Status: "PASS",
+		Passed: 1,
+		Detail: strings.TrimSpace(string(out)),
 	}
-	activeGoWork = workFile
-	return func() { _ = os.RemoveAll(tmpDir) }, nil
-}
-
-func hasMissingLocalReplace(modDir string) bool {
-	raw, err := os.ReadFile(filepath.Join(modDir, "go.mod"))
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		code, _, _ := strings.Cut(line, "//")
-		_, rhs, ok := strings.Cut(code, "=>")
-		if !ok {
-			continue
-		}
-		fields := strings.Fields(rhs)
-		if len(fields) > 0 && strings.HasPrefix(fields[0], ".") {
-			if _, err := os.Stat(filepath.Join(modDir, filepath.FromSlash(fields[0]))); err != nil {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // runNestedGoMod verifies that no nested go.mod under nvidia/x/cmd commits
@@ -580,13 +574,6 @@ func relativeReplaces(raw string) []string {
 	return hits
 }
 
-func goWorkForModule(dir string) string {
-	if hasMissingLocalReplace(dir) {
-		return "off"
-	}
-	return activeGoWork
-}
-
 func runGoVet(dir, goos, goarch string, pkgs ...string) checkResult {
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
@@ -677,8 +664,11 @@ func runXInventory(nvidiaDir string) checkResult {
 // parallel instances at once, and each runs go test count times in turn.
 // It reruns the go command rather than passing -count, because go test runs
 // examples once whatever -count says.
-func runGoTest(dir, runRegex string, count, parallel int, env []string, pkgPatterns ...string) checkResult {
+func runGoTest(dir, runRegex string, count, parallel int, race bool, env []string, pkgPatterns ...string) checkResult {
 	args := []string{"test", "-json", "-count=1"}
+	if race {
+		args = append(args, "-race")
+	}
 	if runRegex != "" {
 		args = append(args, "-run", runRegex)
 	}

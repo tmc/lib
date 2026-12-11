@@ -62,7 +62,13 @@ type event struct {
 func Count(r io.Reader, runErr error) (*Report, error) {
 	rep := new(Report)
 	type key struct{ pkg, test string }
-	running := make(map[key]*strings.Builder)
+	type runningTest struct {
+		out       *strings.Builder
+		childPass int
+		childFail int
+		childSkip int
+	}
+	running := make(map[key]*runningTest)
 	var order []key
 	pkgOut := make(map[string]*strings.Builder)
 	failedTests := make(map[string]bool)
@@ -98,20 +104,38 @@ func Count(r io.Reader, runErr error) (*Report, error) {
 			continue
 		}
 		k := key{ev.Package, ev.Test}
-		b := running[k]
-		if b == nil {
-			b = new(strings.Builder)
-			running[k] = b
+		rt := running[k]
+		if rt == nil {
+			rt = &runningTest{out: new(strings.Builder)}
+			running[k] = rt
 			order = append(order, k)
 		}
-		b.WriteString(ev.Output)
+		rt.out.WriteString(ev.Output)
 		st := Status(ev.Action)
 		switch st {
 		case Pass, Fail, Skip:
 		default:
 			continue
 		}
-		rep.Tests = append(rep.Tests, Test{Package: ev.Package, Name: ev.Test, Status: st, Elapsed: ev.Elapsed, Output: b.String()})
+		// A parent test whose subtests all skipped emits Action:"pass"
+		// from go test, but no leaf test actually ran to completion.
+		// Reclassify it as Skip so all-skipped subtests never read as a pass.
+		if st == Pass && rt.childSkip > 0 && rt.childPass == 0 && rt.childFail == 0 {
+			st = Skip
+		}
+		if i := strings.LastIndex(ev.Test, "/"); i > 0 {
+			if parent := running[key{ev.Package, ev.Test[:i]}]; parent != nil {
+				switch st {
+				case Pass:
+					parent.childPass++
+				case Skip:
+					parent.childSkip++
+				case Fail:
+					parent.childFail++
+				}
+			}
+		}
+		rep.Tests = append(rep.Tests, Test{Package: ev.Package, Name: ev.Test, Status: st, Elapsed: ev.Elapsed, Output: rt.out.String()})
 		delete(running, k)
 		switch st {
 		case Pass:
@@ -127,8 +151,8 @@ func Count(r io.Reader, runErr error) (*Report, error) {
 		return nil, fmt.Errorf("read go test output: %w", err)
 	}
 	for _, k := range order {
-		if b, ok := running[k]; ok {
-			rep.Tests = append(rep.Tests, Test{Package: k.pkg, Name: k.test, Status: Fail, Output: b.String() + "(test did not finish)\n"})
+		if rt, ok := running[k]; ok {
+			rep.Tests = append(rep.Tests, Test{Package: k.pkg, Name: k.test, Status: Fail, Output: rt.out.String() + "(test did not finish)\n"})
 			rep.Failed++
 		}
 	}

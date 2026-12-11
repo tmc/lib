@@ -25,6 +25,27 @@ func TestCount(t *testing.T) {
 		{name: "all skipped is not a pass", in: `{"Action":"run","Package":"p","Test":"TestB"}
 {"Action":"skip","Package":"p","Test":"TestB"}
 {"Action":"pass","Package":"p"}`, skipped: 1, err: "no test passed (1 skipped)"},
+		{name: "all skipped subtests is not a pass", in: `{"Action":"run","Package":"p","Test":"TestParent"}
+{"Action":"run","Package":"p","Test":"TestParent/sub1"}
+{"Action":"skip","Package":"p","Test":"TestParent/sub1"}
+{"Action":"run","Package":"p","Test":"TestParent/sub2"}
+{"Action":"skip","Package":"p","Test":"TestParent/sub2"}
+{"Action":"pass","Package":"p","Test":"TestParent"}
+{"Action":"pass","Package":"p"}`, skipped: 3, err: "no test passed (3 skipped)"},
+		{name: "nested all skipped subtests is not a pass", in: `{"Action":"run","Package":"p","Test":"TestParent"}
+{"Action":"run","Package":"p","Test":"TestParent/mid"}
+{"Action":"run","Package":"p","Test":"TestParent/mid/leaf"}
+{"Action":"skip","Package":"p","Test":"TestParent/mid/leaf"}
+{"Action":"pass","Package":"p","Test":"TestParent/mid"}
+{"Action":"pass","Package":"p","Test":"TestParent"}
+{"Action":"pass","Package":"p"}`, skipped: 3, err: "no test passed (3 skipped)"},
+		{name: "mixed pass and skip subtests passes", in: `{"Action":"run","Package":"p","Test":"TestParent"}
+{"Action":"run","Package":"p","Test":"TestParent/pass"}
+{"Action":"pass","Package":"p","Test":"TestParent/pass"}
+{"Action":"run","Package":"p","Test":"TestParent/skip"}
+{"Action":"skip","Package":"p","Test":"TestParent/skip"}
+{"Action":"pass","Package":"p","Test":"TestParent"}
+{"Action":"pass","Package":"p"}`, passed: 2, skipped: 1},
 		{name: "no tests is not a pass", in: `{"Action":"skip","Package":"p"}`, err: "no test passed (0 skipped)"},
 		{name: "failing test counts once", in: `{"Action":"run","Package":"p","Test":"TestA"}
 {"Action":"fail","Package":"p","Test":"TestA"}

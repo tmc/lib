@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -24,12 +23,13 @@ var leadWrapsLine = regexp.MustCompile(`^(\w+) wraps \w+\.$`)
 
 // unlinkedCNames reports doc comments on exported declarations in the
 // generated files of dir that name a C function the package wraps without
-// linking it. Such prose points readers at a symbol they cannot call from Go
+// linking it. It also returns the number of wrapped C symbols discovered.
+// Such prose points readers at a symbol they cannot call from Go
 // when the Go symbol that wraps it is one link away.
-func unlinkedCNames(dir string) ([]string, error) {
+func unlinkedCNames(dir string) ([]string, int, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.gen.go"))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	fset := token.NewFileSet()
 	var parsed []*ast.File
@@ -37,27 +37,26 @@ func unlinkedCNames(dir string) ([]string, error) {
 	for _, name := range files {
 		f, err := parser.ParseFile(fset, name, nil, parser.ParseComments)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		parsed = append(parsed, f)
 		for _, cg := range f.Comments {
 			for _, line := range strings.Split(cg.Text(), "\n") {
-				if m := wrapsLine.FindStringSubmatch(line); m != nil {
-					wrapped[m[1]] = true
+				if strings.HasPrefix(line, "Wraps ") {
+					if m := wrapsLine.FindStringSubmatch(line); m != nil {
+						wrapped[m[1]] = true
+					}
 				}
 			}
 		}
 	}
 	if len(wrapped) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
-	var names []string
-	for name := range wrapped {
-		names = append(names, regexp.QuoteMeta(name))
+
+	isWord := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 	}
-	sort.Slice(names, func(i, j int) bool { return len(names[i]) > len(names[j]) })
-	// A name inside a doc link or reached through a selector is not prose.
-	cname := regexp.MustCompile(`(^|[^\w\[.])(` + strings.Join(names, "|") + `)\b`)
 
 	var bad []string
 	check := func(decl string, cg *ast.CommentGroup) {
@@ -65,18 +64,31 @@ func unlinkedCNames(dir string) ([]string, error) {
 			return
 		}
 		for _, line := range strings.Split(cg.Text(), "\n") {
-			if wrapsLine.MatchString(line) {
+			if strings.HasPrefix(line, "Wraps ") && wrapsLine.MatchString(line) {
 				continue
 			}
 			if m := leadWrapsLine.FindStringSubmatch(line); m != nil && m[1] == decl {
 				continue // the generated lead names what it wraps on purpose, as Wraps does
 			}
-			for _, m := range cname.FindAllStringSubmatch(line, -1) {
-				if m[2] == decl {
-					continue // the Go name happens to be the C name
+			for i := 0; i < len(line); {
+				if !isWord(line[i]) {
+					i++
+					continue
+				}
+				start := i
+				for i < len(line) && isWord(line[i]) {
+					i++
+				}
+				// A name inside a doc link or reached through a selector is not prose.
+				if start > 0 && (line[start-1] == '[' || line[start-1] == '.') {
+					continue
+				}
+				ident := line[start:i]
+				if ident == decl || !wrapped[ident] {
+					continue
 				}
 				pos := fset.Position(cg.Pos())
-				bad = append(bad, fmt.Sprintf("%s:%d: %s names %s", filepath.Base(pos.Filename), pos.Line, decl, m[2]))
+				bad = append(bad, fmt.Sprintf("%s:%d: %s names %s", filepath.Base(pos.Filename), pos.Line, decl, ident))
 			}
 		}
 	}
@@ -115,7 +127,7 @@ func unlinkedCNames(dir string) ([]string, error) {
 			}
 		}
 	}
-	return bad, nil
+	return bad, len(wrapped), nil
 }
 
 func TestDocLinksWrappedFunctions(t *testing.T) {
@@ -123,17 +135,22 @@ func TestDocLinksWrappedFunctions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checked := 0
 	for _, e := range entries {
 		if !e.IsDir() || e.Name() == "x" || e.Name() == "internal" {
 			continue
 		}
-		bad, err := unlinkedCNames(e.Name())
+		bad, n, err := unlinkedCNames(e.Name())
 		if err != nil {
 			t.Fatalf("%s: %v", e.Name(), err)
 		}
+		checked += n
 		for _, b := range bad {
 			t.Errorf("%s/%s", e.Name(), b)
 		}
+	}
+	if checked == 0 {
+		t.Fatal("checked 0 wrapped C functions across binding directories")
 	}
 }
 
@@ -161,9 +178,12 @@ type Thing struct {
 	if err := os.WriteFile(filepath.Join(dir, "p.gen.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bad, err := unlinkedCNames(dir)
+	bad, checked, err := unlinkedCNames(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if checked == 0 {
+		t.Fatalf("unlinkedCNames checked = 0, want > 0")
 	}
 	want := []string{"p.gen.go:3: Frob names cuFrob", "p.gen.go:16: N names cuFrob"}
 	if strings.Join(bad, "\n") != strings.Join(want, "\n") {

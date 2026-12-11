@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/gotest"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 func report(tests ...gotest.Test) *gotest.Report { return &gotest.Report{Tests: tests} }
@@ -214,25 +216,34 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{
 		"nvidia/go.mod",
+		"nvidia/x/cuda/doc.go",
 		"nvidia/x/cmd/go.mod",
+		"nvidia/x/cmd/cudaeval/go.mod",
 		"nvidia/x/cmd/cudahotswapmcp/go.mod",
+		"nvidia/x/cmd/cudalspmcp/go.mod",
 		"examples/go.mod",
 	} {
 		p := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte("module test\n\ngo 1.27.0\n"), 0o644); err != nil {
+		body := "module test\n\ngo 1.27.0\n"
+		if strings.HasSuffix(rel, ".go") {
+			body = "package cuda\n"
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	checks := buildChecks(root, "", "", false)
+	checks := buildChecks(root, "", "", false, false)
 	seen := make(map[string]bool, len(checks))
 	for _, c := range checks {
 		seen[c.name] = true
 	}
 	for _, want := range []string{
 		"nested-gomod",
+		"portability",
+		"race/nvidia",
 		"vet/x/cmd/darwin-arm64",
 		"vet/x/cmd/linux-amd64",
 		"vet/x/cmd/linux-arm64",
@@ -240,6 +251,8 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 		"build/x/cmd/linux-arm64",
 		"vet-tags/x/cmd",
 		"test/x/cmd",
+		"vet/x/cmd/cudaeval/linux-amd64",
+		"test/x/cmd/cudaeval",
 		"vet/x/cmd/cudahotswapmcp/darwin-arm64",
 		"vet/x/cmd/cudahotswapmcp/linux-amd64",
 		"vet/x/cmd/cudahotswapmcp/linux-arm64",
@@ -247,6 +260,8 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 		"build/x/cmd/cudahotswapmcp/linux-arm64",
 		"vet-tags/x/cmd/cudahotswapmcp",
 		"test/x/cmd/cudahotswapmcp",
+		"vet/x/cmd/cudalspmcp/linux-amd64",
+		"test/x/cmd/cudalspmcp",
 	} {
 		if !seen[want] {
 			t.Errorf("missing check %q", want)
@@ -267,7 +282,7 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 		}
 	}
 
-	withExamples := buildChecks(root, "", "", true)
+	withExamples := buildChecks(root, "", "", true, false)
 	seenExamples := make(map[string]bool, len(withExamples))
 	for _, c := range withExamples {
 		seenExamples[c.name] = true
@@ -289,31 +304,41 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 
 func TestInitRepoWorkspace(t *testing.T) {
 	root := t.TempDir()
-	for _, rel := range []string{
-		"ebpfhost/go.mod",
-		"egraphcore/go.mod",
-		"gguf/go.mod",
-		"treesitter/go.mod",
-		"nvidia/go.mod",
-		"nvidia/x/cmd/go.mod",
-		"nvidia/x/cmd/cudaeval/go.mod",
-		"nvidia/x/cmd/cudahotswapmcp/go.mod",
-		"nvidia/x/cmd/cudalspmcp/go.mod",
-		"examples/go.mod",
-		"openxla/go.mod",
-		"tpu/go.mod",
-	} {
+	files := map[string]string{
+		"ebpfhost/go.mod":   "module github.com/tmc/lib/ebpfhost\n\ngo 1.27.0\n",
+		"egraphcore/go.mod": "module github.com/tmc/lib/egraphcore\n\ngo 1.27.0\n",
+		"gguf/go.mod":       "module github.com/tmc/lib/gguf\n\ngo 1.27.0\n",
+		"treesitter/go.mod": "module github.com/tmc/lib/treesitter\n\ngo 1.27.0\n",
+		"nvidia/go.mod": "module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n\nrequire (\n" +
+			"\tgithub.com/tmc/lib/ebpfhost v0.1.0\n" +
+			"\tgithub.com/tmc/lib/egraphcore v0.1.0\n" +
+			"\tgithub.com/tmc/lib/gguf v0.1.0\n" +
+			")\n",
+		"nvidia/x/cmd/go.mod": "module github.com/tmc/lib/nvidia/x/cmd\n\ngo 1.27.0\n\nrequire github.com/tmc/lib/nvidia v0.1.2\n",
+		"nvidia/x/cmd/cudalspmcp/go.mod": "module github.com/tmc/lib/nvidia/x/cmd/cudalspmcp\n\ngo 1.27.0\n\nrequire (\n" +
+			"\tgithub.com/tmc/lib/nvidia v0.1.2\n" +
+			"\tgithub.com/tmc/lib/treesitter v0.1.0\n" +
+			")\n",
+		"examples/go.mod": "module github.com/tmc/lib/examples\n\ngo 1.27.0\n\nrequire github.com/tmc/lib/nvidia v0.1.2\n",
+		"openxla/go.mod":  "module github.com/tmc/lib/openxla\n\ngo 1.27.0\n",
+		"tpu/go.mod":      "module github.com/tmc/lib/tpu\n\ngo 1.27.0\n",
+	}
+	for rel, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte("module test\n\ngo 1.27.0\n"), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	orig := activeGoWork
-	t.Cleanup(func() { activeGoWork = orig })
+	origWork := activeGoWork
+	origMap := moduleGoWorks
+	t.Cleanup(func() {
+		activeGoWork = origWork
+		moduleGoWorks = origMap
+	})
 
 	cleanup, err := initRepoWorkspace(root, false)
 	if err != nil {
@@ -321,52 +346,34 @@ func TestInitRepoWorkspace(t *testing.T) {
 	}
 	defer cleanup()
 
-	raw, err := os.ReadFile(activeGoWork)
+	// Per-module workspace for nvidia contains only nvidia + its transitive repo deps.
+	nvWork := goWorkForModule(filepath.Join(root, "nvidia"))
+	raw, err := os.ReadFile(nvWork)
 	if err != nil {
-		t.Fatalf("read default go.work: %v", err)
+		t.Fatalf("read nvidia go.work: %v", err)
 	}
 	work := string(raw)
-	for _, want := range []string{
-		"/ebpfhost\"",
-		"/egraphcore\"",
-		"/gguf\"",
-		"/treesitter\"",
-		"/nvidia\"",
-		"/nvidia/x/cmd\"",
-		"/nvidia/x/cmd/cudaeval\"",
-		"/nvidia/x/cmd/cudahotswapmcp\"",
-		"/nvidia/x/cmd/cudalspmcp\"",
-	} {
+	for _, want := range []string{"/ebpfhost\"", "/egraphcore\"", "/gguf\"", "/nvidia\""} {
 		if !strings.Contains(work, want) {
-			t.Errorf("default go.work missing %s:\n%s", want, work)
+			t.Errorf("nvidia go.work missing %s:\n%s", want, work)
 		}
 	}
-	for _, unwanted := range []string{"/examples\"", "/openxla\"", "/tpu\""} {
+	for _, unwanted := range []string{"/examples\"", "/openxla\"", "/tpu\"", "/treesitter\"", "replace ("} {
 		if strings.Contains(work, unwanted) {
-			t.Errorf("default go.work unexpectedly contains %s:\n%s", unwanted, work)
+			t.Errorf("nvidia go.work unexpectedly contains %s:\n%s", unwanted, work)
 		}
 	}
 
-	cleanupWithExamples, err := initRepoWorkspace(root, true)
+	// Per-module workspace for cudalspmcp includes treesitter + nvidia + nvidia's transitive deps.
+	lspWork := goWorkForModule(filepath.Join(root, "nvidia", "x", "cmd", "cudalspmcp"))
+	rawLSP, err := os.ReadFile(lspWork)
 	if err != nil {
-		t.Fatalf("initRepoWorkspace(true): %v", err)
+		t.Fatalf("read cudalspmcp go.work: %v", err)
 	}
-	defer cleanupWithExamples()
-
-	rawWithExamples, err := os.ReadFile(activeGoWork)
-	if err != nil {
-		t.Fatalf("read include-examples go.work: %v", err)
-	}
-	workWithExamples := string(rawWithExamples)
-	for _, want := range []string{
-		"/nvidia/x/cmd/cudaeval\"",
-		"/nvidia/x/cmd/cudalspmcp\"",
-		"/examples\"",
-		"/openxla\"",
-		"/tpu\"",
-	} {
-		if !strings.Contains(workWithExamples, want) {
-			t.Errorf("include-examples go.work missing %s:\n%s", want, workWithExamples)
+	workLSP := string(rawLSP)
+	for _, want := range []string{"/cudalspmcp\"", "/treesitter\"", "/nvidia\"", "/ebpfhost\""} {
+		if !strings.Contains(workLSP, want) {
+			t.Errorf("cudalspmcp go.work missing %s:\n%s", want, workLSP)
 		}
 	}
 }
@@ -433,5 +440,148 @@ func TestNestedGoMod(t *testing.T) {
 	res = runNestedGoMod(nvidiaDir)
 	if res.OK || res.Failed != 2 || !strings.Contains(res.Output, "line 6:") || !strings.Contains(res.Output, "line 7:") {
 		t.Fatalf("block relative replace accepted: %+v", res)
+	}
+}
+
+func TestVetTagsZeroBuildsFails(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/m\n\ngo 1.27.0\n")
+	write("p.go", "package m\n")
+	// Tagged file that no hostgate target can build -> 0 builds run.
+	write("plan9_only_test.go", "//go:build plan9 && customtag\n\npackage m\n")
+	targets := []target{{"linux", "amd64"}, {"darwin", "arm64"}}
+
+	res := runVetTags(dir, targets)
+	if res.OK {
+		t.Fatalf("expected 0-build vet-tags with tagged files to fail, got PASS: %+v", res)
+	}
+}
+
+func TestExamplesMissingReplaceFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	for rel, body := range map[string]string{
+		"nvidia/go.mod":   "module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n",
+		"examples/go.mod": "module github.com/tmc/lib/examples\n\ngo 1.27.0\n\nreplace example.com/missing => ../does-not-exist\n",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checks := buildChecks(root, "", "", true, false)
+	var found bool
+	for _, c := range checks {
+		if c.name == "examples/replaces" {
+			found = true
+			res := c.fn()
+			if res.OK {
+				t.Fatalf("examples/replaces unexpectedly passed: %+v", res)
+			}
+			if !strings.Contains(res.Detail, "does-not-exist") {
+				t.Errorf("examples/replaces detail %q missing target path", res.Detail)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing examples/replaces fail-closed check when examples/go.mod has missing local replace")
+	}
+}
+
+func TestPortabilityCheck(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Clean tree with exempt reference script and multi-arch sbsa+x86_64 file.
+	write("nvidia/clean.go", "package nvidia\nconst dirs = \"sbsa-linux x86_64-linux\"\n")
+	write("nvidia/x/cuda/lock/reference/gpu-lock.sh", "#!/bin/sh\n# TEST_GB10_NATIVE\n")
+	write("nvidia/testdata/fixture.go", "package td\nconst s = \"TEST_GB10_NATIVE -arch=sm_121a\"\n")
+
+	res := runPortability(root)
+	if !res.OK {
+		t.Fatalf("clean tree failed portability: %+v", res)
+	}
+
+	// Inject violations (hard-banned + ratchet) and verify each is caught.
+	cases := []struct {
+		name string
+		rel  string
+		body string
+		rule string
+	}{
+		{"hard-banned TEST_GB10_NATIVE", "nvidia/bad4_test.go", "package nvidia\nvar _ = \"TEST_GB10_NATIVE\"\n", "test-gb10-native"},
+		{"ratchet arch-sm121a", "nvidia/bad5.go", "package nvidia\nconst f = \"-arch=sm_121a\"\n", "arch-sm121a"},
+		{"ratchet WithArch(12, 1)", "nvidia/bad6.go", "package nvidia\nvar _ = WithArch(12, 1)\n", "with-arch-12-1"},
+		{"ratchet WithPhysicalArchTarget", "nvidia/bad7.go", "package nvidia\nvar _ = WithPhysicalArchTarget(\"sm_121a\")\n", "with-physical-sm121a"},
+		{"ratchet default GB10", "nvidia/bad8.go", "package nvidia\nconst g = \"NVIDIA GB10\"\n", "default-gb10"},
+		{"ratchet != sm_121", "nvidia/bad9.go", "package nvidia\nvar _ = arch != \"sm_121a\"\n", "not-eq-sm121"},
+		{"ratchet versioned cuda", "nvidia/bad10.go", "package nvidia\nconst c = \"/usr/local/cuda-12.8/bin\"\n", "cuda-versioned-path"},
+		{"ratchet bare sbsa-linux", "nvidia/bad11.go", "package nvidia\nconst p = \"/usr/local/cuda/targets/sbsa-linux/include\"\n", "bare-sbsa-linux"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := t.TempDir()
+			p := filepath.Join(sub, filepath.FromSlash(tc.rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got := runPortability(sub)
+			if got.OK {
+				t.Fatalf("injected %s was not caught", tc.rule)
+			}
+			if !strings.Contains(got.Output, "["+tc.rule+"]") {
+				t.Errorf("output %q does not name rule %q", got.Output, tc.rule)
+			}
+		})
+	}
+}
+
+func TestLockPortability(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("GPU_LOCKDIR", "")
+	t.Setenv("GPU_LOCK_HELD", "")
+	t.Setenv("CUDA_VISIBLE_DEVICES", "")
+	dir := lock.DefaultDir()
+	if strings.Contains(dir, "ml-explore") {
+		t.Fatalf("lock.DefaultDir() = %q, must not contain ml-explore", dir)
+	}
+	ctx := context.Background()
+	t.Setenv("CUDA_VISIBLE_DEVICES", "0")
+	h0, err := lock.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("Acquire(device 0): %v", err)
+	}
+	defer h0.Close()
+	t.Setenv("CUDA_VISIBLE_DEVICES", "1")
+	h1, err := lock.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("Acquire(device 1): %v", err)
+	}
+	defer h1.Close()
+	if strings.Contains(h0.Dir(), "ml-explore") || strings.Contains(h1.Dir(), "ml-explore") {
+		t.Fatalf("device lock dirs must not contain ml-explore: %q, %q", h0.Dir(), h1.Dir())
+	}
+	if h0.Dir() == h1.Dir() {
+		t.Fatalf("distinct CUDA_VISIBLE_DEVICES produced identical lock dir: %q", h0.Dir())
 	}
 }
