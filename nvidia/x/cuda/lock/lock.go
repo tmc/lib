@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,46 +57,229 @@ var (
 	restoreHook  func(aside string) // testing hook for deterministic restore failure simulation
 )
 
-// DefaultDir returns the default lock directory.
+// DefaultDir returns the default host-wide lock directory:
+//
+//  1. $GPU_LOCKDIR when non-empty,
+//  2. $XDG_RUNTIME_DIR/cuda-gpu-lock/lock when XDG_RUNTIME_DIR is set,
+//  3. <os.TempDir()>/cuda-gpu-lock-<uid>/lock otherwise.
 func DefaultDir() string {
 	return defaultDir(os.Getenv)
 }
 
 // IsDefaultDir reports whether dir, a canonical path as returned by
-// [Handle.Dir], names the current default lock directory.
-// The comparison resolves symbolic links in the default directory's parent,
+// [Handle.Dir], names one of the current default lock directories (including
+// per-device directories resolved from CUDA_VISIBLE_DEVICES).
+// The comparison resolves symbolic links in each default directory's parent,
 // as [Acquire] does.
 func IsDefaultDir(dir string) bool {
 	return isDefaultDir(dir)
 }
 
+func tempBaseDir(env func(string) string) string {
+	tmp := ""
+	if env != nil {
+		tmp = env("TMPDIR")
+	}
+	if tmp == "" {
+		tmp = os.TempDir()
+	}
+	return filepath.Join(tmp, fmt.Sprintf("cuda-gpu-lock-%d", os.Getuid()))
+}
+
 func defaultDir(env func(string) string) string {
-	if dir := env("GPU_LOCKDIR"); dir != "" {
-		return dir
+	if env != nil {
+		if dir := env("GPU_LOCKDIR"); dir != "" {
+			return dir
+		}
+		if xdg := env("XDG_RUNTIME_DIR"); xdg != "" {
+			return filepath.Join(xdg, "cuda-gpu-lock", "lock")
+		}
 	}
-	home := env("HOME")
-	if home == "" {
-		home = "/tmp"
+	return filepath.Join(tempBaseDir(env), "lock")
+}
+
+// defaultDirs returns the canonical list of default lock directories for env.
+// When CUDA_VISIBLE_DEVICES names a concrete device list, it returns one sorted
+// per-device directory per unique device under filepath.Dir(defaultDir(env)).
+// Otherwise it returns the single host-wide defaultDir(env).
+func defaultDirs(env func(string) string) []string {
+	hostDir := defaultDir(env)
+	if env != nil {
+		if devs := parseCUDAVisibleDevices(env("CUDA_VISIBLE_DEVICES")); len(devs) > 0 {
+			return deviceLockDirs(filepath.Dir(hostDir), devs)
+		}
 	}
-	return filepath.Join(home, "ml-explore", ".gpu-lock", "lock")
+	return []string{hostDir}
+}
+
+func isTempFallbackPath(dir string, env func(string) string) bool {
+	base := filepath.Clean(tempBaseDir(env))
+	clean := filepath.Clean(dir)
+	return clean == base || strings.HasPrefix(clean, base+string(filepath.Separator))
+}
+
+func parseCUDAVisibleDevices(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "all") || raw == "-1" || strings.EqualFold(raw, "NoDevFiles") {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if part == "-1" || strings.EqualFold(part, "NoDevFiles") {
+			break
+		}
+		if strings.EqualFold(part, "all") {
+			return nil
+		}
+		if s := sanitizeDeviceID(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return sortUnique(out)
+}
+
+func normalizeDevices(ids []string) []string {
+	var out []string
+	for _, raw := range ids {
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if s := sanitizeDeviceID(part); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return sortUnique(out)
+}
+
+func sanitizeDeviceID(id string) string {
+	var b strings.Builder
+	b.Grow(len(id))
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
+func sortUnique(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	sort.Strings(in)
+	w := 1
+	for i := 1; i < len(in); i++ {
+		if in[i] != in[w-1] {
+			in[w] = in[i]
+			w++
+		}
+	}
+	return in[:w]
+}
+
+func deviceLockDirs(base string, devs []string) []string {
+	dirs := make([]string, 0, len(devs))
+	for _, d := range devs {
+		dirs = append(dirs, filepath.Join(base, "dev-"+d, "lock"))
+	}
+	return dirs
+}
+
+// Disabled reports whether cooperative host locking is bypassed via
+// GPU_LOCK_DISABLED, CUDATEST_NO_LOCK, or an external exclusive scheduler
+// (SLURM_JOB_ID, KUBERNETES_SERVICE_HOST) unless GPU_LOCK_REQUIRE=1.
+func Disabled(env func(string) string) bool {
+	if env == nil {
+		return false
+	}
+	if strings.TrimSpace(env("GPU_LOCK_REQUIRE")) == "1" {
+		return false
+	}
+	for _, key := range []string{
+		"GPU_LOCK_DISABLED",
+		"CUDATEST_NO_LOCK",
+		"SLURM_JOB_ID",
+		"KUBERNETES_SERVICE_HOST",
+	} {
+		if strings.TrimSpace(env(key)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Ensure returns a live lease: a no-op Handle when [Disabled](os.Getenv) is
+// true, otherwise [Acquire](ctx, opts...) (reusing an inherited GPU_LOCK_HELD
+// lease if present, or acquiring a Go-native lock and exporting GPU_LOCK_HELD
+// to child processes).
+func Ensure(ctx context.Context, opts ...Option) (*Handle, error) {
+	if Disabled(os.Getenv) {
+		return &Handle{noop: true}, nil
+	}
+	return Acquire(ctx, opts...)
 }
 
 // Option configures lock acquisition.
 type Option func(*config)
 
 type config struct {
-	dir          string
-	label        string
-	pollInterval time.Duration
-	maxHold      time.Duration
-	noReclaim    bool
+	dir           string
+	devices       []string
+	hostExclusive bool
+	label         string
+	pollInterval  time.Duration
+	maxHold       time.Duration
+	noReclaim     bool
 }
 
-// WithDir sets the target lock directory.
+// WithDir sets the target lock directory verbatim, taking precedence over
+// [WithHostExclusive], [WithDevices], and CUDA_VISIBLE_DEVICES.
 func WithDir(dir string) Option {
 	return func(c *config) {
 		c.dir = dir
 	}
+}
+
+// WithDevices scopes acquisition to the named GPU identifiers (for example
+// UUIDs or CUDA_VISIBLE_DEVICES tokens). Multiple devices are sorted,
+// deduplicated, and acquired in canonical order to prevent deadlocks, and
+// released in reverse order.
+func WithDevices(ids ...string) Option {
+	return func(c *config) {
+		c.devices = normalizeDevices(ids)
+	}
+}
+
+// WithHostExclusive acquires the host-wide exclusive lock (for full-host
+// benchmarks, power/thermal/NVLink sweeps, or regression runners), taking
+// precedence over [WithDevices] and CUDA_VISIBLE_DEVICES.
+func WithHostExclusive() Option {
+	return func(c *config) {
+		c.hostExclusive = true
+	}
+}
+
+func resolveDirs(cfg config, env func(string) string) []string {
+	if cfg.dir != "" {
+		return []string{cfg.dir}
+	}
+	if cfg.hostExclusive {
+		return []string{defaultDir(env)}
+	}
+	if len(cfg.devices) > 0 {
+		return deviceLockDirs(filepath.Dir(defaultDir(env)), cfg.devices)
+	}
+	return defaultDirs(env)
 }
 
 // WithLabel sets a descriptive human label for the lock holder.
@@ -128,34 +312,66 @@ func WithMaxHold(d time.Duration) Option {
 // Publication failure leaves the owned directory in place for inspection.
 func WithNoReclaim() Option { return func(c *config) { c.noReclaim = true } }
 
-// A Handle represents an acquired GPU lock.
+// A Handle represents an acquired GPU lock (or a no-op lease from [Ensure]
+// when locking is disabled).
 type Handle struct {
 	mu       sync.Mutex
 	dir      string
 	owner    Owner
 	released bool
 	isNested bool
+	noop     bool
 	hold     *dirHold
+	children []*Handle
 	// poll is the Acquire poll interval. Release waits for the guard at the
 	// shorter of poll and DefaultPollInterval, so that contenders polling
 	// faster than the default cannot starve it.
 	poll time.Duration
 }
 
-// Dir returns the directory path of the acquired lock, with symbolic links
-// in its parent resolved.
+// Dir returns the primary (first) directory path of the acquired lock, with
+// symbolic links in its parent resolved. It returns "" for a nil or no-op
+// handle.
 func (h *Handle) Dir() string {
+	if h == nil {
+		return ""
+	}
 	return h.dir
+}
+
+// Dirs returns all lock directory paths held by this handle, in canonical
+// acquisition order. It returns nil for a nil or no-op handle.
+func (h *Handle) Dirs() []string {
+	if h == nil || h.noop {
+		return nil
+	}
+	if len(h.children) > 0 {
+		dirs := make([]string, len(h.children))
+		for i, c := range h.children {
+			dirs[i] = c.dir
+		}
+		return dirs
+	}
+	if h.dir == "" {
+		return nil
+	}
+	return []string{h.dir}
 }
 
 // Owner returns the owner information recorded for this lock hold.
 func (h *Handle) Owner() Owner {
+	if h == nil {
+		return Owner{}
+	}
 	return h.owner
 }
 
 // IsNested returns true if this handle was acquired re-entrantly within the
 // same process or inherited from an ancestor process holding GPU_LOCK_HELD.
 func (h *Handle) IsNested() bool {
+	if h == nil {
+		return false
+	}
 	return h.isNested
 }
 
@@ -178,6 +394,19 @@ func (h *Handle) Release() (retErr error) {
 	defer h.mu.Unlock()
 	if h.released {
 		return nil
+	}
+	if h.noop {
+		h.released = true
+		return nil
+	}
+	if len(h.children) > 0 {
+		for i := len(h.children) - 1; i >= 0; i-- {
+			retErr = errors.Join(retErr, h.children[i].Release())
+		}
+		if retErr == nil {
+			h.released = true
+		}
+		return retErr
 	}
 	processMu.Lock()
 	hold := processHolds[h.dir]
@@ -364,9 +593,46 @@ type acquireGuardOps struct {
 	close  func(*os.File) error
 }
 
+func acquireMulti(ctx context.Context, ops acquireGuardOps, cfg config, dirs []string) (*Handle, error) {
+	acquired := make([]*Handle, 0, len(dirs))
+	for _, dir := range dirs {
+		subOpts := []Option{
+			WithDir(dir),
+			WithLabel(cfg.label),
+			WithPollInterval(cfg.pollInterval),
+			WithMaxHold(cfg.maxHold),
+		}
+		if cfg.noReclaim {
+			subOpts = append(subOpts, WithNoReclaim())
+		}
+		h, err := acquire(ctx, ops, subOpts...)
+		if err != nil {
+			var rollbackErr error
+			for i := len(acquired) - 1; i >= 0; i-- {
+				rollbackErr = errors.Join(rollbackErr, acquired[i].Release())
+			}
+			return nil, errors.Join(err, rollbackErr)
+		}
+		acquired = append(acquired, h)
+	}
+	allNested := true
+	for _, h := range acquired {
+		if !h.isNested {
+			allNested = false
+			break
+		}
+	}
+	return &Handle{
+		dir:      acquired[0].dir,
+		owner:    acquired[0].owner,
+		isNested: allNested,
+		children: acquired,
+		poll:     cfg.pollInterval,
+	}, nil
+}
+
 func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *Handle, retErr error) {
 	cfg := config{
-		dir:          DefaultDir(),
 		label:        os.Getenv("GPU_LOCK_LABEL"),
 		pollInterval: DefaultPollInterval,
 		maxHold:      DefaultMaxHold,
@@ -381,7 +647,17 @@ func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *
 		cfg.pollInterval = DefaultPollInterval
 	}
 
-	if err := os.MkdirAll(filepath.Dir(cfg.dir), 0755); err != nil {
+	dirs := resolveDirs(cfg, os.Getenv)
+	if len(dirs) > 1 {
+		return acquireMulti(ctx, ops, cfg, dirs)
+	}
+	cfg.dir = dirs[0]
+
+	perm := os.FileMode(0755)
+	if isTempFallbackPath(cfg.dir, os.Getenv) {
+		perm = 0700
+	}
+	if err := os.MkdirAll(filepath.Dir(cfg.dir), perm); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrParentUnwritable, err)
 	}
 	g, err := openNamespace(cfg.dir)
@@ -783,12 +1059,24 @@ func clearAdmissionAuthority(h *Handle) {
 }
 
 func isDefaultDir(dir string) bool {
-	abs, err := filepath.Abs(DefaultDir())
+	for _, d := range defaultDirs(os.Getenv) {
+		if canonicalLockDir(d) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalLockDir(dir string) string {
+	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return false
+		return ""
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
-	return err == nil && dir == filepath.Join(parent, filepath.Base(abs))
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(parent, filepath.Base(abs))
 }
 
 // reclaim atomically moves staleDir aside, verifies that its owner file still

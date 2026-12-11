@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -68,17 +69,26 @@ func run(index uint32, source, out string) error {
 }
 
 func runWith(index uint32, source, out string, query func(uint32, string, int) (receipt, error)) error {
+	return runWithContext(context.Background(), index, source, out, query)
+}
+
+func runWithContext(ctx context.Context, index uint32, source, out string, query func(uint32, string, int) (receipt, error)) (retErr error) {
 	if source == "" || out == "" {
 		return errors.New("source identity and output path required")
 	}
 	if _, err := hex.DecodeString(source); err != nil || len(source) != 40 && len(source) != 64 {
 		return errors.New("source must be a commit or SHA256 digest")
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	handle, err := lock.Ensure(ctx, lock.WithLabel("nvmlrecord"))
 	if err != nil {
-		return fmt.Errorf("inherit gpu lock: %w", err)
+		return fmt.Errorf("ensure gpu lock: %w", err)
 	}
-	r, queryErr := query(index, source, owner.PID)
+	defer func() {
+		if closeErr := handle.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("release gpu lock: %w", closeErr))
+		}
+	}()
+	r, queryErr := query(index, source, handle.Owner().PID)
 	r.Complete = queryErr == nil
 	if queryErr != nil {
 		r.Failure = queryErr.Error()

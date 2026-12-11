@@ -8,7 +8,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,57 +29,53 @@ func TestActualLockAdmissionBeforeBackend(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	t.Setenv("GPU_LOCKDIR", dir)
-	t.Setenv("GPU_LOCK_HELD", strconv.Itoa(os.Getpid()))
-	dead := exec.Command("/usr/bin/true")
-	if err := dead.Start(); err != nil {
+	foreignDir := filepath.Join(t.TempDir(), "lock")
+	if err := os.Mkdir(foreignDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	deadPID := dead.Process.Pid
-	if err := dead.Wait(); err != nil {
+	foreignOwner := lock.Owner{PID: os.Getpid(), Host: "foreign-host", Epoch: time.Now().Unix(), At: time.Now(), Label: "CPU fixture"}
+	if err := os.WriteFile(filepath.Join(foreignDir, "owner"), []byte(foreignOwner.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	deadDir := filepath.Join(t.TempDir(), "lock")
-	if err := os.Mkdir(deadDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	host, _ := os.Hostname()
-	host = strings.SplitN(host, ".", 2)[0]
+	freshDir := filepath.Join(t.TempDir(), "lock")
 	for _, tt := range []struct {
-		name, held, dir, host string
-		pid                   int
-		want                  bool
+		name     string
+		held     string
+		dir      string
+		disabled string
+		want     bool
+		wantPID  int
 	}{
-		{"missing", "", dir, "", 0, false},
-		{"foreign-pid", strconv.Itoa(deadPID), dir, "", 0, false},
-		{"dead", strconv.Itoa(deadPID), deadDir, host, deadPID, false},
-		{"foreign-host", strconv.Itoa(os.Getpid()), deadDir, "foreign-host", os.Getpid(), false},
-		{"current", strconv.Itoa(os.Getpid()), dir, "", 0, true},
+		{"foreign-host", strconv.Itoa(os.Getpid()), foreignDir, "", false, 0},
+		{"inherited", strconv.Itoa(os.Getpid()), dir, "", true, os.Getpid()},
+		{"standalone-ensure", "", freshDir, "", true, os.Getpid()},
+		{"disabled", "", foreignDir, "1", true, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("GPU_LOCK_HELD", tt.held)
 			t.Setenv("GPU_LOCKDIR", tt.dir)
-			if tt.pid != 0 {
-				o := lock.Owner{PID: tt.pid, Host: tt.host, Epoch: time.Now().Unix(), At: time.Now(), Label: "CPU fixture"}
-				if err := os.WriteFile(filepath.Join(tt.dir, "owner"), []byte(o.String()), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			t.Setenv("GPU_LOCK_DISABLED", tt.disabled)
+			t.Setenv("CUDATEST_NO_LOCK", "")
+			t.Setenv("SLURM_JOB_ID", "")
+			t.Setenv("KUBERNETES_SERVICE_HOST", "")
+			t.Setenv("GPU_LOCK_REQUIRE", "")
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
 			calls := 0
 			out := filepath.Join(t.TempDir(), "receipt.json")
-			err := runWith(0, strings.Repeat("a", 64), out, func(_ uint32, _ string, pid int) (receipt, error) {
+			err := runWithContext(ctx, 0, strings.Repeat("a", 64), out, func(_ uint32, _ string, pid int) (receipt, error) {
 				calls++
-				if pid != os.Getpid() {
-					t.Fatal("unbound lock owner")
+				if pid != tt.wantPID {
+					t.Fatalf("lock pid = %d, want %d", pid, tt.wantPID)
 				}
 				return receipt{LockPID: pid}, nil
 			})
 			if tt.want {
 				if err != nil || calls != 1 {
-					t.Fatalf("positive %v calls%d", err, calls)
+					t.Fatalf("positive %v calls=%d", err, calls)
 				}
 			} else if err == nil || calls != 0 {
-				t.Fatalf("backend reached before lease validation: %v calls%d", err, calls)
+				t.Fatalf("backend reached before lease validation: %v calls=%d", err, calls)
 			}
 		})
 	}

@@ -15,15 +15,17 @@ var ErrNotInherited = errors.New("cudalock: lock not inherited")
 // exported to this one, as the host's gpu-lock script and [Run] do.
 //
 // env is the environment lookup, normally os.Getenv. GPU_LOCK_HELD must be
-// the holder's pid, the lock directory (GPU_LOCKDIR, or the default under
-// HOME) must hold an owner record naming that pid, and that process must be
-// alive. Verification does not wait for the namespace guard or process state.
-// A busy or unavailable check returns ErrNotInherited because ownership is
-// unverified; it does not establish that no owner exists. The caller may retry.
-// Anything else is ErrNotInherited. In particular GPU_LOCK_HELD=1
-// names no holder and is refused: the variable carries identity, not
-// presence, and "1" set by hand says nothing about whether a lock is held.
-func Inherited(env func(string) string) (owner Owner, retErr error) {
+// the holder's pid, every resolved default lock directory (GPU_LOCKDIR,
+// XDG_RUNTIME_DIR, or the per-user temp fallback, scoped per device when
+// CUDA_VISIBLE_DEVICES names a concrete device list) must hold an owner record
+// naming that pid, and that process must be alive. Verification does not wait
+// for the namespace guard or process state. A busy or unavailable check returns
+// ErrNotInherited because ownership is unverified; it does not establish that
+// no owner exists. The caller may retry. Anything else is ErrNotInherited. In
+// particular GPU_LOCK_HELD=1 names no holder and is refused: the variable
+// carries identity, not presence, and "1" set by hand says nothing about
+// whether a lock is held.
+func Inherited(env func(string) string) (Owner, error) {
 	if env == nil {
 		return Owner{}, fmt.Errorf("%w: no environment", ErrNotInherited)
 	}
@@ -32,7 +34,21 @@ func Inherited(env func(string) string) (owner Owner, retErr error) {
 	if err != nil || pid <= 0 {
 		return Owner{}, fmt.Errorf("%w: GPU_LOCK_HELD is %q, want the holder's pid", ErrNotInherited, held)
 	}
-	dir := defaultDir(env)
+	dirs := defaultDirs(env)
+	var first Owner
+	for i, dir := range dirs {
+		o, err := inheritedDir(dir, pid)
+		if err != nil {
+			return Owner{}, err
+		}
+		if i == 0 {
+			first = o
+		}
+	}
+	return first, nil
+}
+
+func inheritedDir(dir string, pid int) (owner Owner, retErr error) {
 	g, err := openNamespace(dir)
 	if err != nil {
 		return Owner{}, fmt.Errorf("%w: %w", ErrNotInherited, err)

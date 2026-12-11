@@ -56,12 +56,12 @@ func TestInheritedRefuses(t *testing.T) {
 	}
 	writeOwner(t, deadDir, dead.Process.Pid)
 
-	home := t.TempDir()
-	homeDir := filepath.Join(home, "ml-explore", ".gpu-lock", "lock")
-	if err := os.MkdirAll(homeDir, 0755); err != nil {
+	xdg := t.TempDir()
+	xdgDir := filepath.Join(xdg, "cuda-gpu-lock", "lock")
+	if err := os.MkdirAll(xdgDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	writeOwner(t, homeDir, self)
+	writeOwner(t, xdgDir, self)
 
 	foreignDir := filepath.Join(t.TempDir(), "lock")
 	if err := os.Mkdir(foreignDir, 0755); err != nil {
@@ -87,7 +87,7 @@ func TestInheritedRefuses(t *testing.T) {
 		{"dead holder", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(dead.Process.Pid), "GPU_LOCKDIR": deadDir}, false},
 		{"foreign host with live local pid", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "GPU_LOCKDIR": foreignDir}, false},
 		{"held", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "GPU_LOCKDIR": dir}, true},
-		{"held, default dir under HOME", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "HOME": home}, true},
+		{"held, default dir under XDG_RUNTIME_DIR", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "XDG_RUNTIME_DIR": xdg}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Inherited(mapEnv(tc.env))

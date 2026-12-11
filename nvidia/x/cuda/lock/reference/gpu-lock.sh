@@ -61,7 +61,8 @@
 # redirected: a background process group reading the tty is stopped by SIGTTIN.
 #
 # Env:
-#   GPU_LOCKDIR        lock directory (default $HOME/ml-explore/.gpu-lock/lock)
+#   GPU_LOCKDIR        lock directory (default: $XDG_RUNTIME_DIR/cuda-gpu-lock/lock,
+#                      or ${TMPDIR:-/tmp}/cuda-gpu-lock-$(id -u)/lock)
 #   GPU_LOCK_MAXHOLD   warn about a lock held longer than this many seconds
 #                      (3600). Warning only: it never authorizes a reclaim.
 #   GPU_LOCK_POLL      whole seconds between acquire attempts (3)
@@ -109,7 +110,15 @@
 #                      a value the lock does not corroborate is ignored.
 set -euo pipefail
 
-LOCKDIR="${GPU_LOCKDIR:-$HOME/ml-explore/.gpu-lock/lock}"
+LOCKDIR_MODE=""
+if [ -n "${GPU_LOCKDIR:-}" ]; then
+  LOCKDIR="$GPU_LOCKDIR"
+elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+  LOCKDIR="$XDG_RUNTIME_DIR/cuda-gpu-lock/lock"
+else
+  LOCKDIR="${TMPDIR:-/tmp}/cuda-gpu-lock-$(id -u)/lock"
+  LOCKDIR_MODE=0700
+fi
 MAXHOLD="${GPU_LOCK_MAXHOLD:-3600}"
 POLL="${GPU_LOCK_POLL:-3}"
 MAXWAIT="${GPU_LOCK_MAXWAIT:-0}"
@@ -203,7 +212,12 @@ if [ "$LOCKDIR" = / ]; then echo "gpu-lock: lock cannot be a filesystem root" >&
 # instead. (This is exactly how a stale macOS default wedged four lanes on
 # 2026-08-28: /Users does not exist on Linux.)
 PARENT=$(dirname "$LOCKDIR")
-if ! mkdir -p "$PARENT" 2>/dev/null || [ ! -w "$PARENT" ]; then
+if [ -n "$LOCKDIR_MODE" ]; then
+  mkdir_cmd=(mkdir -p -m "$LOCKDIR_MODE")
+else
+  mkdir_cmd=(mkdir -p)
+fi
+if ! "${mkdir_cmd[@]}" "$PARENT" 2>/dev/null || [ ! -w "$PARENT" ]; then
   echo "gpu-lock: cannot use lock parent '$PARENT' (missing or unwritable)." >&2
   echo "gpu-lock: set GPU_LOCKDIR to a writable path. Refusing to spin." >&2
   exit 2
