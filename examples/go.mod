@@ -3,7 +3,7 @@ module github.com/tmc/lib/examples
 go 1.27.0
 
 require (
-	github.com/ebitengine/purego v0.11.1
+	github.com/ebitengine/purego v0.11.3
 	github.com/google/pprof v0.0.0-20260906184651-6331bc6350fe
 	github.com/tmc/apple v0.6.18
 	github.com/tmc/fuzztape v0.3.0
