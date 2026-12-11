@@ -140,6 +140,19 @@ func TestTensorMapRejectedFields(t *testing.T) {
 	}
 }
 
+func TestPrepackRejectsNonexistentSM90f(t *testing.T) {
+	b := tensorBox()
+	if err := b.Validate("sm_90f"); err == nil {
+		t.Errorf("BoxDescriptor.Validate(\"sm_90f\") = nil, want error (Hopper has no family target)")
+	}
+	if err := b.ValidateTensorMap("sm_90f", nnquant.TensorMapTiledLoad); err == nil {
+		t.Errorf("BoxDescriptor.ValidateTensorMap(\"sm_90f\") = nil, want error (Hopper has no family target)")
+	}
+	if _, err := nnquant.NewLayoutTransformer("sm_90f", nnquant.TypeFloat16); err == nil {
+		t.Errorf("NewLayoutTransformer(\"sm_90f\") = nil, want error (Hopper has no family target)")
+	}
+}
+
 func TestHostDescriptorMalformedStorage(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

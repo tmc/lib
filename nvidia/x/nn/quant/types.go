@@ -122,7 +122,7 @@ func parsePrepackSM(arch string) (cuda.SM, error) {
 		return cuda.SM{}, fmt.Errorf("cudaprepack: unsupported target architecture %q", arch)
 	}
 	sm, err := cuda.ParseSM(arch)
-	if err != nil || sm.Target() != arch || !sm.AtLeast(9, 0) {
+	if err != nil || sm.Target() != arch || !sm.AtLeast(9, 0) || (sm.Suffix == "f" && sm.Major < 10) {
 		return cuda.SM{}, fmt.Errorf("cudaprepack: unsupported target architecture %q", arch)
 	}
 	if _, err := devicetable.LookupProfile(sm.ArchAccelerated().Target()); err != nil {
