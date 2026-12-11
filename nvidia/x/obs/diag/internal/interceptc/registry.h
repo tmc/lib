@@ -21,7 +21,12 @@
 #define CUDAINTERCEPT_REPLAY_CANDIDATE "040710b55474fdbfbcf703b6d8258ac0cc9776d97e82ad7b4e37dabb961f6c4a"
 #define CUDAINTERCEPT_REPLAY_NVRTC "64db9c3fc128f4a57a22c314fda08831a8e3a725d439a70076a0fb98f7bea1b7"
 #define CUDAINTERCEPT_REPLAY_BUILTINS "84f1c5031bfe1146375b367b2c7fb8d31ea00430be7172177eeb5d04ab813b69"
-#define CUDAINTERCEPT_REPLAY_FLAGS "--gpu-architecture=sm_121 --std=c++17 --fmad=false --ftz=false"
+#ifndef CUDAINTERCEPT_REPLAY_TARGET
+#define CUDAINTERCEPT_REPLAY_TARGET "sm_121"
+#endif
+#define CUDAINTERCEPT_REPLAY_FLAGS_PREFIX "--gpu-architecture="
+#define CUDAINTERCEPT_REPLAY_FLAGS_SUFFIX " --std=c++17 --fmad=false --ftz=false"
+#define CUDAINTERCEPT_REPLAY_FLAGS CUDAINTERCEPT_REPLAY_FLAGS_PREFIX CUDAINTERCEPT_REPLAY_TARGET CUDAINTERCEPT_REPLAY_FLAGS_SUFFIX
 
 /* Fixed-width values; device addresses below are not host pointers. */
 struct cudaintercept_replay_v1 {
@@ -38,7 +43,7 @@ struct cudaintercept_replay_v1 {
     uint32_t grid[3], block[3], shared_bytes, workspace_bytes;
     uint32_t capture;             /* 0 unknown, 1 ordinary noncapture, 2 capture, 3 graph execution/mutation */
     uint32_t caller_owned;        /* 1: caller asserts lifetime below; 0 unknown */
-    char population[64], target[16]; /* exact finite population, sm_121 */
+    char population[64], target[16]; /* exact finite population, sm_<arch> */
     char baseline[65], candidate[65], nvrtc[65], builtins[65], flags[80];
 };
 

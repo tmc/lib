@@ -9,21 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 // FindNvdisasm locates the nvdisasm toolchain executable.
 func FindNvdisasm() (string, error) {
-	for _, cand := range []string{
-		"nvdisasm",
-		"/usr/local/cuda-13.5/bin/nvdisasm",
-		"/usr/local/cuda/bin/nvdisasm",
-	} {
-		if path, err := exec.LookPath(cand); err == nil {
-			return path, nil
-		}
-	}
-	return "", fmt.Errorf("nvdisasm toolchain binary not found on host")
+	return cudatool.LookTool("nvdisasm", "")
 }
 
 // VerifyEncodingNvdisasm verifies that enc disassembles into a valid sm_120 instruction

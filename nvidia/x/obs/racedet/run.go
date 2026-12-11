@@ -10,6 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	rawnvjitlink "github.com/tmc/lib/nvidia/nvjitlink"
 	"github.com/tmc/lib/nvidia/x/compile/nvjitlink"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
@@ -20,7 +21,7 @@ type Launch struct {
 	Block       Dim3
 	SharedBytes int              // dynamic shared memory bytes
 	Args        []unsafe.Pointer // kernel arguments, as for driver.Function.LaunchKernel
-	Arch        string           // nvJitLink target; "" means sm_121a
+	Arch        string           // nvJitLink target; "" probes the current CUDA device
 	Capacity    int              // events the trace buffer holds; 0 means 1<<16
 }
 
@@ -158,13 +159,40 @@ func traceModule(src string, l Launch) (*Trace, error) {
 	return dec, nil
 }
 
+// resolveArch returns the nvJitLink target architecture. If arch is non-empty,
+// it is validated via [cuda.ParseSM]; otherwise the current CUDA context's
+// device is probed.
+func resolveArch(arch string) (string, error) {
+	if arch != "" {
+		sm, err := cuda.ParseSM(arch)
+		if err != nil {
+			return "", fmt.Errorf("racedet run: %w", err)
+		}
+		return sm.Target(), nil
+	}
+	dev, err := driver.CtxGetDevice()
+	if err != nil {
+		return "", fmt.Errorf("racedet run: query current CUDA device: %w", err)
+	}
+	major, err := dev.Attribute(driver.DevAttrComputeCapabilityMajor)
+	if err != nil {
+		return "", fmt.Errorf("racedet run: query compute capability major: %w", err)
+	}
+	minor, err := dev.Attribute(driver.DevAttrComputeCapabilityMinor)
+	if err != nil {
+		return "", fmt.Errorf("racedet run: query compute capability minor: %w", err)
+	}
+	return cuda.SM{Major: int(major), Minor: int(minor)}.ArchAccelerated().Target(), nil
+}
+
 // load links a PTX module for arch and loads it into the current context.
 func load(src, arch string) (*driver.Module, error) {
-	if arch == "" {
-		arch = "sm_121a"
+	target, err := resolveArch(arch)
+	if err != nil {
+		return nil, err
 	}
 	res, err := nvjitlink.LinkWithOptions([]nvjitlink.Input{{Name: "racedet.ptx", Kind: rawnvjitlink.InputPtx, Data: []byte(src)}},
-		nvjitlink.WithArch(arch))
+		nvjitlink.WithArch(target))
 	if err != nil {
 		if res != nil && res.ErrorLog != "" {
 			return nil, fmt.Errorf("racedet run: link: %w\n%s", err, res.ErrorLog)

@@ -125,11 +125,11 @@ func TestPairedTimingL2Native(t *testing.T) {
 	// Repeated cold runs agree within about 1%, so 0.95 separates them.
 	// The control runs at n = 2^20: at 2^19 the reset-less run was only
 	// 10% below cold, at 2^20 18%.
-	if dev, _, err := openLockedDevice(); err == nil {
+	if dev, _, closeDev, err := openLockedDevice(context.Background(), cudalock.WithLabel("kernelcheck-l2")); err == nil {
 		l2, _ := dev.Attribute(driver.DevAttrL2CacheSize)
 		pool, _ := dev.Attribute(driver.DevAttrMaxPersistingL2CacheSize)
 		t.Logf("L2 %d bytes, max persisting %d bytes", l2, pool)
-		_ = dev.Close()
+		closeDev()
 	}
 	clean := measure("plain flushed", plain, small, PairedTimingConfig{L2: receipt.L2Flushed})
 	guarded := measure("evict_last+pool flushed", evict, small,

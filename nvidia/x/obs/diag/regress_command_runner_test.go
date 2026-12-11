@@ -380,25 +380,13 @@ func TestReadExecutionSpecEnforcesPublicBounds(t *testing.T) {
 
 func TestCommandRunnerRequiresInheritedLockBeforeGPUExec(t *testing.T) {
 	lockDir := t.TempDir()
-	home := t.TempDir()
-	canonical := filepath.Join(home, "ml-explore", ".gpu-lock", "lock")
-	if err := os.MkdirAll(canonical, 0700); err != nil {
-		t.Fatal(err)
-	}
-	host, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dot := strings.IndexByte(host, '.'); dot >= 0 {
-		host = host[:dot]
-	}
-	owner := fmt.Sprintf("pid=%d host=%s label=fixture epoch=1 at=%s\n", os.Getpid(), host, time.Now().Format(time.RFC3339))
-	if err := os.WriteFile(filepath.Join(lockDir, "owner"), []byte(owner), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	t.Setenv("GPU_LOCK_HELD", fmt.Sprint(os.Getpid()))
+	t.Setenv("GPU_LOCK_DISABLED", "")
+	t.Setenv("CUDATEST_NO_LOCK", "")
+	t.Setenv("SLURM_JOB_ID", "")
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	t.Setenv("GPU_LOCKDIR", lockDir)
+	t.Setenv("GPU_LOCK_HELD", "")
+
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -419,16 +407,17 @@ func TestCommandRunnerRequiresInheritedLockBeforeGPUExec(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := NewCommandReplayRunner(plan, spec); err == nil {
-		t.Fatal("valid ambient decoy lock accepted without canonical HOME owner record")
+		t.Fatal("GPU execution accepted without valid inherited lock owner record")
+	}
+
+	t.Setenv("GPU_LOCK_DISABLED", "1")
+	if _, err := NewCommandReplayRunner(plan, spec); err != nil {
+		t.Fatalf("GPU_LOCK_DISABLED=1 should bypass lock requirement: %v", err)
 	}
 }
 
-func TestCommandRunnerUsesCanonicalHomeLockDespiteAmbientOverride(t *testing.T) {
-	home := t.TempDir()
-	canonical := filepath.Join(home, "ml-explore", ".gpu-lock", "lock")
-	if err := os.MkdirAll(canonical, 0700); err != nil {
-		t.Fatal(err)
-	}
+func TestCommandRunnerHonorsGPULockDirOverride(t *testing.T) {
+	lockDir := t.TempDir()
 	host, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
@@ -437,12 +426,14 @@ func TestCommandRunnerUsesCanonicalHomeLockDespiteAmbientOverride(t *testing.T) 
 		host = host[:dot]
 	}
 	owner := fmt.Sprintf("pid=%d host=%s label=fixture epoch=1 at=%s\n", os.Getpid(), host, time.Now().Format(time.RFC3339))
-	if err := os.WriteFile(filepath.Join(canonical, "owner"), []byte(owner), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(lockDir, "owner"), []byte(owner), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ambient := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("GPU_LOCKDIR", ambient)
+	t.Setenv("GPU_LOCK_DISABLED", "")
+	t.Setenv("CUDATEST_NO_LOCK", "")
+	t.Setenv("SLURM_JOB_ID", "")
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("GPU_LOCKDIR", lockDir)
 	t.Setenv("GPU_LOCK_HELD", fmt.Sprint(os.Getpid()))
 	binary, err := os.Executable()
 	if err != nil {
@@ -458,12 +449,22 @@ func TestCommandRunnerUsesCanonicalHomeLockDespiteAmbientOverride(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := ExecutionSpec{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, Mode: "gpu", WorkingDirectory: t.TempDir(), Environment: map[string]string{"GPU_LOCK_HELD": fmt.Sprint(os.Getpid()), "GPU_LOCKDIR": canonical}, TimeoutNanos: int64(time.Second), MaxOutputBytes: 1024, Baseline: CommandArm{Path: binary, SHA256: digest, Args: []string{}}, Candidate: CommandArm{Path: binary, SHA256: digest, Args: []string{}}, Inputs: []CommandArtifact{}, Libraries: []CommandArtifact{}}
+	spec := ExecutionSpec{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, Mode: "gpu", WorkingDirectory: t.TempDir(), Environment: map[string]string{"GPU_LOCK_HELD": fmt.Sprint(os.Getpid()), "GPU_LOCKDIR": lockDir}, TimeoutNanos: int64(time.Second), MaxOutputBytes: 1024, Baseline: CommandArm{Path: binary, SHA256: digest, Args: []string{}}, Candidate: CommandArm{Path: binary, SHA256: digest, Args: []string{}}, Inputs: []CommandArtifact{}, Libraries: []CommandArtifact{}}
 	spec.SpecDigest, err = ComputeExecutionSpecDigest(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := NewCommandReplayRunner(plan, spec); err != nil {
-		t.Fatalf("canonical HOME lock rejected with unrelated ambient GPU_LOCKDIR: %v", err)
+		t.Fatalf("valid GPU_LOCKDIR override rejected: %v", err)
+	}
+
+	mismatch := spec
+	mismatch.Environment = map[string]string{"GPU_LOCK_HELD": fmt.Sprint(os.Getpid()), "GPU_LOCKDIR": t.TempDir()}
+	mismatch.SpecDigest, err = ComputeExecutionSpecDigest(mismatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewCommandReplayRunner(plan, mismatch); err == nil {
+		t.Fatal("mismatched spec GPU_LOCKDIR accepted")
 	}
 }

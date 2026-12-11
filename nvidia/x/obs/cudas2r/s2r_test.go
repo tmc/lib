@@ -1,9 +1,11 @@
 package cudas2r_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudas2r"
 )
@@ -179,6 +181,23 @@ func TestNegativeControls(t *testing.T) {
 	ctrl := sass.ControlCode{Stall: 2, Yield: true, WriteBarrier: 7, ReadBarrier: 7}
 	if _, err := cudas2r.EncodeS2R(0, 0, "INVALID_PRED", ctrl); err == nil {
 		t.Error("EncodeS2R accepted invalid predicate register")
+	}
+	if err := cudas2r.AdmitArch(sass.SM121a); err != nil {
+		t.Errorf("AdmitArch(SM121a) = %v, want nil", err)
+	}
+	for _, arch := range []sass.Arch{"", sass.Arch("sm_90a"), sass.Arch("sm_100a")} {
+		if err := cudas2r.AdmitArch(arch); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("AdmitArch(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
+		if _, err := cudas2r.EncodeS2RFor(arch, 0, 0, "", ctrl); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("EncodeS2RFor(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
+		if _, err := cudas2r.EncodeS2URFor(arch, 0, 0, "", ctrl); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("EncodeS2URFor(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
+		if _, err := cudas2r.EncodeCS2RFor(arch, 0, 0, false, "", ctrl); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("EncodeCS2RFor(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
 	}
 }
 

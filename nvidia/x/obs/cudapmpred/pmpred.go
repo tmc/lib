@@ -87,14 +87,48 @@ func DecodePMPred(enc sass.Encoding, arch sass.Arch) (PMPred, error) {
 	return val, nil
 }
 
-// PatchInstructionBytes patches the 16-byte SASS instruction at offset in raw.
+// AdmitArch reports whether arch is calibrated for cudapmpred SASS patching.
+// Uncalibrated architectures return an error wrapping [cuda.ErrUnsupported].
+func AdmitArch(arch sass.Arch) error {
+	if arch != sass.SM121a {
+		return fmt.Errorf("cudapmpred: %s: %w", arch, cuda.ErrUnsupported)
+	}
+	return nil
+}
+
+// AdmitDevice reports whether dev's compute capability is calibrated for
+// cudapmpred execution. Uncalibrated devices return an error wrapping
+// [cuda.ErrUnsupported].
+func AdmitDevice(dev *cuda.Device) error {
+	sm, err := dev.SM()
+	if err != nil {
+		return fmt.Errorf("cudapmpred: query device SM: %w", err)
+	}
+	if sm.Major != 12 || sm.Minor != 1 {
+		return fmt.Errorf("cudapmpred: device %s: %w", sm.Target(), cuda.ErrUnsupported)
+	}
+	return nil
+}
+
+// PatchInstructionBytes patches the 16-byte SASS instruction at offset in raw
+// for the calibrated sm_121a encoding.
 func PatchInstructionBytes(raw []byte, offset int, pred PMPred) error {
+	return PatchInstructionBytesFor(raw, offset, pred, sass.SM121a)
+}
+
+// PatchInstructionBytesFor patches the 16-byte SASS instruction at offset in
+// raw for arch. Uncalibrated architectures return an error wrapping
+// [cuda.ErrUnsupported].
+func PatchInstructionBytesFor(raw []byte, offset int, pred PMPred, arch sass.Arch) error {
+	if err := AdmitArch(arch); err != nil {
+		return err
+	}
 	if offset < 0 || offset+16 > len(raw) {
 		return fmt.Errorf("instruction offset %#x out of range (length %d)", offset, len(raw))
 	}
 	lo := binary.LittleEndian.Uint64(raw[offset : offset+8])
 	hi := binary.LittleEndian.Uint64(raw[offset+8 : offset+16])
-	enc, err := EncodePMPred(sass.Encoding{Lo: lo, Hi: hi}, pred, sass.SM121a)
+	enc, err := EncodePMPred(sass.Encoding{Lo: lo, Hi: hi}, pred, arch)
 	if err != nil {
 		return fmt.Errorf("encode pm_pred at %#x: %w", offset, err)
 	}

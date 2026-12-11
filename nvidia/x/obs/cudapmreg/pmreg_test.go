@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -175,5 +176,19 @@ func TestDecode(t *testing.T) {
 				t.Errorf("set 1 PM3 = %d, want %d", got, want)
 			}
 		})
+	}
+}
+
+func TestAdmitArch(t *testing.T) {
+	if err := AdmitArch(sass.SM121a); err != nil {
+		t.Errorf("AdmitArch(SM121a) = %v, want nil", err)
+	}
+	for _, arch := range []sass.Arch{"", sass.Arch("sm_90a"), sass.Arch("sm_100a")} {
+		if err := AdmitArch(arch); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("AdmitArch(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
+		if _, err := CubinFor(arch); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("CubinFor(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
 	}
 }

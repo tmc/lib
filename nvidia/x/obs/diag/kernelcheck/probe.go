@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
@@ -93,11 +94,11 @@ func runProbe(ctx context.Context, in probeInput) (*probeOutput, error) {
 	if err != nil {
 		return nil, err
 	}
-	dev, _, err := openLockedDevice()
+	dev, _, closeDev, err := openLockedDevice(ctx, cudalock.WithLabel("kernelcheck-probe"))
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = dev.Close() }()
+	defer closeDev()
 
 	n, g := int(in.N), guardElems(in.Launch)
 	off := in.Launch.ParamOffset / 4

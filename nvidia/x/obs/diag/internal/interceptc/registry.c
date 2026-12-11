@@ -15,6 +15,33 @@ static _Thread_local int v1_consumed;
 #define TEXT(field, value) (sizeof(value) <= sizeof(e->field) && \
     memcmp(e->field, value, sizeof(value)) == 0)
 
+/* valid_sm_target accepts NUL-terminated "sm_<digits>[a|f]" within cap bytes. */
+static int valid_sm_target(const char *t, size_t cap) {
+    const char *end = memchr(t, 0, cap);
+    if (!end) return 0;
+    size_t len = (size_t)(end - t);
+    if (len < 5 || memcmp(t, "sm_", 3) != 0) return 0;
+    size_t i = 3;
+    while (i < len && t[i] >= '0' && t[i] <= '9') i++;
+    if (i - 3 < 2) return 0;
+    if (i == len) return 1;
+    return (i + 1 == len) && (t[i] == 'a' || t[i] == 'f');
+}
+
+/* flags_match_target checks that flags equals
+ * "--gpu-architecture=<target> --std=c++17 --fmad=false --ftz=false". */
+static int flags_match_target(const char *flags, size_t flags_cap, const char *target) {
+    const char *fend = memchr(flags, 0, flags_cap);
+    if (!fend) return 0;
+    const size_t plen = sizeof(CUDAINTERCEPT_REPLAY_FLAGS_PREFIX) - 1;
+    const size_t tlen = strlen(target);
+    const size_t slen = sizeof(CUDAINTERCEPT_REPLAY_FLAGS_SUFFIX) - 1;
+    if ((size_t)(fend - flags) != plen + tlen + slen) return 0;
+    return memcmp(flags, CUDAINTERCEPT_REPLAY_FLAGS_PREFIX, plen) == 0 &&
+           memcmp(flags + plen, target, tlen) == 0 &&
+           memcmp(flags + plen + tlen, CUDAINTERCEPT_REPLAY_FLAGS_SUFFIX, slen) == 0;
+}
+
 static uint32_t contract_check(const struct cudaintercept_replay_v1 *e, int owned) {
     if (!e || e->version != CUDAINTERCEPT_REPLAY_VERSION || e->size != sizeof *e)
         return CUDAINTERCEPT_METADATA_ABI;
@@ -42,9 +69,9 @@ static uint32_t contract_check(const struct cudaintercept_replay_v1 *e, int owne
                 return CUDAINTERCEPT_REGIONS;
     }
     if (e->workspace_bytes) return CUDAINTERCEPT_WORKSPACE;
-    if (!TEXT(target, "sm_121")) return CUDAINTERCEPT_TARGET;
+    if (!valid_sm_target(e->target, sizeof e->target)) return CUDAINTERCEPT_TARGET;
     if (!TEXT(nvrtc, CUDAINTERCEPT_REPLAY_NVRTC) || !TEXT(builtins, CUDAINTERCEPT_REPLAY_BUILTINS) ||
-        !TEXT(flags, CUDAINTERCEPT_REPLAY_FLAGS)) return CUDAINTERCEPT_TOOLCHAIN;
+        !flags_match_target(e->flags, sizeof e->flags, e->target)) return CUDAINTERCEPT_TOOLCHAIN;
     if (!owned) {
         if (!TEXT(baseline, CUDAINTERCEPT_REPLAY_BASELINE)) return CUDAINTERCEPT_BASELINE_ARTIFACT;
         if (!TEXT(candidate, CUDAINTERCEPT_REPLAY_CANDIDATE)) return CUDAINTERCEPT_CANDIDATE_ARTIFACT;
@@ -139,6 +166,8 @@ uint32_t cudaintercept_replay_decide_v1(uint64_t function, uint64_t stream,
     if (e->context != replay.context) return CUDAINTERCEPT_CONTEXT;
     if (stream != replay.stream || stream != e->stream) return CUDAINTERCEPT_STREAM;
     if (memcmp(e->regions, replay.regions, sizeof e->regions)) return CUDAINTERCEPT_REGIONS;
+    if (memcmp(e->target, replay.target, sizeof e->target)) return CUDAINTERCEPT_TARGET;
+    if (memcmp(e->flags, replay.flags, sizeof e->flags)) return CUDAINTERCEPT_TOOLCHAIN;
     if (memcmp(grid, e->grid, sizeof e->grid) || memcmp(block, e->block, sizeof e->block) || shared != e->shared_bytes)
         return CUDAINTERCEPT_GEOMETRY;
     if (!params_present || extra_present) return CUDAINTERCEPT_ARGUMENTS;

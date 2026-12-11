@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/capturefiles"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
@@ -123,7 +124,6 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 	var hostCPUContended bool
 	var hostTopProcs []string
 	seenTopProc := make(map[string]bool)
-	var hasGB10 bool
 
 	seenUnfinalized := make(map[uint64]bool)
 	var unfinalizedPIDs []uint64
@@ -177,10 +177,7 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 
 		sysInfo := extractSystemInfo(status, cap)
 		if sysInfo != nil {
-			if strings.Contains(strings.ToUpper(sysInfo.GPUName), "GB10") || strings.HasPrefix(strings.ToLower(sysInfo.SMArch), "sm_121") {
-				hasGB10 = true
-			}
-			if sysInfo.HostCPUContended {
+			if sysInfo.HostCPUContended && (diag.IsUnifiedMemoryGPU(sysInfo.GPUName, sysInfo.SMArch) || (sysInfo.GPUName == "" && sysInfo.SMArch == "")) {
 				hostCPUContended = true
 			}
 			for _, p := range sysInfo.HostTopCPUProcs {
@@ -245,15 +242,8 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 	v.Contention.HostCPUContended = hostCPUContended
 	v.Contention.HostTopCPUProcs = hostTopProcs
 	hostLabel := "host_cpu=clean"
-	if hasGB10 {
-		hostLabel = "gb10_host_cpu=clean"
-	}
 	if hostCPUContended {
-		if hasGB10 {
-			hostLabel = "gb10_host_cpu=contended"
-		} else {
-			hostLabel = "host_cpu=contended"
-		}
+		hostLabel = "host_cpu=contended"
 		if len(hostTopProcs) > 0 {
 			hostLabel += "(" + strings.Join(hostTopProcs, ",") + ")"
 		}

@@ -1,9 +1,13 @@
 package mioprobe
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // The testdata listings are nvdisasm 13.0 -c output of kernels ptxas 13.0
@@ -113,6 +117,22 @@ func TestPTXDeclaresLoops(t *testing.T) {
 	}
 	if _, err := Arms()[0].PTX(0); err == nil {
 		t.Errorf("PTX(0) succeeded")
+	}
+	sm90, err := cuda.ParseSM("sm_90a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := Arms()[0].PTXFor(sm90, 4)
+	if err != nil {
+		t.Fatalf("PTXFor(sm_90a): %v", err)
+	}
+	if !strings.Contains(src, ".target sm_90a") || !strings.Contains(src, ".version 8.0") {
+		t.Errorf("PTXFor(sm_90a) missing expected header:\n%s", src)
+	}
+	patchedArm := mustArm(t, "s2r.clock")
+	tc := Toolchain{Arch: "sm_90a"}
+	if _, err := tc.Build(context.Background(), patchedArm, 4); !errors.Is(err, cuda.ErrUnsupported) {
+		t.Errorf("Build(patched, sm_90a) = %v, want cuda.ErrUnsupported", err)
 	}
 }
 

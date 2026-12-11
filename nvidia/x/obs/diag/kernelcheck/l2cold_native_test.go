@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
@@ -17,11 +18,11 @@ import (
 // The median is the cold-DRAM time for a working set of 12n bytes, by a
 // mechanism independent of the scrub that flushed timing uses.
 func measureColdRotating(ctx context.Context, cubin []byte, n int64, rounds int) (float64, error) {
-	dev, _, err := openLockedDevice()
+	dev, _, closeDev, err := openLockedDevice(ctx, cudalock.WithLabel("kernelcheck-l2cold"))
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = dev.Close() }()
+	defer closeDev()
 	l2, err := dev.Attribute(driver.DevAttrL2CacheSize)
 	if err != nil {
 		return 0, err

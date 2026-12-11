@@ -3,6 +3,8 @@ package mioprobe
 import (
 	"fmt"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Kernel is the name of every generated kernel's entry point.
@@ -113,21 +115,33 @@ func (a Arm) SourceReg() string {
 }
 
 // PTX returns the PTX source of a's kernel with k instructions under test
-// per loop iteration.
+// per loop iteration using a portable baseline target (sm_80).
+// Use [Arm.PTXFor] to target a specific SM architecture.
+func (a Arm) PTX(k int) (string, error) {
+	return a.PTXFor(cuda.SM{Major: 8, Minor: 0}, k)
+}
+
+// PTXFor returns the PTX source of a's kernel with k instructions under test
+// per loop iteration for the given CUDA SM target.
 //
 // The kernel takes the output buffer, the timed loop's iteration count and
 // the tail loop's. Every warp runs the timed loop and then the tail loop,
 // whose body is the same, so that the other warps still compete while warp
 // 0 finishes its timed loop. Both counts must be at least 1 and are the
 // same for every warp, which lets ptxas keep the loops uniform.
-func (a Arm) PTX(k int) (string, error) {
+func (a Arm) PTXFor(sm cuda.SM, k int) (string, error) {
 	if k < 1 {
 		return "", fmt.Errorf("k = %d, want at least 1", k)
 	}
+	target := sm.Target()
+	ptxVer := cuda.MinPTXVersion(sm)
+	if target == "" || ptxVer == "" {
+		return "", fmt.Errorf("invalid SM target %+v", sm)
+	}
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	p(".version 8.8")
-	p(".target sm_121a")
+	p(".version %s", ptxVer)
+	p(".target %s", target)
 	p(".address_size 64")
 	if a.body == bodyAtom {
 		p(".shared .align 4 .b32 cell[32];")

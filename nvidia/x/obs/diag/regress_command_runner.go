@@ -144,41 +144,23 @@ func NewCommandReplayRunner(plan *ExperimentPlan, spec ExecutionSpec) (*CommandR
 	}
 	runner := &CommandReplayRunner{plan: &ownedPlan, spec: ownedSpec}
 	if spec.Mode == "gpu" || plan.DeviceConfig.RequireHardwareLock {
-		dir, err := canonicalLockDir()
-		if err != nil {
-			return nil, err
-		}
-		lookup := func(key string) string {
-			if key == "GPU_LOCKDIR" {
-				return dir
+		if !lock.Disabled(os.Getenv) {
+			dir := lock.DefaultDir()
+			owner, err := lock.Inherited(os.Getenv)
+			if err != nil {
+				return nil, fmt.Errorf("cudaregress: GPU execution refused: %w", err)
 			}
-			return os.Getenv(key)
+			if spec.Environment["GPU_LOCK_HELD"] != strconv.Itoa(owner.PID) {
+				return nil, errors.New("cudaregress: execution spec must carry the inherited GPU lock owner")
+			}
+			if filepath.Clean(spec.Environment["GPU_LOCKDIR"]) != filepath.Clean(dir) {
+				return nil, errors.New("cudaregress: execution spec must carry the GPU lock directory")
+			}
+			runner.lockOwner = &owner
+			runner.lockDir = dir
 		}
-		owner, err := lock.Inherited(lookup)
-		if err != nil {
-			return nil, fmt.Errorf("cudaregress: GPU execution refused: %w", err)
-		}
-		if spec.Environment["GPU_LOCK_HELD"] != strconv.Itoa(owner.PID) {
-			return nil, errors.New("cudaregress: execution spec must carry the inherited GPU lock owner")
-		}
-		if filepath.Clean(spec.Environment["GPU_LOCKDIR"]) != filepath.Clean(dir) {
-			return nil, errors.New("cudaregress: execution spec must carry the canonical GPU lock directory")
-		}
-		runner.lockOwner = &owner
-		runner.lockDir = dir
 	}
 	return runner, nil
-}
-
-func canonicalLockDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return "", errors.New("cudaregress: GPU execution refused: host home directory unavailable")
-	}
-	if !filepath.IsAbs(home) {
-		return "", errors.New("cudaregress: GPU execution refused: host home directory is not absolute")
-	}
-	return filepath.Join(home, "ml-explore", ".gpu-lock", "lock"), nil
 }
 
 // ValidateExecutionSpec verifies versioned identity and exact artifact closure.
@@ -462,17 +444,8 @@ func (r *CommandReplayRunner) verifyLock() error {
 	if r.lockOwner == nil {
 		return nil
 	}
-	dir, err := canonicalLockDir()
-	if err != nil {
-		return err
-	}
-	lookup := func(key string) string {
-		if key == "GPU_LOCKDIR" {
-			return dir
-		}
-		return os.Getenv(key)
-	}
-	owner, err := lock.Inherited(lookup)
+	dir := lock.DefaultDir()
+	owner, err := lock.Inherited(os.Getenv)
 	if err != nil {
 		return fmt.Errorf("cudaregress: inherited GPU lock lost during replay: %w", err)
 	}

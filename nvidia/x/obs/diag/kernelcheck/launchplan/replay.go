@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"runtime"
 	"unsafe"
 
@@ -52,9 +51,11 @@ func Replay(ctx context.Context, p *Plan, opt ReplayOptions) (map[string][]byte,
 			}
 		}
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		return nil, fmt.Errorf("replay requires an inherited gpu-lock lease: %w", err)
+	lease, err := cudalock.Ensure(ctx, cudalock.WithLabel("launchplan-replay"))
+	if err != nil {
+		return nil, fmt.Errorf("acquire gpu-lock lease: %w", err)
 	}
+	defer func() { _ = lease.Close() }()
 	if err := driver.Load(""); err != nil {
 		return nil, fmt.Errorf("load CUDA driver: %w", err)
 	}

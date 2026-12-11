@@ -186,6 +186,18 @@ func TestPatchInstructionBytes(t *testing.T) {
 	if pred1 != cudapmpred.PMN {
 		t.Errorf("instruction 1 pred = %v, want PMN", pred1)
 	}
+
+	if err := cudapmpred.AdmitArch(sass.SM121a); err != nil {
+		t.Errorf("AdmitArch(SM121a) = %v, want nil", err)
+	}
+	for _, arch := range []sass.Arch{"", sass.Arch("sm_90a"), sass.Arch("sm_100a")} {
+		if err := cudapmpred.AdmitArch(arch); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("AdmitArch(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
+		if err := cudapmpred.PatchInstructionBytesFor(raw, 0, cudapmpred.PM1, arch); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("PatchInstructionBytesFor(%q) = %v, want cuda.ErrUnsupported", arch, err)
+		}
+	}
 }
 
 func TestHostNvdisasmPrecheck(t *testing.T) {

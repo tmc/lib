@@ -10,9 +10,33 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
+
+// AdmitArch reports whether arch is calibrated for cudapmreg SASS patching.
+// Uncalibrated architectures return an error wrapping [cuda.ErrUnsupported].
+func AdmitArch(arch sass.Arch) error {
+	if arch != sass.SM121a {
+		return fmt.Errorf("cudapmreg: %s: %w", arch, cuda.ErrUnsupported)
+	}
+	return nil
+}
+
+// AdmitDevice reports whether dev's compute capability is calibrated for
+// cudapmreg probe execution. Uncalibrated devices return an error wrapping
+// [cuda.ErrUnsupported].
+func AdmitDevice(dev *cuda.Device) error {
+	sm, err := dev.SM()
+	if err != nil {
+		return fmt.Errorf("cudapmreg: query device SM: %w", err)
+	}
+	if sm.Major != 12 || sm.Minor != 1 {
+		return fmt.Errorf("cudapmreg: device %s: %w", sm.Target(), cuda.ErrUnsupported)
+	}
+	return nil
+}
 
 //go:embed testdata/pmprobe.cubin.hex
 var cubinHex string
@@ -43,6 +67,15 @@ func SnapPM(i int) uint8 { return 0x74 + 2*uint8(i) }
 
 // Cubin returns the probe kernel's cubin.
 func Cubin() ([]byte, error) {
+	return CubinFor(sass.SM121a)
+}
+
+// CubinFor returns the probe kernel's cubin for arch.
+// Uncalibrated architectures return an error wrapping [cuda.ErrUnsupported].
+func CubinFor(arch sass.Arch) ([]byte, error) {
+	if err := AdmitArch(arch); err != nil {
+		return nil, err
+	}
 	b, err := hex.DecodeString(strings.Join(strings.Fields(cubinHex), ""))
 	if err != nil {
 		return nil, fmt.Errorf("decode cubin: %w", err)
@@ -224,6 +257,13 @@ func CheckOrder(text []sass.Encoding) error {
 // removes it first with [elfinspect.StripCapmerc], so the result has no
 // unpatched mirror and passes [sass.PatchedImage.Loadable].
 func Retarget(cubin []byte, inSets []int, to func(old uint8) (uint8, bool)) (sass.PatchedImage, error) {
+	smNum, err := elfinspect.Arch(bytes.NewReader(cubin))
+	if err != nil {
+		return sass.PatchedImage{}, fmt.Errorf("parse cubin arch: %w", err)
+	}
+	if smNum != 121 {
+		return sass.PatchedImage{}, fmt.Errorf("cudapmreg: sm_%d: %w", smNum, cuda.ErrUnsupported)
+	}
 	addr, text, err := Text(cubin)
 	if err != nil {
 		return sass.PatchedImage{}, err

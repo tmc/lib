@@ -64,9 +64,11 @@ func serveQuarantine(path, reportPath, outputPath string) *quarantineReport {
 		rep.Status, rep.Reason = childFault, "invalid request: no deadline"
 		return rep
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		rep.Status, rep.Reason = childNoLease, err.Error()
-		return rep
+	if !cudalock.Disabled(os.Getenv) {
+		if _, err := cudalock.Inherited(os.Getenv); err != nil {
+			rep.Status, rep.Reason = childNoLease, err.Error()
+			return rep
+		}
 	}
 	dev, err := openQuarantineDevice()
 	if err != nil {

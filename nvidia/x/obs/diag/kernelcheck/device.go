@@ -56,19 +56,24 @@ func GenerateVectorAddInputs(n int64, seed uint64) (a, b []float32) {
 	return a, b
 }
 
-func openLockedDevice() (*cuda.Device, DeviceInfo, error) {
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		return nil, DeviceInfo{}, fmt.Errorf("requires an inherited gpu-lock lease: %w", err)
+func openLockedDevice(ctx context.Context, opts ...cudalock.Option) (*cuda.Device, DeviceInfo, func(), error) {
+	lease, err := cudalock.Ensure(ctx, opts...)
+	if err != nil {
+		return nil, DeviceInfo{}, nil, fmt.Errorf("acquire gpu-lock lease: %w", err)
 	}
+	release := func() { _ = lease.Close() }
 	if err := driver.Load(""); err != nil {
-		return nil, DeviceInfo{}, fmt.Errorf("load CUDA driver: %w", err)
+		release()
+		return nil, DeviceInfo{}, nil, fmt.Errorf("load CUDA driver: %w", err)
 	}
 	if err := driver.Init(0); err != nil {
-		return nil, DeviceInfo{}, fmt.Errorf("cuInit: %w", err)
+		release()
+		return nil, DeviceInfo{}, nil, fmt.Errorf("cuInit: %w", err)
 	}
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
-		return nil, DeviceInfo{}, err
+		release()
+		return nil, DeviceInfo{}, nil, err
 	}
 
 	var info DeviceInfo
@@ -93,7 +98,10 @@ func openLockedDevice() (*cuda.Device, DeviceInfo, error) {
 			info.DriverVersion = "unknown"
 		}
 	}
-	return dev, info, nil
+	return dev, info, func() {
+		_ = dev.Close()
+		release()
+	}, nil
 }
 
 func readKernelParamABI(cubin []byte, kernel string) ([]elfinspect.Param, error) {
@@ -226,11 +234,11 @@ func CheckDeviceParity(ctx context.Context, cubin []byte, kernel string, launch 
 		return nil, DeviceInfo{}, fmt.Errorf("param_offset %d is not a multiple of 4B float32 element size", launch.ParamOffset)
 	}
 
-	dev, devInfo, err := openLockedDevice()
+	dev, devInfo, closeDev, err := openLockedDevice(ctx, cudalock.WithLabel("kernelcheck"))
 	if err != nil {
 		return nil, DeviceInfo{}, err
 	}
-	defer func() { _ = dev.Close() }()
+	defer closeDev()
 
 	n := int(input.N)
 	extraElems := launch.ParamOffset / 4
@@ -444,11 +452,11 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		return nil, errors.New("param_offset must be a multiple of 4B float32 element size")
 	}
 
-	dev, devInfo, err := openLockedDevice()
+	dev, devInfo, closeDev, err := openLockedDevice(ctx, cudalock.WithHostExclusive(), cudalock.WithLabel("kernelcheck-timing"))
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = dev.Close() }()
+	defer closeDev()
 
 	n := int(cfg.N)
 	maxOffElems := max(cfg.BaseLaunch.ParamOffset, cfg.CandLaunch.ParamOffset) / 4

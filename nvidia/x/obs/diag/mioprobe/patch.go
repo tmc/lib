@@ -5,8 +5,15 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 )
+
+// isPatchCalibrated reports whether sm has calibrated S2R/S2UR selector
+// bit-positions for [PatchSelector].
+func isPatchCalibrated(sm cuda.SM) bool {
+	return sm.Major == 12 && sm.Minor == 1
+}
 
 // Low twelve bits of the sm_121a instructions PatchSelector rewrites, as
 // nvdisasm 13.0 decodes them.
@@ -30,6 +37,13 @@ const (
 //
 // The kernel's .nv.capmerc mirror of its text is left as it is.
 func PatchSelector(cubin []byte, offsets []uint64, sel uint8) ([]byte, error) {
+	smNum, err := elfinspect.Arch(bytes.NewReader(cubin))
+	if err != nil {
+		return nil, fmt.Errorf("patch selector: %w", err)
+	}
+	if !isPatchCalibrated(cuda.SM{Major: smNum / 10, Minor: smNum % 10}) {
+		return nil, fmt.Errorf("patch selector: sm_%d: %w", smNum, cuda.ErrUnsupported)
+	}
 	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("patch selector: %w", err)

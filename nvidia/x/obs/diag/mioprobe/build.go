@@ -8,13 +8,18 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudatool"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
-// A Toolchain names the ptxas and nvdisasm that build and check kernels.
-// Empty paths search PATH; an empty TempDir uses the operating system's.
+// A Toolchain names the ptxas and nvdisasm that build and check kernels,
+// and the target SM architecture (for example "sm_90a" or "sm_121a").
+// Empty tool paths search standard CUDA toolkit locations and PATH;
+// an empty TempDir uses the operating system's.
 type Toolchain struct {
 	PTXAS, NVDisasm, TempDir string
+	Arch                     string
 }
 
 // A Built is one arm's kernel, ready to load.
@@ -31,11 +36,21 @@ type Built struct {
 // is patched, and checks the census of the kernel that will run and that
 // its tail-loop timers follow the tail loop.
 func (tc Toolchain) Build(ctx context.Context, a Arm, k int) (*Built, error) {
-	src, err := a.PTX(k)
+	if tc.Arch == "" {
+		return nil, fmt.Errorf("arm %s k=%d: target arch is required", a.Name, k)
+	}
+	sm, err := cuda.ParseSM(tc.Arch)
+	if err != nil {
+		return nil, fmt.Errorf("arm %s k=%d: %w", a.Name, k, err)
+	}
+	if a.Patched() && !isPatchCalibrated(sm) {
+		return nil, fmt.Errorf("arm %s k=%d: selector patching on %s: %w", a.Name, k, sm.Target(), cuda.ErrUnsupported)
+	}
+	src, err := a.PTXFor(sm, k)
 	if err != nil {
 		return nil, err
 	}
-	cubin, err := tc.compile(ctx, src)
+	cubin, err := tc.compile(ctx, src, sm.Target())
 	if err != nil {
 		return nil, fmt.Errorf("arm %s k=%d: %w", a.Name, k, err)
 	}
@@ -95,7 +110,7 @@ func samePatched(before, after LoopCensus, from, to string) error {
 	return nil
 }
 
-func (tc Toolchain) compile(ctx context.Context, src string) ([]byte, error) {
+func (tc Toolchain) compile(ctx context.Context, src, arch string) ([]byte, error) {
 	dir, err := os.MkdirTemp(tc.TempDir, "mioprobe-")
 	if err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
@@ -105,11 +120,11 @@ func (tc Toolchain) compile(ctx context.Context, src string) ([]byte, error) {
 	if err := os.WriteFile(in, []byte(src), 0o600); err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
 	}
-	ptxas := tc.PTXAS
-	if ptxas == "" {
-		ptxas = "ptxas"
+	ptxas, err := cudatool.LookTool("ptxas", tc.PTXAS)
+	if err != nil {
+		return nil, fmt.Errorf("compile: %w", err)
 	}
-	if b, err := exec.CommandContext(ctx, ptxas, "-arch=sm_121a", "-o", out, in).CombinedOutput(); err != nil {
+	if b, err := exec.CommandContext(ctx, ptxas, "-arch="+arch, "-o", out, in).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ptxas: %w: %s", err, b)
 	}
 	b, err := os.ReadFile(out)

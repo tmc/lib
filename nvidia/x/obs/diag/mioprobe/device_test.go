@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -30,6 +31,7 @@ var (
 	n0Flag       = flag.Int("mio.n0", 1024, "timed and tail loop iterations")
 	ptxasFlag    = flag.String("mio.ptxas", "", "ptxas `path`; empty searches PATH")
 	nvdisasmFlag = flag.String("mio.nvdisasm", "", "nvdisasm `path`; empty searches PATH")
+	archFlag     = flag.String("mio.arch", "", "target SM architecture (e.g. sm_90a); empty probes the device")
 	tmpFlag      = flag.String("mio.tmp", "", "scratch `dir` for ptxas and nvdisasm")
 	dumpFlag     = flag.String("mio.dump", "", "write each built kernel's PTX and SASS to this `dir`")
 	inFlag       = flag.String("mio.in", "", "JSONL `file` of samples for TestReport; empty reads testdata/smoke.jsonl")
@@ -37,7 +39,7 @@ var (
 
 func toolchain(t *testing.T) mioprobe.Toolchain {
 	t.Helper()
-	tc := mioprobe.Toolchain{PTXAS: *ptxasFlag, NVDisasm: *nvdisasmFlag, TempDir: *tmpFlag}
+	tc := mioprobe.Toolchain{PTXAS: *ptxasFlag, NVDisasm: *nvdisasmFlag, TempDir: *tmpFlag, Arch: *archFlag}
 	ptxas, nvdisasm := tc.PTXAS, tc.NVDisasm
 	if ptxas == "" {
 		ptxas = "ptxas"
@@ -70,9 +72,15 @@ func ints(t *testing.T, s string) []int {
 // each must pass its census, and each patched arm's decode gate.
 func TestBuildAll(t *testing.T) {
 	tc := toolchain(t)
+	if tc.Arch == "" {
+		tc.Arch = "sm_90a"
+	}
 	for _, a := range mioprobe.Arms() {
 		for _, k := range []int{4, 8} {
 			b, err := tc.Build(context.Background(), a, k)
+			if errors.Is(err, cuda.ErrUnsupported) && a.Patched() {
+				continue
+			}
 			if err != nil {
 				t.Errorf("%v", err)
 				continue
@@ -213,9 +221,16 @@ func sweep(t *testing.T, dev *cuda.Device, tc mioprobe.Toolchain, a mioprobe.Arm
 // control must cost more at 32 warps than at 1.
 func TestDeviceSweep(t *testing.T) {
 	tc := toolchain(t)
-	dev := cudatest.Require(t, cudatest.MinCompute(12, 1))
+	dev := cudatest.Require(t, cudatest.MinCompute(7, 5))
 	if dev == nil {
 		return
+	}
+	if tc.Arch == "" {
+		sm, err := dev.SM()
+		if err != nil {
+			t.Fatalf("query device SM: %v", err)
+		}
+		tc.Arch = sm.ArchAccelerated().Target()
 	}
 	names, warps, reps, n0 := *armsFlag, ints(t, *warpsFlag), *repsFlag, *n0Flag
 	smoke := names == ""
