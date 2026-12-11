@@ -481,9 +481,15 @@ exit 1
 	// 5. Native live /proc + real CUDA 500 ms mid-run burst when CUDA_SERVEBENCH_NATIVE=1.
 	if os.Getenv(contentionNativeEnv) == "1" && runtime.GOOS == "linux" {
 		t.Run("NativeLiveProcMidRunGPUBurst", func(t *testing.T) {
-			if _, err := lock.Inherited(os.Getenv); err != nil {
-				t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
+			h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+			if err != nil {
+				t.Fatalf("native gate enabled but acquire gpu-lock failed: %v", err)
 			}
+			t.Cleanup(func() {
+				if err := h.Close(); err != nil {
+					t.Errorf("release gpu-lock: %v", err)
+				}
+			})
 			cudatest.NVCC(t)
 
 			// Use -1 for GPUIndex when CUDA_VISIBLE_DEVICES remaps physical GPU index,
@@ -574,9 +580,15 @@ func TestNativeContentionSamplerPerturbationABBA(t *testing.T) {
 	if os.Getenv(contentionNativeEnv) != "1" {
 		t.Skipf("skipping native contention sampler ABBA test; set %s=1 to enable", contentionNativeEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
+		t.Fatalf("native gate enabled but acquire gpu-lock failed: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu-lock: %v", err)
+		}
+	})
 	cudatest.NVCC(t)
 	if err := driver.Load(""); err != nil {
 		t.Fatalf("driver.Load: %v", err)

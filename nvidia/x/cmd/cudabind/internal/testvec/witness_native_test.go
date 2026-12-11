@@ -14,8 +14,6 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
-
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
@@ -24,9 +22,7 @@ func witnessDevice(t *testing.T) *cuda.Device {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for native witnesses")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {

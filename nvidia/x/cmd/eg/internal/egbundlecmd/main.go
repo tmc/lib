@@ -16,7 +16,9 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	specdecode "github.com/tmc/lib/nvidia/x/ir/plan"
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 )
@@ -105,8 +107,8 @@ func alignUpPage(offset uint64) uint64 {
 // DefaultBucketKernelArtifacts builds the canonical M in {1, 2, 4, 8}
 // cross-layer megakernel CUDA translation units for arch.
 func DefaultBucketKernelArtifacts(arch string) ([]BucketKernelArtifact, error) {
-	if arch == "" {
-		arch = "sm_121a"
+	if strings.TrimSpace(arch) == "" {
+		return nil, errors.New("egbundle: target architecture is required")
 	}
 	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{
 		Arch: arch,
@@ -133,9 +135,9 @@ func DefaultBucketKernelArtifacts(arch string) ([]BucketKernelArtifact, error) {
 // (M=1,2,4,8), VerifiedPGOCache entries, and 4096-byte page-aligned weight
 // tensors into a deterministic .egbundle archive.
 func BuildBundle(cfg BundleBuildConfig) (*BundleManifest, []byte, error) {
-	arch := cfg.Arch
+	arch := strings.TrimSpace(cfg.Arch)
 	if arch == "" {
-		arch = "sm_121a"
+		return nil, nil, errors.New("egbundle: target architecture is required")
 	}
 
 	buckets := slices.Clone(cfg.Buckets)
@@ -399,7 +401,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	var (
 		inspectPath = fs.String("inspect", "", "verify and print manifest of an existing .egbundle file")
 		outPath     = fs.String("out", "", "output path for compiled .egbundle archive")
-		arch        = fs.String("arch", "sm_121a", "target GPU architecture")
+		arch        = fs.String("arch", "", "target GPU architecture (e.g. sm_90a, sm_100a, sm_121a; empty probes attached GPU)")
 		pgoDir      = fs.String("pgo-cache", "", "optional VerifiedPGOCache directory to embed")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -419,12 +421,25 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if *outPath == "" {
 		return errors.New("egbundle: specify -out <file.egbundle> or -inspect <file.egbundle>")
 	}
+	targetArch := strings.TrimSpace(*arch)
+	if targetArch == "" {
+		if dev, err := cuda.NewDevice(0); err == nil {
+			sm, smErr := dev.SM()
+			_ = dev.Close()
+			if smErr == nil {
+				targetArch = sm.ArchAccelerated().Target()
+			}
+		}
+	}
+	if targetArch == "" {
+		return errors.New("egbundle: specify -arch <sm_XX[a|f]> (no CUDA GPU attached to probe)")
+	}
 	var cache *autotune.VerifiedPGOCache
 	if *pgoDir != "" {
 		cache = autotune.NewVerifiedPGOCache(*pgoDir)
 	}
 	manifest, err := WriteBundleFile(*outPath, BundleBuildConfig{
-		Arch:     *arch,
+		Arch:     targetArch,
 		PGOCache: cache,
 	})
 	if err != nil {

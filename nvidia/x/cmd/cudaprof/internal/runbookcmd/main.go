@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -16,7 +17,7 @@ import (
 func Run(args []string) int { return run(args, os.Stdout, os.Stderr) }
 
 const usage = `usage:
-	runbook pack -plan plan.json -o dir [-module dir] [-platform linux/arm64] [-allow-dirty]
+	runbook pack -plan plan.json -o dir [-module dir] [-platform os/arch] [-allow-dirty]
 	runbook run -bundle dir -results dir [-label text] [-gpus n]
 	runbook redact -results dir [-bundle dir] [-deny file] [-key file]
 	runbook validate -bundle dir [-results dir] [-allow-dirty]
@@ -48,13 +49,17 @@ func run(args []string, out, errout io.Writer) int {
 		plan := fs.String("plan", "", "plan file")
 		o := fs.String("o", "", "directory to write the bundle into")
 		module := fs.String("module", ".", "Go module to build the binaries from")
-		platform := fs.String("platform", "linux/arm64", "comma-separated os/arch targets")
+		platform := fs.String("platform", "", "comma-separated os/arch targets (default current runtime GOOS/GOARCH)")
 		dirty := fs.Bool("allow-dirty", false, "pack an uncommitted tree (validate refuses the bundle)")
 		if fs.Parse(args[1:]) != nil || !need("plan", "o") {
 			return 2
 		}
+		platforms := []string{runtime.GOOS + "/" + runtime.GOARCH}
+		if strings.TrimSpace(*platform) != "" {
+			platforms = strings.Split(*platform, ",")
+		}
 		dir, err := pack(packConfig{plan: *plan, out: *o, module: *module,
-			platforms: strings.Split(*platform, ","), allowDirty: *dirty, now: time.Now()})
+			platforms: platforms, allowDirty: *dirty, now: time.Now()})
 		if err != nil {
 			return fail(err)
 		}

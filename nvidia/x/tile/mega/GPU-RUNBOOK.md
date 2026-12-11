@@ -1,9 +1,10 @@
 # GPU runbook: seeded Gumbel-max sampling
 
 TestGumbelHeaderCompiles and TestGumbelDeviceDistributionCUDA need a
-device and NVRTC, so the host suite skips them. Run them on GB10 (sm_121)
-and L4 (sm_89) under the host's gpu-lock. A SKIP is a failure here: it
-means no device was used.
+device and NVRTC, so the host suite skips them. Run them on a CUDA host
+(for example GB10 `sm_121` or L4 `sm_89`) with cooperative GPU locking
+(`cudabin lock`, or set `GPU_LOCK_DISABLED=1` on a dedicated/Slurm/k8s host).
+A SKIP is a failure here: it means no device was used.
 
 Build the test binary on the Mac, from nvidia/:
 
@@ -15,7 +16,7 @@ through the exec wrapper, outside gpu-lock.
 
 Copy the binary to the host and run it there:
 
-    gpu-lock -- ./cudamega.$ARCH.test -test.count=1 -test.v \
+    cudabin lock -- ./cudamega.$ARCH.test -test.count=1 -test.v \
         -test.run 'TestGumbelHeaderCompiles|TestGumbelDeviceDistributionCUDA' 2>&1 | tee gumbel-$(hostname).log
 
 Run on a GB10 (keep 60 GiB of disk free) and on an L4, each under its

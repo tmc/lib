@@ -201,6 +201,8 @@ func TestEGTuneSubprocessAndTextOutput(t *testing.T) {
 	// Dry run with -subprocess and human-readable text output.
 	var textOut, errBuf bytes.Buffer
 	code := run([]string{
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-buckets", "1,4",
 		"-pgo-cache-dir", cacheDir,
 		"-subprocess",
@@ -229,6 +231,8 @@ func TestEGTuneSubprocessAndTextOutput(t *testing.T) {
 	var jsonOut bytes.Buffer
 	errBuf.Reset()
 	code = run([]string{
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-buckets", "1,4",
 		"-pgo-cache-dir", cacheDir,
 		"-subprocess",
@@ -273,13 +277,13 @@ func TestEGTuneErrors(t *testing.T) {
 	}
 }
 
-// TestEGTuneDefaultDevice checks that the -device default names a device
-// cudaroofline has a ceiling for, so a run without -device can be priced.
+// TestEGTuneDefaultDevice checks that egtune derives -arch from -device
+// without silently defaulting to a single GPU SKU.
 func TestEGTuneDefaultDevice(t *testing.T) {
 	t.Setenv("EGTUNE_FORCE_STATIC_PTXAS", "1")
 	var out, errOut bytes.Buffer
-	if code := run([]string{"-buckets", "1", "-json"}, &out, &errOut); code != 0 {
-		t.Fatalf("run without -device: exit %d: %s", code, errOut.String())
+	if code := run([]string{"-device", "NVIDIA H200", "-buckets", "1", "-json"}, &out, &errOut); code != 0 {
+		t.Fatalf("run with -device NVIDIA H200: exit %d: %s", code, errOut.String())
 	}
 }
 

@@ -135,9 +135,15 @@ func TestSweepNative(t *testing.T) {
 	if os.Getenv(nativeEnv) != "1" {
 		t.Skip(nativeEnv + "=1 not set")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("run under gpu-lock: %v", err)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
+		t.Fatalf("acquire gpu lock: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu lock: %v", err)
+		}
+	})
 	nvcc, err := cudatool.LookTool("nvcc", os.Getenv("NVCC"))
 	if err != nil {
 		t.Fatal(err)

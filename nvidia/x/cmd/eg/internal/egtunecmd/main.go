@@ -8,7 +8,7 @@
 //
 // Usage:
 //
-//	egtune [-arch sm_121a] [-device "NVIDIA GB10"] [-sms 48] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]
+//	egtune [-arch sm_XXa] [-device "NVIDIA H200"] [-sms N] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]
 package egtunecmd
 
 import (
@@ -24,11 +24,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
 	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 	model "github.com/tmc/lib/nvidia/x/ir/plan"
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 const dryRunMessage = "dry run: no cubin compiled or measured on GPU; no winner promoted"
@@ -43,8 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("egtune", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	arch := fs.String("arch", "sm_121a", "target GPU architecture (e.g. sm_121a, sm_100a, sm_90a)")
-	device := fs.String("device", "NVIDIA GB10", "target GPU product name, as nvidia-smi reports it")
+	arch := fs.String("arch", "", "target GPU architecture (e.g. sm_90a, sm_100a, sm_121a; empty probes attached GPU or derives from -device)")
+	device := fs.String("device", "", "target GPU product name, as nvidia-smi reports it (empty probes attached GPU)")
 	sms := fs.Int("sms", 0, "streaming multiprocessor count; 0 means -device's")
 	driverVer := fs.String("driver", "580.173.02", "CUDA driver version for PGO cache key")
 	cudaVer := fs.String("cuda", "13.4", "CUDA toolkit version for PGO cache key")
@@ -62,7 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "print JSON array of TuneJobResult")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egtune [-arch sm_121a] [-device \"NVIDIA GB10\"] [-sms 48] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]\n")
+		fmt.Fprintf(stderr, "usage: egtune [-arch sm_XXa] [-device \"NVIDIA H200\"] [-sms N] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -110,9 +112,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	targetArch := strings.TrimSpace(*arch)
+	targetDevice := strings.TrimSpace(*device)
+	if targetArch == "" && targetDevice != "" {
+		if prof, err := devicetable.LookupProfile(targetDevice); err == nil && prof.Target != "" {
+			targetArch = prof.Target
+		} else if prof, err := devicetable.LookupDeviceName(targetDevice); err == nil && prof.Target != "" {
+			targetArch = prof.Target
+		}
+	}
+	if targetArch == "" || targetDevice == "" {
+		if dev, err := cuda.NewDevice(0); err == nil {
+			caps, cErr := dev.Caps()
+			_ = dev.Close()
+			if cErr == nil {
+				if targetArch == "" {
+					targetArch = caps.SM.ArchAccelerated().Target()
+				}
+				if targetDevice == "" {
+					targetDevice = caps.Name
+				}
+			}
+		}
+	}
+	if targetArch == "" {
+		fmt.Fprintf(stderr, "egtune: -arch is required when no CUDA GPU is attached\n")
+		return 2
+	}
+	if targetDevice == "" {
+		targetDevice = targetArch
+	}
+
 	baseSpec := autotune.TuneJobSpec{
-		Arch:          strings.TrimSpace(*arch),
-		Device:        strings.TrimSpace(*device),
+		Arch:          targetArch,
+		Device:        targetDevice,
 		DeviceSMs:     *sms,
 		DriverVersion: strings.TrimSpace(*driverVer),
 		CUDAVersion:   strings.TrimSpace(*cudaVer),

@@ -1068,9 +1068,15 @@ func TestNativeKernelReportNCUOracle(t *testing.T) {
 	if os.Getenv(ncuOracleGateEnv) != "1" {
 		t.Skipf("skipping native ncu golden oracle test; set %s=1 to run", ncuOracleGateEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock (GPU_LOCK_HELD): %v", ncuOracleGateEnv, err)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
+		t.Fatalf("%s=1 acquire gpu-lock: %v", ncuOracleGateEnv, err)
 	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu-lock: %v", err)
+		}
+	})
 
 	_, _ = cudatest.RequireNVRTC(t)
 

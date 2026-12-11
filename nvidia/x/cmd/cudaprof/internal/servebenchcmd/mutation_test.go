@@ -138,6 +138,7 @@ func TestMinimalImports(t *testing.T) {
 		switch imp {
 		case "github.com/tmc/lib/nvidia/x/host/timing",
 			"github.com/tmc/lib/nvidia/x/host/eval/agenttrace",
+			"github.com/tmc/lib/nvidia/x/obs/diag",
 			"github.com/tmc/lib/nvidia/x/obs/telemetry":
 		default:
 			t.Errorf("unexpected non-stdlib import %q", imp)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
@@ -36,11 +37,9 @@ import (
 //   - HILLCLIMB_LEDGER=<path-to-cohort.jsonl>
 func TestHillclimbLiveGPU(t *testing.T) {
 	if os.Getenv("HILLCLIMB_LIVE_GPU") != "1" {
-		t.Skip("set HILLCLIMB_LIVE_GPU=1 (with GPU_LOCK_HELD=1) to run live GPU hill-climb harness")
+		t.Skip("set HILLCLIMB_LIVE_GPU=1 to run live GPU hill-climb harness")
 	}
-	if os.Getenv("GPU_LOCK_HELD") != "1" {
-		t.Fatal("HILLCLIMB_LIVE_GPU=1 requires GPU_LOCK_HELD=1 under gpu-lock")
-	}
+	cudatest.EnsureLock(t)
 
 	// Log host, GPU, driver, and CUDA toolchain provenance.
 	t.Logf("platform=%s/%s", runtime.GOOS, runtime.GOARCH)

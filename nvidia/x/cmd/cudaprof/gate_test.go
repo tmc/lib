@@ -310,3 +310,41 @@ func TestEvaluateGateOverheadTaxFail(t *testing.T) {
 		t.Fatalf("expected overhead_tax failure detail, got %+v", rep.Failures)
 	}
 }
+
+func TestEvaluateGateAllMetricsSkipFail(t *testing.T) {
+	opts := gateOptions{
+		base:              []string{"base.pprof"},
+		cand:              []string{"cand.pprof"},
+		maxRegressPct:     5.0,
+		maxEagerRegressPP: 5.0,
+		maxOverheadTax:    "moderate",
+	}
+	// Empty arms cause window_ms, mean_rank_compute_ms, and eager_kernel_ratio
+	// to all be SKIP. The gate must fail rather than pass.
+	rep := evaluateGate(opts, nil, nil, nil, nil, nil)
+	if rep.Pass || rep.Verdict != "FAIL" {
+		t.Fatalf("expected FAIL when every metric check is SKIP, got pass=%v verdict=%s checks=%+v", rep.Pass, rep.Verdict, rep.Checks)
+	}
+	found := false
+	for _, f := range rep.Failures {
+		if strings.Contains(f, "metrics_measured") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected metrics_measured failure detail, got %+v", rep.Failures)
+	}
+}
+
+func TestResolveSASSArchRefusesUnknown(t *testing.T) {
+	if got, err := resolveSASSArch("", nil); err == nil {
+		t.Fatalf("resolveSASSArch(\"\", nil) = %q, want error", got)
+	}
+	if got, err := resolveSASSArch("not_an_arch", nil); err == nil {
+		t.Fatalf("resolveSASSArch(\"not_an_arch\", nil) = %q, want error", got)
+	}
+	if got, err := resolveSASSArch("sm_90a", nil); err != nil || string(got) != "sm_90a" {
+		t.Fatalf("resolveSASSArch(\"sm_90a\", nil) = (%q, %v), want (\"sm_90a\", nil)", got, err)
+	}
+}

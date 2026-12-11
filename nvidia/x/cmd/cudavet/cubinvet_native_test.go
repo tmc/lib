@@ -8,7 +8,6 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // TestThirdPartyCubinNative executes the public-source Triton (MIT) and
@@ -20,9 +19,7 @@ func TestThirdPartyCubinNative(t *testing.T) {
 	if os.Getenv("CUDA_CUBINVET_NATIVE") != "1" {
 		t.Skip("native qualification pending: CUDA_CUBINVET_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-	}
+	cudatest.EnsureLock(t)
 	cudatest.NVCC(t)
 	if err := driver.Load(""); err != nil {
 		t.Fatalf("native gate enabled but CUDA driver unavailable: %v", err)

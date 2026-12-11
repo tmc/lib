@@ -36,7 +36,8 @@ func registerSASSFlags(fs *flag.FlagSet) *sassFlags {
 }
 
 // resolveSASSArch returns the target architecture from the -arch flag if set,
-// otherwise from dis.Target, or SM121a if neither specifies one.
+// otherwise from dis.Target. It returns an error when neither specifies a
+// valid architecture.
 func resolveSASSArch(flagArch string, dis *cudasass.Disassembly) (cudasass.Arch, error) {
 	if flagArch != "" {
 		if _, err := cudasass.ParseTarget(flagArch); err != nil {
@@ -45,9 +46,12 @@ func resolveSASSArch(flagArch string, dis *cudasass.Disassembly) (cudasass.Arch,
 		return cudasass.Arch(flagArch), nil
 	}
 	if dis != nil && dis.Target != "" {
+		if _, err := cudasass.ParseTarget(dis.Target); err != nil {
+			return "", err
+		}
 		return cudasass.Arch(dis.Target), nil
 	}
-	return cudasass.SM121a, nil
+	return "", errors.New("sass: target architecture is unknown; pass -arch (e.g. -arch sm_90a)")
 }
 
 // loadSASSDisassembly loads a SASS disassembly from a .sass text file, a .cubin

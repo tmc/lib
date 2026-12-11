@@ -232,8 +232,8 @@ func TestReportValidityBlock(t *testing.T) {
 		if v.Overhead.MeasuredABBAPct == nil || *v.Overhead.MeasuredABBAPct != 1.25 {
 			t.Errorf("summary validity Overhead = %+v, want 1.25%% ABBA", v.Overhead)
 		}
-		if v.Contention.Status != "uncontended" || !strings.Contains(v.Contention.Summary, "gb10_host_cpu=clean") {
-			t.Errorf("summary validity Contention = %+v, want uncontended gb10_host_cpu=clean", v.Contention)
+		if v.Contention.Status != "uncontended" || !strings.Contains(v.Contention.Summary, "host_cpu=clean") {
+			t.Errorf("summary validity Contention = %+v, want uncontended host_cpu=clean", v.Contention)
 		}
 		if v.ClockThrottle.StartSMClockMHz != 2400 || v.ClockThrottle.EndSMClockMHz != 2400 || v.ClockThrottle.SwPowerCap || v.ClockThrottle.HwThermalSlowdown {
 			t.Errorf("summary validity ClockThrottle = %+v", v.ClockThrottle)

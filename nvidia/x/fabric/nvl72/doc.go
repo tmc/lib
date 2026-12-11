@@ -104,9 +104,10 @@
 //   - [Topology], [Fanout] and [RunEmuFanout] describe tray-grouped rack
 //     topologies, two-hop step-descriptor fan-out, and cudahostemu drills.
 //
-// The native gate (CUDA_NVL72_NATIVE=1 under an inherited GPU lock, target
-// CUDA_NVL72_NATIVE_ARCH, default sm_121a) compiles emitted kernels with nvcc
-// and runs the single-GPU ones; multi-rank paths run only on cudahostemu.
+// The native gate (CUDA_NVL72_NATIVE=1 with cooperative GPU locking via
+// cudatest/lock.Ensure, target CUDA_NVL72_NATIVE_ARCH or probed from the
+// attached GPU) compiles emitted kernels with nvcc and runs the single-GPU
+// ones; multi-rank paths run only on cudahostemu.
 //
 // # Wide-EP device path: not implemented
 //

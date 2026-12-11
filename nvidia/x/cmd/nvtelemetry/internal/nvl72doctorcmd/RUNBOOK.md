@@ -16,7 +16,7 @@ GPU reservation, as any GPU job.
 On a Linux host with the CUDA 13.5 toolkit, from a clean checkout of the
 commit to test, in the `nvidia` module:
 
-    go run ./x/cmd/nvl72doctor -build-cubins ../rack-cubins -nvcc /usr/local/cuda-13.5/bin/nvcc
+    go run ./x/cmd/nvl72doctor -build-cubins ../rack-cubins
     go run ./x/cmd/runbook pack -plan ../rack-cubins/plan.json -o ../rack-bundle -module . -platform linux/arm64
     go run ./x/cmd/runbook validate -bundle ../rack-bundle/bundle-*
 

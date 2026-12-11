@@ -105,7 +105,7 @@ func VerifySimpleKernelCandidate(cudaLines []string) SimpleKernelVerification {
 }
 
 // LiveNVCCConfig configures live compilation and disassembly via nvcc, ptxas,
-// and nvdisasm either locally or over SSH (e.g. -ssh-dgx gpu-host).
+// and nvdisasm either locally or over SSH (e.g. -ssh-host gpu-host).
 type LiveNVCCConfig struct {
 	Arch     string
 	NVCC     string

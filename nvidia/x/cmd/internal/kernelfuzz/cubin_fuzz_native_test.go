@@ -82,11 +82,16 @@ func TestCubinFuzzNative(t *testing.T) {
 	if cubinPath == "" {
 		t.Skip("external cubin pending: set KERNELFUZZ_CUBIN_PATH to an external .cubin outside the repository")
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
 	if err != nil {
-		t.Fatalf("KERNELFUZZ_NATIVE_GPU=1 requires inherited gpu-lock (GPU_LOCK_HELD): %v", err)
+		t.Fatalf("KERNELFUZZ_NATIVE_GPU=1 acquire gpu-lock: %v", err)
 	}
-	t.Logf("inherited gpu-lock: %s", owner.String())
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu-lock: %v", err)
+		}
+	})
+	t.Logf("gpu-lock: %s", h.Dir())
 
 	extPath, err := CheckExternalCubinPath(cubinPath, "")
 	if err != nil {

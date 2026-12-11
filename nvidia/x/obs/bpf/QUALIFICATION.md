@@ -19,7 +19,7 @@ After device ordinal, target, and workload authorization are granted, run only
 this command from the `nvidia/` module directory:
 
 ```sh
-GOWORK=off CUDABPFDEV_NATIVE=1 CUDABPFDEV_DEVICE=<authorized-ordinal> CUDABPFDEV_TARGET=<sm_100a-or-sm_121a> ~/ml-explore/bin/gpu-lock go test -count=1 ./x/cudabpfdev -run '^TestNativeInjection$'
+GOWORK=off CUDABPFDEV_NATIVE=1 CUDABPFDEV_DEVICE=<authorized-ordinal> CUDABPFDEV_TARGET=<sm_XXa> cudabin lock -- go test -count=1 ./x/obs/bpf -run '^TestNativeInjection$'
 ```
 
 ## Compiler gates

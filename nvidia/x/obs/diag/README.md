@@ -77,7 +77,7 @@ invalid capture metadata, byte limits and generated-name collisions.
 Run from the NVIDIA module under the shared GPU serializer:
 
 ```
-GPU_LANE=cudarepro "$HOME/ml-explore/bin/gpu-slot" -- \
+cudabin lock -- \
   env GOWORK=off CUDABIND_REPRO_TEST=1 \
   go test -count=1 -v -run '^TestReproducer$' ./x/cmd/cudabind
 ```

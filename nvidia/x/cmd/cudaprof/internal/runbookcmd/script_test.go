@@ -71,7 +71,12 @@ func fixtureModule(t *testing.T) (string, error) {
 	if err := os.WriteFile(filepath.Join(dir, "nvidia", "go.mod"), []byte("module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n"), 0o644); err != nil {
 		return "", err
 	}
-	for from, to := range map[string]string{".": "cudaprof/internal/runbookcmd", "./runbook": "cudaprof/internal/runbookcmd/runbook", "../../../../host/sys": "nvidia/x/host/sys"} {
+	for from, to := range map[string]string{
+		".":                                "cudaprof/internal/runbookcmd",
+		"./runbook":                        "cudaprof/internal/runbookcmd/runbook",
+		"../../../../host/sys":             "nvidia/x/host/sys",
+		"../../../../../internal/cudatool": "nvidia/internal/cudatool",
+	} {
 		pkg := filepath.Join(dir, filepath.FromSlash(to))
 		if err := os.MkdirAll(pkg, 0o755); err != nil {
 			return "", err
@@ -92,6 +97,9 @@ func fixtureModule(t *testing.T) (string, error) {
 				return "", err
 			}
 		}
+	}
+	if err := os.CopyFS(filepath.Join(dir, "nvidia", "internal", "cudatool", "optiondata"), os.DirFS("../../../../../internal/cudatool/optiondata")); err != nil {
+		return "", err
 	}
 	return dir, nil
 }

@@ -484,7 +484,7 @@ fi
 
 // handleKernelsBenchmarkGPU serves POST /v1/kernels/benchmark to compile and
 // execute the 24-candidate simple trajectory on GPU hardware (locally or via
-// ssh to the -ssh-dgx host) and caches the resulting trajectory and
+// ssh to the -ssh-host host) and caches the resulting trajectory and
 // provenance on s.
 func (s *EGServer) handleKernelsBenchmarkGPU(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

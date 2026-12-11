@@ -48,12 +48,17 @@ func requireNativeGB10(t *testing.T) (nvccPath, nvccVer, lockHolder, appsBefore 
 	if ok, reason := checkNativeGate(os.Getenv); !ok {
 		t.Skip(reason)
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
 	if err != nil {
-		t.Fatalf("native qualification requires gpu-lock (GPU_LOCK_HELD): %v", err)
+		t.Fatalf("native qualification acquire gpu-lock: %v", err)
 	}
-	lockHolder = strings.TrimSpace(owner.String())
-	t.Logf("inherited gpu-lock: %s", lockHolder)
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu-lock: %v", err)
+		}
+	})
+	lockHolder = strings.TrimSpace(h.Dir())
+	t.Logf("gpu-lock: %s", lockHolder)
 
 	nvcc, ver := cudatest.NVCC(t)
 	cudatest.SkipUnlessTarget(t, nvcc, "sm_121a")

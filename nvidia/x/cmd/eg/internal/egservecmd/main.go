@@ -969,12 +969,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	layers := fs.Int("layers", 4, "number of transformer layers")
 	pgoCacheDir := fs.String("pgo-cache-dir", "", "optional directory for VerifiedPGOCache")
 	liveNVCC := fs.Bool("live-nvcc", false, "compile and disassemble simple trajectory live with local nvcc/nvdisasm")
-	sshDGX := fs.String("ssh-dgx", "", "optional SSH host (e.g. gpu-host) for live nvcc/ptxas/nvdisasm compilation")
+	sshHost := fs.String("ssh-host", "", "optional SSH host (e.g. gpu-host) for live nvcc/ptxas/nvdisasm compilation")
 	selfTest := fs.Bool("self-test", false, "run deterministic multi-turn request cycle and print JSON summary")
 	demoStream := fs.Bool("demo-stream", false, "print inline-annotated megakernel stream preview and inspector URLs")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egserve [-addr 127.0.0.1:8080] [-arch sm_121a] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-live-nvcc] [-ssh-dgx host] [-self-test] [-demo-stream]\n")
+		fmt.Fprintf(stderr, "usage: egserve [-addr 127.0.0.1:8080] [-arch sm_XXa] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-live-nvcc] [-ssh-host host] [-self-test] [-demo-stream]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -999,7 +999,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		Layers:      *layers,
 		PGOCacheDir: *pgoCacheDir,
 		LiveNVCC:    *liveNVCC,
-		SSHHost:     *sshDGX,
+		SSHHost:     *sshHost,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "egserve: %v\n", err)

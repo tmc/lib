@@ -94,9 +94,15 @@ func TestNativeWatchCLIRefusalThenRepair(t *testing.T) {
 	if os.Getenv("HOTSWAP_CLI_NATIVE") != "1" {
 		t.Skip("HOTSWAP_CLI_NATIVE=1 requires reviewed native dispatch")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu lock: %v", err)
+		}
+	})
 	dir := os.Getenv("HOTSWAP_CLI_ARTIFACTS")
 	if !filepath.IsAbs(dir) {
 		t.Fatal("absolute HOTSWAP_CLI_ARTIFACTS required")

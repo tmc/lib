@@ -38,11 +38,13 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
 	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 	model "github.com/tmc/lib/nvidia/x/ir/plan"
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
@@ -313,7 +315,10 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 		}
 
 		out.PTXASRefinement = make(map[int]*ptxasRefineSummary, len(bundle.Buckets))
-		arch := inferTargetArch(bundle.Device, parsedRep)
+		arch, err := inferTargetArch(bundle.Device, parsedRep)
+		if err != nil {
+			return fmt.Errorf("resolve target arch for %q: %w", bundle.Device, err)
+		}
 		var planSpecs []model.BucketPlanSpec
 		for _, m := range bundle.Buckets {
 			cl := bundle.Layers[m]
@@ -534,23 +539,57 @@ func (c *staticLogPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource, arc
 	return cleaned, nil
 }
 
-func inferTargetArch(device string, rep *ptx.Report) string {
+func inferTargetArch(device string, rep *ptx.Report) (string, error) {
 	if rep != nil {
 		for _, fn := range rep.Functions() {
 			if fn.Arch != "" {
-				return fn.Arch
+				return fn.Arch, nil
 			}
 		}
 	}
-	low := strings.ToLower(device)
-	switch {
-	case strings.Contains(low, "gb10") || strings.Contains(low, "121"):
-		return "sm_121a"
-	case strings.Contains(low, "b200") || strings.Contains(low, "b100") || strings.Contains(low, "100"):
-		return "sm_100a"
-	default:
-		return "sm_90a"
+	trimmed := strings.TrimSpace(device)
+	if trimmed == "" {
+		return "", fmt.Errorf("empty device/architecture")
 	}
+	if sm, err := cuda.ParseSM(trimmed); err == nil {
+		if sm.Suffix != "" {
+			return sm.Target(), nil
+		}
+		return sm.ArchAccelerated().Target(), nil
+	}
+	if prof, err := devicetable.LookupProfile(trimmed); err == nil && prof.Target != "" {
+		return prof.Target, nil
+	}
+	if prof, err := devicetable.LookupDeviceName(trimmed); err == nil && prof.Target != "" {
+		return prof.Target, nil
+	}
+	// If a family name like "NVIDIA H100" matches multiple devicetable products
+	// (e.g. H100 SXM and H100 PCIe) that all share one SM target, accept it.
+	norm := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(trimmed), "nvidia "))
+	if norm != "" {
+		var shared string
+		ambiguous := false
+		for _, name := range devicetable.ProfileNames() {
+			low := strings.ToLower(name)
+			if low != norm && !strings.HasPrefix(low, norm+" ") {
+				continue
+			}
+			prof, err := devicetable.LookupProfile(name)
+			if err != nil || prof.Target == "" {
+				continue
+			}
+			if shared == "" {
+				shared = prof.Target
+			} else if shared != prof.Target {
+				ambiguous = true
+				break
+			}
+		}
+		if shared != "" && !ambiguous {
+			return shared, nil
+		}
+	}
+	return "", fmt.Errorf("cannot resolve CUDA SM target for device %q", device)
 }
 
 func rebuildBundleDispatcher(bundle *model.MultiBucketBundle, planSpecs []model.BucketPlanSpec) {
@@ -709,7 +748,10 @@ func inspectPGOCache(dir, device string, buckets []int) (*pgoCacheSummary, error
 	for _, b := range buckets {
 		bucketSet[b] = true
 	}
-	targetArch := inferTargetArch(device, nil)
+	targetArch, err := inferTargetArch(device, nil)
+	if err != nil {
+		return nil, fmt.Errorf("pgo cache %s: %w", dir, err)
+	}
 	devLower := strings.ToLower(strings.TrimSpace(device))
 
 	sum := &pgoCacheSummary{

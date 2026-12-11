@@ -25,13 +25,15 @@ func writeTempFile(t *testing.T, name, content string) string {
 }
 
 func TestSASSDeterminismCommand(t *testing.T) {
-	cleanPath := writeTempFile(t, "clean.sass", `.section .text.rmsnorm_f16
+	cleanPath := writeTempFile(t, "clean.sass", `.target sm_121a
+.section .text.rmsnorm_f16
 .text.rmsnorm_f16:
 /*0000*/ S2R R2, SR_CTAID.X ;
 /*0010*/ FFMA R10, R8, R8, R10 ;
 /*0020*/ EXIT ;
 `)
-	taintedPath := writeTempFile(t, "tainted.sass", `.section .text.splitk_moe
+	taintedPath := writeTempFile(t, "tainted.sass", `.target sm_121a
+.section .text.splitk_moe
 .text.splitk_moe:
 /*0000*/ S2R R2, SR_NCTAID.X ;
 /*0010*/ IMAD R4, R2, 0x4, RZ ;
@@ -80,7 +82,8 @@ func TestSASSDeterminismCommand(t *testing.T) {
 }
 
 func TestSASSOptableCommand(t *testing.T) {
-	sassPath := writeTempFile(t, "sample.sass", `.section .text.sample_kernel
+	sassPath := writeTempFile(t, "sample.sass", `.target sm_121a
+.section .text.sample_kernel
 .text.sample_kernel:
 /*0000*/ FFMA R8, R4, R6, R8 ;
 /*0010*/ LDG.E.32 R4, [R2.64] ;
@@ -130,7 +133,8 @@ func TestSASSOptableCommand(t *testing.T) {
 }
 
 func TestSASSEquivCommand(t *testing.T) {
-	origPath := writeTempFile(t, "orig.sass", `.section .text.add_mul
+	origPath := writeTempFile(t, "orig.sass", `.target sm_121a
+.section .text.add_mul
 .text.add_mul:
 /*0000*/ LDC R2, c[0x0][0x160] ;
 /*0010*/ LDC R3, c[0x0][0x164] ;
@@ -138,7 +142,8 @@ func TestSASSEquivCommand(t *testing.T) {
 /*0030*/ STG.E [R0.64], R4 ;
 /*0040*/ EXIT ;
 `)
-	mutantPath := writeTempFile(t, "mutant.sass", `.section .text.add_mul
+	mutantPath := writeTempFile(t, "mutant.sass", `.target sm_121a
+.section .text.add_mul
 .text.add_mul:
 /*0000*/ LDC R2, c[0x0][0x160] ;
 /*0010*/ LDC R3, c[0x0][0x164] ;
@@ -189,7 +194,8 @@ func TestSASSEquivCommand(t *testing.T) {
 }
 
 func TestSASSFaultCommand(t *testing.T) {
-	sassPath := writeTempFile(t, "paged.sass", `.section .text.paged_attn_decode_v2
+	sassPath := writeTempFile(t, "paged.sass", `.target sm_121a
+.section .text.paged_attn_decode_v2
 .text.paged_attn_decode_v2:
 /*0040*/ LDC.64 R2, c[0x0][0x178] ;
 /*0240*/ LDG.E.S32 R4, [R10.64] ;

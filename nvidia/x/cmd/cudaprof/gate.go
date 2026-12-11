@@ -276,12 +276,14 @@ func evaluateGate(opts gateOptions, baseSamples, candSamples []advise.FleetSampl
 		metricByKey[m.Metric] = m
 	}
 
+	metricChecksMeasured := 0
 	checkPctRegress := func(key, unit string) {
 		m, ok := metricByKey[key]
 		if !ok || m.A.Count == 0 || m.B.Count == 0 {
 			addCheck(gateCheck{Name: key, Status: "SKIP", Detail: "metric not measured in both arms"})
 			return
 		}
+		metricChecksMeasured++
 		dp := m.DeltaPct
 		baseVal := fmt.Sprintf("%.3f %s", m.A.Median, unit)
 		candVal := fmt.Sprintf("%.3f %s", m.B.Median, unit)
@@ -313,6 +315,7 @@ func evaluateGate(opts gateOptions, baseSamples, candSamples []advise.FleetSampl
 
 	// 3. Eager kernel ratio regression (percentage points).
 	if m, ok := metricByKey["eager_kernel_ratio"]; ok && m.A.Count > 0 && m.B.Count > 0 {
+		metricChecksMeasured++
 		deltaPP := (m.B.Median - m.A.Median) * 100
 		baseVal := fmt.Sprintf("%.1f%%", m.A.Median*100)
 		candVal := fmt.Sprintf("%.1f%%", m.B.Median*100)
@@ -340,6 +343,13 @@ func evaluateGate(opts gateOptions, baseSamples, candSamples []advise.FleetSampl
 		}
 	} else {
 		addCheck(gateCheck{Name: "eager_kernel_ratio", Status: "SKIP", Detail: "eager kernel ratio not measured"})
+	}
+	if metricChecksMeasured == 0 {
+		addCheck(gateCheck{
+			Name:   "metrics_measured",
+			Status: "FAIL",
+			Detail: "every metric check was SKIP; at least one metric must be measured in both arms",
+		})
 	}
 
 	// 4. Profiler overhead tax check.

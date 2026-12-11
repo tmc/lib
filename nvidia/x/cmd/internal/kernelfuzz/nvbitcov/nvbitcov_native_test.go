@@ -161,11 +161,16 @@ func TestNVBitCovNative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NVBITCOV_NATIVE=1 requires valid %s: %v", EnvNVBitPath, err)
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
 	if err != nil {
-		t.Fatalf("NVBITCOV_NATIVE=1 requires inherited gpu-lock (GPU_LOCK_HELD): %v", err)
+		t.Fatalf("NVBITCOV_NATIVE=1 acquire gpu-lock: %v", err)
 	}
-	t.Logf("inherited gpu-lock: %s; nvbit core: %s", owner.String(), inst.CoreDir)
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu-lock: %v", err)
+		}
+	})
+	t.Logf("gpu-lock: %s; nvbit core: %s", h.Dir(), inst.CoreDir)
 
 	nvcc, _ := cudatest.NVCC(t)
 	arch := strings.TrimSpace(os.Getenv("NVBITCOV_GPU_ARCH"))

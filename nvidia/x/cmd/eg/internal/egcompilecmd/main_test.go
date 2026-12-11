@@ -436,3 +436,38 @@ func TestInstanceCounts(t *testing.T) {
 		})
 	}
 }
+
+func TestInferTargetArch(t *testing.T) {
+	tests := []struct {
+		device  string
+		want    string
+		wantErr bool
+	}{
+		{device: "NVIDIA H100", want: "sm_90a"},
+		{device: "NVIDIA H100 80GB HBM3", want: "sm_90a"},
+		{device: "NVIDIA H200", want: "sm_90a"},
+		{device: "NVIDIA B200", want: "sm_100a"},
+		{device: "NVIDIA GB10", want: "sm_121a"},
+		{device: "NVIDIA L4", want: "sm_89"},
+		{device: "sm_103a", want: "sm_103a"},
+		{device: "12.1", want: "sm_121a"},
+		{device: "", wantErr: true},
+		{device: "Unknown Imaginary GPU 9999", wantErr: true},
+	}
+	for _, tc := range tests {
+		got, err := inferTargetArch(tc.device, nil)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("inferTargetArch(%q) = %q, want error", tc.device, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("inferTargetArch(%q) unexpected error: %v", tc.device, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("inferTargetArch(%q) = %q, want %q", tc.device, got, tc.want)
+		}
+	}
+}

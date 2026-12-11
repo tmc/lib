@@ -46,9 +46,7 @@ func buildSpinTools(t *testing.T) spinTools {
 	if runtime.GOOS != "linux" {
 		t.Fatalf("CUDAPROF_GPU_VALIDATE=1 on %s: capture needs Linux with CUPTI", runtime.GOOS)
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDAPROF_GPU_VALIDATE=1 but GPU_LOCK_HELD is unset: run under gpu-lock")
-	}
+	cudatest.EnsureLock(t)
 	nvcc, _ := cudatest.NVCC(t)
 	home, err := os.UserHomeDir()
 	if err != nil {

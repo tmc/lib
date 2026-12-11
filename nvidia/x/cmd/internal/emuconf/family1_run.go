@@ -717,6 +717,14 @@ func compareE4M3Row(ref, emu *Family1Output, corpus *Family1Corpus) Row {
 }
 
 func compareFP4Row(ref, emu *Family1Output) Row {
+	if len(ref.CvtFP4AllToF32) == 0 {
+		return Row{
+			RowID:     "F1-CVT-FP4",
+			Operation: "cvt fp4 e2m1->f32 (all 16 nibbles)",
+			Verdict:   VerdictKnownGapUndeclared,
+			Notes:     "cvt_f16x2_e2m1x2 not supported/verified on target per devicetable",
+		}
+	}
 	var total, exact, diff int64
 	var worst string
 	n := min(len(ref.CvtFP4AllToF32), len(emu.CvtFP4AllToF32))
@@ -1596,10 +1604,14 @@ extern "C" __global__ void f1_narrow_tables(
         e4m3_all[i] = f2u(__half2float(__half(hr)));
     }
     if (i < 16) {
+#if defined(EMUCONF_HAS_CVT_F16X2_E2M1X2)
         uint32_t h2 = 0;
         uint32_t in_byte = static_cast<uint32_t>(i);
         asm("{\n.reg .b8 q;\ncvt.u8.u32 q, %1;\ncvt.rn.f16x2.e2m1x2 %0, q;\n}" : "=r"(h2) : "r"(in_byte));
         fp4_all[i] = f2u(__half2float(__ushort_as_half(static_cast<uint16_t>(h2 & 0xffffu))));
+#else
+        fp4_all[i] = 0u;
+#endif
     }
 }
 

@@ -25,11 +25,11 @@ shared development host, for example:
 
 ```sh
 mkdir -p "$HOME/tmp/cupti-qualification"
-GPU_LANE=cupti-qualification "$HOME/ml-explore/bin/gpu-slot" -- \
+cudabin lock -- \
   env GOWORK=off TMPDIR="$HOME/tmp" \
   CUPTI_QUALIFICATION_DIR="$HOME/tmp/cupti-qualification" \
   go test -p=1 -tags=cupti_physical -count=1 -v \
-  -run '^TestPhysical(Workload|Collector)$' ./x/cuptipmsampling
+  -run '^TestPhysical(Workload|Collector)$' ./x/obs/cuptix
 ```
 
 The build tag requests actual hardware qualification. This test fails if CUDA,

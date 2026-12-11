@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
@@ -178,10 +179,24 @@ func divUp(n, d int) uint32 {
 	return uint32((n + d - 1) / d)
 }
 
-// RunFamily1GB10 compiles Family1CUDASource for sm_121a with extraFlags and
-// runs all Family 1 instruction kernels over corpus on GB10 via libcuda.
+// RunFamily1GB10 compiles Family1CUDASource for the attached device (or
+// CUDA_ARCH) with extraFlags and runs all Family 1 instruction kernels over
+// corpus via libcuda.
 func RunFamily1GB10(ctx context.Context, nvccPath, dir string, extraFlags []string, corpus *Family1Corpus) (*Family1Output, error) {
-	cubin, err := CompileCubin(ctx, nvccPath, dir, "family1", Family1CUDASource(), extraFlags)
+	sm, err := resolveCompileSM()
+	if err != nil {
+		return nil, err
+	}
+	target := sm.ArchAccelerated()
+	if sm.Suffix != "" {
+		target = sm
+	}
+	hasCVTFP4 := devicetable.Ask(target.Target(), "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent)
+	compileFlags := append([]string(nil), extraFlags...)
+	if hasCVTFP4 {
+		compileFlags = append(compileFlags, "-DEMUCONF_HAS_CVT_F16X2_E2M1X2=1")
+	}
+	cubin, err := CompileCubinForSM(ctx, nvccPath, dir, "family1", Family1CUDASource(), sm, compileFlags)
 	if err != nil {
 		return nil, err
 	}
@@ -423,8 +438,10 @@ func RunFamily1GB10(ctx context.Context, nvccPath, dir string, extraFlags []stri
 			if out.CvtE4M3AllToF32, err = downloadSlice[uint32](dE4, 256); err != nil {
 				return err
 			}
-			if out.CvtFP4AllToF32, err = downloadSlice[uint32](dFP4, 16); err != nil {
-				return err
+			if hasCVTFP4 {
+				if out.CvtFP4AllToF32, err = downloadSlice[uint32](dFP4, 16); err != nil {
+					return err
+				}
 			}
 		}
 

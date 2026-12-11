@@ -42,9 +42,11 @@ ret;
 func init() { resilienceNativeWork = resilienceRealDeviceWork }
 
 func resilienceRealDeviceWork() error {
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	h, err := lock.Ensure(context.Background(), lock.WithLabel("resilienceRealDeviceWork"))
+	if err != nil {
 		return err
 	}
+	defer h.Close()
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		return err
@@ -154,9 +156,15 @@ func resilienceNativeCapture(t *testing.T, mode, dir string) captureResult {
 	if runtime.GOOS != "linux" {
 		t.Fatal("native capture requires Linux")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu lock: %v", err)
+		}
+	})
 	agent := os.Getenv("CUDAPROF_RESILIENCE_AGENT")
 	if agent == "" {
 		t.Fatal("prebuilt native agent required")

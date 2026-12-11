@@ -174,9 +174,15 @@ func TestNativeSidecarCLIBarAndFused(t *testing.T) {
 	if os.Getenv("HOTSWAP_SIDECAR_NATIVE") != "1" {
 		t.Skip("HOTSWAP_SIDECAR_NATIVE=1 requires independent source/packet review and native dispatch")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu lock: %v", err)
+		}
+	})
 	root := os.Getenv("HOTSWAP_SIDECAR_ARTIFACTS")
 	if !filepath.IsAbs(root) {
 		t.Fatal("absolute fresh HOTSWAP_SIDECAR_ARTIFACTS required")

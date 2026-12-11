@@ -67,7 +67,7 @@ by default) and, for a CUPTI installed outside the toolkit, `CUPTI_INCLUDE`
 with `CUPTI_LIB`. Both paths refuse, before running the compiler, when the
 compiler or `cupti.h` is missing. Neither sets a runtime search path:
 `libcupti.so` must be on the loader path when the capture runs, for example
-`LD_LIBRARY_PATH=$CUDA_HOME/targets/sbsa-linux/lib`.
+`LD_LIBRARY_PATH=$CUDA_HOME/targets/$TARGET/lib`.
 
 An agent built this way is stamped `sources-` and a SHA-256 of the
 sources it was compiled from, where `build_agent.sh` stamps a git commit.

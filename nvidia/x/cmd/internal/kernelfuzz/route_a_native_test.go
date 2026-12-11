@@ -23,11 +23,16 @@ func requireNativeRouteAGate(t *testing.T) {
 	if os.Getenv("KERNELFUZZ_NATIVE_GPU") != "1" {
 		t.Skip("native qualification pending: set KERNELFUZZ_NATIVE_GPU=1 under gpu-lock to run Route A GPU qualification")
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
 	if err != nil {
-		t.Fatalf("KERNELFUZZ_NATIVE_GPU=1 requires inherited gpu-lock (GPU_LOCK_HELD): %v", err)
+		t.Fatalf("KERNELFUZZ_NATIVE_GPU=1 acquire gpu-lock: %v", err)
 	}
-	t.Logf("inherited gpu-lock: %s", owner.String())
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu-lock: %v", err)
+		}
+	})
+	t.Logf("gpu-lock: %s", h.Dir())
 }
 
 // routeACUDAShim adapts the shared hostemu calibration sources (K3, K4, K5, K7, K8)
