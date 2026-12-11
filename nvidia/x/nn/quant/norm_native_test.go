@@ -5,19 +5,26 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 func normNativeCapability(target string) (major, minor int, ok bool) {
+	if !strings.HasPrefix(target, "sm_") {
+		return 0, 0, false
+	}
 	sm, err := cuda.ParseSM(target)
-	if err != nil {
+	if err != nil || sm.Target() != target || !sm.AtLeast(9, 0) || sm.Suffix == "f" || (sm.Major >= 10 && sm.Suffix != "a") {
+		return 0, 0, false
+	}
+	if _, err := devicetable.LookupProfile(sm.ArchAccelerated().Target()); err != nil {
 		return 0, 0, false
 	}
 	return sm.Major, sm.Minor, true

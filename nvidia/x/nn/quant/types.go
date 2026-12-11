@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // Target names accepted by the host layout transformers.
@@ -122,6 +123,9 @@ func parsePrepackSM(arch string) (cuda.SM, error) {
 	}
 	sm, err := cuda.ParseSM(arch)
 	if err != nil || sm.Target() != arch || !sm.AtLeast(9, 0) {
+		return cuda.SM{}, fmt.Errorf("cudaprepack: unsupported target architecture %q", arch)
+	}
+	if _, err := devicetable.LookupProfile(sm.ArchAccelerated().Target()); err != nil {
 		return cuda.SM{}, fmt.Errorf("cudaprepack: unsupported target architecture %q", arch)
 	}
 	return sm, nil
