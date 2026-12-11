@@ -65,8 +65,17 @@ func checkControlDecodeError(t *testing.T, err error, arch sass.Arch, missing bo
 	if !errors.As(err, &refusal) || refusal.Arch != arch || refusal.MissingEncoding != missing {
 		t.Fatalf("error = %v; want ControlDecodeError{Arch:%q, MissingEncoding:%v}", err, arch, missing)
 	}
-	if errors.Is(err, cuda.ErrUnsupported) || errors.Is(err, cuda.ErrHardwarePending) {
-		t.Fatalf("static decode refusal classified as hardware measurement: %v", err)
+	if missing {
+		if errors.Is(err, cuda.ErrUnsupported) {
+			t.Fatalf("missing encoding refusal wrapped cuda.ErrUnsupported: %v", err)
+		}
+	} else {
+		if !errors.Is(err, cuda.ErrUnsupported) {
+			t.Fatalf("uncalibrated arch refusal did not wrap cuda.ErrUnsupported: %v", err)
+		}
+	}
+	if errors.Is(err, cuda.ErrHardwarePending) {
+		t.Fatalf("static decode refusal classified as hardware pending: %v", err)
 	}
 }
 

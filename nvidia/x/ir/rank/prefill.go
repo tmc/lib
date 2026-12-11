@@ -36,16 +36,32 @@ type PrefillCompiler struct {
 	preparation []PreparationPhase
 }
 
+func validatePrefillTarget(target string) (cuda.SM, error) {
+	sm, err := cuda.ParseSM(target)
+	if err != nil || target != sm.Target() || !sm.AtLeast(7, 0) {
+		return cuda.SM{}, fmt.Errorf("cudasearch: unsupported prefill target %q", target)
+	}
+	return sm, nil
+}
+
+func prefillDeviceMatchesTarget(devSM, targetSM cuda.SM) bool {
+	if targetSM.Suffix == "f" {
+		return devSM.Major == targetSM.Major && devSM.Minor >= targetSM.Minor
+	}
+	return devSM.Major == targetSM.Major && devSM.Minor == targetSM.Minor
+}
+
 // NewPrefillCompiler copies row-major A[256,K] and B[K,N]. Values must be finite
 // IEEE binary16, dimensions must satisfy cudamoe.PrefillW256Layouts, and target
-// must be sm_100a or sm_121a. checkLease must verify a live hardware lease.
+// must be a physical SM target with compute capability >= 7.0 (WMMA).
+// checkLease must verify a live hardware lease.
 // Construction performs no CUDA calls. Keep dev open until all executables close.
 func NewPrefillCompiler(dev *cuda.Device, target string, k, n int, a, b []uint16, checkLease func() bool) (*PrefillCompiler, error) {
 	if dev == nil || checkLease == nil {
 		return nil, fmt.Errorf("cudasearch: prefill requires device and lease checker")
 	}
-	if target != "sm_100a" && target != "sm_121a" {
-		return nil, fmt.Errorf("cudasearch: unsupported prefill target %q", target)
+	if _, err := validatePrefillTarget(target); err != nil {
+		return nil, err
 	}
 	if _, err := cudamoe.PrefillW256Layouts(k, n); err != nil {
 		return nil, err
@@ -103,12 +119,13 @@ func (c *PrefillCompiler) Compile(ctx context.Context, expr *egraph.Expr, b Work
 	if !c.checkLease() {
 		return nil, timing.ErrHardwareLockRequired
 	}
-	major, minor, err := c.dev.ComputeCapability()
+	devSM, err := c.dev.SM()
 	if err != nil {
 		return nil, err
 	}
-	if fmt.Sprintf("sm_%d%da", major, minor) != c.target {
-		return nil, fmt.Errorf("cudasearch: prefill device target mismatch")
+	targetSM, err := cuda.ParseSM(c.target)
+	if err != nil || !prefillDeviceMatchesTarget(devSM, targetSM) {
+		return nil, fmt.Errorf("cudasearch: prefill device target mismatch: device %s, target %s", devSM.Target(), c.target)
 	}
 	compile := cudamoe.PrefillW256Artifact
 	grid := [3]uint32{uint32(c.n / 16), 4, 1}

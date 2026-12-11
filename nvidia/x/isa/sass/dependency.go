@@ -257,8 +257,9 @@ func sm121aHasReuse(e Encoding) bool {
 	return true
 }
 
-// A ControlDecodeError reports a refused static control-code decode. It does
-// not report a measured hardware capability.
+// A ControlDecodeError reports a refused static control-code decode. When
+// MissingEncoding is false, Unwrap returns [cuda.ErrUnsupported] because the
+// target architecture is uncalibrated for static control-code decoding.
 type ControlDecodeError struct {
 	Arch Arch // requested architecture
 
@@ -271,6 +272,16 @@ func (e *ControlDecodeError) Error() string {
 		return fmt.Sprintf("no encoding captured for control-code decode on %s", e.Arch)
 	}
 	return fmt.Sprintf("control-code decode is calibrated for %s only, not %q", SM121a, e.Arch)
+}
+
+// Unwrap returns [cuda.ErrUnsupported] when e reports an uncalibrated
+// architecture, and nil when e reports a missing encoding on a calibrated
+// architecture.
+func (e *ControlDecodeError) Unwrap() error {
+	if e == nil || e.MissingEncoding {
+		return nil
+	}
+	return cuda.ErrUnsupported
 }
 
 // DecodeControl returns the control code carried by e on arch.

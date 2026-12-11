@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
@@ -26,8 +27,9 @@ func NewPromotionAuthorizer(r io.Reader, trustedSHA256, cohort string) (func(con
 	if !receipt.ValidDigest(trustedSHA256) {
 		return nil, errors.New("promotion snapshot: independently trusted SHA-256 is required")
 	}
-	if cohort != "sm_103a" && cohort != "sm_121a" {
-		return nil, errors.New("promotion snapshot: unsupported cohort")
+	sm, err := cuda.ParseSM(cohort)
+	if err != nil || cohort != sm.Target() {
+		return nil, fmt.Errorf("promotion snapshot: unsupported cohort %q", cohort)
 	}
 	if r == nil {
 		return nil, errors.New("promotion snapshot: nil reader")

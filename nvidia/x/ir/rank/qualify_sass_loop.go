@@ -151,6 +151,7 @@ func ParseSASSDisassembly(sassText string) ([]StageSASSMetrics, error) {
 
 	var stages []*stageAccum
 	var cur *stageAccum
+	var targetArch sass.Arch
 	ensureStage := func(name string) *stageAccum {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -193,6 +194,10 @@ func ParseSASSDisassembly(sassText string) ([]StageSASSMetrics, error) {
 			}
 			continue
 		}
+		if arch := parseSASSTargetLine(line); arch != "" {
+			targetArch = arch
+			continue
+		}
 		if strings.HasPrefix(line, ".") {
 			continue
 		}
@@ -219,6 +224,9 @@ func ParseSASSDisassembly(sassText string) ([]StageSASSMetrics, error) {
 		if err != nil {
 			return nil, err
 		}
+		if targetArch == "" && dis.Target != "" {
+			targetArch = sass.Arch(dis.Target)
+		}
 		for _, fn := range dis.Functions {
 			st := ensureStage(fn.Name)
 			for _, ins := range fn.Instructions {
@@ -239,9 +247,32 @@ func ParseSASSDisassembly(sassText string) ([]StageSASSMetrics, error) {
 		if len(st.insts) == 0 && len(stages) > 1 {
 			continue
 		}
-		out = append(out, analyzeStageSASS(st.name, st.insts, st.explicitSwiz, st.explicitBank))
+		out = append(out, analyzeStageSASS(st.name, st.insts, st.explicitSwiz, st.explicitBank, targetArch))
 	}
 	return out, nil
+}
+
+// parseSASSTargetLine extracts a SASS target architecture from a `.target <arch>`
+// or `code for <arch>` header line, returning "" if the line does not declare one.
+func parseSASSTargetLine(line string) sass.Arch {
+	var rest string
+	switch {
+	case strings.HasPrefix(line, ".target ") || strings.HasPrefix(line, ".target\t"):
+		rest = strings.TrimSpace(line[len(".target"):])
+	case strings.HasPrefix(line, "code for "):
+		rest = strings.TrimSpace(line[len("code for "):])
+	default:
+		return ""
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return ""
+	}
+	tok := strings.TrimRight(fields[0], ",;")
+	if !strings.HasPrefix(tok, "sm_") || len(tok) <= len("sm_") {
+		return ""
+	}
+	return sass.Arch(tok)
 }
 
 func parseSingleSASSLine(rawLine string) (rawSASSInst, bool) {
@@ -337,7 +368,7 @@ func isPlausibleSASSOpcode(tok string) bool {
 	return true
 }
 
-func analyzeStageSASS(name string, insts []rawSASSInst, explicitSwiz, explicitBank bool) StageSASSMetrics {
+func analyzeStageSASS(name string, insts []rawSASSInst, explicitSwiz, explicitBank bool, targetArch sass.Arch) StageSASSMetrics {
 	m := StageSASSMetrics{
 		StageName:  name,
 		TotalInsts: len(insts),
@@ -400,7 +431,7 @@ func analyzeStageSASS(name string, insts []rawSASSInst, explicitSwiz, explicitBa
 		}
 
 		// 6. Scoreboard and barrier wait stall weight.
-		m.WaitStallWeight += instructionWaitStallWeight(ins, baseOp, upOp, upOperands)
+		m.WaitStallWeight += instructionWaitStallWeight(ins, baseOp, upOp, upOperands, targetArch)
 	}
 
 	if explicitBank {
@@ -453,11 +484,11 @@ func isSharedMemoryOpcode(baseOp string) bool {
 	}
 }
 
-func instructionWaitStallWeight(ins rawSASSInst, baseOp, upOp, upOperands string) int {
+func instructionWaitStallWeight(ins rawSASSInst, baseOp, upOp, upOperands string, targetArch sass.Arch) int {
 	weight := 0
 
-	if ins.hasWords {
-		if ctrl, err := sass.DecodeControl(sass.Encoding{Lo: ins.loWord, Hi: ins.hiWord}, sass.SM121a); err == nil {
+	if ins.hasWords && targetArch != "" {
+		if ctrl, err := sass.DecodeControl(sass.Encoding{Lo: ins.loWord, Hi: ins.hiWord}, targetArch); err == nil {
 			weight += int(ctrl.Stall)
 			weight += 4 * bits.OnesCount8(ctrl.WaitMask)
 		}

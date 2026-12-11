@@ -15,7 +15,9 @@ import (
 	"text/template"
 
 	compilefatbin "github.com/tmc/lib/nvidia/x/compile/fatbin"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
@@ -195,12 +197,22 @@ func smNumber(arch string) (int, error) {
 	return n, nil
 }
 
-// maxDynamicShared is the opt-in dynamic shared memory per block.
-func maxDynamicShared(sm int) uint32 {
-	if sm >= 120 {
-		return 101376
+// maxDynamicShared returns the opt-in dynamic shared memory limit per block
+// for arch from [devicetable.LookupProfile].
+func maxDynamicShared(arch string) (uint32, error) {
+	p, err := devicetable.LookupProfile(arch)
+	if err != nil {
+		if parsed, perr := cuda.ParseSM(arch); perr == nil {
+			p, err = devicetable.LookupProfile(parsed.ArchAccelerated().Target())
+		}
 	}
-	return 232448
+	if err != nil {
+		return 0, fmt.Errorf("%s: dynamic shared memory limit unavailable: %w", arch, err)
+	}
+	if !p.SharedPerBlockOptin.Known() || p.SharedPerBlockOptin.Value <= 0 {
+		return 0, fmt.Errorf("%s: dynamic shared memory limit is unknown (%s)", arch, p.SharedPerBlockOptin.Note)
+	}
+	return uint32(p.SharedPerBlockOptin.Value), nil
 }
 
 // Validate checks s against the limits of its target.
@@ -209,8 +221,7 @@ func (s ArchLaunchSpec) Validate() error {
 	if err != nil {
 		return err
 	}
-	sm, err := smNumber(s.Arch)
-	if err != nil {
+	if _, err := smNumber(s.Arch); err != nil {
 		return err
 	}
 	if !isCIdent(s.KernelSymbol) {
@@ -239,7 +250,11 @@ func (s ArchLaunchSpec) Validate() error {
 			return fmt.Errorf("%s: cluster of %d CTAs exceeds 16", s.Arch, ctas)
 		}
 	}
-	if m := maxDynamicShared(sm); s.DynamicSharedSize > m {
+	m, err := maxDynamicShared(s.Arch)
+	if err != nil {
+		return err
+	}
+	if s.DynamicSharedSize > m {
 		return fmt.Errorf("%s: %d bytes of dynamic shared memory exceed %d", s.Arch, s.DynamicSharedSize, m)
 	}
 	for _, r := range []uint32{s.ProducerRegs, s.ConsumerRegs} {

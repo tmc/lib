@@ -3,6 +3,8 @@ package sass
 import (
 	"regexp"
 	"slices"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 var (
@@ -13,12 +15,13 @@ var (
 
 // UnfencedBulkDestinations reports PCs of possible generic loads from a
 // bulk async copy's global destination after a proxy-restricted wait.
-// It recognizes the contiguous CUDA 13.5 sequence observed on sm_100a,
-// sm_103a, and sm_121a, with both 64-bit addresses loaded from the same
-// constant slot in the same basic block. The absence of an advisory does
-// not imply ordering.
+// It recognizes the contiguous sequence on Hopper and newer architectures
+// (SM >= 9.0) that support bulk async copies (UBLKCP.G.S), with both 64-bit
+// addresses loaded from the same constant slot in the same basic block.
+// The absence of an advisory does not imply ordering.
 func UnfencedBulkDestinations(fn *Function, target string) ([]uint64, error) {
-	if target != "sm_100a" && target != "sm_103a" && target != "sm_121a" {
+	sm, err := cuda.ParseSM(target)
+	if err != nil || !sm.AtLeast(9, 0) {
 		return nil, nil
 	}
 	if !slices.ContainsFunc(fn.Instructions, func(i Instruction) bool { return i.Opcode == "UBLKCP.G.S" }) {

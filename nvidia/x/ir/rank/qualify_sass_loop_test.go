@@ -291,3 +291,38 @@ func TestSASSLoopSkinnyGEMMExcessiveWaitStallAdjustsSplitK(t *testing.T) {
 		t.Errorf("unexpected final SASS metrics: %+v", metrics)
 	}
 }
+
+func TestSASSLoopControlDecodeRespectsTargetHeader(t *testing.T) {
+	// Known sm_121a encoding: Stall=1, WaitMask=1 => control-code weight = 1 + 4*1 = 5.
+	const body = `
+	//--------------------- .text.k --------------------------
+	.global k
+	/*0000*/ IADD R0, R7.reuse, UR6 ; /* 0x0000000607007c35 */ /* 0x041fe2000f8e0000 */
+	/*0010*/ EXIT ;
+`
+	m121, err := ParseSASSDisassembly("\t.target\tsm_121a\n" + body)
+	if err != nil {
+		t.Fatalf("ParseSASSDisassembly(sm_121a): %v", err)
+	}
+	if len(m121) != 1 || m121[0].WaitStallWeight != 5 {
+		t.Fatalf("sm_121a WaitStallWeight = %+v, want 5", m121)
+	}
+
+	// Uncalibrated arch (.target sm_90a) must skip control-code stall weighting.
+	m90, err := ParseSASSDisassembly("\t.target\tsm_90a\n" + body)
+	if err != nil {
+		t.Fatalf("ParseSASSDisassembly(sm_90a): %v", err)
+	}
+	if len(m90) != 1 || m90[0].WaitStallWeight != 0 {
+		t.Fatalf("sm_90a WaitStallWeight = %+v, want 0 (uncalibrated arch skipped)", m90)
+	}
+
+	// Missing .target header must also skip control-code stall weighting.
+	mNone, err := ParseSASSDisassembly(body)
+	if err != nil {
+		t.Fatalf("ParseSASSDisassembly(no target): %v", err)
+	}
+	if len(mNone) != 1 || mNone[0].WaitStallWeight != 0 {
+		t.Fatalf("no-target WaitStallWeight = %+v, want 0", mNone)
+	}
+}

@@ -1019,3 +1019,38 @@ func launchFill(fatbin []byte) error {
 	}
 	return nil
 }
+
+func TestMaxDynamicShared(t *testing.T) {
+	tests := []struct {
+		arch string
+		want uint32
+	}{
+		{"sm_75", 64 << 10},
+		{"sm_80", 163 << 10},
+		{"sm_86", 99 << 10},
+		{"sm_89", 99 << 10},
+		{"sm_90", 227 << 10},
+		{"sm_90a", 227 << 10},
+		{"sm_100a", 227 << 10},
+		{"sm_100f", 227 << 10},
+		{"sm_103a", 227 << 10},
+		{"sm_107a", 327 << 10},
+		{"sm_120a", 99 << 10},
+		{"sm_120f", 99 << 10},
+		{"sm_121", 99 << 10},
+		{"sm_121a", 99 << 10},
+	}
+	for _, tt := range tests {
+		got, err := maxDynamicShared(tt.arch)
+		if err != nil {
+			t.Errorf("maxDynamicShared(%q) error = %v", tt.arch, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("maxDynamicShared(%q) = %d, want %d", tt.arch, got, tt.want)
+		}
+	}
+	if _, err := maxDynamicShared("sm_999a"); err == nil {
+		t.Error("maxDynamicShared(sm_999a) = nil error, want error")
+	}
+}

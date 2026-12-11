@@ -54,8 +54,8 @@ func NewPrefillCompilerFloat32(dev *cuda.Device, target string, k, n int, a, b [
 	if dev == nil || checkLease == nil {
 		return nil, fmt.Errorf("cudasearch: prefill requires device and lease checker")
 	}
-	if target != "sm_100a" && target != "sm_121a" {
-		return nil, fmt.Errorf("cudasearch: unsupported prefill target %q", target)
+	if _, err := validatePrefillTarget(target); err != nil {
+		return nil, err
 	}
 	if _, err := cudamoe.PrefillW256Layouts(k, n); err != nil {
 		return nil, err

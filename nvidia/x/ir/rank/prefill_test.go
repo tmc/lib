@@ -132,8 +132,21 @@ func TestPrefillCompilerAdmission(t *testing.T) {
 	if _, err := NewPrefillCompiler(&cuda.Device{}, "sm_121a", 16, 16, a[:len(a)-1], b, func() bool { return false }); err == nil {
 		t.Fatal("accepted truncated input")
 	}
-	if _, err := NewPrefillCompiler(&cuda.Device{}, "sm_90", 16, 16, a, b, func() bool { return false }); err == nil {
-		t.Fatal("accepted unqualified target")
+	for _, target := range []string{"sm_75", "sm_80", "sm_89", "sm_90", "sm_90a", "sm_100a", "sm_100f", "sm_120a", "sm_120f", "sm_121a"} {
+		if _, err := NewPrefillCompiler(&cuda.Device{}, target, 16, 16, a, b, func() bool { return false }); err != nil {
+			t.Errorf("rejected valid prefill target %q: %v", target, err)
+		}
+	}
+	for _, bad := range []string{"", "sm_60", "compute_100a", "12.1", "invalid"} {
+		if _, err := NewPrefillCompiler(&cuda.Device{}, bad, 16, 16, a, b, func() bool { return false }); err == nil {
+			t.Errorf("accepted invalid/unsupported prefill target %q", bad)
+		}
+	}
+	if !prefillDeviceMatchesTarget(cuda.SM{Major: 12, Minor: 1}, cuda.SM{Major: 12, Minor: 0, Suffix: "f"}) {
+		t.Error("sm_120f should match sm_121 device")
+	}
+	if prefillDeviceMatchesTarget(cuda.SM{Major: 9, Minor: 0}, cuda.SM{Major: 12, Minor: 0, Suffix: "f"}) {
+		t.Error("sm_120f should not match sm_90 device")
 	}
 }
 

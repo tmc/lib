@@ -50,6 +50,30 @@ func TestUnfencedBulkDestinations(t *testing.T) {
 			}
 		})
 	}
+
+	// Verify generalized SM >= 9.0 targets are admitted and pre-Hopper / invalid targets are skipped.
+	f, err := os.Open("testdata/proxywait/sm_100a.read.sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dis, err := Parse(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted := dis.Function("proxywait_destination_restricted")
+	for _, target := range []string{"sm_90a", "sm_100f", "sm_120a", "sm_120f"} {
+		got, err := UnfencedBulkDestinations(restricted, target)
+		if err != nil || !slices.Equal(got, []uint64{0x150}) {
+			t.Errorf("target %s: got PCs %x, err %v; want [150]", target, got, err)
+		}
+	}
+	for _, target := range []string{"sm_80", "sm_89", "", "not-an-sm"} {
+		got, err := UnfencedBulkDestinations(restricted, target)
+		if err != nil || len(got) != 0 {
+			t.Errorf("target %q: got PCs %x, err %v; want nil", target, got, err)
+		}
+	}
 }
 
 func ExampleUnfencedBulkDestinations() {

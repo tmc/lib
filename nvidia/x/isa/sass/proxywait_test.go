@@ -48,7 +48,30 @@ func TestUnfencedBulkSources(t *testing.T) {
 			if pcs, err := UnfencedBulkSources(&fn, target); err != nil || len(pcs) != 0 {
 				t.Errorf("predicated copy: got PCs %x, error %v", pcs, err)
 			}
-
 		})
+	}
+
+	// Verify generalized SM >= 9.0 targets are admitted and pre-Hopper / invalid targets are skipped.
+	f, err := os.Open("testdata/proxywait/sm_100a.sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dis, err := Parse(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unfenced := dis.Function("proxywait_unfenced_write")
+	for _, target := range []string{"sm_90a", "sm_100f", "sm_120a", "sm_120f"} {
+		got, err := UnfencedBulkSources(unfenced, target)
+		if err != nil || len(got) != 1 {
+			t.Errorf("target %s: got PCs %x, err %v; want 1 finding", target, got, err)
+		}
+	}
+	for _, target := range []string{"sm_80", "sm_89", "", "not-an-sm"} {
+		got, err := UnfencedBulkSources(unfenced, target)
+		if err != nil || len(got) != 0 {
+			t.Errorf("target %q: got PCs %x, err %v; want nil", target, got, err)
+		}
 	}
 }
