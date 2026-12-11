@@ -2,22 +2,8 @@
 # Format: <repo-relative-path> <rule-id>
 # Do not add new entries; remove entries as sites are generalized.
 
-# TEMP Wave 3 sibling cleanup (11 hard-banned hits; trim to 0 after Wave 3 merges)
-examples/ds4-min/PARITY-LEDGER.md ml-explore-gpu-lock
-examples/ds4-min/bench/abba.sh ml-explore-gpu-lock
-examples/ds4-min/bench/metal_q4_experts.md ml-explore-gpu-lock
-examples/nvidia/llama-infer/validation/README.md ml-explore-gpu-lock
-examples/nvidia/llama-infer/validation/hf_parity.sh ml-explore-dot-gpu-lock
-nvidia/x/obs/bpf/QUALIFICATION.md ml-explore-gpu-lock
-nvidia/x/obs/cudapmpred/pmpred_native_test.go test-gb10-native
-nvidia/x/obs/cudas2r/s2r_native_test.go test-gb10-native
-nvidia/x/obs/cuptix/QUALIFICATION.md ml-explore-gpu-slot
-nvidia/x/obs/cuptix/sass_QUALIFICATION.md ml-explore-gpu-slot
-nvidia/x/obs/diag/README.md ml-explore-gpu-slot
-
-# Shrinking ratchet sites (354 entries)
+# Shrinking ratchet sites (306 entries)
 examples/ds4-min/bench/dsv4bench/parity_gate_test.go default-gb10
-examples/ds4-min/cuda_pc_profile_linux_test.go cuda-versioned-path
 examples/ds4-min/cuda_shape_group_physical_linux_test.go bare-sbsa-linux
 examples/ds4-min/cuda_shape_group_physical_linux_test.go cuda-versioned-path
 examples/ds4-min/cuda_shape_native_admission_linux_test.go bare-sbsa-linux
@@ -25,13 +11,9 @@ examples/ds4-min/cuda_shape_native_admission_linux_test.go cuda-versioned-path
 examples/ds4-min/cuda_shape_state_value_linux_test.go cuda-versioned-path
 examples/internal/afmoe/afmoe_decode_native_test.go default-gb10
 examples/llama-infer/decode_floor_test.go default-gb10
-examples/llama-infer/internal/qwen35/kv_quant_cuda.go with-physical-sm121a
-examples/llama-infer/internal/qwen35/selfopt_cuda.go arch-sm121a
-examples/llama-infer/internal/qwen35/selfopt_cuda.go with-physical-sm121a
 examples/llama-infer/serve_ceiling_test.go default-gb10
 examples/llama-infer/serve_plan_cache_test.go default-gb10
 examples/mk/moe_ops_native_test.go default-gb10
-examples/mk/native_exec.go cuda-versioned-path
 examples/mk/partition_test.go default-sm121a
 examples/mk/policy_search.go default-sm121a
 examples/mk/qualify_defaults_test.go default-gb10
@@ -40,8 +22,6 @@ examples/nvidia/llama-infer/egraph_autonomous_test.go default-gb10
 examples/nvidia/llama-infer/egraph_autonomous_test.go default-sm121a
 examples/nvidia/llama-infer/egraph_defaults_test.go not-eq-sm121
 examples/nvidia/llama-infer/egraph_skinny_test.go default-sm121a
-examples/nvidia/llama-infer/main.go default-sm121a
-examples/nvidia/llama-infer/validation/README.md cuda-versioned-path
 examples/nvidia/rmsnorm-roofline/roofline_test.go default-gb10
 examples/nvidia/vet-triton-cubin/main_test.go not-eq-sm121
 examples/x/cmd/devicequalify/qualify_test.go default-gb10
@@ -103,7 +83,6 @@ nvidia/x/cmd/cudaprof/validity_sigterm_test.go default-gb10
 nvidia/x/cmd/cudaprof/view_test.go default-gb10
 nvidia/x/cmd/cudaprof/view_test.go not-eq-sm121
 nvidia/x/cmd/cudavet/cubinvet_test.go not-eq-sm121
-nvidia/x/cmd/eg/internal/egbundlecmd/main.go default-sm121a
 nvidia/x/cmd/eg/internal/egcompilecmd/compile_binary_test.go arch-sm121a
 nvidia/x/cmd/eg/internal/egcompilecmd/compile_binary_test.go not-eq-sm121
 nvidia/x/cmd/eg/internal/egcompilecmd/main.go default-gb10
@@ -122,7 +101,6 @@ nvidia/x/cmd/eg/internal/egservecmd/quant_pareto_test.go not-eq-sm121
 nvidia/x/cmd/eg/internal/egservecmd/roofline_sol_test.go default-gb10
 nvidia/x/cmd/eg/internal/egservecmd/roofline_sol_test.go not-eq-sm121
 nvidia/x/cmd/eg/internal/egservecmd/sandbox_test.go not-eq-sm121
-nvidia/x/cmd/eg/internal/egtunecmd/main.go default-gb10
 nvidia/x/cmd/eg/internal/egtunecmd/main_test.go default-gb10
 nvidia/x/cmd/eg/internal/egvariantscmd/device_sms_test.go default-gb10
 nvidia/x/cmd/internal/kernelfuzz/cubin_fuzz_native_test.go default-sm121a
@@ -136,18 +114,11 @@ nvidia/x/cmd/internal/kernelfuzz/kbench_nvrtc_test.go default-sm121a
 nvidia/x/cmd/internal/kernelfuzz/nvbitcov/nvbitcov_native_test.go default-sm121a
 nvidia/x/cmd/internal/kernelfuzz/route_a_native_test.go default-sm121a
 nvidia/x/cmd/nvtelemetry/internal/cudadoctorcmd/host_test.go cuda-versioned-path
-nvidia/x/cmd/nvtelemetry/internal/nvl72doctorcmd/RUNBOOK.md cuda-versioned-path
 nvidia/x/cmd/nvtelemetry/internal/nvl72doctorcmd/main_test.go default-gb10
 nvidia/x/cmd/nvtelemetry/internal/nvl72doctorcmd/preflight_test.go not-eq-sm121
 nvidia/x/cmd/nvtelemetry/internal/nvl72doctorcmd/rack_test.go cuda-versioned-path
 nvidia/x/cmd/nvtelemetry/internal/nvtopcmd/ext_record_test.go default-gb10
 nvidia/x/cmd/nvtelemetry/internal/nvtopcmd/snapshot_test.go default-gb10
-nvidia/x/compile/budget/inventory_ds4_test.go bare-sbsa-linux
-nvidia/x/compile/budget/inventory_ds4_test.go cuda-versioned-path
-nvidia/x/compile/budget/inventory_qwen35_selfopt_test.go bare-sbsa-linux
-nvidia/x/compile/budget/inventory_qwen35_selfopt_test.go cuda-versioned-path
-nvidia/x/compile/budget/inventory_qwen35_test.go bare-sbsa-linux
-nvidia/x/compile/budget/inventory_qwen35_test.go cuda-versioned-path
 nvidia/x/compile/budget/nvrtc_test.go bare-sbsa-linux
 nvidia/x/compile/fatbin/inspect_test.go arch-sm121a
 nvidia/x/compile/hotswap/compilation_image_test.go with-arch-12-1
@@ -167,27 +138,18 @@ nvidia/x/cuda/caps_test.go default-gb10
 nvidia/x/cuda/checkpoint/example_test.go default-gb10
 nvidia/x/cuda/checkpoint/manifest_compat_test.go default-gb10
 nvidia/x/cuda/cudatest/compat_stack_test.go cuda-versioned-path
-nvidia/x/cuda/cudatest/output_native_test.go not-eq-sm121
-nvidia/x/cuda/cudatest/output_native_test.go with-arch-12-1
 nvidia/x/cuda/cudatest/recorded_contract_native_test.go not-eq-sm121
 nvidia/x/cuda/cudatest/recorded_controller_native_test.go not-eq-sm121
 nvidia/x/cuda/cudatest/recorded_controller_native_test.go with-arch-12-1
 nvidia/x/cuda/graph/green_groups_test.go default-gb10
 nvidia/x/cuda/graph/group_capability_test.go arch-sm121a
 nvidia/x/cuda/graph/pdl_memory_contention_test.go with-arch-12-1
-nvidia/x/fabric/ncclx/dedup_native_test.go with-arch-12-1
 nvidia/x/fabric/nvl72/c2c_hybrid_test.go default-gb10
-nvidia/x/fabric/nvl72/fabric_assembly_test.go cuda-versioned-path
-nvidia/x/fabric/nvl72/fabric_transport.go default-sm121a
-nvidia/x/host/cubin/native_link_test.go arch-sm121a
-nvidia/x/host/cubin/native_test.go arch-sm121a
 nvidia/x/host/otlp/wire_test.go default-gb10
 nvidia/x/host/receipt/README.md default-gb10
 nvidia/x/host/receipt/example_test.go default-gb10
 nvidia/x/host/receipt/receipt_test.go default-gb10
 nvidia/x/host/receipt/verifyparity_test.go arch-sm121a
-nvidia/x/host/timing/race_corpus_native_test.go default-sm121a
-nvidia/x/host/timing/race_corpus_native_test.go not-eq-sm121
 nvidia/x/ir/lower/cost_ceiling_test.go default-gb10
 nvidia/x/ir/lower/cost_memlevel_test.go default-gb10
 nvidia/x/ir/lower/cost_test.go default-gb10
@@ -202,13 +164,10 @@ nvidia/x/ir/lower/native_fulllayer_test.go default-gb10
 nvidia/x/ir/lower/sm120.go default-sm121a
 nvidia/x/ir/plan/agreement_entry_identity_test.go default-sm121a
 nvidia/x/ir/plan/agreement_integration_test.go not-eq-sm121
-nvidia/x/ir/plan/agreement_native_test.go not-eq-sm121
 nvidia/x/ir/plan/aot_test.go arch-sm121a
 nvidia/x/ir/plan/aot_test.go default-sm121a
 nvidia/x/ir/plan/arch_ceiling_test.go default-gb10
 nvidia/x/ir/plan/arch_sm100.go default-gb10
-nvidia/x/ir/plan/artifact_workspace_native_test.go not-eq-sm121
-nvidia/x/ir/plan/graph_native_test.go not-eq-sm121
 nvidia/x/ir/plan/layer_compile_test.go default-gb10
 nvidia/x/ir/plan/loader_native_test.go default-sm121a
 nvidia/x/ir/plan/megakernel_flight_test.go default-gb10
@@ -218,11 +177,9 @@ nvidia/x/ir/plan/search_plan_native_test.go not-eq-sm121
 nvidia/x/ir/plan/spec_bucket_table.go default-sm121a
 nvidia/x/ir/plan/spec_bucket_table_test.go default-sm121a
 nvidia/x/ir/plan/spec_native_verify_test.go default-gb10
-nvidia/x/ir/plan/twostage_native_test.go not-eq-sm121
 nvidia/x/ir/plan/workflow_integration_test.go default-sm121a
 nvidia/x/ir/rank/autotune_autotune_test.go not-eq-sm121
 nvidia/x/ir/rank/autotune_daemon_worker_test.go not-eq-sm121
-nvidia/x/ir/rank/autotune_discover_hw.go default-sm121a
 nvidia/x/ir/rank/autotune_kernelrank_test.go not-eq-sm121
 nvidia/x/ir/rank/autotune_spill_native_test.go default-sm121a
 nvidia/x/ir/rank/corpus_test.go default-gb10
@@ -231,11 +188,8 @@ nvidia/x/ir/rank/describe_device_test.go arch-sm121a
 nvidia/x/ir/rank/device_identity_test.go default-gb10
 nvidia/x/ir/rank/discover_native_test.go default-sm121a
 nvidia/x/ir/rank/example_test.go default-gb10
-nvidia/x/ir/rank/gather_native_test.go not-eq-sm121
 nvidia/x/ir/rank/l2_test.go default-gb10
-nvidia/x/ir/rank/norm_quant_native_test.go not-eq-sm121
 nvidia/x/ir/rank/overlap_test.go default-gb10
-nvidia/x/ir/rank/prefill_native_test.go not-eq-sm121
 nvidia/x/ir/rank/qualify_beam_estimate_test.go default-gb10
 nvidia/x/ir/rank/qualify_code_size_test.go not-eq-sm121
 nvidia/x/ir/rank/qualify_iket_e2e_test.go default-sm121a
@@ -267,7 +221,6 @@ nvidia/x/isa/lineinfo/calibration_precision_test.go default-gb10
 nvidia/x/isa/lineinfo/calibration_test.go default-gb10
 nvidia/x/isa/ptx/ptxast/clc_stress_native_test.go default-gb10
 nvidia/x/isa/ptx/ptxast/clc_stress_test.go default-gb10
-nvidia/x/isa/ptx/ptxast/litmus_native_test.go not-eq-sm121
 nvidia/x/isa/ptx/ptxast/litmus_receipt_test.go not-eq-sm121
 nvidia/x/isa/ptx/ptxast/parse_test.go not-eq-sm121
 nvidia/x/isa/sass/cave_asm_gate_test.go cuda-versioned-path
@@ -284,8 +237,6 @@ nvidia/x/isa/sass/occupancy_test.go not-eq-sm121
 nvidia/x/isa/sass/patch_lineinfo_test.go arch-sm121a
 nvidia/x/isa/sass/patch_native_test.go arch-sm121a
 nvidia/x/isa/sass/qualification_fixture_test.go not-eq-sm121
-nvidia/x/isa/sass/sassequiv_golden_test.go cuda-versioned-path
-nvidia/x/isa/sass/sassequiv_lowering_test.go cuda-versioned-path
 nvidia/x/isa/tileir/disasm.go cuda-versioned-path
 nvidia/x/isa/tileir/load_native_test.go cuda-versioned-path
 nvidia/x/isa/tileir/nvrtc_test.go cuda-versioned-path
@@ -297,17 +248,12 @@ nvidia/x/nn/attn/llama1b_megakernel_example_test.go default-gb10
 nvidia/x/nn/attn/llama1b_megakernel_test.go default-gb10
 nvidia/x/nn/attn/llama1b_native_test.go default-gb10
 nvidia/x/nn/attn/residual_rmsnorm.go default-gb10
-nvidia/x/nn/kv/fp4_paged_native_test.go with-physical-sm121a
 nvidia/x/nn/moe/gather_artifact_test.go not-eq-sm121
-nvidia/x/nn/moe/prefill_native_test.go not-eq-sm121
 nvidia/x/nn/moe/weight_storage_native_test.go not-eq-sm121
 nvidia/x/nn/quant/nvfp4_mma_test.go with-physical-sm121a
 nvidia/x/nn/quant/q8_native_test.go arch-sm121a
 nvidia/x/nn/train/distill_test.go not-eq-sm121
-nvidia/x/nn/train/native_fixture_contract_test.go not-eq-sm121
-nvidia/x/obs/bpf/dev_native_test.go not-eq-sm121
 nvidia/x/obs/bpf/dev_ptx_test.go arch-sm121a
-nvidia/x/obs/cudapmpred/pmpred_native_test.go cuda-versioned-path
 nvidia/x/obs/cudaprof/advise/capture_test.go default-gb10
 nvidia/x/obs/cudaprof/advise/chain_test.go default-gb10
 nvidia/x/obs/cudaprof/advise/codegen_sm121.go not-eq-sm121
@@ -322,19 +268,13 @@ nvidia/x/obs/cudaprof/advise/validity_test.go default-gb10
 nvidia/x/obs/cudaprof/limiter/compare_test.go default-gb10
 nvidia/x/obs/cudaprof/limiter/diagnose_test.go default-gb10
 nvidia/x/obs/cudaprof/limiter/example_test.go default-gb10
-nvidia/x/obs/cudas2r/s2r_native_test.go cuda-versioned-path
 nvidia/x/obs/cuptix/activity_layout_test.go bare-sbsa-linux
 nvidia/x/obs/cuptix/activity_layout_test.go cuda-versioned-path
 nvidia/x/obs/cuptix/activity_table_export_test.go default-gb10
 nvidia/x/obs/cuptix/checkpoint_loader.go cuda-versioned-path
 nvidia/x/obs/cuptix/pcsampling_nvperf_test.go bare-sbsa-linux
 nvidia/x/obs/cuptix/pcsampling_nvperf_test.go cuda-versioned-path
-nvidia/x/obs/cuptix/sass_channel_native_linux_test.go default-sm121a
-nvidia/x/obs/diag/kernelcheck/falsewin_native_test.go arch-sm121a
 nvidia/x/obs/diag/kernelcheck/kernelcheck_test.go not-eq-sm121
-nvidia/x/obs/diag/kernelcheck/l2_native_test.go arch-sm121a
-nvidia/x/obs/diag/kernelcheck/native_test.go arch-sm121a
-nvidia/x/obs/diag/kernelcheck/probe_native_test.go arch-sm121a
 nvidia/x/obs/diag/kernelcheck/ptx_test.go with-physical-sm121a
 nvidia/x/obs/diag/obsmodel/arch_rule_test.go default-gb10
 nvidia/x/obs/diag/obsmodel/bandwidth_test.go default-gb10
@@ -352,7 +292,6 @@ nvidia/x/obs/diag/system_info_test.go bare-sbsa-linux
 nvidia/x/obs/diag/system_info_test.go cuda-versioned-path
 nvidia/x/obs/diag/system_info_test.go default-gb10
 nvidia/x/obs/iket/flight_device_ring_test.go cuda-versioned-path
-nvidia/x/obs/iket/ikettrace/metadata_ptx95_test.go cuda-versioned-path
 nvidia/x/obs/internal/obsbpfpolicy/capability.go default-gb10
 nvidia/x/obs/internal/obsbpfpolicy/fake_test.go default-gb10
 nvidia/x/obs/internal/obsotlp/perfetto_test.go default-gb10

@@ -509,6 +509,8 @@ func TestPortabilityCheck(t *testing.T) {
 		}
 	}
 
+	t.Setenv("HOSTGATE_BANNED_FILE", "")
+
 	// Clean tree with exempt reference script and multi-arch sbsa+x86_64 file.
 	write("nvidia/clean.go", "package nvidia\nconst dirs = \"sbsa-linux x86_64-linux\"\n")
 	write("nvidia/x/cuda/lock/reference/gpu-lock.sh", "#!/bin/sh\n# TEST_GB10_NATIVE\n")
@@ -553,6 +555,192 @@ func TestPortabilityCheck(t *testing.T) {
 				t.Errorf("output %q does not name rule %q", got.Output, tc.rule)
 			}
 		})
+	}
+}
+
+func TestPortabilityLocalBannedFile(t *testing.T) {
+	banFile := filepath.Join(t.TempDir(), "banned.txt")
+	const banSpec = "# site-local private patterns\nprivate-host \\bprivate-host-[0-9]{4}\\b\nprivate-lab private-lab/bin/lock\n"
+	if err := os.WriteFile(banFile, []byte(banSpec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOSTGATE_BANNED_FILE", banFile)
+
+	root := t.TempDir()
+	p := filepath.Join(root, "nvidia", "bad.go")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("package nvidia\nconst h = \"private-host-0001\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	allowPath := filepath.Join(root, "nvidia", "internal", "cmd", "hostgate", "portability_allowlist.txt")
+	if err := os.MkdirAll(filepath.Dir(allowPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(allowPath, []byte("nvidia/bad.go private-host\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := runPortability(root)
+	if res.OK {
+		t.Fatalf("expected failure for local banned rule, got PASS: %+v", res)
+	}
+	if !strings.Contains(res.Output, "[private-host]") || !strings.Contains(res.Output, "[hard-banned-allowlist]") {
+		t.Errorf("output %q missing [private-host] or [hard-banned-allowlist]", res.Output)
+	}
+}
+
+func TestPortabilityAllowlistHardBannedRejected(t *testing.T) {
+	t.Setenv("HOSTGATE_BANNED_FILE", "")
+	writeTree := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		root := t.TempDir()
+		for rel, body := range files {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+
+	t.Run("cannot suppress hard-banned hit", func(t *testing.T) {
+		root := writeTree(t, map[string]string{
+			"nvidia/bad.go": "package nvidia\nconst env = \"TEST_GB10_NATIVE\"\n",
+			"nvidia/internal/cmd/hostgate/portability_allowlist.txt": "nvidia/bad.go test-gb10-native\n",
+		})
+		res := runPortability(root)
+		if res.OK {
+			t.Fatalf("expected failure when allowlisting hard-banned hit, got PASS: %+v", res)
+		}
+		if !strings.Contains(res.Output, "[test-gb10-native]") {
+			t.Errorf("output %q should report unsuppressed [test-gb10-native] hit", res.Output)
+		}
+		if !strings.Contains(res.Output, "[hard-banned-allowlist]") {
+			t.Errorf("output %q should report [hard-banned-allowlist]", res.Output)
+		}
+	})
+
+	t.Run("hard-banned entry in allowlist fails even without source hit", func(t *testing.T) {
+		root := writeTree(t, map[string]string{
+			"nvidia/clean.go": "package nvidia\n",
+			"nvidia/internal/cmd/hostgate/portability_allowlist.txt": "examples/missing.md test-gb10-native\n",
+		})
+		res := runPortability(root)
+		if res.OK {
+			t.Fatalf("expected failure for hard-banned allowlist entry, got PASS: %+v", res)
+		}
+		if !strings.Contains(res.Output, "[hard-banned-allowlist]") || !strings.Contains(res.Output, "test-gb10-native") {
+			t.Errorf("output %q missing hard-banned allowlist diagnostic", res.Output)
+		}
+	})
+}
+
+func TestPortabilityAllowlistStaleEntries(t *testing.T) {
+	t.Setenv("HOSTGATE_BANNED_FILE", "")
+	writeTree := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		root := t.TempDir()
+		for rel, body := range files {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+
+	t.Run("rejects stale entry when top-level root is scanned", func(t *testing.T) {
+		root := writeTree(t, map[string]string{
+			"nvidia/clean.go": "package nvidia\n",
+			"nvidia/internal/cmd/hostgate/portability_allowlist.txt": "nvidia/clean.go arch-sm121a\n",
+		})
+		res := runPortability(root)
+		if res.OK {
+			t.Fatalf("expected stale allowlist entry to fail, got PASS: %+v", res)
+		}
+		if !strings.Contains(res.Output, "[stale-allowlist]") || !strings.Contains(res.Output, "nvidia/clean.go") {
+			t.Errorf("output %q missing stale-allowlist diagnostic", res.Output)
+		}
+	})
+
+	t.Run("ignores examples entries when examples dir is absent", func(t *testing.T) {
+		root := writeTree(t, map[string]string{
+			"nvidia/ratchet.go": "package nvidia\nconst f = \"-arch=sm_121a\"\n",
+			"nvidia/internal/cmd/hostgate/portability_allowlist.txt": "examples/only_in_repo.go arch-sm121a\nnvidia/ratchet.go arch-sm121a\n",
+		})
+		res := runPortability(root)
+		if !res.OK {
+			t.Fatalf("expected PASS when examples/ is absent, got %+v\n%s", res, res.Output)
+		}
+
+		// Once examples/ exists and is walked, the stale examples/ entry must fail.
+		exPath := filepath.Join(root, "examples", "clean.go")
+		if err := os.MkdirAll(filepath.Dir(exPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(exPath, []byte("package examples\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res = runPortability(root)
+		if res.OK {
+			t.Fatalf("expected stale examples/ allowlist entry to fail once examples/ exists, got PASS: %+v", res)
+		}
+		if !strings.Contains(res.Output, "[stale-allowlist]") || !strings.Contains(res.Output, "examples/only_in_repo.go") {
+			t.Errorf("output %q missing stale-allowlist diagnostic for examples/", res.Output)
+		}
+	})
+}
+
+func TestPortabilityRepoAllowlistHygiene(t *testing.T) {
+	t.Setenv("HOSTGATE_BANNED_FILE", "")
+	root, err := findRepoRoot("", false)
+	if err != nil {
+		t.Skipf("repo root not found: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "examples")); err != nil || !info.IsDir() {
+		t.Skip("examples/ is absent from test root")
+	}
+
+	allowPath := filepath.Join(root, "nvidia", "internal", "cmd", "hostgate", "portability_allowlist.txt")
+	raw, err := os.ReadFile(allowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", allowPath, err)
+	}
+	hardBanned := hardBannedRuleSet(portabilityRules)
+	var prev string
+	for lineNo, line := range strings.Split(string(raw), "\n") {
+		trimmed, _, _ := strings.Cut(line, "#")
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 2 {
+			t.Fatalf("line %d: malformed allowlist entry %q", lineNo+1, line)
+		}
+		rel, ruleID := fields[0], fields[1]
+		if !strings.HasPrefix(rel, "nvidia/") && !strings.HasPrefix(rel, "examples/") {
+			t.Errorf("line %d: unexpected root in %q", lineNo+1, rel)
+		}
+		if hardBanned[ruleID] {
+			t.Errorf("line %d: hard-banned rule %q must not appear in allowlist (%s)", lineNo+1, ruleID, rel)
+		}
+		entry := rel + " " + ruleID
+		if prev != "" && entry <= prev {
+			t.Errorf("line %d: allowlist not strictly sorted/unique: %q <= %q", lineNo+1, entry, prev)
+		}
+		prev = entry
+	}
+
+	res := runPortability(root)
+	if !res.OK {
+		t.Fatalf("repo portability check failed: %s\n%s", res.Detail, res.Output)
 	}
 }
 

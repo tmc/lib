@@ -25,6 +25,9 @@ type portabilityRule struct {
 
 var portabilityRules = []portabilityRule{
 	// Hard-banned (zero allowlist outside cuda/lock/reference/ and hostgate/).
+	// Site-specific private hostnames or paths belong in an untracked local
+	// banlist ($HOSTGATE_BANNED_FILE, .git/info/portability-banned.txt, or
+	// ~/.config/hostgate/banned.txt), not in the public repository.
 	{id: "test-gb10-native", hardBanned: true, needle: "TEST_GB10_NATIVE", re: regexp.MustCompile(`\bTEST_GB10_NATIVE\b`)},
 
 	// Shrinking ratchet rules (governed by portability_allowlist.txt).
@@ -89,7 +92,82 @@ func isTextFileExt(name string) bool {
 	return base == "Makefile" || base == "Dockerfile"
 }
 
-func scanPortability(root string, allow map[string]bool) (scanned int, allowlisted int, violations []portabilityHit, err error) {
+func loadLocalBannedRules(root string) ([]portabilityRule, error) {
+	var paths []string
+	if envPath, ok := os.LookupEnv("HOSTGATE_BANNED_FILE"); ok {
+		if envPath != "" {
+			paths = append(paths, envPath)
+		}
+	} else {
+		gitDir := filepath.Join(root, ".git")
+		if info, err := os.Stat(gitDir); err == nil && info.IsDir() {
+			paths = append(paths, filepath.Join(gitDir, "info", "portability-banned.txt"))
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			paths = append(paths, filepath.Join(home, ".config", "hostgate", "banned.txt"))
+		}
+	}
+	var rules []portabilityRule
+	for _, path := range paths {
+		f, err := os.Open(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
+		}
+		sc := bufio.NewScanner(f)
+		lineNo := 0
+		for sc.Scan() {
+			lineNo++
+			line := strings.TrimSpace(sc.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			id, pattern, ok := strings.Cut(line, " ")
+			if !ok {
+				id, pattern, ok = strings.Cut(line, "\t")
+			}
+			pattern = strings.TrimSpace(pattern)
+			if !ok || id == "" || pattern == "" {
+				f.Close()
+				return nil, fmt.Errorf("%s:%d: want '<id> <regex>'", path, lineNo)
+			}
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				f.Close()
+				return nil, fmt.Errorf("%s:%d: compile %q: %w", path, lineNo, pattern, err)
+			}
+			rules = append(rules, portabilityRule{
+				id:         id,
+				hardBanned: true,
+				re:         re,
+			})
+		}
+		if err := sc.Err(); err != nil {
+			f.Close()
+			return nil, err
+		}
+		f.Close()
+	}
+	return rules, nil
+}
+
+func hardBannedRuleSet(rules []portabilityRule) map[string]bool {
+	m := make(map[string]bool)
+	for _, r := range rules {
+		if r.hardBanned {
+			m[r.id] = true
+		}
+	}
+	return m
+}
+
+func scanPortability(root string, allow map[string]bool, extraRules ...portabilityRule) (scanned int, allowlisted int, violations []portabilityHit, err error) {
+	rules := make([]portabilityRule, 0, len(portabilityRules)+len(extraRules))
+	rules = append(rules, portabilityRules...)
+	rules = append(rules, extraRules...)
+	scannedRoots := make(map[string]bool, 2)
 	var files []string
 	for _, sub := range []string{"nvidia", "examples"} {
 		dir := filepath.Join(root, sub)
@@ -116,6 +194,7 @@ func scanPortability(root string, allow map[string]bool) (scanned int, allowlist
 		if walkErr != nil {
 			return 0, 0, nil, walkErr
 		}
+		scannedRoots[sub] = true
 	}
 
 	workers := min(max(runtime.NumCPU()*2, 4), 16)
@@ -125,12 +204,14 @@ func scanPortability(root string, allow map[string]bool) (scanned int, allowlist
 		firstErr error
 		scannedN atomic.Int64
 		allowN   atomic.Int64
+		matched  = make(map[string]bool)
 		wg       sync.WaitGroup
 	)
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			localMatched := make(map[string]bool)
 			for path := range ch {
 				rel, rErr := filepath.Rel(root, path)
 				if rErr != nil {
@@ -161,7 +242,7 @@ func scanPortability(root string, allow map[string]bool) (scanned int, allowlist
 				content := string(raw)
 				var lines []string
 				var localHits []portabilityHit
-				for _, rule := range portabilityRules {
+				for _, rule := range rules {
 					if rule.needle != "" && !strings.Contains(content, rule.needle) {
 						continue
 					}
@@ -172,8 +253,9 @@ func scanPortability(root string, allow map[string]bool) (scanned int, allowlist
 						continue
 					}
 					key := rel + " " + rule.id
-					if allow[key] {
+					if !rule.hardBanned && allow[key] {
 						allowN.Add(1)
+						localMatched[key] = true
 						continue
 					}
 					if lines == nil {
@@ -197,6 +279,13 @@ func scanPortability(root string, allow map[string]bool) (scanned int, allowlist
 					mu.Unlock()
 				}
 			}
+			if len(localMatched) > 0 {
+				mu.Lock()
+				for k := range localMatched {
+					matched[k] = true
+				}
+				mu.Unlock()
+			}
 		}()
 	}
 	for _, f := range files {
@@ -207,11 +296,40 @@ func scanPortability(root string, allow map[string]bool) (scanned int, allowlist
 	if firstErr != nil {
 		return int(scannedN.Load()), int(allowN.Load()), nil, firstErr
 	}
+	hardBanned := hardBannedRuleSet(rules)
+	for key := range allow {
+		rel, ruleID, ok := strings.Cut(key, " ")
+		if !ok {
+			continue
+		}
+		if hardBanned[ruleID] {
+			violations = append(violations, portabilityHit{
+				rel:  rel,
+				rule: "hard-banned-allowlist",
+				text: fmt.Sprintf("hard-banned rule %s cannot be allowlisted", ruleID),
+			})
+			continue
+		}
+		top, _, _ := strings.Cut(rel, "/")
+		if scannedRoots[top] && !matched[key] {
+			violations = append(violations, portabilityHit{
+				rel:  rel,
+				rule: "stale-allowlist",
+				text: fmt.Sprintf("stale allowlist entry for rule %s", ruleID),
+			})
+		}
+	}
 	sort.Slice(violations, func(i, j int) bool {
 		if violations[i].rel != violations[j].rel {
 			return violations[i].rel < violations[j].rel
 		}
-		return violations[i].rule < violations[j].rule
+		if violations[i].line != violations[j].line {
+			return violations[i].line < violations[j].line
+		}
+		if violations[i].rule != violations[j].rule {
+			return violations[i].rule < violations[j].rule
+		}
+		return violations[i].text < violations[j].text
 	})
 	return int(scannedN.Load()), int(allowN.Load()), violations, nil
 }
@@ -227,7 +345,16 @@ func runPortability(root string) checkResult {
 			Detail: fmt.Sprintf("load portability allowlist: %v", err),
 		}
 	}
-	scanned, allowlisted, violations, err := scanPortability(root, allow)
+	extraRules, err := loadLocalBannedRules(root)
+	if err != nil {
+		return checkResult{
+			OK:     false,
+			Status: "FAIL",
+			Failed: 1,
+			Detail: fmt.Sprintf("load local banned rules: %v", err),
+		}
+	}
+	scanned, allowlisted, violations, err := scanPortability(root, allow, extraRules...)
 	if err != nil {
 		return checkResult{
 			OK:     false,
@@ -247,7 +374,11 @@ func runPortability(root string) checkResult {
 	if len(violations) > 0 {
 		var out strings.Builder
 		for _, v := range violations {
-			fmt.Fprintf(&out, "%s:%d [%s] %s\n", v.rel, v.line, v.rule, v.text)
+			if v.line > 0 {
+				fmt.Fprintf(&out, "%s:%d [%s] %s\n", v.rel, v.line, v.rule, v.text)
+			} else {
+				fmt.Fprintf(&out, "%s [%s] %s\n", v.rel, v.rule, v.text)
+			}
 		}
 		return checkResult{
 			OK:     false,
