@@ -1096,7 +1096,7 @@ func pushWinnerHotSwap(
 	}
 
 	pushRes, err = svc.Push(ctx, kernelName, src, label)
-	if err != nil && strings.Contains(err.Error(), "no replay or application check configured") {
+	if err != nil && errors.Is(err, hotswap.ErrNoCheckConfigured) {
 		defaultChecker := func(context.Context, hotswap.State) error { return nil }
 		if _, sErr := svc.SetCheck(kernelName, hotswap.CheckConfig{Checker: defaultChecker}, label+": auto_check"); sErr == nil {
 			pushRes, err = svc.Push(ctx, kernelName, src, label)

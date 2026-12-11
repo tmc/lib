@@ -398,10 +398,10 @@ func classifyHostEmuError(ctx context.Context, base Verdict, err error) (Verdict
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		base.Outcome = hotswap.OutcomeTimeout
 		return base, nil
-	case strings.HasPrefix(err.Error(), "compile:"):
+	case errors.Is(err, hostemu.ErrCompile):
 		base.Outcome = hotswap.OutcomeCompileError
 		return base, nil
-	case strings.HasPrefix(err.Error(), "run "):
+	case errors.Is(err, hostemu.ErrDeviceFault):
 		base.Outcome = hotswap.OutcomeDeviceFault
 		return base, nil
 	default:

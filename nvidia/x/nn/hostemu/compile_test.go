@@ -37,3 +37,38 @@ func TestRunCompilerOutputHeldOpen(t *testing.T) {
 		t.Errorf("v = %v, want [7]", got)
 	}
 }
+
+func TestRunErrorSentinels(t *testing.T) {
+	if _, err := Compiler(); errors.Is(err, ErrNoCompiler) {
+		t.Skip(err)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("compile error", func(t *testing.T) {
+		_, err := Run(t.Context(), t.TempDir(), Program{
+			Source:  "__global__ void bad() { syntax error ",
+			Launch:  "eg_emu_launch(dim3(1), dim3(1), 0, bad)",
+			Buffers: []Buffer{{Name: "v", CType: "uint8_t", Data: []byte{0}}},
+		})
+		if !errors.Is(err, ErrCompile) {
+			t.Fatalf("Run syntax error: err = %v, want errors.Is(_, ErrCompile)", err)
+		}
+		if errors.Is(err, ErrDeviceFault) {
+			t.Fatalf("Run syntax error unexpectedly matched ErrDeviceFault: %v", err)
+		}
+	})
+
+	t.Run("device fault", func(t *testing.T) {
+		_, err := Run(t.Context(), t.TempDir(), Program{
+			Launch:  "std::abort()",
+			Buffers: []Buffer{{Name: "v", CType: "uint8_t", Data: []byte{0}}},
+		})
+		if !errors.Is(err, ErrDeviceFault) {
+			t.Fatalf("Run abort: err = %v, want errors.Is(_, ErrDeviceFault)", err)
+		}
+		if errors.Is(err, ErrCompile) {
+			t.Fatalf("Run abort unexpectedly matched ErrCompile: %v", err)
+		}
+	})
+}

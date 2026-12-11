@@ -826,3 +826,14 @@ func FuzzPushReplayReportClone(f *testing.F) {
 		}
 	})
 }
+
+func TestPushNoCheckConfiguredSentinel(t *testing.T) {
+	l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
+	s, _ := testService(t, l)
+	registerService(t, s)
+	l.kernel = &serviceKernel{raw: 2}
+	_, err := s.Push(context.Background(), "kernel", Source{Code: "candidate", Entry: "entry"}, "no check")
+	if !errors.Is(err, ErrNoCheckConfigured) {
+		t.Fatalf("Push without check: err = %v, want errors.Is(_, ErrNoCheckConfigured)", err)
+	}
+}

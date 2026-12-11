@@ -341,6 +341,18 @@ func TestHostEmuCompileErrorAndRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("device fault classified", func(t *testing.T) {
+		v, err := cudakorrect.RunHostEmu(context.Background(), spec, cudakorrect.Candidate{
+			Source: "__global__ void topk_routes(int32_t* routes) { std::abort(); }",
+		})
+		if err != nil {
+			t.Fatalf("RunHostEmu unexpected harness err: %v", err)
+		}
+		if v.Pass || v.Outcome != hotswap.OutcomeDeviceFault {
+			t.Fatalf("got %+v, want device_fault", v)
+		}
+	})
+
 	t.Run("permuted route set passes; wrong route rejected", func(t *testing.T) {
 		const goodRoutes = `__global__ void topk_routes(int32_t* routes) {
     const int32_t ids[4] = {1, 5, 2, 7};

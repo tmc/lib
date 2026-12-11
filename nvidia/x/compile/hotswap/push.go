@@ -13,6 +13,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
+// ErrNoCheckConfigured reports that pushing a kernel or stage requires a
+// replay fixture or application checker to be configured first.
+var ErrNoCheckConfigured = errors.New("no replay or application check configured")
+
 // PushResult identifies the checked candidate and the final selected code.
 // State is the candidate's publication stamp, or the preparation stamp when
 // publication was refused. Selected includes a rollback's later generation.
@@ -240,7 +244,7 @@ func (s *Service) pushGPU(ctx context.Context, p *preparedCandidate, label strin
 	}
 	s.mu.Unlock()
 	if config.Fixture == nil && config.Checker == nil {
-		return nil, config, errors.New("push kernel: no replay or application check configured")
+		return nil, config, fmt.Errorf("push kernel: %w", ErrNoCheckConfigured)
 	}
 	if err := s.pushFixtureAvailable(p, settings, config); err != nil {
 		return nil, config, err

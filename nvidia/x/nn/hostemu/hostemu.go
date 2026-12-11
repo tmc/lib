@@ -46,6 +46,12 @@ func WriteHeaders(dir string) error {
 // ErrNoCompiler is returned when no C++20 compiler is found.
 var ErrNoCompiler = errors.New("cudahostemu: no C++ compiler (set CXX or install clang++)")
 
+// ErrCompile reports that compiling the host-emulated C++ program failed.
+var ErrCompile = errors.New("compile")
+
+// ErrDeviceFault reports that executing the host-emulated C++ program failed.
+var ErrDeviceFault = errors.New("run")
+
 // Compiler returns the C++ compiler to use: $CXX if set, else the first of
 // clang++, g++ and c++ on PATH.
 func Compiler() (string, error) {
@@ -190,13 +196,13 @@ func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) 
 	log.Close()
 	if err != nil {
 		out, _ := os.ReadFile(log.Name())
-		return nil, fmt.Errorf("compile: %v\n%s", err, out)
+		return nil, fmt.Errorf("%w: %w\n%s", ErrCompile, err, out)
 	}
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("run (schedule %v): %v\n%s", p.Schedule, err, out.Bytes())
+		return nil, fmt.Errorf("%w (schedule %v): %w\n%s", ErrDeviceFault, p.Schedule, err, out.Bytes())
 	}
 	res := make(map[string][]byte, len(p.Buffers))
 	for _, b := range p.Buffers {

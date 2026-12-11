@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
@@ -1031,7 +1030,7 @@ func (c *AdaptiveBucketController) isVersionRetained(version uint64) bool {
 
 func (c *AdaptiveBucketController) pushCandidate(ctx context.Context, src hotswap.Source, label string) (*hotswap.PushResult, error) {
 	res, err := c.service.Push(ctx, c.kernelName, src, label)
-	if err != nil && strings.Contains(err.Error(), "no replay or application check configured") {
+	if err != nil && errors.Is(err, hotswap.ErrNoCheckConfigured) {
 		checker := c.cfg.Checker
 		if checker == nil {
 			checker = func(context.Context, hotswap.State) error { return nil }

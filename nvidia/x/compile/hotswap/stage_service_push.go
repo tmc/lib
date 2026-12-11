@@ -151,7 +151,7 @@ func (s *Service) pushStageLocked(ctx context.Context, name string, source stage
 		return errors.New("push stage: selected stage or settings changed during compilation")
 	}
 	if config.Fixture == nil && config.Checker == nil {
-		return errors.New("push stage: no replay or application check configured")
+		return fmt.Errorf("push stage: %w", ErrNoCheckConfigured)
 	}
 	if settings.geometry != nil {
 		return errors.New("push stage: kernel geometry settings do not describe stage-owned launches")
