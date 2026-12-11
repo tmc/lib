@@ -51,23 +51,25 @@ type ScaledFP8GEMV struct {
 // setup error an owner is returned only when closing a module failed, so the
 // caller can retry Close. The owner takes care of module lifetime and leaves
 // buffers and stream under the caller's ownership.
-func PrepareScaledFP8GEMV(dev *cuda.Device, rows, columns uint32) (*ScaledFP8GEMV, error) {
+func PrepareScaledFP8GEMV(dev *cuda.Device, rows, columns uint32) (binding *ScaledFP8GEMV, retErr error) {
 	if dev == nil || !validFP8GEMVShape(rows, columns) {
 		return nil, fmt.Errorf("kernelagent: invalid FP8 projection device or shape")
 	}
-	if !nativeLease() {
-		return nil, timing.ErrHardwareLockRequired
+	lease, err := ensureNativeLease(context.Background(), "kernelagent-fp8-projection")
+	if err != nil {
+		return nil, errors.Join(timing.ErrHardwareLockRequired, err)
 	}
-	major, minor, err := dev.ComputeCapability()
+	defer func() { retErr = errors.Join(retErr, lease.Close()) }()
+	sm, err := dev.SM()
 	if err != nil {
 		return nil, err
 	}
-	target := nvrtc.NativeTarget(major, minor)
+	target := sm.ArchAccelerated().Target()
 	symbol, block, incumbent, candidate, err := fp8GEMVSources(target)
 	if err != nil {
 		return nil, err
 	}
-	binding := &ScaledFP8GEMV{device: dev, rows: rows, columns: columns, block: block}
+	binding = &ScaledFP8GEMV{device: dev, rows: rows, columns: columns, block: block}
 	abi := sha256.Sum256([]byte(fmt.Sprintf(
 		"%s/%s:f32*[columns]:ro,u8*[rows*columns]:ro,f32*[rows]:ro,f32*[rows]:wo,i32:columns,i32:rows;grid=%d,block=%d,columns=%d,shared=0",
 		fp8GEMVSpec, target, rows, block, columns,
@@ -89,8 +91,8 @@ func validFP8GEMVShape(rows, columns uint32) bool {
 }
 
 func fp8GEMVSources(target string) (symbol string, block uint32, incumbent, candidate string, err error) {
-	_, _, suffix, parseErr := kernel.ParseArch(target)
-	if parseErr != nil || !strings.HasPrefix(target, "sm_") || (suffix != "" && suffix != "a" && suffix != "f") {
+	sm, parseErr := cuda.ParseSM(target)
+	if parseErr != nil || !strings.HasPrefix(target, "sm_") || (sm.Suffix != "" && sm.Suffix != "a" && sm.Suffix != "f") {
 		return "", 0, "", "", fmt.Errorf("kernelagent: invalid physical FP8 projection target %q", target)
 	}
 	spec, ok := kernel.LookupSpec(fp8GEMVSpec)

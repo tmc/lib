@@ -1,9 +1,10 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
-	"os"
 	"runtime"
 	"unsafe"
 
@@ -60,7 +61,7 @@ func fillBenchF32(n int, scale float32, seed int) []float32 {
 // CUDA GPU under gpu-lock, using 64 MiB L2 scrubs and CUDA-event timing.
 // On hosts without a CUDA driver (such as macOS), it refuses cleanly with an
 // error wrapping [cuda.ErrHardwarePending].
-func RunBench(cfg BenchConfig) (*BenchReport, error) {
+func RunBench(cfg BenchConfig) (rep *BenchReport, retErr error) {
 	if err := cfg.Shape.Validate(); err != nil {
 		return nil, err
 	}
@@ -80,9 +81,11 @@ func RunBench(cfg BenchConfig) (*BenchReport, error) {
 		return nil, fmt.Errorf("rmsnorm-roofline: bench mode unavailable on %s/%s (CUDA driver not loaded: %v): %w",
 			runtime.GOOS, runtime.GOARCH, err, cuda.ErrHardwarePending)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		return nil, fmt.Errorf("rmsnorm-roofline: bench mode requires running under gpu-lock: %w", err)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("rmsnorm-roofline"))
+	if err != nil {
+		return nil, fmt.Errorf("rmsnorm-roofline: acquire gpu lock: %w", err)
 	}
+	defer func() { retErr = errors.Join(retErr, lease.Close()) }()
 	if err := rawnvrtc.Load(""); err != nil {
 		return nil, fmt.Errorf("rmsnorm-roofline: load nvrtc: %w", err)
 	}

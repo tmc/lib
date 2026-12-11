@@ -67,10 +67,15 @@ type GraphDecision struct {
 // explain a candidate choice. Only dormant timing and the live canary can
 // qualify its installation. The caller supplies trusted adapters and a
 // reference acquired independently of the candidate.
-func TuneGraphNode(ctx context.Context, exec *graph.Exec, node *graph.Node, incumbent, candidate GraphKernel, trial GraphTrial) (GraphDecision, error) {
+func TuneGraphNode(ctx context.Context, exec *graph.Exec, node *graph.Node, incumbent, candidate GraphKernel, trial GraphTrial) (out GraphDecision, retErr error) {
 	if exec == nil || node == nil || incumbent.Function == 0 || candidate.Function == 0 || incumbent.Function == candidate.Function {
 		return GraphDecision{}, fmt.Errorf("kernelagent: invalid resident graph binding")
 	}
+	lease, err := ensureNativeLease(ctx, "kernelagent-graph-tuning")
+	if err != nil {
+		return GraphDecision{}, errors.Join(timing.ErrHardwareLockRequired, err)
+	}
+	defer func() { retErr = errors.Join(retErr, lease.Close()) }()
 	return runGraphTrial(ctx, incumbent, candidate, trial, nativeLease, func(k GraphKernel) error {
 		return exec.HotSwapNode(node, k.Function, driver.Dim3{})
 	})

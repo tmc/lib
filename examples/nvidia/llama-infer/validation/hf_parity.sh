@@ -16,22 +16,33 @@ case "$phase" in reference|egraph|bf16|f32) ;; *) echo "unknown phase: $phase" >
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$here")
 command -v timeout >/dev/null || { echo "GNU timeout is required" >&2; exit 2; }
-# Require a real, bounded ancestor lock, not just an inherited label.
-"${PYTHON:-python3}" - <<'PY'
-import os, pathlib, re
-owner = pathlib.Path.home() / 'ml-explore/.gpu-lock/lock/owner'
+# Resolve canonical GPU lock directory: $GPU_LOCKDIR > $XDG_RUNTIME_DIR/cuda-gpu-lock/lock > ${TMPDIR:-/tmp}/cuda-gpu-lock-$(id -u)/lock.
+if [ -n "${GPU_LOCKDIR:-}" ]; then
+	lock_dir="$GPU_LOCKDIR"
+elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+	lock_dir="$XDG_RUNTIME_DIR/cuda-gpu-lock/lock"
+else
+	lock_dir="${TMPDIR:-/tmp}/cuda-gpu-lock-$(id -u)/lock"
+fi
+lock_owner="$lock_dir/owner"
+if [ "${GPU_LOCK_DISABLED:-}" != 1 ]; then
+	# Require a real, bounded ancestor lock, not just an inherited label.
+	"${PYTHON:-python3}" - "$lock_owner" <<'PY'
+import os, pathlib, re, sys
+owner = pathlib.Path(sys.argv[1])
 text = owner.read_text()
 pid = int(re.search(r'(?:^|\s)pid=(\d+)', text).group(1))
-limit = int(re.search(r'(?:^|\s)limit=(\d+)', text).group(1))
-if limit != 1800:
+m_limit = re.search(r'(?:^|\s)limit=(\d+)', text)
+if m_limit is not None and int(m_limit.group(1)) != 1800:
     raise SystemExit('this phase requires a fresh GPU lock with limit 1800 seconds')
 current = os.getpid()
 while current > 1 and current != pid:
     stat = (pathlib.Path('/proc') / str(current) / 'stat').read_text()
     current = int(stat.rsplit(')', 1)[1].split()[1])
 if current != pid:
-    raise SystemExit('run this phase under gpu-lock; another process owns the lock')
+    raise SystemExit('run this phase under gpu-lock or cudabin lock; another process owns the lock')
 PY
+fi
 if [ "$phase" = reference ]; then
 	[ $# -eq 3 ] || { echo "reference takes no CHUNK argument" >&2; exit 2; }
 	stage="$out/reference"
@@ -55,7 +66,11 @@ PYREF
 fi
 # A failed phase is immutable; use a new OUT for another attempt.
 mkdir "$stage"
-cat "$HOME/ml-explore/.gpu-lock/lock/owner" > "$stage/lock-owner.txt"
+if [ "${GPU_LOCK_DISABLED:-}" = 1 ]; then
+	printf 'disabled=1\n' > "$stage/lock-owner.txt"
+else
+	cat "$lock_owner" > "$stage/lock-owner.txt"
+fi
 started=$SECONDS
 {
 	date -u +%Y-%m-%dT%H:%M:%SZ

@@ -7,9 +7,19 @@
 
 set -eu
 
-if [[ ${DS4_ABBA_LOCKED:-} != 1 ]]; then
-  : "${GPU_LOCK:=$(command -v gpu-lock || echo "$HOME/ml-explore/bin/gpu-lock")}"
-  exec "$GPU_LOCK" env DS4_ABBA_LOCKED=1 "$0" "$@"
+if [[ ${DS4_ABBA_LOCKED:-} != 1 && ${GPU_LOCK_DISABLED:-} != 1 ]]; then
+  if [[ -n ${GPU_LOCK_BIN:-} ]]; then
+    exec "$GPU_LOCK_BIN" env DS4_ABBA_LOCKED=1 "$0" "$@"
+  elif [[ -n ${GPU_LOCK:-} ]]; then
+    exec "$GPU_LOCK" env DS4_ABBA_LOCKED=1 "$0" "$@"
+  elif command -v cudabin >/dev/null 2>&1; then
+    exec cudabin lock -- env DS4_ABBA_LOCKED=1 "$0" "$@"
+  elif command -v gpu-lock >/dev/null 2>&1; then
+    exec gpu-lock env DS4_ABBA_LOCKED=1 "$0" "$@"
+  else
+    echo "abba.sh: set GPU_LOCK_BIN, put cudabin or gpu-lock on PATH, or set GPU_LOCK_DISABLED=1" >&2
+    exit 2
+  fi
 fi
 
 : "${DS4_MODEL:?set DS4_MODEL to the GGUF model}"

@@ -16,6 +16,7 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/graph"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
@@ -28,9 +29,7 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 	if os.Getenv("KERNELAGENT_FP8_GEMV_NATIVE") != "1" {
 		t.Skip("set KERNELAGENT_FP8_GEMV_NATIVE=1 under the GPU lease")
 	}
-	if !nativeLease() {
-		t.Fatal("registered FP8 projection requires the inherited GPU lease")
-	}
+	cudatest.EnsureLock(t)
 	checkNativeGraphErr(t, driver.Load(""))
 	checkNativeGraphErr(t, cuda.Init())
 	dev, err := cuda.NewDevice(0)

@@ -28,9 +28,16 @@ import (
 func init() { batchArgmaxCampaignNative = runBatchArgmaxCampaignCUDA }
 
 func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (err error) {
-	checkLease, err := batchArgmaxCampaignLease(lock.ObserveInheritedJob)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("llama-infer-batch-argmax"))
 	if err != nil {
 		return fmt.Errorf("BatchArgmax campaign: %w", err)
+	}
+	defer func() { err = errors.Join(err, lease.Close()) }()
+	checkLease := func() error { return nil }
+	if !lock.Disabled(os.Getenv) {
+		if fn, lerr := batchArgmaxCampaignLease(lock.ObserveInheritedJob); lerr == nil {
+			checkLease = fn
+		}
 	}
 	visible := os.Getenv("CUDA_VISIBLE_DEVICES")
 	if !batchArgmaxGPUUUID.MatchString(visible) || visible == formatBatchArgmaxGPUUUID([16]byte{}) {

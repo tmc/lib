@@ -76,7 +76,7 @@ var (
 	egraphPDLFlag         = flag.Bool("egraph-pdl", false, "with -egraph, launch each generated kernel as the programmatic dependent of the one before it (sm_90 and newer; ignored on older devices)")
 	egraphSplitsFlag      = flag.Int("egraph-attn-splits", -1, "with -egraph-attn, split decode attention's keys among this many CTAs per KV head (-1: SMs / KV heads; 0: no splits)")
 	egraphEmitFlag        = flag.String("egraph-emit", "", "write the e-graph kernels for -egraph-target, planned for -model's config.json, to this directory and exit; needs no GPU")
-	egraphTargetFlag      = flag.String("egraph-target", "sm_121a", "with -egraph-emit, the target or product to plan for, such as sm_103a, GB300 or H200; with -egraph, it must name this device's target (default: the device's)")
+	egraphTargetFlag      = flag.String("egraph-target", "", "with -egraph-emit, the target or product to plan for, such as sm_103a, GB300 or H200; with -egraph, it must name this device's target (default: the device's)")
 	egraphIKETFlag        = flag.String("egraph-iket", "", "with -egraph and -egraph-attn, time every generated decode kernel per CTA with IKET and write the session, decode step, layer and kernel spans to this file as OTLP JSONL")
 	egraphL2GBpsFlag      = flag.Float64("egraph-l2-gbps", 0, "with -egraph-iket, the device's L2 read rate in GB/s, as measured: the cost model then prices a decode step whose bytes fit in the device's L2, whose size it reads from the driver, at this rate")
 	egraphIKETDelayFlag   = flag.String("egraph-iket-delay", "", "with -egraph-iket, kernel:ns plants a busy-wait of ns nanoseconds at the end of every CTA of decode kernel kernel (the index -egraph-iket prints), for a positive control")

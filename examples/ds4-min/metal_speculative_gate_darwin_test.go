@@ -34,9 +34,6 @@ func TestMetalSpeculativeGroupedStateGate(t *testing.T) {
 
 func metalSpeculativeStateGate(t *testing.T, counts []int, grouped bool) {
 	t.Helper()
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	path := os.Getenv("DS4_GGUF_PROFILE_MODEL")
 	if path == "" {
 		t.Fatal("registered model required")

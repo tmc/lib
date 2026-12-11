@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func requireNativeMTPPair(t *testing.T) {
@@ -19,9 +20,7 @@ func requireNativeMTPPair(t *testing.T) {
 	if os.Getenv("QWEN35_MTP_PAIR_NATIVE") != "1" {
 		t.Skip("set QWEN35_MTP_PAIR_NATIVE=1 inside the GPU lease")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("native MTP pair block needs gpu-lock")
-	}
+	cudatest.EnsureLock(t)
 }
 
 func newMTPPairEngine(t *testing.T, cfg *Config, stateBytes int) (*Engine, mtpPairProjections) {

@@ -89,8 +89,8 @@ func TestMetalSSDSelectedAddresses(t *testing.T) {
 	if os.Getenv("DS4_METAL_SSD_ADDRESS_TEST") != "1" {
 		t.Skip("requires separately reviewed SSD address numerical packet")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" || os.Getpagesize() != 16384 {
-		t.Fatal("owning GPU lock and 16384-byte host pages required")
+	if os.Getpagesize() != 16384 {
+		t.Fatal("16384-byte host pages required")
 	}
 	dir := os.Getenv("DS4_METAL_SSD_ADDRESS_OUTPUT")
 	info, err := os.Stat(dir)

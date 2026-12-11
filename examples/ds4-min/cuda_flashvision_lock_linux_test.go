@@ -8,21 +8,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // validateVisionLease is a cooperative live-lease check, not a security
 // boundary. It corroborates the sealed owner line, holder PID/token/host and
 // process ancestry against the actual lock and /proc rather than env presence.
 func validateVisionLease() error {
-	// The reviewed GB10-host lock is the shared holder, not a caller-supplied owner
-	// file which could corroborate an unrelated process.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("vision lock owner path: %w", err)
+	if lock.Disabled(os.Getenv) {
+		return nil
 	}
-	ownerPath := filepath.Join(home, "ml-explore", ".gpu-lock", "lock", "owner")
+	ownerPath := filepath.Join(lock.DefaultDir(), "owner")
 	if os.Getenv("DS4_VISION_LOCK_OWNER_FILE") != ownerPath {
-		return fmt.Errorf("vision lock owner path is not the shared GB10-host lock")
+		return fmt.Errorf("vision lock owner path is not the canonical GPU lock")
 	}
 	owner, err := os.ReadFile(ownerPath)
 	if err != nil {

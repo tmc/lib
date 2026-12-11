@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -396,7 +397,15 @@ func TestWallTimeNotUsedForCandidateComparison(t *testing.T) {
 func TestGPULockRequiredForNativeMeasurement(t *testing.T) {
 	f, l := setup(t)
 	l.cfg.Identity.Mode = Native
+	blocked := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("GPU_LOCK_HELD", "")
+	t.Setenv("GPU_LOCK_DISABLED", "")
+	t.Setenv("CUDATEST_NO_LOCK", "")
+	t.Setenv("GPU_LOCK_REQUIRE", "1")
+	t.Setenv("GPU_LOCKDIR", filepath.Join(blocked, "lock"))
 	_, err := l.RunEpoch(context.Background(), "native-refusal", f.state, nil, nil)
 	if !errors.Is(err, timing.ErrHardwareLockRequired) || len(f.events) != 0 {
 		t.Fatalf("native lock gate: %v %v", err, f.events)

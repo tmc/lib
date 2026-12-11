@@ -241,9 +241,13 @@ func (l *Loop) runEpoch(ctx context.Context, epoch string, initial *egraph.Searc
 	if _, err := l.archive.append(Record{Epoch: epoch, Kind: "epoch", Generation: c.Generation, Identity: &c.Identity, Numerical: &c.Numerical, Roofline: &c.Model.Ceiling, Operation: &c.Operation}); err != nil {
 		return err
 	}
-	if c.Identity.Mode == Native && !nativeLease() {
-		_, archiveErr := l.archive.append(Record{Epoch: epoch, Kind: "admission", Outcome: "rejected", Reason: timing.ErrHardwareLockRequired.Error()})
-		return errors.Join(timing.ErrHardwareLockRequired, archiveErr)
+	if c.Identity.Mode == Native {
+		lease, leaseErr := ensureNativeLease(ctx, "kernelagent-epoch")
+		if leaseErr != nil {
+			_, archiveErr := l.archive.append(Record{Epoch: epoch, Kind: "admission", Outcome: "rejected", Reason: timing.ErrHardwareLockRequired.Error()})
+			return errors.Join(timing.ErrHardwareLockRequired, leaseErr, archiveErr)
+		}
+		defer func() { err = errors.Join(err, lease.Close()) }()
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.Budget.Timeout)
 	defer cancel()
@@ -352,7 +356,20 @@ func (l *Loop) Close() error {
 	return nil
 }
 
-func nativeLease() bool { _, err := lock.Inherited(os.Getenv); return err == nil }
+func ensureNativeLease(ctx context.Context, label string) (*lock.Handle, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return lock.Ensure(ctx, lock.WithLabel(label))
+}
+
+func nativeLease() bool {
+	if lock.Disabled(os.Getenv) {
+		return true
+	}
+	_, err := lock.Inherited(os.Getenv)
+	return err == nil
+}
 
 func validState(s DeviceState, mode Mode) error {
 	if s.Observed.IsZero() || s.Source == "" || (mode == HostStub && s.Source != "synthetic") || s.ThermalThrottle == nil || *s.ThermalThrottle {

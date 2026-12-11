@@ -13,15 +13,14 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func TestNativeMTPPairProjectionBits(t *testing.T) {
 	if os.Getenv("QWEN35_MTP_PAIR_NATIVE") != "1" {
 		t.Skip("set QWEN35_MTP_PAIR_NATIVE=1 inside the GPU lease")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("native MTP projection needs gpu-lock")
-	}
+	cudatest.EnsureLock(t)
 	dev, err := cuda.NewDevice(0)
 	invariantCheck(t, err)
 	t.Cleanup(func() { invariantCheck(t, dev.Close()) })

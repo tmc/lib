@@ -222,7 +222,7 @@ Any change below is only admissible if all of these hold after it:
   oracle-anchored invariant here, and it is two tokens deep.** See the arm
   result below for what that fails to catch.
 - `go test -tags cuda -count=1 ./` green in the ds4-min package
-- every GPU run on the GB10 host taken under `~/ml-explore/bin/gpu-lock`, with
+- every GPU run on the GB10 host taken under `gpu-lock`, with
   the lock label recorded in the row
 
 ## Measurement conventions
@@ -1652,7 +1652,7 @@ specifically, so it is available there but is not dead storage.
 Every measurement in this ledger, its lock label, where the artifact lives on
 the GB10 host, and the script that produced it. Scripts are on the Mac under
 `~/tmp/claude-tmp/` and uploaded to `~/tmp/` on the GB10 host. All GPU runs held
-`~/ml-explore/bin/gpu-lock` (which takes no `--label`; it assigns one).
+`gpu-lock` (which takes no `--label`; it assigns one).
 
 | label | script | artifact on the GB10 host | what it established |
 |---|---|---|---|

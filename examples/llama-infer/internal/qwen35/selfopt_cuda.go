@@ -20,6 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
@@ -54,12 +55,12 @@ func (e *Engine) prepareSelfOpt(path string) error {
 	if e.opts.MTP || e.opts.MTPPair {
 		return fmt.Errorf("qwen35: self-opt requires ordinary decode without MTP")
 	}
-	major, minor, err := e.dev.ComputeCapability()
+	sm, err := e.dev.SM()
 	if err != nil {
 		return err
 	}
-	if major != 12 || minor != 1 {
-		return fmt.Errorf("qwen35: self-opt requires sm_121a")
+	if !sm.AtLeast(8, 9) {
+		return fmt.Errorf("qwen35: self-opt requires compute capability >= 8.9, got %s", sm)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -119,15 +120,19 @@ func (e *Engine) prepareSelfOpt(path string) error {
 	return nil
 }
 
-func compileSelfOptPTX(ctx context.Context, source string) ([]byte, error) {
-	code, err := nvrtc.Compile(source, nvrtc.WithName("qwen35_selfopt.cu"), nvrtc.WithPhysicalArchTarget("sm_121a"), nvrtc.WithContext(ctx))
+func compileSelfOptPTX(ctx context.Context, source, arch string) ([]byte, error) {
+	code, err := nvrtc.Compile(source, nvrtc.WithName("qwen35_selfopt.cu"), nvrtc.WithPhysicalArchTarget(arch), nvrtc.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return []byte(code.PTX()), nil
 }
 
-func assembleSelfOptPTX(ctx context.Context, source []byte) (cubin, report []byte, err error) {
+func assembleSelfOptPTX(ctx context.Context, source []byte, arch string) (cubin, report []byte, err error) {
+	ptxas, err := sys.LookCUDATool("ptxas", "")
+	if err != nil {
+		return nil, nil, err
+	}
 	dir, err := os.MkdirTemp("", "qwen35-selfopt-*")
 	if err != nil {
 		return nil, nil, err
@@ -137,7 +142,7 @@ func assembleSelfOptPTX(ctx context.Context, source []byte) (cubin, report []byt
 	if err := os.WriteFile(in, source, 0600); err != nil {
 		return nil, nil, err
 	}
-	cmd := exec.CommandContext(ctx, "ptxas", "-arch=sm_121a", "-v", "-o", out, in)
+	cmd := exec.CommandContext(ctx, ptxas, "-arch="+arch, "-v", "-o", out, in)
 	report, err = cmd.CombinedOutput()
 	if err != nil {
 		return nil, report, fmt.Errorf("assemble proven PTX: %w: %s", err, report)
@@ -151,7 +156,12 @@ func assembleSelfOptPTX(ctx context.Context, source []byte) (cubin, report []byt
 
 func (e *Engine) buildSelfOpt(ctx context.Context, c selfOptCandidate) (selfOptImage, error) {
 	p := e.selfOpt
-	source, err := compileSelfOptPTX(ctx, c.source)
+	sm, err := e.dev.SM()
+	if err != nil {
+		return selfOptImage{}, err
+	}
+	arch := sm.ArchAccelerated().Target()
+	source, err := compileSelfOptPTX(ctx, c.source, arch)
 	if err != nil {
 		return selfOptImage{}, err
 	}
@@ -161,7 +171,7 @@ func (e *Engine) buildSelfOpt(ctx context.Context, c selfOptCandidate) (selfOptI
 	if err != nil {
 		return selfOptImage{}, err
 	}
-	cubin, _, err := assembleSelfOptPTX(ctx, source)
+	cubin, _, err := assembleSelfOptPTX(ctx, source, arch)
 	if err != nil {
 		return selfOptImage{}, err
 	}
@@ -169,8 +179,8 @@ func (e *Engine) buildSelfOpt(ctx context.Context, c selfOptCandidate) (selfOptI
 	if err != nil {
 		return selfOptImage{}, err
 	}
-	if receipt.SHA256 != fmt.Sprintf("%x", sha256.Sum256(cubin)) || receipt.SM != 121 || len(receipt.BlockingFindings()) != 0 {
-		return selfOptImage{}, fmt.Errorf("qwen35: cubin vet receipt does not match the sm_121 image")
+	if receipt.SHA256 != fmt.Sprintf("%x", sha256.Sum256(cubin)) || receipt.SM != sm.Number() || len(receipt.BlockingFindings()) != 0 {
+		return selfOptImage{}, fmt.Errorf("qwen35: cubin vet receipt does not match the %s image", arch)
 	}
 	mod, err := cuda.LoadModule(e.dev, cubin)
 	if err != nil {

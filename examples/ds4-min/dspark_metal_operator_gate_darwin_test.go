@@ -111,9 +111,6 @@ func TestMetalDSparkMarkovPrimitiveGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_OPERATOR_GATE") != "1" {
 		t.Skip("opt-in model-free operator gate")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	const site = "previous=best;"
 	if strings.Count(metalDSparkAttentionMSL, site) != 1 {
 		t.Fatal("nonunique Markov mutation")
@@ -199,9 +196,6 @@ func TestMetalDSparkFeaturePrimitiveGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_OPERATOR_GATE") != "1" {
 		t.Skip("opt-in model-free operator gate")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	const site = "features[slot*4096+d]=mean;"
 	if strings.Count(metalDSparkFeatureMSL, site) != 1 {
 		t.Fatal("nonunique feature mutation")
@@ -270,9 +264,6 @@ func TestMetalDSparkAttentionPrimitiveGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_OPERATOR_GATE") != "1" {
 		t.Skip("opt-in model-free operator gate")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	const site = "output[hrow*512+d]=value/denominator;"
 	if strings.Count(metalDSparkAttentionMSL, site) != 1 {
 		t.Fatal("nonunique attention mutation")
@@ -327,9 +318,6 @@ func TestMetalDSparkAttentionPrimitiveGate(t *testing.T) {
 func TestMetalDSparkRoPEPrimitiveGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_OPERATOR_GATE") != "1" {
 		t.Skip("opt-in model-free operator gate")
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
 	}
 	const site = "values[offset]=a*c-b*s;"
 	if strings.Count(metalDSparkAttentionMSL, site) != 1 {
@@ -479,9 +467,6 @@ func TestMetalDSparkRawStorePrimitiveGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_OPERATOR_GATE") != "1" {
 		t.Skip("opt-in model-free operator gate")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	const site = "float(half(x[i]));"
 	if strings.Count(metalDSparkAttentionMSL, site) != 1 {
 		t.Fatal("nonunique store mutation")
@@ -540,9 +525,6 @@ func TestMetalDSparkFreezeOperatorFixtures(t *testing.T) {
 	dir := os.Getenv("DS4_METAL_DSPARK_FIXTURE_DIR")
 	if dir == "" {
 		t.Skip("opt-in host fixture freeze")
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
 	}
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)

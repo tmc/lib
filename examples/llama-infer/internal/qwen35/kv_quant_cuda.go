@@ -40,7 +40,7 @@ func (e *Engine) allocQuantizedKV(format kvquant.Format) error {
 	if k.kernels, err = kv.NewFP4PagedKernels(e.dev, layout); err != nil {
 		return err
 	}
-	program, err := nvrtc.Compile(kvQuantSource, nvrtc.WithName("qwen35_kv_quant.cu"), nvrtc.WithPhysicalArchTarget("sm_121a"))
+	program, err := nvrtc.Compile(kvQuantSource, nvrtc.WithName("qwen35_kv_quant.cu"), nvrtc.WithDeviceArch(e.dev))
 	if err != nil {
 		return fmt.Errorf("qwen35: compile FP4 KV projection: %w", err)
 	}

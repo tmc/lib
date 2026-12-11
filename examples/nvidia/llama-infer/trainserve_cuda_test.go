@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/nn/train"
 )
 
@@ -24,9 +24,7 @@ func newTrainNativeDevice(t *testing.T) *cuda.Device {
 	if os.Getenv("LLAMA_TRAIN_NATIVE_TEST") != "1" {
 		t.Skip("LLAMA_TRAIN_NATIVE_TEST is not 1: device training not executed")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("LLAMA_TRAIN_NATIVE_TEST=1 needs an inherited gpu-lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		t.Fatal(err)

@@ -79,9 +79,6 @@ func TestMetalDSparkDensePrimitiveGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_DENSE_GATE") != "1" {
 		t.Skip("opt-in native support primitive gate")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	for _, kind := range []uint32{0, 1, 8} {
 		data, input, want := metalDSparkDenseFixture(kind)
 		metalDSparkFrozenFixture(t, string(rune('0'+kind))+"-dense", struct {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 const liveLMHeadIncumbentCUDA = `
@@ -199,9 +200,7 @@ func TestLMHeadHotSwapLive(t *testing.T) {
 	if os.Getenv("QWEN35_LIVE_HOTSWAP") == "" {
 		t.Skip("set QWEN35_LIVE_HOTSWAP=1 under gpu-lock to run live GB10 LM-head hotswap proof")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("QWEN35_LIVE_HOTSWAP=1 requires GPU_LOCK_HELD")
-	}
+	cudatest.EnsureLock(t)
 
 	rows := 248320 // Qwen3.5 full vocab size
 	cols := 5120   // Qwen3.5 27B hidden size

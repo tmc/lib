@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func TestCUDACollectorComparisonRejectsNonFinite(t *testing.T) {
@@ -31,9 +32,10 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 	if os.Getenv("DS4_CUDA_COLLECTOR_GATE") == "" {
 		t.Skip("DS4_CUDA_COLLECTOR_GATE is not set")
 	}
-	if os.Getenv("DS4_CUDA_COLLECTOR_GATE") != "1" || os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("explicit collector gate and gpu-lock required")
+	if os.Getenv("DS4_CUDA_COLLECTOR_GATE") != "1" {
+		t.Fatal("explicit collector gate required")
 	}
+	cudatest.EnsureLock(t)
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		t.Fatal(err)
@@ -44,12 +46,6 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 			t.Error(closeErr)
 		}
 		t.Fatal(err)
-	}
-	if major != 12 || minor != 1 {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-		t.Fatalf("collector gate requires sm_121, got sm_%d%d", major, minor)
 	}
 	r := &cudaFoundation{device: dev, major: major, minor: minor}
 	t.Cleanup(func() {

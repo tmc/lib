@@ -18,9 +18,6 @@ func TestMetalMXFP4SelectedUpstreamParityGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_MXFP4_SELECTED_GATE") != "1" {
 		t.Skip("opt-in locked Metal selected MXFP4 gate required")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	dev, err := libmetal.NewDevice()
 	if err != nil {
 		t.Fatal(err)

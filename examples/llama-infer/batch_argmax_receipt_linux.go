@@ -22,9 +22,16 @@ import (
 func init() { measureBatchArgmaxReceiptCUDA = buildBatchArgmaxCUDAReceipt }
 
 func buildBatchArgmaxCUDAReceipt(ctx context.Context, o batchArgmaxReceiptOptions) (_ *receipt.Receipt, trials batchArgmaxReceiptTrials, retErr error) {
-	confirm, err := batchArgmaxCampaignLease(lock.ObserveInheritedJob)
+	lease, err := lock.Ensure(ctx, lock.WithLabel("llama-infer-batch-argmax-receipt"))
 	if err != nil {
 		return nil, trials, err
+	}
+	defer func() { retErr = errors.Join(retErr, lease.Close()) }()
+	confirm := func() error { return nil }
+	if !lock.Disabled(os.Getenv) {
+		if fn, lerr := batchArgmaxCampaignLease(lock.ObserveInheritedJob); lerr == nil {
+			confirm = fn
+		}
 	}
 	checkLease := func() error {
 		if err := ctx.Err(); err != nil {

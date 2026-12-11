@@ -9,6 +9,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // Embedded CUDA source aliases for unified native qualification gates.
@@ -64,6 +68,7 @@ type AfmoeDiscoverySnapshot struct {
 	NvidiaSMINVLink     string
 	NVCCVersion         string
 	IMEXChannelsListing string
+	ComputeCapability   string // optional e.g. "9.0", "10.3", "sm_120a"; derived from dev.SM() when live
 	Unmeasured          bool
 }
 
@@ -126,7 +131,7 @@ type AfmoeHardwareReadinessReport struct {
 var (
 	reAttachedGPUs  = regexp.MustCompile(`(?i)Attached GPUs\s*:\s*(\d+)`)
 	reProductName   = regexp.MustCompile(`(?i)Product Name\s*:\s*(.+)`)
-	reProductArch   = regexp.MustCompile(`(?i)Product Architecture\s*:\s*(.+)`)
+	reComputeCap    = regexp.MustCompile(`(?i)Compute Capability\s*:\s*([0-9]+\.[0-9]+)`)
 	reTotalMemMiB   = regexp.MustCompile(`(?i)Total\s*:\s*(\d+)\s*MiB`)
 	reNVLinkLine    = regexp.MustCompile(`(?i)Link\s+\d+\s*:\s*([\d.]+)\s*GB/s`)
 	reNVLinkGen     = regexp.MustCompile(`(?i)NVLink\s*(?:Version|Generation)\s*:\s*(\d+)`)
@@ -163,9 +168,11 @@ func ParseHardwareDiscoverySnapshot(snap AfmoeDiscoverySnapshot) (*AfmoeHardware
 		}
 	}
 
-	var archHint string
-	if m := reProductArch.FindStringSubmatch(snap.NvidiaSMIQ); len(m) == 2 {
-		archHint = strings.ToLower(strings.TrimSpace(m[1]))
+	computeCap := strings.TrimSpace(snap.ComputeCapability)
+	if computeCap == "" {
+		if m := reComputeCap.FindStringSubmatch(snap.NvidiaSMIQ); len(m) == 2 {
+			computeCap = strings.TrimSpace(m[1])
+		}
 	}
 
 	memMatches := reTotalMemMiB.FindAllStringSubmatch(snap.NvidiaSMIQ, -1)
@@ -179,7 +186,7 @@ func ParseHardwareDiscoverySnapshot(snap AfmoeDiscoverySnapshot) (*AfmoeHardware
 		probe.HBMCapacityBytes = mib * 1024 * 1024
 	}
 
-	classifyAfmoeGPUArch(probe, archHint)
+	classifyAfmoeGPUArch(probe, computeCap)
 
 	// Parse NVLink per-GPU links and link speed from nvidia-smi nvlink -s.
 	if strings.TrimSpace(snap.NvidiaSMINVLink) != "" {
@@ -294,99 +301,101 @@ func ParseHardwareDiscoverySnapshot(snap AfmoeDiscoverySnapshot) (*AfmoeHardware
 	}
 
 	toolchainSupportsTcgen05 := probe.CUDAMajor > 12 || (probe.CUDAMajor == 12 && probe.CUDAMinor >= 8)
-	archSupportsTcgen05 := probe.Arch == "sm_100a" || probe.Arch == "sm_103a"
+	archSupportsTcgen05 := devicetable.Ask(probe.Arch, "tcgen05").Or(devicetable.AssumeAbsent)
 	probe.PTXASTcgen05Supported = toolchainSupportsTcgen05 && archSupportsTcgen05
 
 	return probe, nil
 }
 
-func classifyAfmoeGPUArch(probe *AfmoeHardwareProbe, archHint string) {
-	upper := strings.ToUpper(probe.ProductName)
-	switch {
-	case strings.Contains(upper, "GB300") || strings.Contains(upper, "B300"):
-		probe.Arch = "sm_103a"
-		probe.ComputeMajor, probe.ComputeMinor = 10, 3
-		if probe.HBMCapacityGiB == 0 {
-			probe.HBMCapacityGiB = 288
-			probe.HBMCapacityMiB = 288 * 1024
-			probe.HBMCapacityBytes = 288 * 1024 * 1024 * 1024
-		}
-		probe.HBMReadBandwidthGBps = 8000.0
-		probe.PeakBF16TFLOPS = 2500.0
-		probe.PeakFP8TFLOPS = 5000.0
-		probe.FP8TensorCoreSupported = true
-		probe.MXFP8BlockScaleSupported = true
-	case strings.Contains(upper, "GB200") || strings.Contains(upper, "B200") || strings.Contains(upper, "B100"):
-		probe.Arch = "sm_100a"
-		probe.ComputeMajor, probe.ComputeMinor = 10, 0
-		if probe.HBMCapacityGiB == 0 {
-			probe.HBMCapacityGiB = 192
-			probe.HBMCapacityMiB = 192 * 1024
-			probe.HBMCapacityBytes = 192 * 1024 * 1024 * 1024
-		}
-		probe.HBMReadBandwidthGBps = 8000.0
-		probe.PeakBF16TFLOPS = 2250.0
-		probe.PeakFP8TFLOPS = 4500.0
-		probe.FP8TensorCoreSupported = true
-		probe.MXFP8BlockScaleSupported = true
-	case strings.Contains(upper, "GB10") || strings.Contains(upper, "DGX SPARK"):
-		probe.Arch = "sm_121a"
-		probe.ComputeMajor, probe.ComputeMinor = 12, 1
-		probe.UnifiedMemory = true
-		if probe.HBMCapacityGiB == 0 {
-			probe.HBMCapacityGiB = 128
-			probe.HBMCapacityMiB = 128 * 1024
-			probe.HBMCapacityBytes = 128 * 1024 * 1024 * 1024
-		}
-		probe.HBMReadBandwidthGBps = 273.0
-		probe.PeakBF16TFLOPS = 250.0
-		probe.PeakFP8TFLOPS = 500.0
-		probe.FP8TensorCoreSupported = true
-		probe.MXFP8BlockScaleSupported = true
-	case strings.Contains(upper, "H100") || strings.Contains(upper, "H200") || strings.Contains(upper, "GH200") || archHint == "hopper":
-		probe.Arch = "sm_90a"
-		probe.ComputeMajor, probe.ComputeMinor = 9, 0
-		if probe.HBMCapacityGiB == 0 {
-			if strings.Contains(upper, "H200") || strings.Contains(upper, "GH200") {
-				probe.HBMCapacityGiB = 141
-			} else {
-				probe.HBMCapacityGiB = 80
-			}
-			probe.HBMCapacityMiB = int64(probe.HBMCapacityGiB) * 1024
-			probe.HBMCapacityBytes = probe.HBMCapacityMiB * 1024 * 1024
-		}
-		probe.HBMReadBandwidthGBps = 3350.0
-		probe.PeakBF16TFLOPS = 989.0
-		probe.PeakFP8TFLOPS = 1979.0
-		probe.FP8TensorCoreSupported = true
-		probe.MXFP8BlockScaleSupported = false
-	case strings.Contains(upper, "L40") || strings.Contains(upper, "RTX 40") || strings.Contains(upper, "L4") || archHint == "ada lovelace" || archHint == "ada":
-		probe.Arch = "sm_89"
-		probe.ComputeMajor, probe.ComputeMinor = 8, 9
-		if probe.HBMCapacityGiB == 0 {
-			probe.HBMCapacityGiB = 48
-			probe.HBMCapacityMiB = 48 * 1024
-			probe.HBMCapacityBytes = 48 * 1024 * 1024 * 1024
-		}
-		probe.HBMReadBandwidthGBps = 864.0
-		probe.PeakBF16TFLOPS = 181.0
-		probe.PeakFP8TFLOPS = 362.0
-		probe.FP8TensorCoreSupported = true
-		probe.MXFP8BlockScaleSupported = false
-	case strings.Contains(upper, "A100") || strings.Contains(upper, "A800") || strings.Contains(upper, "A10") || archHint == "ampere":
-		probe.Arch = "sm_80"
-		probe.ComputeMajor, probe.ComputeMinor = 8, 0
-		if probe.HBMCapacityGiB == 0 {
-			probe.HBMCapacityGiB = 80
-			probe.HBMCapacityMiB = 80 * 1024
-			probe.HBMCapacityBytes = 80 * 1024 * 1024 * 1024
-		}
-		probe.HBMReadBandwidthGBps = 2039.0
-		probe.PeakBF16TFLOPS = 312.0
-		probe.PeakFP8TFLOPS = 0
-		probe.FP8TensorCoreSupported = false
-		probe.MXFP8BlockScaleSupported = false
+// ProbeAfmoeHardwareFromDevice builds an AfmoeHardwareProbe directly from a
+// live CUDA device's compute capability and device capabilities without
+// matching product name substrings.
+func ProbeAfmoeHardwareFromDevice(dev *cuda.Device) (*AfmoeHardwareProbe, error) {
+	if dev == nil {
+		return nil, errors.New("afmoe hardware discovery: nil cuda device")
 	}
+	caps, err := dev.Caps()
+	if err != nil {
+		return nil, fmt.Errorf("afmoe hardware discovery: query caps: %w", err)
+	}
+	probe := &AfmoeHardwareProbe{
+		ProductName:      caps.Name,
+		GPUCount:         1,
+		UnifiedMemory:    caps.MemoryModel == cuda.MemoryIntegrated,
+		HBMCapacityBytes: int64(caps.TotalMemBytes),
+		HBMCapacityMiB:   int64(caps.TotalMemBytes / (1024 * 1024)),
+		HBMCapacityGiB:   int((caps.TotalMemBytes + (512 << 20)) / (1024 * 1024 * 1024)),
+	}
+	classifyAfmoeGPUArch(probe, caps.SM.Target())
+	return probe, nil
+}
+
+func classifyAfmoeGPUArch(probe *AfmoeHardwareProbe, computeCap string) {
+	var (
+		sm     cuda.SM
+		smOK   bool
+		prof   devicetable.Profile
+		profOK bool
+	)
+	if computeCap != "" {
+		if parsed, err := cuda.ParseSM(computeCap); err == nil {
+			sm = parsed.ArchAccelerated()
+			smOK = true
+		}
+	}
+	if probe.ProductName != "" {
+		if p, err := devicetable.LookupDeviceName(probe.ProductName); err == nil {
+			prof = p
+			profOK = true
+			if !smOK && p.Target != "" {
+				if parsed, err := cuda.ParseSM(p.Target); err == nil {
+					sm = parsed.ArchAccelerated()
+					smOK = true
+				}
+			}
+		}
+	}
+	if !smOK {
+		return
+	}
+	probe.Arch = sm.Target()
+	probe.ComputeMajor = sm.Major
+	probe.ComputeMinor = sm.Minor
+	if !profOK {
+		if p, err := devicetable.LookupProfile(probe.Arch); err == nil {
+			prof = p
+			profOK = true
+		}
+	}
+	if !probe.UnifiedMemory {
+		if profOK {
+			probe.UnifiedMemory = prof.MemoryModel == cuda.MemoryIntegrated
+		} else if probe.ProductName != "" || probe.Arch != "" {
+			probe.UnifiedMemory = diag.IsUnifiedMemoryGPU(probe.ProductName, probe.Arch)
+		}
+	}
+	if profOK {
+		if probe.HBMCapacityGiB == 0 && prof.MemoryBytes.Known() && prof.MemoryBytes.Value > 0 {
+			probe.HBMCapacityBytes = prof.MemoryBytes.Value
+			probe.HBMCapacityMiB = prof.MemoryBytes.Value / (1024 * 1024)
+			probe.HBMCapacityGiB = int((prof.MemoryBytes.Value + (512 << 20)) / (1024 * 1024 * 1024))
+		}
+		if probe.HBMReadBandwidthGBps == 0 && prof.MemoryGBps.Known() && prof.MemoryGBps.Value > 0 {
+			probe.HBMReadBandwidthGBps = float64(prof.MemoryGBps.Value)
+		}
+	}
+	if probe.PeakBF16TFLOPS == 0 {
+		if peak, _, err := diag.PeakTFLOPSFor(probe.Arch, diag.BF16Tensor); err == nil && peak > 0 {
+			probe.PeakBF16TFLOPS = peak
+		}
+	}
+	if probe.PeakFP8TFLOPS == 0 {
+		if peak, _, err := diag.PeakTFLOPSFor(probe.Arch, diag.FP8Tensor); err == nil && peak > 0 {
+			probe.PeakFP8TFLOPS = peak
+		}
+	}
+	probe.FP8TensorCoreSupported = sm.AtLeast(8, 9)
+	probe.MXFP8BlockScaleSupported = sm.AtLeast(10, 0)
 }
 
 // EvaluateAfmoeHardwareReadiness classifies each of the 8 AFMoE subsystems into

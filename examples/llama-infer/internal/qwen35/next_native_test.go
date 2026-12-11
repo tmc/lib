@@ -12,15 +12,14 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func TestNativeNextRoutedFP8(t *testing.T) {
 	if os.Getenv("QWEN35_NEXT_NATIVE") != "1" {
 		t.Skip("set QWEN35_NEXT_NATIVE=1 under gpu-lock")
 	}
-	_, err := lock.Inherited(os.Getenv)
-	invariantCheck(t, err)
+	cudatest.EnsureLock(t)
 	invariantCheck(t, cuda.Init())
 	dev, err := cuda.NewDevice(0)
 	invariantCheck(t, err)
@@ -193,8 +192,7 @@ func TestBenchNextMoE(t *testing.T) {
 	if os.Getenv("QWEN35_NEXT_BENCH") != "1" {
 		t.Skip("set QWEN35_NEXT_BENCH=1 under gpu-lock")
 	}
-	_, err := lock.Inherited(os.Getenv)
-	invariantCheck(t, err)
+	cudatest.EnsureLock(t)
 	invariantCheck(t, cuda.Init())
 	dev, err := cuda.NewDevice(0)
 	invariantCheck(t, err)

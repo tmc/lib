@@ -11,6 +11,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	cudaautotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	cudalayer "github.com/tmc/lib/nvidia/x/nn/attn"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 	"github.com/tmc/lib/nvidia/x/obs/iket/ring"
@@ -207,16 +208,48 @@ func PlanUnicastTMARing(targetArch string, stages, tileWidth, tileHeight, elemBy
 }
 
 // PlanDeviceAllReduce lowers a multi-rank device-initiated collective reduction
-// via `cudamultimem.NewPlan`, selecting hardware NVSwitch multicast
-// (`multimem.ld_reduce` / `multimem.st`) on `sm_90a` and `sm_100a` and
-// automatically falling back to peer-mapped direct global load-reduce
-// (`TopoP2PDirect` with `AllowP2PFallback: true`) on `sm_121a`.
+// via `nvl72.NewMultimemPlan`, using the compile-time `devicetable` multimem
+// feature check and profile NVLink availability offline, and falling back to
+// peer-mapped direct global load-reduce (`TopoP2PDirect` with
+// `AllowP2PFallback: true`) when NVSwitch multicast is unavailable.
 func PlanDeviceAllReduce(targetArch string, worldSize, rank, bytes int, prec nvl72.Precision) (*nvl72.MultimemPlan, error) {
-	topo := nvl72.TopoNVSwitchMulticast
-	allowP2P := false
-	if targetArch == "sm_121a" {
-		topo = nvl72.TopoP2PDirect
-		allowP2P = true
+	return planDeviceAllReduce(targetArch, nil, nil, worldSize, rank, bytes, prec)
+}
+
+// PlanDeviceAllReduceForDevices lowers a multi-rank device-initiated collective
+// reduction using the dual multicast gate: runtime device capabilities
+// (`caps.MulticastSupported` and full peer-to-peer access across `devs`) plus
+// the compile-time `devicetable.Ask(targetArch, "multimem")` check.
+func PlanDeviceAllReduceForDevices(devs []*cuda.Device, targetArch string, worldSize, rank, bytes int, prec nvl72.Precision) (*nvl72.MultimemPlan, error) {
+	var (
+		caps  *cuda.DeviceCaps
+		peers [][]cuda.PeerLink
+	)
+	if len(devs) > 0 {
+		c, err := devs[0].Caps()
+		if err != nil {
+			return nil, fmt.Errorf("plan device all-reduce: query device caps: %w", err)
+		}
+		caps = &c
+		if targetArch == "" {
+			targetArch = c.SM.ArchAccelerated().Target()
+		}
+		if len(devs) > 1 {
+			peers, err = cuda.PeerTopology(devs)
+			if err != nil {
+				return nil, fmt.Errorf("plan device all-reduce: query peer topology: %w", err)
+			}
+		}
+	}
+	return planDeviceAllReduce(targetArch, caps, peers, worldSize, rank, bytes, prec)
+}
+
+func planDeviceAllReduce(targetArch string, caps *cuda.DeviceCaps, peers [][]cuda.PeerLink, worldSize, rank, bytes int, prec nvl72.Precision) (*nvl72.MultimemPlan, error) {
+	topo := nvl72.TopoP2PDirect
+	allowP2P := true
+	if canUseNVSwitchMulticast(targetArch, caps, peers) {
+		topo = nvl72.TopoNVSwitchMulticast
+		allowP2P = false
 	}
 	plan, err := nvl72.NewMultimemPlan(nvl72.MultimemPlanConfig{
 		WorldSize:        worldSize,
@@ -232,6 +265,39 @@ func PlanDeviceAllReduce(targetArch string, worldSize, rank, bytes int, prec nvl
 		return nil, fmt.Errorf("plan device all-reduce (%s): %w", targetArch, err)
 	}
 	return plan, nil
+}
+
+func canUseNVSwitchMulticast(targetArch string, caps *cuda.DeviceCaps, peers [][]cuda.PeerLink) bool {
+	if !devicetable.Ask(targetArch, "multimem").Or(devicetable.AssumeAbsent) {
+		return false
+	}
+	if caps != nil {
+		return caps.MulticastSupported && p2pAllAccessSupported(peers)
+	}
+	if p, err := devicetable.LookupProfile(targetArch); err == nil && p.NVLinkGBps.Known() && p.NVLinkGBps.Value == 0 {
+		return false
+	}
+	return true
+}
+
+func p2pAllAccessSupported(peers [][]cuda.PeerLink) bool {
+	if len(peers) <= 1 {
+		return true
+	}
+	for i := range peers {
+		if len(peers[i]) != len(peers) {
+			return false
+		}
+		for j := range peers[i] {
+			if i == j {
+				continue
+			}
+			if !peers[i][j].CanAccessPeer {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // InspectZeroCopyCheckpoint inspects a `.safetensors` or `.gguf` container via

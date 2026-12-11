@@ -36,9 +36,6 @@ func TestMetalDSparkCompilePacket(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_COMPILE_GATE") != "1" {
 		t.Skip("opt-in native compile packet")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	dir := os.Getenv("DS4_METAL_DSPARK_PACKET_DIR")
 	if dir == "" {
 		t.Fatal("sealed library directory required before device creation")

@@ -21,6 +21,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 
 	isaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
@@ -29,16 +30,8 @@ import (
 )
 
 func findNvdisasm() string {
-	candidates := []string{
-		"/usr/local/cuda-13.0/bin/nvdisasm",
-		"/usr/local/cuda-13/bin/nvdisasm",
-		"/usr/local/cuda/bin/nvdisasm",
-		"nvdisasm",
-	}
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
+	if p, err := sys.LookCUDATool("nvdisasm", ""); err == nil {
+		return p
 	}
 	return "nvdisasm"
 }

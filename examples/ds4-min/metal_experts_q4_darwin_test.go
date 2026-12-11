@@ -93,9 +93,6 @@ func TestMetalQ4SelectedDeviceGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_Q4_EXPERT_GATE") != "1" {
 		t.Skip("opt-in locked Metal gate required")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	dev, err := libmetal.NewDevice()
 	if err != nil {
 		t.Fatal(err)

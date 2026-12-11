@@ -344,9 +344,6 @@ func TestMetalDSparkRequestHeadGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_DSPARK_REQUEST_HEAD_GATE") != "1" {
 		t.Skip("reviewed request-head physical gate only")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("canonical gpu-lock required")
-	}
 	path := filepath.Join(os.Getenv("DS4_METAL_DSPARK_FIXTURE_DIR"), "request-head.json")
 	data, err := os.ReadFile(path)
 	if err != nil {

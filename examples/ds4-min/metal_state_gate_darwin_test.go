@@ -24,9 +24,6 @@ func TestMetalIndependentStateGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_STATE_GATE") != "1" {
 		t.Skip("opt-in admitted-model gate required")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	path := os.Getenv("DS4_GGUF_PROFILE_MODEL")
 	if path == "" {
 		t.Fatal("registered model required")

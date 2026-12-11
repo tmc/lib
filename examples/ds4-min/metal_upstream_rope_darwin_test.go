@@ -281,9 +281,6 @@ func TestMetalUpstreamRopeCompat(t *testing.T) {
 	if os.Getenv("DS4_METAL_UPSTREAM_ROPE_GATE") != "1" {
 		t.Skip("opt-in upstream Metal RoPE compatibility gate")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	repo := os.Getenv("DS41_ORACLE")
 	if repo == "" {
 		t.Fatal("DS41_ORACLE required")

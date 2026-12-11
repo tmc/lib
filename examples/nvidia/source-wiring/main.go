@@ -46,6 +46,8 @@ import (
 	"log"
 	"os"
 
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 	"github.com/tmc/lib/nvidia/x/ir/graph"
 	cudafuse "github.com/tmc/lib/nvidia/x/ir/lower"
 	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
@@ -53,8 +55,8 @@ import (
 )
 
 func main() {
-	arch := flag.String("arch", "sm_121", "physical architecture to compile for")
-	nvdisasm := flag.String("nvdisasm", "", "path to nvdisasm; empty searches PATH")
+	arch := flag.String("arch", "", "physical architecture to compile for (default: probe attached GPU)")
+	nvdisasm := flag.String("nvdisasm", "", "path to nvdisasm; empty searches CUDA toolkit and PATH")
 	var cfg profileConfig
 	flag.BoolVar(&cfg.pcSampling, "pcsampling", false, "sample warp PCs while the first kernel runs")
 	flag.BoolVar(&cfg.sassMetrics, "sassmetrics", false, "count executed instructions while the first kernel runs")
@@ -76,6 +78,18 @@ func main() {
 
 func run(arch, nvdisasm, units string, cfg profileConfig) error {
 	ctx := context.Background()
+	if arch == "" {
+		detected, err := cudatest.DeviceArch()
+		if err != nil {
+			return fmt.Errorf("source-wiring: -arch required when no CUDA GPU is attached: %w", err)
+		}
+		arch = detected
+	}
+	if nvdisasm == "" {
+		if resolved, err := sys.LookCUDATool("nvdisasm", ""); err == nil {
+			nvdisasm = resolved
+		}
+	}
 	opts := lineinfo.Options{Arch: arch, Nvdisasm: nvdisasm}
 	for i, k := range kernels {
 		a, fk, err := attribute(ctx, k, opts)

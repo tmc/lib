@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 )
 
 // afmoeNativePrepareSuiteModule compiles a CUDA source string for dev's compute
@@ -53,10 +54,8 @@ func afmoeNativePrepareSuiteModule(t *testing.T, dev *cuda.Device, name, src str
 
 func afmoeNativeLogToolchainProvenance(t *testing.T, dev *cuda.Device) {
 	t.Helper()
-	if os.Getenv("GPU_LOCK_HELD") != "1" && os.Getenv("GPU_LOCK_DISABLED") == "" {
-		t.Fatal("GPU_LOCK_HELD=1 is required when running native AFMoE GPU tests")
-	}
-	maj, minVer, err := dev.ComputeCapability()
+	cudatest.EnsureLock(t)
+	sm, err := dev.SM()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,15 +63,15 @@ func afmoeNativeLogToolchainProvenance(t *testing.T, dev *cuda.Device) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nvccPath, lookErr := exec.LookPath("nvcc")
+	nvccPath, lookErr := sys.LookCUDATool("nvcc", "")
 	if lookErr == nil {
 		out, cmdErr := exec.Command(nvccPath, "--version").CombinedOutput()
 		if cmdErr == nil {
-			t.Logf("native GPU=%q arch=sm_%d%d nvcc=%s (%s)", name, maj, minVer, nvccPath, strings.TrimSpace(string(out)))
+			t.Logf("native GPU=%q arch=%s nvcc=%s (%s)", name, sm.ArchAccelerated().Target(), nvccPath, strings.TrimSpace(string(out)))
 			return
 		}
 	}
-	t.Logf("native GPU=%q arch=sm_%d%d (nvrtc JIT)", name, maj, minVer)
+	t.Logf("native GPU=%q arch=%s (nvrtc JIT)", name, sm.ArchAccelerated().Target())
 }
 
 // TestAFMoENativeUnifiedSuite compiles, loads, and executes the 5 new AFMoE

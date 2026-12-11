@@ -31,6 +31,6 @@
 // safetensors and tokenizer.json. Without -model, the program uses the
 // first Qwen checkpoint it finds, trying in order a fixed list of
 // Qwen3.8, Qwen3 and Qwen2.5 snapshots in the Hugging Face cache and
-// ~/ml-explore/models/Qwen3.8-27B-4bit. With neither, it compiles the
+// $QWEN_MODEL_DIR. With neither, it compiles the
 // kernels and stops.
 package main

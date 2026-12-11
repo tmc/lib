@@ -20,9 +20,6 @@ func TestMetalStateSharedBufferTransactionGate(t *testing.T) {
 	if os.Getenv("DS4_METAL_TRANSACTION_GATE") != "1" {
 		t.Skip("opt-in shared-buffer gate required")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	dev, err := libmetal.NewDevice()
 	if err != nil {
 		t.Fatal(err)

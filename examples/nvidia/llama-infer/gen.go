@@ -30,6 +30,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"io"
 	"log"
@@ -48,7 +49,7 @@ var fusedDecodeSource string
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("gen: ")
-	arch := flag.String("arch", "sm_121", "physical architecture to compile for")
+	arch := flag.String("arch", "", "physical architecture to compile for (default: probe attached GPU)")
 	out := flag.String("o", "", "write the disassembly to this `file` instead of stdout")
 	flag.Parse()
 
@@ -58,6 +59,13 @@ func main() {
 }
 
 func run(ctx context.Context, arch, out string) error {
+	if arch == "" {
+		detected, err := cudatest.DeviceArch()
+		if err != nil {
+			return fmt.Errorf("-arch required when no CUDA GPU is attached: %w", err)
+		}
+		arch = detected
+	}
 	mod, err := nvrtc.Compile(source+"\n"+bf16Source+"\n"+fusedDecodeSource,
 		nvrtc.WithName("llama_forward.cu"),
 		nvrtc.WithPhysicalArchTarget(arch),

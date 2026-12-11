@@ -278,31 +278,31 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		return nil, fmt.Errorf("qwen35: cuda device %d: %w", opts.DeviceOrdinal, err)
 	}
 	if quantizedKV {
-		major, minor, err := dev.ComputeCapability()
+		sm, err := dev.SM()
 		if err != nil {
 			_ = dev.Close()
 			return nil, fmt.Errorf("qwen35: FP4 KV cache compute capability: %w", err)
 		}
-		if major != 12 || minor != 1 {
+		if !sm.AtLeast(10, 0) {
 			_ = dev.Close()
-			return nil, fmt.Errorf("qwen35: FP4 KV cache requires sm_121a, got %d.%d", major, minor)
+			return nil, fmt.Errorf("qwen35: FP4 KV cache requires compute capability >= 10.0, got %s", sm)
 		}
 	}
 	if opts.PrefillFP8MMA || requestedTile {
-		major, minor, err := dev.ComputeCapability()
+		sm, err := dev.SM()
 		if err != nil {
 			_ = dev.Close()
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
 		}
-		if opts.PrefillFP8RegisterRecurrenceCubin != "" && major*10+minor != 121 {
+		if opts.PrefillFP8RegisterRecurrenceCubin != "" && !sm.AtLeast(10, 0) {
 			_ = dev.Close()
-			return nil, fmt.Errorf("qwen35: register recurrence requires sm_121")
+			return nil, fmt.Errorf("qwen35: register recurrence requires compute capability >= 10.0, got %s", sm)
 		}
-		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), major*10+minor)
+		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), sm.Number())
 		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel && !opts.PrefillTileFP8Overlap && !opts.PrefillTileFP8Wide && opts.PrefillFP8CooperativeFencedGateCubin == "" && opts.PrefillFP8CooperativeDownCubin == "" && opts.PrefillFP8CooperativeFencedDownCubin == "" && opts.PrefillFP8CooperativeQKVCubin == "" && opts.PrefillFP8CooperativeFencedQKVCubin == "" && opts.PrefillFP8CooperativeFencedOutputCubin == "" && opts.PrefillFP8CooperativeFencedInputCubin == "" {
-			log.Printf("qwen35: Tile IR prefill needs sm_121 dense block-FP8 and packed mode")
+			log.Printf("qwen35: Tile IR prefill needs supported dense block-FP8 hardware and packed mode")
 		}
-		if opts.PrefillFP8MMA && major*10+minor < 89 {
+		if opts.PrefillFP8MMA && !sm.AtLeast(8, 9) {
 			_ = dev.Close()
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires compute capability 8.9 or later")
 		}

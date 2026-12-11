@@ -12,6 +12,11 @@ import (
 )
 
 func findDefaultQwenModel() string {
+	if envDir := os.Getenv("QWEN_MODEL_DIR"); envDir != "" {
+		if _, err := os.Stat(filepath.Join(envDir, "config.json")); err == nil {
+			return envDir
+		}
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
@@ -29,8 +34,6 @@ func findDefaultQwenModel() string {
 		filepath.Join(home, ".cache/huggingface/hub/models--Qwen--Qwen3-8B/snapshots/*"),
 		// 4. Qwen2.5-0.5B-Instruct
 		filepath.Join(home, ".cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/*"),
-		// 5. MLX / local models directory
-		filepath.Join(home, "ml-explore/models/Qwen3.8-27B-4bit"),
 	}
 
 	for _, p := range patterns {

@@ -21,6 +21,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
@@ -240,20 +241,10 @@ func RequireGPULockForNativeCLI(getenv func(string) string) error {
 	return nil
 }
 
-// ResolveToolkitNVCC locates the CUDA toolkit nvcc binary in PATH or standard
-// toolkit directories (/usr/local/cuda/bin/nvcc).
+// ResolveToolkitNVCC locates the CUDA toolkit nvcc binary via CUDA_HOME,
+// standard toolkit directories, or PATH.
 func ResolveToolkitNVCC() (string, error) {
-	for _, candidate := range []string{
-		"/usr/local/cuda/bin/nvcc",
-		"/opt/cuda/bin/nvcc",
-		"/usr/local/cuda-13.0/bin/nvcc",
-		"/usr/local/cuda-12.8/bin/nvcc",
-	} {
-		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
-			return candidate, nil
-		}
-	}
-	return exec.LookPath("nvcc")
+	return sys.LookCUDATool("nvcc", "")
 }
 
 func resolveToolkitNVCC() (string, error) {

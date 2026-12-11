@@ -60,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	hidden := fs.Int("hidden", 4096, "hidden dimension")
 	eps := fs.Float64("eps", 1e-5, "RMSNorm epsilon")
 	bf16 := fs.Bool("bf16", false, "use BF16 output kernel and traffic model")
-	arch := fs.String("arch", "sm_121a", "architecture or device name for obsmodel ceiling lookup")
+	arch := fs.String("arch", "", "architecture or device name for obsmodel ceiling lookup (default: NCU CSV device or attached GPU)")
 	residency := fs.String("residency", string(obsmodel.DeviceResident), "memory residency: device or host_page_table")
 	ceilingGBps := fs.Float64("ceiling-gbps", 0, "optional explicit memory ceiling override in GB/s (0 uses obsmodel)")
 	format := fs.String("format", "both", "output format for analyze mode: both, markdown, or json")

@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func TestCUDAOptionsMTP(t *testing.T) {
@@ -46,9 +48,7 @@ func TestNativeDenseMTP(t *testing.T) {
 	if model == "" {
 		t.Skip("set QWEN35_MTP_NATIVE_MODEL under gpu-lock")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("native MTP needs gpu-lock")
-	}
+	cudatest.EnsureLock(t)
 	arm := os.Getenv("QWEN35_MTP_NATIVE_ARM")
 	if arm != "plain" && arm != "mtp" && arm != "paired" {
 		t.Fatal("set QWEN35_MTP_NATIVE_ARM to plain, mtp, or paired (supported dense checkpoints only)")

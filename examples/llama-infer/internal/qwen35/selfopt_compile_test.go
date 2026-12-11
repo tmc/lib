@@ -10,12 +10,21 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // This check uses NVRTC, ptxas and cudavet without opening a CUDA device.
 func TestSelfOptCompile(t *testing.T) {
 	if os.Getenv("QWEN35_SELFOPT_COMPILE") != "1" {
-		t.Skip("set QWEN35_SELFOPT_COMPILE=1 with the sm_121a compiler tools")
+		t.Skip("set QWEN35_SELFOPT_COMPILE=1 with CUDA compiler tools")
+	}
+	arch := os.Getenv("QWEN35_SELFOPT_ARCH")
+	if arch == "" {
+		if detected, err := cudatest.DeviceArch(); err == nil && detected != "" {
+			arch = detected
+		} else {
+			arch = "sm_90a"
+		}
 	}
 	preamble, incumbent, err := selfOptIncumbentSource()
 	if err != nil {
@@ -29,7 +38,7 @@ func TestSelfOptCompile(t *testing.T) {
 	seen := make(map[[32]byte]string)
 	for _, c := range variants {
 		t.Run(c.name, func(t *testing.T) {
-			ptx, err := compileSelfOptPTX(t.Context(), c.source)
+			ptx, err := compileSelfOptPTX(t.Context(), c.source, arch)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,7 +51,7 @@ func TestSelfOptCompile(t *testing.T) {
 				}
 				t.Logf("%dx%d grid %d: %+v", rows, cols, grid, proof)
 			}
-			cubin, resources, err := assembleSelfOptPTX(t.Context(), ptx)
+			cubin, resources, err := assembleSelfOptPTX(t.Context(), ptx, arch)
 			if err != nil {
 				t.Fatal(err)
 			}

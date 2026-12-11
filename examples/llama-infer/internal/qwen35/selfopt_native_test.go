@@ -12,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
@@ -19,9 +20,7 @@ func TestSelfOptNativeGraph(t *testing.T) {
 	if os.Getenv("QWEN35_LIVE_SELFOPT") == "" {
 		t.Skip("set QWEN35_LIVE_SELFOPT=1 under gpu-lock")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock not held")
-	}
+	cudatest.EnsureLock(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 

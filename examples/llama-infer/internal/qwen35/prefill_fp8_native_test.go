@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/tile/prefill"
 )
@@ -26,9 +26,7 @@ func TestTilePrefillBoundaryNative(t *testing.T) {
 	if os.Getenv("QWEN35_TILE_PREFILL_PROBE") != "1" {
 		t.Skip("set QWEN35_TILE_PREFILL_PROBE=1 under gpu-lock")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("gpu-lock required: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	runPackedFP8MMA(t, true)
 }
 

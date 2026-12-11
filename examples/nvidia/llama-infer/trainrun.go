@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -58,9 +59,11 @@ func runTrain(dir string) (rerr error) {
 	default:
 		return fmt.Errorf("-train-math %q: want pedantic or tf32", *trainMathFlag)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		return fmt.Errorf("-train-steps needs an inherited gpu-lock: %w", err)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("llama-infer-train"))
+	if err != nil {
+		return fmt.Errorf("-train-steps: acquire gpu lock: %w", err)
 	}
+	defer func() { rerr = errors.Join(rerr, lease.Close()) }()
 	fmt.Fprintf(os.Stderr, "train: revision %s\n", vcsRevision())
 
 	tok, _, err := loadTokenizer(dir)

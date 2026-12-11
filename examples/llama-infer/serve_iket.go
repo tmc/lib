@@ -1931,8 +1931,10 @@ func (s *serveStep) detectGPUInfo(opts *ServeStepOTLPOptions) (gpuName, gpuArch,
 		}
 	}
 	peakDRAMGBps = 300.0
-	if strings.Contains(gpuName, "GB10") || strings.HasPrefix(gpuArch, "sm_121") {
-		peakDRAMGBps = 273.0
+	if p, err := devicetable.LookupDeviceName(gpuName); err == nil && p.MemoryGBps.Known() && p.MemoryGBps.Value > 0 {
+		peakDRAMGBps = float64(p.MemoryGBps.Value)
+	} else if p, err := devicetable.LookupProfile(gpuArch); err == nil && p.MemoryGBps.Known() && p.MemoryGBps.Value > 0 {
+		peakDRAMGBps = float64(p.MemoryGBps.Value)
 	}
 	if opts != nil && opts.PeakDRAMGBps > 0 {
 		peakDRAMGBps = opts.PeakDRAMGBps

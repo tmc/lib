@@ -152,6 +152,30 @@ func TestPlanUnicastTMARingAndDeviceAllReduce(t *testing.T) {
 		t.Errorf("sm_100a plan UsesHardwareMultimem()=%v inst=%q, want true and multimem.ld_reduce",
 			mm100.UsesHardwareMultimem(), mm100.LDReduceInstruction())
 	}
+
+	fullP2P := [][]cuda.PeerLink{
+		{{}, {CanAccessPeer: true}},
+		{{CanAccessPeer: true}, {}},
+	}
+	noP2P := [][]cuda.PeerLink{
+		{{}, {CanAccessPeer: false}},
+		{{CanAccessPeer: true}, {}},
+	}
+	capsYes := &cuda.DeviceCaps{MulticastSupported: true}
+	capsNo := &cuda.DeviceCaps{MulticastSupported: false}
+
+	if !canUseNVSwitchMulticast("sm_100a", capsYes, fullP2P) {
+		t.Errorf("canUseNVSwitchMulticast(sm_100a, MulticastSupported=true, fullP2P) = false, want true")
+	}
+	if canUseNVSwitchMulticast("sm_100a", capsNo, fullP2P) {
+		t.Errorf("canUseNVSwitchMulticast(sm_100a, MulticastSupported=false, fullP2P) = true, want false")
+	}
+	if canUseNVSwitchMulticast("sm_100a", capsYes, noP2P) {
+		t.Errorf("canUseNVSwitchMulticast(sm_100a, MulticastSupported=true, noP2P) = true, want false")
+	}
+	if canUseNVSwitchMulticast("sm_80", capsYes, fullP2P) {
+		t.Errorf("canUseNVSwitchMulticast(sm_80, MulticastSupported=true, fullP2P) = true, want false (no compile-time multimem)")
+	}
 }
 
 func TestInspectZeroCopyCheckpointAndAutotunePTX(t *testing.T) {

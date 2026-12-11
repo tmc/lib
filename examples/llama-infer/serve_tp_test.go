@@ -3,13 +3,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -310,55 +308,13 @@ func tpRefLayerForwardMutant(cfg ModelConfig, w tpRefLayerWeightsBF16, x []float
 	return cur, nil
 }
 
-// resolveDualGPULockDirs resolves the outer default lock directory and the
-// inner secondary lock directory (from GPU_LOCKDIR) required for 2-GPU TP=2
-// test execution.
-func resolveDualGPULockDirs(getenv func(string) string) (outerDir, innerDir string, err error) {
-	if getenv == nil {
-		getenv = os.Getenv
+// acquireTPDeviceLocks acquires cooperative per-device GPU locks in canonical
+// order for multi-GPU tensor-parallel execution via lock.WithDevices.
+func acquireTPDeviceLocks(ctx context.Context, deviceIDs ...string) (*lock.Handle, error) {
+	if len(deviceIDs) == 0 {
+		return nil, errors.New("multi-GPU TP test requires at least one device ID")
 	}
-	outerDir = strings.TrimSpace(getenv("GPU_LOCKDIR"))
-	if outerDir == "" {
-		outerDir = strings.TrimSpace(lock.DefaultDir())
-	}
-	innerDir = strings.TrimSpace(getenv("GPU_LOCKDIR"))
-	if home := strings.TrimSpace(getenv("HOME")); home != "" {
-		defaultOuter := filepath.Join(home, "ml-explore", ".gpu-lock", "lock")
-		if innerDir != "" && filepath.Clean(outerDir) == filepath.Clean(innerDir) {
-			outerDir = defaultOuter
-		}
-		if innerDir == "" {
-			innerDir = filepath.Join(home, "ml-explore", ".gpu-lock-gpu0", "lock")
-		}
-	}
-	if outerDir == "" || innerDir == "" {
-		return "", "", errors.New("multi-GPU TP=2 test requires outer default lockdir and inner GPU_LOCKDIR")
-	}
-	if filepath.Clean(outerDir) == filepath.Clean(innerDir) {
-		return "", "", fmt.Errorf("multi-GPU TP=2 test requires two distinct GPU lock directories, got %q for both", outerDir)
-	}
-	return outerDir, innerDir, nil
-}
-
-// verifyDualGPULockOwners reads <dir>/owner in both outerDir and innerDir,
-// parses each record with cudalock.ParseOwner, and checks that each owner PID
-// satisfies isAncestor.
-func verifyDualGPULockOwners(outerDir, innerDir string, isAncestor func(int) bool) error {
-	for _, dir := range []string{outerDir, innerDir} {
-		ownerPath := filepath.Join(dir, "owner")
-		data, err := os.ReadFile(ownerPath)
-		if err != nil {
-			return fmt.Errorf("multi-GPU TP=2 test requires both GPU locks held; missing %s: %w", ownerPath, err)
-		}
-		owner, err := lock.ParseOwner(data)
-		if err != nil {
-			return fmt.Errorf("invalid owner in %s (%q): %w", ownerPath, strings.TrimSpace(string(data)), err)
-		}
-		if !isAncestor(owner.PID) {
-			return fmt.Errorf("GPU lock %s is held by PID %d, which is not an ancestor of test PID %d", dir, owner.PID, os.Getpid())
-		}
-	}
-	return nil
+	return lock.Ensure(ctx, lock.WithDevices(deviceIDs...), lock.WithLabel("llama-infer-tp"))
 }
 
 func TestTPShardModelConfig(t *testing.T) {
@@ -731,52 +687,28 @@ func TestValidateTPSettings(t *testing.T) {
 	}
 }
 
-func TestVerifyDualGPULockOwners(t *testing.T) {
-	tmp := t.TempDir()
-	outerDir := filepath.Join(tmp, "ml-explore", ".gpu-lock", "lock")
-	innerDir := filepath.Join(tmp, "ml-explore", ".gpu-lock-gpu0", "lock")
-	if err := os.MkdirAll(outerDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(innerDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+func TestAcquireTPDeviceLocks(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("GPU_LOCKDIR", "")
+	t.Setenv("GPU_LOCK_HELD", "")
+	t.Setenv("GPU_LOCK_DISABLED", "")
+	t.Setenv("CUDATEST_NO_LOCK", "")
+	t.Setenv("GPU_LOCK_REQUIRE", "1")
 
-	t.Setenv("HOME", tmp)
-	t.Setenv("GPU_LOCKDIR", innerDir)
-	gotOuter, gotInner, err := resolveDualGPULockDirs(os.Getenv)
+	h, err := acquireTPDeviceLocks(t.Context(), "1", "0")
 	if err != nil {
-		t.Fatalf("resolveDualGPULockDirs: %v", err)
+		t.Fatalf("acquireTPDeviceLocks: %v", err)
 	}
-	if gotOuter != outerDir || gotInner != innerDir {
-		t.Fatalf("resolveDualGPULockDirs = (%q, %q), want (%q, %q)", gotOuter, gotInner, outerDir, innerDir)
+	dirs := h.Dirs()
+	if len(dirs) != 2 {
+		_ = h.Close()
+		t.Fatalf("len(h.Dirs()) = %d (%v), want 2", len(dirs), dirs)
 	}
-
-	// Missing owner file must fail closed.
-	if err := verifyDualGPULockOwners(outerDir, innerDir, func(int) bool { return true }); err == nil {
-		t.Fatal("verifyDualGPULockOwners succeeded with missing owner files")
+	if dirs[0] >= dirs[1] {
+		_ = h.Close()
+		t.Fatalf("h.Dirs() not canonically sorted: %v", dirs)
 	}
-
-	outerLine := fmt.Sprintf("pid=%d host=test-host label=lane14-test-gpu1 token=test-token-1 epoch=1 at=2026-11-09T00:00:00Z lane=short\n", os.Getpid())
-	innerLine := fmt.Sprintf("pid=%d host=test-host label=lane14-test-gpu0 token=test-token-0 epoch=1 at=2026-11-09T00:00:00Z lane=gpu0\n", 202)
-	if err := os.WriteFile(filepath.Join(outerDir, "owner"), []byte(outerLine), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(innerDir, "owner"), []byte(innerLine), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Both PIDs are ancestors -> pass.
-	if err := verifyDualGPULockOwners(outerDir, innerDir, func(pid int) bool {
-		return pid == os.Getpid() || pid == 202
-	}); err != nil {
-		t.Fatalf("verifyDualGPULockOwners with valid ancestor owners failed: %v", err)
-	}
-
-	// Inner lock held by a non-ancestor PID -> fail closed.
-	if err := verifyDualGPULockOwners(outerDir, innerDir, func(pid int) bool {
-		return pid == os.Getpid()
-	}); err == nil {
-		t.Fatal("verifyDualGPULockOwners succeeded when inner lock PID is not an ancestor")
+	if err := h.Close(); err != nil {
+		t.Fatalf("release TP device locks: %v", err)
 	}
 }

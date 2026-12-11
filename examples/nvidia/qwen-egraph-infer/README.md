@@ -16,5 +16,5 @@ token.
 
     GOWORK=off go run . -model ~/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/<rev>
 
-Without `-model`, the program uses the first Qwen checkpoint it finds in a
-fixed list of Hugging Face cache and `~/ml-explore/models` locations.
+Without `-model`, the program checks `$QWEN_MODEL_DIR` and then uses the first
+Qwen checkpoint it finds in the local Hugging Face cache.

@@ -5,51 +5,14 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"os"
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
-
-func isAncestorPIDOnLinux(targetPID int) bool {
-	if targetPID <= 0 {
-		return false
-	}
-	pid := os.Getpid()
-	for range 64 {
-		if pid == targetPID {
-			return true
-		}
-		if pid <= 1 {
-			break
-		}
-		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err != nil {
-			return false
-		}
-		s := string(data)
-		rparen := strings.LastIndexByte(s, ')')
-		if rparen < 0 || rparen+2 >= len(s) {
-			return false
-		}
-		fields := strings.Fields(s[rparen+2:])
-		if len(fields) < 2 {
-			return false
-		}
-		ppid, err := strconv.Atoi(fields[1])
-		if err != nil {
-			return false
-		}
-		pid = ppid
-	}
-	return false
-}
 
 func verifyDualGPULocksIfMultiGPU(t *testing.T) {
 	t.Helper()
@@ -64,15 +27,18 @@ func verifyDualGPULocksIfMultiGPU(t *testing.T) {
 		t.Fatalf("LLAMA_TP2_DEVICES=2 requires >= 2 visible CUDA devices, got %d", count)
 	}
 	if count < 2 {
+		cudatest.EnsureLock(t)
 		return
 	}
-	outerDir, innerDir, err := resolveDualGPULockDirs(os.Getenv)
+	h, err := acquireTPDeviceLocks(t.Context(), "0", "1")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("acquire multi-GPU TP locks: %v", err)
 	}
-	if err := verifyDualGPULockOwners(outerDir, innerDir, isAncestorPIDOnLinux); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release multi-GPU TP locks: %v", err)
+		}
+	})
 }
 
 func requireNativeTPTestDevice(t *testing.T) *cuda.Device {
@@ -80,9 +46,6 @@ func requireNativeTPTestDevice(t *testing.T) *cuda.Device {
 	required := os.Getenv("LLAMA_TP2_NATIVE_REQUIRED") == "1" || os.Getenv("LLAMA_NATIVE_TESTS") == "1" || os.Getenv("CUDA_NATIVE_TESTS") == "1"
 	if !required {
 		t.Skip("skipping native TP=2 test; set LLAMA_TP2_NATIVE_REQUIRED=1 or LLAMA_NATIVE_TESTS=1 to run")
-	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited GPU lock (GPU_LOCK_HELD): %v", err)
 	}
 	verifyDualGPULocksIfMultiGPU(t)
 	dev, err := cuda.NewDevice(0)

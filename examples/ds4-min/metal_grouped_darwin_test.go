@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"testing"
 
 	libmetal "github.com/tmc/lib/apple/x/metal"
@@ -101,9 +100,6 @@ func TestMetalGroupOutputCollapse(t *testing.T) {
 // This bounded device fixture checks the real embedding and residual-copy
 // sites with distinct rows. It is not the full transformer equivalence gate.
 func TestMetalGroupEmbeddingCopies(t *testing.T) {
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	dev, err := libmetal.NewDevice()
 	if err != nil {
 		t.Fatal(err)
@@ -159,9 +155,6 @@ func TestMetalGroupEmbeddingCopies(t *testing.T) {
 }
 
 func TestMetalGroupCommandOwnership(t *testing.T) {
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	dev, err := libmetal.NewDevice()
 	if err != nil {
 		t.Fatal(err)

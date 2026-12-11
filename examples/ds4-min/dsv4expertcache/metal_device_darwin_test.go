@@ -18,9 +18,6 @@ func TestMetalSSDDevice18Bytes(t *testing.T) {
 	if os.Getenv("DS4_METAL_SSD_DEVICE_TEST") != "1" {
 		t.Skip("requires separately reviewed physical block")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("hardware lock required")
-	}
 	d, err := libmetal.NewDevice()
 	o := new(metalDeviceGateOwner)
 	// Transfer device ownership immediately, including constructor failures.

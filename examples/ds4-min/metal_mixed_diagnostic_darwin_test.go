@@ -26,9 +26,6 @@ func TestMetalMixedCapacityStages(t *testing.T) {
 	if dir == "" {
 		t.Skip("opt-in diagnostic output directory required")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required")
-	}
 	if err := mixedDiagnosticDirectory(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -177,10 +174,10 @@ func TestMetalMixedDiagnosticAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(dir string, locked bool) ([]byte, error) {
+	run := func(dir string) ([]byte, error) {
 		cmd := exec.Command(binary, "-test.run=^TestMetalMixedCapacityStages$", "-test.v", "-test.count=1")
 		for _, env := range os.Environ() {
-			if strings.HasPrefix(env, "DS4_METAL_MIXED_DIAGNOSTIC_DIR=") || !locked && strings.HasPrefix(env, "GPU_LOCK_HELD=") {
+			if strings.HasPrefix(env, "DS4_METAL_MIXED_DIAGNOSTIC_DIR=") {
 				continue
 			}
 			cmd.Env = append(cmd.Env, env)
@@ -188,18 +185,15 @@ func TestMetalMixedDiagnosticAdmission(t *testing.T) {
 		cmd.Env = append(cmd.Env, "DS4_METAL_MIXED_DIAGNOSTIC_DIR="+dir)
 		return cmd.CombinedOutput()
 	}
-	output, err := run("", false)
+	output, err := run("")
 	if err != nil || !bytes.Contains(output, []byte("--- SKIP: TestMetalMixedCapacityStages")) {
-		t.Fatalf("absent gate must skip before lock: %v\n%s", err, output)
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("gpu-lock required for supplied-invalid gate control")
+		t.Fatalf("absent gate must skip: %v\n%s", err, output)
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "existing"), []byte("do not overwrite"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	output, err = run(dir, true)
+	output, err = run(dir)
 	if err == nil || !bytes.Contains(output, []byte("create fresh diagnostic directory:")) || bytes.Contains(output, []byte("--- SKIP:")) {
 		t.Fatalf("supplied-invalid gate must fail: %v\n%s", err, output)
 	}
