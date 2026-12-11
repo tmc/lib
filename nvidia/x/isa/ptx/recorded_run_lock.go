@@ -16,7 +16,7 @@ import (
 
 // This pin selects the reviewed permanent-guard script, not an equivalent
 // command name. Historical scripts and receipts keep their original pins.
-const recordedLockDigest = "3eee4b878c5473ff72815371241cb1d48659e60448c84e57a110f9fbf2c9ab7c"
+const recordedLockDigest = "74ffa33c0335006ff168170b39cbbab06849a63c571ba8bc5e1f1098a6463b46"
 
 type recordedLeaseOwner struct {
 	pid         int
