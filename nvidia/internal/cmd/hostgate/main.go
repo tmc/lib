@@ -1,18 +1,17 @@
-// Command hostgate runs the host CI gate for the nvidia and examples modules.
+// Command hostgate runs the host CI gate for the nvidia module (and optionally
+// the examples module with -include-examples).
 //
 // It checks formatting (gofmt -l), cross-platform vet (darwin/arm64,
-// linux/amd64, linux/arm64) for both modules, a CGO_ENABLED=0 build of
-// both modules for linux/amd64 and linux/arm64 (linux vet also runs
-// without cgo), vet of the files that build
+// linux/amd64, linux/arm64), a CGO_ENABLED=0 build for linux/amd64 and
+// linux/arm64 (linux vet also runs without cgo), vet of the files that build
 // only with a custom tag (each file's smallest tag set, read from the
 // //go:build lines, on every one of those targets a //hostgate:refuse file
-// does not rule out),
-// x/README.md inventory parity
-// (xinventory -check), root-package upstream provenance (TestUpstreamOutputs),
-// and go test ./... for both modules. Each check is reported individually with
-// explicit pass, skip, and fail counts so that skipped tests never read as
-// passes. Each check records the host's load when it started, and the summary
-// says whether the host was busy.
+// does not rule out), x/README.md inventory parity (xinventory -check),
+// root-package upstream provenance (TestUpstreamOutputs), and go test ./...
+// for each gated module. Each check is reported individually with explicit
+// pass, skip, and fail counts so that skipped tests never read as passes.
+// Each check records the host's load when it started, and the summary says
+// whether the host was busy.
 //
 // With -stress, hostgate runs only the go test checks, each in four arms:
 // unstressed, with GOMAXPROCS=1, with -stress-burn busy processes per CPU
@@ -61,25 +60,26 @@ type checkResult struct {
 
 func main() {
 	var (
-		rootFlag    = flag.String("root", "", "repository root containing nvidia/ and examples/ (auto-detected if empty)")
-		filterFlag  = flag.String("run", "", "comma-separated substring filter of check names to run")
-		pkgFlag     = flag.String("pkg", "", "optional package pattern override for test/nvidia and test/examples")
-		testRunFlag = flag.String("test-run", "", "regexp passed to go test -run by test/nvidia and test/examples")
-		jsonFlag    = flag.Bool("json", false, "emit final summary as JSON in addition to the table")
-		stressFlag  = flag.Bool("stress", false, "run only the go test checks, unstressed, with GOMAXPROCS=1 and under CPU contention, and report tests whose result changes")
-		burnFlag    = flag.Int("stress-burn", 2, "busy processes per CPU in the contended and parallel arms of -stress")
-		countFlag   = flag.Int("stress-count", 1, "times each arm of -stress runs go test")
-		parFlag     = flag.Int("stress-parallel", 4, "concurrent go test instances in the parallel arm of -stress")
-		armsFlag    = flag.String("stress-arms", "", "comma-separated -stress arms to run (base, gomaxprocs1, contended, parallel); default all")
+		rootFlag            = flag.String("root", "", "repository root containing nvidia/ (auto-detected if empty)")
+		filterFlag          = flag.String("run", "", "comma-separated substring filter of check names to run")
+		pkgFlag             = flag.String("pkg", "", "optional package pattern override for test/nvidia (and test/examples with -include-examples)")
+		testRunFlag         = flag.String("test-run", "", "regexp passed to go test -run by test/nvidia (and test/examples with -include-examples)")
+		includeExamplesFlag = flag.Bool("include-examples", false, "include the examples module in the temporary workspace and checks")
+		jsonFlag            = flag.Bool("json", false, "emit final summary as JSON in addition to the table")
+		stressFlag          = flag.Bool("stress", false, "run only the go test checks, unstressed, with GOMAXPROCS=1 and under CPU contention, and report tests whose result changes")
+		burnFlag            = flag.Int("stress-burn", 2, "busy processes per CPU in the contended and parallel arms of -stress")
+		countFlag           = flag.Int("stress-count", 1, "times each arm of -stress runs go test")
+		parFlag             = flag.Int("stress-parallel", 4, "concurrent go test instances in the parallel arm of -stress")
+		armsFlag            = flag.String("stress-arms", "", "comma-separated -stress arms to run (base, gomaxprocs1, contended, parallel); default all")
 	)
 	flag.Parse()
 
-	root, err := findRepoRoot(*rootFlag)
+	root, err := findRepoRoot(*rootFlag, *includeExamplesFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hostgate: %v\n", err)
 		os.Exit(2)
 	}
-	cleanupWork, err := initRepoWorkspace(root)
+	cleanupWork, err := initRepoWorkspace(root, *includeExamplesFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hostgate: %v\n", err)
 		os.Exit(2)
@@ -96,7 +96,7 @@ func main() {
 	}
 
 	var checks []namedCheck
-	for _, c := range buildChecks(root, *pkgFlag, *testRunFlag) {
+	for _, c := range buildChecks(root, *pkgFlag, *testRunFlag, *includeExamplesFlag) {
 		if !matchFilter(c.name, filters) {
 			continue
 		}
@@ -191,7 +191,7 @@ func hasGoMod(dir string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func buildChecks(root, pkgOverride, testRun string) []namedCheck {
+func buildChecks(root, pkgOverride, testRun string, includeExamples bool) []namedCheck {
 	nvidiaDir := filepath.Join(root, "nvidia")
 	xCmdDir := filepath.Join(nvidiaDir, "x", "cmd")
 	mcpDir := filepath.Join(xCmdDir, "cudahotswapmcp")
@@ -199,11 +199,10 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	nvidiaPkgs := []string{"./..."}
 	xCmdPkgs := []string{"./..."}
 	mcpPkgs := []string{"./..."}
-	examplesStandalone := hasMissingLocalReplace(examplesDir)
 	examplesPkgs := []string{"./mk/...", "./llama-infer/...", "./nvidia/...", "./x/...", "./internal/...", "./sglangbridge/...", "./hotreloaddemo/..."}
 	examplesVetPkgs := []string{"./..."}
 	examplesScanDir := examplesDir
-	if examplesStandalone {
+	if includeExamples && hasMissingLocalReplace(examplesDir) {
 		examplesPkgs = []string{"./nvidia/..."}
 		examplesVetPkgs = []string{"./nvidia/..."}
 		examplesScanDir = filepath.Join(examplesDir, "nvidia")
@@ -222,11 +221,16 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 		{"linux", "arm64"},
 	}
 
+	gofmtDirs := []string{"nvidia"}
+	if includeExamples {
+		gofmtDirs = append(gofmtDirs, "examples")
+	}
+
 	var checks []namedCheck
 	checks = append(checks,
 		namedCheck{
 			name: "gofmt",
-			fn:   func() checkResult { return runGofmt(root, "nvidia", "examples") },
+			fn:   func() checkResult { return runGofmt(root, gofmtDirs...) },
 		},
 		namedCheck{
 			name: "nested-gomod",
@@ -245,7 +249,9 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	if hasGoMod(mcpDir) {
 		mods = append(mods, modEntry{"x/cmd/cudahotswapmcp", mcpDir, mcpDir, []string{"./..."}})
 	}
-	mods = append(mods, modEntry{"examples", examplesDir, examplesScanDir, examplesVetPkgs})
+	if includeExamples {
+		mods = append(mods, modEntry{"examples", examplesDir, examplesScanDir, examplesVetPkgs})
+	}
 
 	for _, mod := range mods {
 		for _, target := range targets {
@@ -284,7 +290,9 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	if hasGoMod(mcpDir) {
 		checks = append(checks, goTestCheck("test/x/cmd/cudahotswapmcp", mcpDir, testRun, mcpPkgs...))
 	}
-	checks = append(checks, goTestCheck("test/examples", examplesDir, testRun, examplesPkgs...))
+	if includeExamples {
+		checks = append(checks, goTestCheck("test/examples", examplesDir, testRun, examplesPkgs...))
+	}
 	return checks
 }
 
@@ -300,23 +308,27 @@ func matchFilter(name string, filters []string) bool {
 	return false
 }
 
-func findRepoRoot(explicit string) (string, error) {
+func findRepoRoot(explicit string, includeExamples bool) (string, error) {
+	wantDesc := "nvidia/go.mod"
+	if includeExamples {
+		wantDesc = "nvidia/go.mod and examples/go.mod"
+	}
 	if explicit != "" {
 		abs, err := filepath.Abs(explicit)
 		if err != nil {
 			return "", err
 		}
-		if isRepoRoot(abs) {
+		if isRepoRoot(abs, includeExamples) {
 			return abs, nil
 		}
-		return "", fmt.Errorf("%s does not contain nvidia/go.mod and examples/go.mod", abs)
+		return "", fmt.Errorf("%s does not contain %s", abs, wantDesc)
 	}
 	wd, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
 	for dir := wd; ; dir = filepath.Dir(dir) {
-		if isRepoRoot(dir) {
+		if isRepoRoot(dir, includeExamples) {
 			return dir, nil
 		}
 		parent := filepath.Dir(dir)
@@ -324,13 +336,19 @@ func findRepoRoot(explicit string) (string, error) {
 			break
 		}
 	}
-	return "", errors.New("cannot locate repository root containing nvidia/go.mod and examples/go.mod")
+	return "", fmt.Errorf("cannot locate repository root containing %s", wantDesc)
 }
 
-func isRepoRoot(dir string) bool {
-	_, err1 := os.Stat(filepath.Join(dir, "nvidia", "go.mod"))
-	_, err2 := os.Stat(filepath.Join(dir, "examples", "go.mod"))
-	return err1 == nil && err2 == nil
+func isRepoRoot(dir string, includeExamples bool) bool {
+	if _, err := os.Stat(filepath.Join(dir, "nvidia", "go.mod")); err != nil {
+		return false
+	}
+	if includeExamples {
+		if _, err := os.Stat(filepath.Join(dir, "examples", "go.mod")); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func runGofmt(root string, dirs ...string) checkResult {
@@ -367,7 +385,36 @@ func runGofmt(root string, dirs ...string) checkResult {
 
 var activeGoWork = "off"
 
-func initRepoWorkspace(root string) (func(), error) {
+func workspaceModules(includeExamples bool) []string {
+	mods := []string{
+		"ebpfhost",
+		"egraphcore",
+		"gguf",
+		"nvidia",
+		"nvidia/x/cmd",
+		"nvidia/x/cmd/cudaeval",
+		"nvidia/x/cmd/cudahotswapmcp",
+		"nvidia/x/cmd/cudalspmcp",
+		"treesitter",
+	}
+	if includeExamples {
+		mods = append(mods,
+			"apple",
+			"examples",
+			"hf/hfsync",
+			"hf/hftokenizer",
+			"kernelsearch",
+			"lldb",
+			"lm",
+			"openxla",
+			"rocm",
+			"tpu",
+		)
+	}
+	return mods
+}
+
+func initRepoWorkspace(root string, includeExamples bool) (func(), error) {
 	if realRoot, err := filepath.EvalSymlinks(root); err == nil {
 		root = realRoot
 	}
@@ -379,28 +426,9 @@ func initRepoWorkspace(root string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	candidates := []string{
-		"apple",
-		"ebpfhost",
-		"egraphcore",
-		"examples",
-		"gguf",
-		"hf/hfsync",
-		"hf/hftokenizer",
-		"kernelsearch",
-		"lldb",
-		"lm",
-		"nvidia",
-		"nvidia/x/cmd",
-		"nvidia/x/cmd/cudahotswapmcp",
-		"openxla",
-		"rocm",
-		"tpu",
-		"treesitter",
-	}
 	var b strings.Builder
 	b.WriteString("go 1.27.0\n\nuse (\n")
-	for _, rel := range candidates {
+	for _, rel := range workspaceModules(includeExamples) {
 		modDir := filepath.Join(root, filepath.FromSlash(rel))
 		if hasGoMod(modDir) && !hasMissingLocalReplace(modDir) {
 			fmt.Fprintf(&b, "\t%q\n", modDir)

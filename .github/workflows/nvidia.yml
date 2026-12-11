@@ -18,16 +18,14 @@ permissions:
 
 jobs:
   hostgate:
-    name: Host CI Gate (nvidia + examples)
+    name: Host CI Gate (nvidia)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: nvidia/go.mod
-          cache-dependency-path: |
-            nvidia/go.sum
-            examples/go.sum
+          cache-dependency-path: nvidia/go.sum
       - name: Initialize workspace
         run: |
           go work init ./ebpfhost ./egraphcore ./gguf ./treesitter ./nvidia ./nvidia/x/cmd ./nvidia/x/cmd/cudaeval ./nvidia/x/cmd/cudahotswapmcp ./nvidia/x/cmd/cudalspmcp

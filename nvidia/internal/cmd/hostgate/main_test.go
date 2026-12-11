@@ -226,7 +226,7 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	checks := buildChecks(root, "", "")
+	checks := buildChecks(root, "", "", false)
 	seen := make(map[string]bool, len(checks))
 	for _, c := range checks {
 		seen[c.name] = true
@@ -252,8 +252,122 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 			t.Errorf("missing check %q", want)
 		}
 	}
-	if seen["build/x/cmd/darwin-arm64"] {
-		t.Error("darwin build check registered; only linux targets are cross-built")
+	for _, unwanted := range []string{
+		"build/x/cmd/darwin-arm64",
+		"vet/examples/darwin-arm64",
+		"vet/examples/linux-amd64",
+		"vet/examples/linux-arm64",
+		"build/examples/linux-amd64",
+		"build/examples/linux-arm64",
+		"vet-tags/examples",
+		"test/examples",
+	} {
+		if seen[unwanted] {
+			t.Errorf("unexpected default check %q", unwanted)
+		}
+	}
+
+	withExamples := buildChecks(root, "", "", true)
+	seenExamples := make(map[string]bool, len(withExamples))
+	for _, c := range withExamples {
+		seenExamples[c.name] = true
+	}
+	for _, want := range []string{
+		"vet/examples/darwin-arm64",
+		"vet/examples/linux-amd64",
+		"vet/examples/linux-arm64",
+		"build/examples/linux-amd64",
+		"build/examples/linux-arm64",
+		"vet-tags/examples",
+		"test/examples",
+	} {
+		if !seenExamples[want] {
+			t.Errorf("includeExamples=true missing check %q", want)
+		}
+	}
+}
+
+func TestInitRepoWorkspace(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"ebpfhost/go.mod",
+		"egraphcore/go.mod",
+		"gguf/go.mod",
+		"treesitter/go.mod",
+		"nvidia/go.mod",
+		"nvidia/x/cmd/go.mod",
+		"nvidia/x/cmd/cudaeval/go.mod",
+		"nvidia/x/cmd/cudahotswapmcp/go.mod",
+		"nvidia/x/cmd/cudalspmcp/go.mod",
+		"examples/go.mod",
+		"openxla/go.mod",
+		"tpu/go.mod",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("module test\n\ngo 1.27.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	orig := activeGoWork
+	t.Cleanup(func() { activeGoWork = orig })
+
+	cleanup, err := initRepoWorkspace(root, false)
+	if err != nil {
+		t.Fatalf("initRepoWorkspace(false): %v", err)
+	}
+	defer cleanup()
+
+	raw, err := os.ReadFile(activeGoWork)
+	if err != nil {
+		t.Fatalf("read default go.work: %v", err)
+	}
+	work := string(raw)
+	for _, want := range []string{
+		"/ebpfhost\"",
+		"/egraphcore\"",
+		"/gguf\"",
+		"/treesitter\"",
+		"/nvidia\"",
+		"/nvidia/x/cmd\"",
+		"/nvidia/x/cmd/cudaeval\"",
+		"/nvidia/x/cmd/cudahotswapmcp\"",
+		"/nvidia/x/cmd/cudalspmcp\"",
+	} {
+		if !strings.Contains(work, want) {
+			t.Errorf("default go.work missing %s:\n%s", want, work)
+		}
+	}
+	for _, unwanted := range []string{"/examples\"", "/openxla\"", "/tpu\""} {
+		if strings.Contains(work, unwanted) {
+			t.Errorf("default go.work unexpectedly contains %s:\n%s", unwanted, work)
+		}
+	}
+
+	cleanupWithExamples, err := initRepoWorkspace(root, true)
+	if err != nil {
+		t.Fatalf("initRepoWorkspace(true): %v", err)
+	}
+	defer cleanupWithExamples()
+
+	rawWithExamples, err := os.ReadFile(activeGoWork)
+	if err != nil {
+		t.Fatalf("read include-examples go.work: %v", err)
+	}
+	workWithExamples := string(rawWithExamples)
+	for _, want := range []string{
+		"/nvidia/x/cmd/cudaeval\"",
+		"/nvidia/x/cmd/cudalspmcp\"",
+		"/examples\"",
+		"/openxla\"",
+		"/tpu\"",
+	} {
+		if !strings.Contains(workWithExamples, want) {
+			t.Errorf("include-examples go.work missing %s:\n%s", want, workWithExamples)
+		}
 	}
 }
 
