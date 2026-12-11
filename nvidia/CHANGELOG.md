@@ -4,6 +4,24 @@ All notable changes to `github.com/tmc/lib/nvidia` are documented in this file.
 Versioning and compatibility rules are defined in [VERSIONING.md](VERSIONING.md)
 and [doc.go](doc.go).
 
+## v0.1.2
+
+CI, dependency, and cross-architecture test-fix release for
+`github.com/tmc/lib/nvidia`.
+
+- Updated `github.com/ebitengine/purego` from `v0.11.0` to `v0.11.3` (includes
+  the `v0.11.2` `fakecgo` `pthread_sigmask` fix and `v0.11.3` `linux/386` stack
+  alignment fix).
+- Decoupled `examples/` from `internal/cmd/hostgate`'s default workspace behind
+  an opt-in `-include-examples` flag, aligned `hostgate`'s default workspace
+  with `.github/workflows/nvidia.yml` (adding `cudaeval` and `cudalspmcp`), and
+  updated CI accordingly.
+- Fixed three Linux CI test failures: added `TestGeneratorLiteralsUniform` for
+  `peakMMA`/`litmusTCGen05` in `internal/tmemaddr`, migrated 6 CUBIN readers
+  from raw `debug/elf.NewFile` to `elfinspect.OpenCubin` for
+  `x/host/elf.TestNoRawNewFile`, and eliminated arm64/amd64 FMA drift in
+  `x/host/receipt.TestGateVectors`.
+
 ## v0.1.1
 
 Bug-fix and packaging release for `github.com/tmc/lib/nvidia` (host-gated;
