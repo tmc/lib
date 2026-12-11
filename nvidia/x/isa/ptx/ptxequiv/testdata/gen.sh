@@ -4,4 +4,5 @@
 # the PTX is our own kernels' compiler output.
 set -e
 cd "$(dirname "$0")"
-${NVCC:-nvcc} -ptx -arch=sm_121 -o elementwise.ptx elementwise.cu
+: "${ARCH:=sm_121}"
+"${NVCC:-nvcc}" -ptx -arch="$ARCH" -o elementwise.ptx elementwise.cu

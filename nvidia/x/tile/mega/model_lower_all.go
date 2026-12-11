@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // MultiArchModelConfig describes model dimensions for [EmitMultiArchMegakernelCUDA].
@@ -123,7 +125,7 @@ __global__ void __launch_bounds__(32) %s(
 
 func EmitModelSM120BlockScaledGEMMCUDA(name string, m, n, k int, target string) string {
 	dequantComment := "prmt.b32 LUT via eg_e2m1x4_to_bf16x4"
-	if target == "sm_120a" {
+	if devicetable.Ask(target, "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent) {
 		dequantComment = "cvt.rn.f16x2.e2m1x2"
 	}
 	return fmt.Sprintf(`// %s: %s warp-scaled m16n8k64 NVFP4 GEMM (M=%d, N=%d, K=%d, dequant=%s).

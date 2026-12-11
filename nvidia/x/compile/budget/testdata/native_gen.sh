@@ -6,9 +6,9 @@
 #
 #	sh x/compile/budget/testdata/native_gen.sh HOST REGEXP	# from nvidia/
 #
-# HOST names the kind of machine, such as gb10, not its hostname. The
+# HOST names the kind of machine, such as gb10 or h100, not its hostname. The
 # environment is cleared and the toolkit named by CUDA (default
-# /usr/local/cuda-13.5) is the only one on PATH, CUDA_HOME and
+# $CUDA_HOME or /usr/local/cuda) is the only one on PATH, CUDA_HOME and
 # NVRTC_LIB_PATH, so a login environment or /usr/local/cuda pointing at
 # another release cannot leak in. Its nvcc --version release line must be
 # the census header's, or the recorder refuses. Each record compiled gets
@@ -24,7 +24,7 @@
 # compilations run at once, and SASS_DIR, if set, where the SASS goes.
 set -e
 [ $# -eq 2 ] || { echo "usage: native_gen.sh HOST REGEXP" >&2; exit 2; }
-: "${CUDA:=/usr/local/cuda-13.5}" "${JOBS:=2}" "${OUT:=testdata/census.jsonl}"
+: "${CUDA:=${CUDA_HOME:-/usr/local/cuda}}" "${JOBS:=2}" "${OUT:=testdata/census.jsonl}"
 PKG=$(cd "$(dirname "$0")/.." && pwd)
 NVRTC_LIB=$(ls "$CUDA"/lib64/libnvrtc.so.*.*.*)
 TMP=$(mktemp -d "$PKG/testdata/.native.XXXX")

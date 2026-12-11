@@ -19,6 +19,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
@@ -31,10 +32,10 @@ func TestLitmusNative(t *testing.T) {
 		t.Skip("set PTX_LITMUS_NATIVE=1 under gpu-lock to run")
 	}
 	target, folder := os.Getenv("PTX_LITMUS_ARCH"), os.Getenv("PTX_LITMUS_RECEIPTS")
-	if (target != "sm_103a" && target != "sm_121a") || !filepath.IsAbs(folder) {
-		t.Fatal("set PTX_LITMUS_ARCH to sm_103a or sm_121a and PTX_LITMUS_RECEIPTS to an absolute fresh directory")
+	if _, err := cuda.ParseSM(target); err != nil || !filepath.IsAbs(folder) {
+		t.Fatal("set PTX_LITMUS_ARCH to a valid SM target (e.g. sm_103a, sm_121a) and PTX_LITMUS_RECEIPTS to an absolute fresh directory")
 	}
-	lease := cudatest.RequireInheritedLock(t)
+	lease := cudatest.EnsureLock(t)
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func TestLitmusNative(t *testing.T) {
 			if err != nil || !base.ProtocolValid {
 				t.Fatalf("invalid native seed %d: %v", seed, err)
 			}
-			r := litmusNativeReceipt{Replay: base, Target: target, Lease: lease.String(), Status: "failed"}
+			r := litmusNativeReceipt{Replay: base, Target: target, Lease: lease.Owner().String(), Status: "failed"}
 			scratch := t.TempDir()
 			stem := fmt.Sprintf("%s-%d", base.Family, seed)
 			// Child executes one kernel. Contain a stuck device wait to this
@@ -62,9 +63,9 @@ func TestLitmusNative(t *testing.T) {
 				}
 			}
 			defer write()
-			// This template uses cta_group::2 tensor memory, absent on GB10.
-			if target == "sm_121a" && base.Family == "tcgen05" {
-				r.Status, r.Detail = "unsupported", "cta_group::2 tensor memory requires the sm_10x architecture"
+			// This template uses cta_group::2 tensor memory (tcgen05).
+			if base.Family == "tcgen05" && !devicetable.Ask(target, "tcgen05").Or(devicetable.AssumeAbsent) {
+				r.Status, r.Detail = "unsupported", "cta_group::2 tensor memory requires tcgen05 support"
 				return
 			}
 			r.Replay, err = nativeLitmusReplay(seed, target)
@@ -165,7 +166,7 @@ func TestLitmusNativeChild(t *testing.T) {
 	if os.Getenv("PTX_LITMUS_NATIVE") != "1" || work == "" {
 		t.Skip("native litmus subprocess")
 	}
-	cudatest.RequireInheritedLock(t)
+	cudatest.EnsureLock(t)
 	seed, err := strconv.ParseUint(os.Getenv("PTX_LITMUS_SEED"), 10, 64)
 	if err != nil {
 		t.Fatal(err)

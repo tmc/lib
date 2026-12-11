@@ -67,7 +67,7 @@ func (a NVDISASMSASSAnalyzer) DisassembleSASS(ctx context.Context, cudaSource, a
 	}
 	arch = strings.TrimSpace(arch)
 	if arch == "" {
-		arch = "sm_90a"
+		return "", errors.New("disassemble sass: target arch is required")
 	}
 	nvcc := strings.TrimSpace(a.NVCC)
 	if nvcc == "" {

@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 )
 
@@ -27,14 +26,9 @@ import (
 //     both the host fixture and nvcc's emitted PTX below).
 func TestNativePTX95TMAAllocClassAndAsyncProxyWait(t *testing.T) {
 	if os.Getenv("CUDATMA_NATIVE_TEST") != "1" && os.Getenv("CUDA_TMA_NATIVE") != "1" {
-		t.Skip("set CUDATMA_NATIVE_TEST=1 to run native GB10 TMA alloc_class and async-proxy bulk wait test")
+		t.Skip("set CUDATMA_NATIVE_TEST=1 to run native TMA alloc_class and async-proxy bulk wait test")
 	}
-	if os.Getenv("GPU_LOCK_DISABLED") != "" || os.Getenv("CUDATEST_NO_LOCK") != "" {
-		t.Fatalf("%v: native lock bypass is set", lock.ErrNotInherited)
-	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("gpu-lock required for native test: %v", err)
-	}
+	cudatest.EnsureLock(t)
 
 	target := tmaTarget()
 	kernelSrc, err := PTX95AllocClassFixtureSource(target)

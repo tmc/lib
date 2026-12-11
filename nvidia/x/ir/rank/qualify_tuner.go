@@ -9,8 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
@@ -184,10 +186,17 @@ func FilterVariantsByPTXAS(variants []Variant, report ptx.Report, arch string, g
 			}
 		}
 
-		ctasPerSM := ResidentCTAsPerSM(v, regs, staticShared)
+		targetArch := strings.TrimSpace(arch)
+		if targetArch == "" && len(report.Targets) == 1 {
+			targetArch = strings.TrimSpace(report.Targets[0].Arch)
+		}
+		ctasPerSM, ctaErr := ResidentCTAsPerSMForArch(v, regs, staticShared, targetArch)
 		var reasons []string
 		if len(fns) == 0 {
 			reasons = append(reasons, fmt.Sprintf("no ptxas entry for %s", cmp.Or(arch, "any arch")))
+		}
+		if ctaErr != nil {
+			reasons = append(reasons, ctaErr.Error())
 		}
 		if noSpills && spills {
 			reasons = append(reasons, fmt.Sprintf("spills registers (%dB store, %dB load)", spillStores, spillLoads))
@@ -230,11 +239,73 @@ func FilterVariantsByPTXAS(variants []Variant, report ptx.Report, arch string, g
 	return kept, rejected
 }
 
-// ResidentCTAsPerSM computes the maximum resident CTAs per SM on Hopper from
-// the SM register file (65536 registers), warp limit (64 warps), and shared
-// memory capacity (228 KiB) against v.Launch.Block, regs per thread, and
-// v.Launch.SharedBytes + staticShared.
+type smOccupancyLimits struct {
+	maxWarpsPerSM  int
+	maxCTAsPerSM   int
+	maxSharedPerSM int
+	smRegisters    int
+	maxRegsPerTh   int
+}
+
+func smLimitsForArch(arch string) (smOccupancyLimits, error) {
+	arch = strings.TrimSpace(arch)
+	if arch == "" {
+		return smOccupancyLimits{}, errors.New("resident CTAs/SM: target arch is required")
+	}
+	prof, err := devicetable.LookupProfile(arch)
+	if err != nil {
+		if sm, parseErr := cuda.ParseSM(arch); parseErr == nil {
+			if alt := sm.ArchAccelerated().Target(); alt != arch {
+				prof, err = devicetable.LookupProfile(alt)
+			}
+		}
+	}
+	if err != nil {
+		return smOccupancyLimits{}, fmt.Errorf("resident CTAs/SM: lookup %q: %w", arch, err)
+	}
+	if !prof.ThreadsPerSM.Known() || prof.ThreadsPerSM.Value <= 0 {
+		return smOccupancyLimits{}, fmt.Errorf("resident CTAs/SM: %s ThreadsPerSM is unknown", arch)
+	}
+	if !prof.BlocksPerSM.Known() || prof.BlocksPerSM.Value <= 0 {
+		return smOccupancyLimits{}, fmt.Errorf("resident CTAs/SM: %s BlocksPerSM is unknown", arch)
+	}
+	if !prof.SharedPerSM.Known() || prof.SharedPerSM.Value <= 0 {
+		return smOccupancyLimits{}, fmt.Errorf("resident CTAs/SM: %s SharedPerSM is unknown", arch)
+	}
+	return smOccupancyLimits{
+		maxWarpsPerSM:  int(prof.ThreadsPerSM.Value) / 32,
+		maxCTAsPerSM:   int(prof.BlocksPerSM.Value),
+		maxSharedPerSM: int(prof.SharedPerSM.Value),
+		smRegisters:    HopperSMRegisters,
+		maxRegsPerTh:   HopperMaxRegistersPerTh,
+	}, nil
+}
+
+// ResidentCTAsPerSMForArch computes the maximum resident CTAs per SM for arch
+// using the per-SM limits from [devicetable.LookupProfile]. It returns an error
+// when arch is empty, unknown, or has Unknown SM occupancy limits in
+// devicetable.
+func ResidentCTAsPerSMForArch(v Variant, regs, staticShared int, arch string) (int, error) {
+	lim, err := smLimitsForArch(arch)
+	if err != nil {
+		return 0, err
+	}
+	return residentCTAsWithLimits(v, regs, staticShared, lim), nil
+}
+
+// ResidentCTAsPerSM computes the maximum resident CTAs per SM on Hopper
+// ("sm_90a") from [devicetable.LookupProfile] against v.Launch.Block, regs per
+// thread, and v.Launch.SharedBytes + staticShared. Prefer
+// [ResidentCTAsPerSMForArch] whenever the target architecture is known.
 func ResidentCTAsPerSM(v Variant, regs, staticShared int) int {
+	ctas, err := ResidentCTAsPerSMForArch(v, regs, staticShared, "sm_90a")
+	if err != nil {
+		return 0
+	}
+	return ctas
+}
+
+func residentCTAsWithLimits(v Variant, regs, staticShared int, lim smOccupancyLimits) int {
 	threads := v.Launch.Block
 	if threads <= 0 {
 		threads = max(v.Launch.Warps*32, 128)
@@ -243,13 +314,13 @@ func ResidentCTAsPerSM(v Variant, regs, staticShared int) int {
 	if v.Launch.Warps > warps {
 		warps = v.Launch.Warps
 	}
-	ctas := min(HopperMaxCTAsPerSM, HopperMaxWarpsPerSM/max(warps, 1))
+	ctas := min(lim.maxCTAsPerSM, lim.maxWarpsPerSM/max(warps, 1))
 
 	if regs > 0 {
-		if regs > HopperMaxRegistersPerTh {
+		if regs > lim.maxRegsPerTh {
 			return 0
 		}
-		regCTAs := HopperSMRegisters / (regs * threads)
+		regCTAs := lim.smRegisters / (regs * threads)
 		ctas = min(ctas, regCTAs)
 	}
 
@@ -259,11 +330,11 @@ func ResidentCTAsPerSM(v Variant, regs, staticShared int) int {
 			sharedBytes = a.sharedBytes()
 		}
 	}
-	if sharedBytes > HopperMaxSharedPerSM {
+	if sharedBytes > lim.maxSharedPerSM {
 		return 0
 	}
 	if sharedBytes > 0 {
-		smemCTAs := HopperMaxSharedPerSM / sharedBytes
+		smemCTAs := lim.maxSharedPerSM / sharedBytes
 		ctas = min(ctas, smemCTAs)
 	}
 	return max(ctas, 0)
@@ -423,7 +494,16 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) (RankedVariant, 
 	if regs <= 0 {
 		regs = defaultVariantRegisters(v)
 	}
-	resCTAs := max(ResidentCTAsPerSM(v, regs, staticShared), 1)
+	var resCTAs int
+	if arch := cmp.Or(cfg.Device, cfg.Ceiling.Architecture); arch != "" {
+		c, err := ResidentCTAsPerSMForArch(v, regs, staticShared, arch)
+		if err != nil {
+			return RankedVariant{}, err
+		}
+		resCTAs = max(c, 1)
+	} else {
+		resCTAs = max(ResidentCTAsPerSM(v, regs, staticShared), 1)
+	}
 	slots := max(cfg.SMs*resCTAs, 1)
 
 	rv := RankedVariant{

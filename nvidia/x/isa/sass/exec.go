@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // A fn is one function's value graph under construction.
@@ -59,6 +61,13 @@ func resolveDecodeSM(f *Function, sm string) string {
 		if _, err := tableForSM(sm); err == nil {
 			return sm
 		}
+		if parsed, err := cuda.ParseSM(sm); err == nil {
+			for _, norm := range []string{parsed.Target(), parsed.ArchAccelerated().Target(), parsed.Base()} {
+				if _, err := tableForSM(norm); err == nil {
+					return norm
+				}
+			}
+		}
 	}
 	var sample []Instruction
 	for _, in := range f.Instructions {
@@ -72,7 +81,15 @@ func resolveDecodeSM(f *Function, sm string) string {
 	if len(sample) == 0 {
 		return ""
 	}
-	for _, cand := range []string{"sm_90a", "sm_121a", "sm_100a"} {
+	probeTargets := []cuda.SM{
+		{Major: 9, Minor: 0, Suffix: "a"},
+		{Major: 10, Minor: 0, Suffix: "a"},
+		{Major: 10, Minor: 3, Suffix: "a"},
+		{Major: 12, Minor: 0, Suffix: "a"},
+		{Major: 12, Minor: 1, Suffix: "a"},
+	}
+	for _, smCand := range probeTargets {
+		cand := smCand.Target()
 		if _, err := tableForSM(cand); err != nil {
 			continue
 		}

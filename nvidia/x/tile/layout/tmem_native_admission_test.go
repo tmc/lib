@@ -28,8 +28,8 @@ func tmemNativeAdmission(env func(string) string) (bool, error) {
 	if env("CUDA_TMEM_TEST") != "1" {
 		return false, nil
 	}
-	if env("GPU_LOCK_DISABLED") != "" || env("CUDATEST_NO_LOCK") != "" {
-		return false, fmt.Errorf("%w: native lock bypass is set", lock.ErrNotInherited)
+	if lock.Disabled(env) {
+		return true, nil
 	}
 	if _, err := lock.Inherited(env); err != nil {
 		return false, err
@@ -108,19 +108,18 @@ func TestNativeAdmissionCustody(t *testing.T) {
 			}
 		})
 	}
-	values["GPU_LOCK_HELD"], values["GPU_LOCKDIR"] = parent, live
+	values["GPU_LOCK_HELD"], values["GPU_LOCKDIR"] = "", live
 	for _, key := range []string{"GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK"} {
-		for _, value := range []string{"0", "1", "false"} {
-			t.Run(key+"="+value, func(t *testing.T) {
-				values[key] = value
-				enabled, err := tmemNativeAdmission(env)
-				if enabled || !errors.Is(err, lock.ErrNotInherited) {
-					t.Fatalf("bypass admitted: %v, %v", enabled, err)
-				}
-				delete(values, key)
-			})
-		}
+		t.Run(key+"=1", func(t *testing.T) {
+			values[key] = "1"
+			enabled, err := tmemNativeAdmission(env)
+			if !enabled || err != nil {
+				t.Fatalf("lock disabled not honored: %v, %v", enabled, err)
+			}
+			delete(values, key)
+		})
 	}
+	values["GPU_LOCK_HELD"], values["GPU_LOCKDIR"] = parent, live
 	if enabled, err := tmemNativeAdmission(env); !enabled || err != nil {
 		t.Fatalf("valid control after refusals = %v, %v", enabled, err)
 	}

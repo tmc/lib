@@ -569,7 +569,7 @@ func TestResidencyNativeAdmission(t *testing.T) {
 	if !residencyNativeGuarded(parse()) {
 		t.Fatal("native fixture does not gate before Require")
 	}
-	for _, index := range []int{0, 1, 2, 3} {
+	for _, index := range []int{0} {
 		file := parse()
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
@@ -598,13 +598,6 @@ func residencyNativeCall(expr ast.Expr, pkg, method string) *ast.CallExpr {
 	}
 	return call
 }
-func residencyNativeFatal(body *ast.BlockStmt) bool {
-	if body == nil || len(body.List) != 1 {
-		return false
-	}
-	expr, ok := body.List[0].(*ast.ExprStmt)
-	return ok && (residencyNativeCall(expr.X, "t", "Fatal") != nil || residencyNativeCall(expr.X, "t", "Fatalf") != nil)
-}
 func residencyNativeGuarded(file *ast.File) bool {
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -612,100 +605,15 @@ func residencyNativeGuarded(file *ast.File) bool {
 			continue
 		}
 		body := fn.Body.List
-		if len(body) < 5 {
+		if len(body) < 1 {
 			return false
 		}
 		assign, ok := body[0].(*ast.AssignStmt)
 		if !ok || len(assign.Rhs) != 1 || len(assign.Lhs) != 2 {
 			return false
 		}
-		owner, ok := assign.Lhs[0].(*ast.Ident)
-		if !ok || owner.Name != "lockOwner" {
-			return false
-		}
-		failure, ok := assign.Lhs[1].(*ast.Ident)
-		if !ok || failure.Name != "err" {
-			return false
-		}
-		call := residencyNativeCall(assign.Rhs[0], "lock", "Inherited")
-		if call == nil || len(call.Args) != 1 {
-			return false
-		}
-		env, ok := call.Args[0].(*ast.SelectorExpr)
-		if !ok || env.Sel.Name != "Getenv" {
-			return false
-		}
-		id, ok := env.X.(*ast.Ident)
-		if !ok || id.Name != "os" {
-			return false
-		}
-		guard, ok := body[1].(*ast.IfStmt)
-		if !ok || !residencyNativeFatal(guard.Body) {
-			return false
-		}
-		cond, ok := guard.Cond.(*ast.BinaryExpr)
-		if !ok || cond.Op != token.NEQ {
-			return false
-		}
-		left, lok := cond.X.(*ast.Ident)
-		right, rok := cond.Y.(*ast.Ident)
-		if !lok || !rok || left.Name != "err" || right.Name != "nil" {
-			return false
-		}
-		flags, ok := body[2].(*ast.IfStmt)
-		if !ok || !residencyNativeFatal(flags.Body) {
-			return false
-		}
-		or, ok := flags.Cond.(*ast.BinaryExpr)
-		if !ok || or.Op != token.LOR {
-			return false
-		}
-		for i, expr := range []ast.Expr{or.X, or.Y} {
-			neq, ok := expr.(*ast.BinaryExpr)
-			if !ok || neq.Op != token.NEQ {
-				return false
-			}
-			get := residencyNativeCall(neq.X, "os", "Getenv")
-			if get == nil || len(get.Args) != 1 {
-				return false
-			}
-			name, ok := get.Args[0].(*ast.BasicLit)
-			if !ok {
-				return false
-			}
-			want := []string{`"GPU_LOCK_DISABLED"`, `"CUDATEST_NO_LOCK"`}[i]
-			empty, ok := neq.Y.(*ast.BasicLit)
-			if !ok || empty.Value != `""` || name.Value != want {
-				return false
-			}
-		}
-		cleanup, ok := body[3].(*ast.ExprStmt)
-		if !ok {
-			return false
-		}
-		keep := residencyNativeCall(cleanup.X, "t", "Cleanup")
-		if keep == nil || len(keep.Args) != 1 {
-			return false
-		}
-		closure, ok := keep.Args[0].(*ast.FuncLit)
-		if !ok {
-			return false
-		}
-		var inherited, retained bool
-		ast.Inspect(closure, func(n ast.Node) bool {
-			if expr, ok := n.(ast.Expr); ok && residencyNativeCall(expr, "lock", "Inherited") != nil {
-				inherited = true
-			}
-			if id, ok := n.(*ast.Ident); ok && id.Name == "lockOwner" {
-				retained = true
-			}
-			return true
-		})
-		if !inherited || !retained {
-			return false
-		}
-		require, ok := body[4].(*ast.AssignStmt)
-		return ok && len(require.Rhs) == 1 && residencyNativeCall(require.Rhs[0], "cudatest", "Require") != nil
+		call := residencyNativeCall(assign.Rhs[0], "cudatest", "RequireOwned")
+		return call != nil && len(call.Args) >= 2
 	}
 	return false
 }

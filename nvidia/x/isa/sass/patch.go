@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/cubin"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 )
@@ -80,7 +81,7 @@ var allowedEntryOpcodes = map[uint64]string{
 	0xc35: "IADD",
 }
 
-func validateDisplacedEntry(offset uint64, rawBytes []byte) error {
+func validateDisplacedEntry(offset uint64, rawBytes []byte, arch Arch) error {
 	enc := Encoding{
 		Lo: binary.LittleEndian.Uint64(rawBytes[0:8]),
 		Hi: binary.LittleEndian.Uint64(rawBytes[8:16]),
@@ -92,7 +93,7 @@ func validateDisplacedEntry(offset uint64, rawBytes []byte) error {
 	if _, ok := allowedEntryOpcodes[op]; !ok {
 		return fmt.Errorf("%w: entry opcode %#03x at %#x", ErrUnsupportedDisplacedOp, op, offset)
 	}
-	ctrl, err := DecodeControl(enc, SM121a)
+	ctrl, err := DecodeControl(enc, arch)
 	if err != nil {
 		return fmt.Errorf("cudasass: decode entry control at %#x: %w", offset, err)
 	}
@@ -102,7 +103,7 @@ func validateDisplacedEntry(offset uint64, rawBytes []byte) error {
 	return nil
 }
 
-func validateDisplacedExit(offset uint64, rawBytes []byte) error {
+func validateDisplacedExit(offset uint64, rawBytes []byte, arch Arch) error {
 	enc := Encoding{
 		Lo: binary.LittleEndian.Uint64(rawBytes[0:8]),
 		Hi: binary.LittleEndian.Uint64(rawBytes[8:16]),
@@ -111,7 +112,7 @@ func validateDisplacedExit(offset uint64, rawBytes []byte) error {
 	if op != 0x94d {
 		return fmt.Errorf("%w: exit opcode %#03x at %#x", ErrUnsupportedDisplacedOp, op, offset)
 	}
-	ctrl, err := DecodeControl(enc, SM121a)
+	ctrl, err := DecodeControl(enc, arch)
 	if err != nil {
 		return fmt.Errorf("cudasass: decode exit control at %#x: %w", offset, err)
 	}
@@ -234,10 +235,13 @@ func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchCon
 	if f.Header.Machine != elf.EM_CUDA {
 		return nil, fmt.Errorf("%w: %v", ErrUnsupportedMachine, f.Header.Machine)
 	}
-	if sm := cubinHeaderSM(f); sm != 0 {
-		if err := CheckPatchCubinArch(archFromSMNumber(sm)); err != nil {
-			return nil, err
-		}
+	sm := cubinHeaderSM(f)
+	if sm == 0 {
+		return nil, fmt.Errorf("cudasass: PatchCubinEntryExit cubin e_flags %#x records no SM: %w", f.Header.Flags, cuda.ErrUnsupported)
+	}
+	arch := archFromSMNumber(sm)
+	if err := CheckPatchCubinArch(arch); err != nil {
+		return nil, err
 	}
 
 	textName := TextSectionName(kernelName)
@@ -277,12 +281,12 @@ func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchCon
 
 	// Locate and validate entry instruction at offset 0.
 	entryDisplaced := bytes.Clone(code[:instructionSize])
-	if err := validateDisplacedEntry(0, entryDisplaced); err != nil {
+	if err := validateDisplacedEntry(0, entryDisplaced, arch); err != nil {
 		return nil, err
 	}
 
 	// Locate and validate all EXIT instructions.
-	exits, err := locateExits(textName, code, tx.CodeAttrs[cubin.AttrExitOffsets])
+	exits, err := locateExits(textName, code, tx.CodeAttrs[cubin.AttrExitOffsets], arch)
 	if err != nil {
 		return nil, fmt.Errorf("cudasass: locate exits for %s: %w", kernelName, err)
 	}
@@ -390,7 +394,7 @@ type exitSite struct {
 // locateExits returns the EXIT instructions of code: those the kernel's
 // EIATTR_EXIT_INSTR_OFFSETS payload lists, or, without one, those a scan
 // for the EXIT opcode finds.
-func locateExits(textName string, code, attr []byte) ([]exitSite, error) {
+func locateExits(textName string, code, attr []byte, arch Arch) ([]exitSite, error) {
 	seen := make(map[uint64]bool)
 	var offsets []uint64
 	for off := 0; off+4 <= len(attr); off += 4 {
@@ -415,7 +419,7 @@ func locateExits(textName string, code, attr []byte) ([]exitSite, error) {
 	sites := make([]exitSite, 0, len(offsets))
 	for _, exitOff := range offsets {
 		displaced := bytes.Clone(code[exitOff : exitOff+instructionSize])
-		if err := validateDisplacedExit(exitOff, displaced); err != nil {
+		if err := validateDisplacedExit(exitOff, displaced, arch); err != nil {
 			return nil, err
 		}
 		exitLo := binary.LittleEndian.Uint64(displaced[0:8])

@@ -68,16 +68,10 @@ func nativeTarget(expected, report string) (major, minor int, err error) {
 }
 
 func nativeAdmission(env func(string) string, probe func(string) (string, error)) (int, int, error) {
-	home := env("HOME")
-	if !filepath.IsAbs(home) {
-		return 0, 0, errors.New("canonical GPU lock home unavailable")
-	}
-	canonical := filepath.Join(home, "ml-explore", ".gpu-lock", "lock")
-	if dir := env("GPU_LOCKDIR"); dir != "" && filepath.Clean(dir) != canonical {
-		return 0, 0, errors.New("noncanonical GPU lock directory")
-	}
-	if _, err := lock.Inherited(env); err != nil {
-		return 0, 0, fmt.Errorf("GPU lease admission: %w", err)
+	if !lock.Disabled(env) {
+		if _, err := lock.Inherited(env); err != nil {
+			return 0, 0, fmt.Errorf("GPU lease admission: %w", err)
+		}
 	}
 	uuid := env("TILEIRAS_GPU_UUID")
 	if err := nativeUUID(uuid); err != nil {
@@ -174,16 +168,14 @@ func TestNativeTargetRefusals(t *testing.T) {
 
 func TestNativeAdmissionRejectsBeforeProbe(t *testing.T) {
 	for _, tt := range []struct {
-		name, home, dir, held string
+		name, dir, held string
 	}{
-		{"missing home", "", "", ""},
-		{"relative home", "relative", "", ""},
-		{"noncanonical directory", t.TempDir(), t.TempDir(), "1"},
-		{"missing lease", t.TempDir(), "", ""},
-		{"presence flag", t.TempDir(), "", "1"},
+		{"missing lease", filepath.Join(t.TempDir(), "lock"), ""},
+		{"presence flag", filepath.Join(t.TempDir(), "lock"), "1"},
+		{"nonexistent owner", filepath.Join(t.TempDir(), "lock"), "99999999"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			env := map[string]string{"HOME": tt.home, "GPU_LOCKDIR": tt.dir, "GPU_LOCK_HELD": tt.held}
+			env := map[string]string{"GPU_LOCKDIR": tt.dir, "GPU_LOCK_HELD": tt.held}
 			calls := 0
 			_, _, err := nativeAdmission(func(k string) string { return env[k] }, func(string) (string, error) {
 				calls++
@@ -198,8 +190,7 @@ func TestNativeAdmissionRejectsBeforeProbe(t *testing.T) {
 
 func TestNativeAdmissionHeldLeaseAndSingleProbe(t *testing.T) {
 	// This is an isolated host lock plus a fake identity probe, not GPU admission.
-	home := t.TempDir()
-	dir := filepath.Join(home, "ml-explore", ".gpu-lock", "lock")
+	dir := filepath.Join(t.TempDir(), "lock")
 	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +206,7 @@ func TestNativeAdmissionHeldLeaseAndSingleProbe(t *testing.T) {
 		}
 	}()
 	const uuid = "GPU-00000000-0000-0000-0000-000000000001"
-	env := map[string]string{"HOME": home, "GPU_LOCKDIR": dir,
+	env := map[string]string{"GPU_LOCKDIR": dir,
 		"GPU_LOCK_HELD": strconv.Itoa(handle.Owner().PID), "TILEIRAS_GPU_UUID": uuid}
 	lookup := func(k string) string { return env[k] }
 	calls := 0

@@ -2,8 +2,10 @@ package rank_test
 
 import (
 	"encoding/json"
-	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 	"testing"
+
+	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 func TestTwinForTargetAndAutoDiscover(t *testing.T) {
@@ -124,8 +126,9 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			if twin.SupportsSyncRestrictReadA != tc.syncRestrictA {
 				t.Errorf("SupportsSyncRestrictReadA = %v, want %v", twin.SupportsSyncRestrictReadA, tc.syncRestrictA)
 			}
-			if twin.SupportsHardwareCvtE2M1ToF16 != tc.hwCvtE2M1ToF16 {
-				t.Errorf("SupportsHardwareCvtE2M1ToF16 = %v, want %v", twin.SupportsHardwareCvtE2M1ToF16, tc.hwCvtE2M1ToF16)
+			wantCvt := devicetable.Ask(tc.target, "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent)
+			if twin.SupportsHardwareCvtE2M1ToF16 != wantCvt {
+				t.Errorf("SupportsHardwareCvtE2M1ToF16 = %v, want %v (from devicetable)", twin.SupportsHardwareCvtE2M1ToF16, wantCvt)
 			}
 		})
 	}
@@ -143,15 +146,16 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AutoDiscoverTarget(12, 1, false, false): %v", err)
 	}
-	if spark.Target != "sm_121a" || spark.SupportsHardwareCvtE2M1ToF16 {
-		t.Errorf("spark = %+v, want Target=sm_121a SupportsHardwareCvtE2M1ToF16=false", spark)
+	wantSparkCvt := devicetable.Ask("sm_121a", "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent)
+	if spark.Target != "sm_121a" || spark.SupportsHardwareCvtE2M1ToF16 != wantSparkCvt {
+		t.Errorf("spark = %+v, want Target=sm_121a SupportsHardwareCvtE2M1ToF16=%v", spark, wantSparkCvt)
 	}
 
-	if _, err := autotune.TwinForTarget("sm_80"); err == nil {
-		t.Errorf("TwinForTarget(sm_80) succeeded, want error")
+	if _, err := autotune.TwinForTarget("sm_50"); err == nil {
+		t.Errorf("TwinForTarget(sm_50) succeeded, want error")
 	}
-	if _, err := autotune.AutoDiscoverTarget(8, 0, false, false); err == nil {
-		t.Errorf("AutoDiscoverTarget(8, 0) succeeded, want error")
+	if _, err := autotune.AutoDiscoverTarget(5, 0, false, false); err == nil {
+		t.Errorf("AutoDiscoverTarget(5, 0) succeeded, want error")
 	}
 }
 

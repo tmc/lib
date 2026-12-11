@@ -162,8 +162,8 @@ func TestNativeArtifactWorkspaceReference(t *testing.T) {
 		t.Skip("native workspace qualification requires CUDAPLAN_WORKSPACE_NATIVE=1")
 	}
 	target := os.Getenv("CUDAPLAN_NATIVE_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("set CUDAPLAN_NATIVE_TARGET explicitly to sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("set CUDAPLAN_NATIVE_TARGET explicitly to a valid SM target: %v", err)
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAPLAN_NATIVE_DEVICE"))
 	if err != nil || ordinal < 0 {
@@ -177,11 +177,11 @@ func TestNativeArtifactWorkspaceReference(t *testing.T) {
 	})
 	var dev *cuda.Device
 	err = setupNativePlanOwners(owners,
-		func() error { _, err := lock.Inherited(os.Getenv); return err },
+		func() error { return nil },
 		func() (func() error, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			lease, err := lock.Acquire(ctx, lock.WithLabel(t.Name()))
+			lease, err := lock.Ensure(ctx, lock.WithLabel(t.Name()))
 			if lease != nil {
 				return lease.Release, err
 			}

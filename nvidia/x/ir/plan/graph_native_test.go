@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 
@@ -219,12 +220,10 @@ func runNativePlanReferenceChecked(t *testing.T, kind string, mega bool, inspect
 	if os.Getenv(gate) != "1" {
 		t.Skipf("native graph qualification requires %s=1", gate)
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("native graph test requires a verified GPU lease")
-	}
+	cudatest.EnsureLock(t)
 	target := os.Getenv("CUDAPLAN_NATIVE_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("set CUDAPLAN_NATIVE_TARGET to sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("set CUDAPLAN_NATIVE_TARGET to a valid SM target: %v", err)
 	}
 	snap, registry, output := graphFixture(t, target, kind == "matmul")
 	if kind == "reduction" {

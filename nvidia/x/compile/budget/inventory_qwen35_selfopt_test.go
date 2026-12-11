@@ -44,11 +44,14 @@ func qwen35SelfOptUnits() []unit {
 				name:    program,
 				headers: func() (map[string]string, error) { return nil, nil },
 				options: func(arch string) ([]nvrtc.Option, error) {
-					return []nvrtc.Option{
+					opts := []nvrtc.Option{
 						nvrtc.WithName(program),
 						nvrtc.WithPhysicalArchTarget(arch),
-						nvrtc.WithIncludePaths("/usr/local/cuda-13.5/targets/sbsa-linux/include"),
-					}, nil
+					}
+					if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
+						opts = append(opts, nvrtc.WithIncludePaths(inc))
+					}
+					return opts, nil
 				},
 			},
 			kernels: []kernel{{entry: "qwen35_gemv_fp8_block_b1", block: 128, launcher: launcher}},

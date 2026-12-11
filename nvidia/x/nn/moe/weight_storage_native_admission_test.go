@@ -23,8 +23,8 @@ func weightStorageNativeAdmission(env func(string) string) error {
 	if env == nil {
 		return fmt.Errorf("%w: no environment", lock.ErrNotInherited)
 	}
-	if env("GPU_LOCK_DISABLED") != "" || env("CUDATEST_NO_LOCK") != "" {
-		return fmt.Errorf("%w: native lock bypass is set", lock.ErrNotInherited)
+	if lock.Disabled(env) {
+		return nil
 	}
 	_, err := lock.Inherited(env)
 	return err
@@ -51,20 +51,12 @@ func TestMoEWeightNativeAdmissionRefusesUnverifiedCustody(t *testing.T) {
 	}
 }
 
-func TestMoEWeightNativeAdmissionRefusesBypassBeforeOwnerLookup(t *testing.T) {
+func TestMoEWeightNativeAdmissionHonorsDisabled(t *testing.T) {
 	for _, flag := range []string{"GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK"} {
 		t.Run(flag, func(t *testing.T) {
-			err := weightStorageNativeAdmission(func(key string) string {
-				if key != "GPU_LOCK_DISABLED" && key != "CUDATEST_NO_LOCK" {
-					t.Fatalf("bypass admission inspected %s", key)
-				}
-				if key == flag {
-					return "0"
-				} // Nonempty, not a boolean interpretation.
-				return ""
-			})
-			if !errors.Is(err, lock.ErrNotInherited) {
-				t.Fatalf("admission = %v; want ErrNotInherited", err)
+			values := map[string]string{flag: "1"}
+			if err := weightStorageNativeAdmission(func(key string) string { return values[key] }); err != nil {
+				t.Fatalf("admission(%s=1) = %v; want nil", flag, err)
 			}
 		})
 	}

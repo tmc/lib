@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 func TestDiscoverSubByteIdiomAllTargets(t *testing.T) {
@@ -39,11 +41,12 @@ func TestDiscoverSubByteIdiomAllTargets(t *testing.T) {
 				t.Fatalf("DiscoverSubByteIdiom(%q, %q) winner %q has nil EvalFunc", target, kind, winner.Name)
 			}
 
+			wantCvt := devicetable.Ask(target, "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent)
 			for _, c := range cands {
 				if !c.VerifiedExhaustive || !c.MutantRejected {
 					t.Errorf("candidate %s on %s missing verification flags: %+v", c.Name, target, c)
 				}
-				if target == "sm_90a" || target == "sm_121a" {
+				if !wantCvt {
 					for _, inst := range c.PTXSequence {
 						if strings.Contains(inst, "cvt.rn.f16x2.e2m1x2") {
 							t.Errorf("target %s illegally admitted cvt.rn.f16x2.e2m1x2 in candidate %s", target, c.Name)
@@ -53,12 +56,11 @@ func TestDiscoverSubByteIdiomAllTargets(t *testing.T) {
 			}
 
 			if kind == IdiomE2M1Dequant {
-				switch target {
-				case "sm_90a", "sm_121a":
+				if !wantCvt {
 					if winner.InstructionCount != 3 || !strings.Contains(strings.Join(winner.PTXSequence, "\n"), "prmt.b32") {
 						t.Errorf("target %s E2M1 winner = %+v, want 3-instruction prmt.b32 LUT idiom", target, winner)
 					}
-				case "sm_100a", "sm_103a", "sm_120a", "sm_107a", "sm_107f":
+				} else {
 					if !strings.Contains(strings.Join(winner.PTXSequence, "\n"), "cvt.rn.f16x2.e2m1x2") {
 						t.Errorf("target %s E2M1 winner = %+v, want hardware cvt.rn.f16x2.e2m1x2", target, winner)
 					}

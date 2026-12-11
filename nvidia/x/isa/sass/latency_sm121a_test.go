@@ -192,6 +192,13 @@ func TestRecomputeSwapWithSM121aLatencies(t *testing.T) {
 	if _, _, err := sass.RecomputeSwap(bReuse, 1, 2, sass.SM121a); err == nil {
 		t.Error("RecomputeSwap allowed swap when instruction i-1 carries an operand reuse hint for position i")
 	}
+
+	// Negative case 5: non-SM121a architectures must be refused with ErrUnsupported.
+	for _, otherArch := range []sass.Arch{"", "sm_90a", "sm_100a", "sm_120a"} {
+		if _, _, err := sass.RecomputeSwap(b, 2, 3, otherArch); !errors.Is(err, cuda.ErrUnsupported) {
+			t.Errorf("RecomputeSwap(arch=%q) err = %v, want ErrUnsupported", otherArch, err)
+		}
+	}
 }
 
 func TestSM121aLatencyProbeClosedGate(t *testing.T) {

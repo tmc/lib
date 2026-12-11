@@ -126,8 +126,8 @@ func TestNativePrefillW256Reference(t *testing.T) {
 		t.Skip("CUDAMOE_W256_NATIVE=1 requires scoped hardware authorization")
 	}
 	target := os.Getenv("CUDAMOE_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("CUDAMOE_TARGET must name sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("CUDAMOE_TARGET must name a valid SM target: %v", err)
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAMOE_DEVICE"))
 	if err != nil || ordinal < 0 {
@@ -135,7 +135,7 @@ func TestNativePrefillW256Reference(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	lease, err := lock.Acquire(ctx, lock.WithLabel(t.Name()))
+	lease, err := lock.Ensure(ctx, lock.WithLabel(t.Name()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -15,27 +14,12 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/nn/kvquant"
 )
 
 func pagedFP4Device(t testing.TB) *cuda.Device {
 	t.Helper()
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil || os.Getenv("GPU_LOCK_DISABLED") != "" || os.Getenv("CUDATEST_NO_LOCK") != "" {
-		t.Fatalf("paged FP4 native test requires inherited GPU lock: %v", err)
-	}
-	t.Cleanup(func() {
-		after, err := lock.Inherited(os.Getenv)
-		if err != nil || owner.PID != after.PID || owner.Host != after.Host || owner.Epoch != after.Epoch || !owner.At.Equal(after.At) {
-			t.Errorf("paged FP4 GPU lock changed: %v", err)
-		}
-	})
-	dev, _ := cudatest.RequireOwned(t.Context(), t)
-	major, minor, err := dev.ComputeCapability()
-	if err != nil || major != 12 || minor != 1 {
-		t.Fatalf("need sm_121a device, got %d.%d: %v", major, minor, err)
-	}
+	dev, _ := cudatest.RequireOwned(t.Context(), t, cudatest.MinCompute(12, 0))
 	return dev
 }
 
@@ -218,7 +202,9 @@ extern "C" __global__ void DecodePagedBF16(
 
 func TestPagedFP4NativeABBA(t *testing.T) {
 	dev := pagedFP4Device(t)
-	compiled, err := nvrtc.Compile(fp4PagedSource+pagedBF16Baseline, nvrtc.WithName("fp4_paged_benchmark.cu"), nvrtc.WithPhysicalArchTarget("sm_121a"))
+	sm, err := dev.SM()
+	fp4Check(t, err)
+	compiled, err := nvrtc.Compile(fp4PagedSource+pagedBF16Baseline, nvrtc.WithName("fp4_paged_benchmark.cu"), nvrtc.WithPhysicalArchTarget(sm.ArchAccelerated().Target()))
 	fp4Check(t, err)
 	module, err := compiled.LoadModule(dev)
 	fp4Check(t, err)

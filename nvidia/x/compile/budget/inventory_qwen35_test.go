@@ -131,8 +131,9 @@ func qwen35Units() []unit {
 				name:    "qwen35_kernels.cu",
 				headers: func() (map[string]string, error) { return nil, nil },
 				options: func(arch string) ([]nvrtc.Option, error) {
-					opts := []nvrtc.Option{nvrtc.WithName("qwen35_kernels.cu"), nvrtc.WithPhysicalArchTarget(arch),
-						nvrtc.WithIncludePaths("/usr/local/cuda-13.5/targets/sbsa-linux/include"),
+					opts := []nvrtc.Option{nvrtc.WithName("qwen35_kernels.cu"), nvrtc.WithPhysicalArchTarget(arch)}
+					if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
+						opts = append(opts, nvrtc.WithIncludePaths(inc))
 					}
 					if variant.bf16 {
 						opts = append(opts, nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))

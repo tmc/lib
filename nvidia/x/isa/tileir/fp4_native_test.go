@@ -380,7 +380,7 @@ func TestF4ConversionsDeviceAndAssembler(t *testing.T) {
 	t.Cleanup(func() { _ = stream.Close() })
 
 	// 1. Verify tileiras 13.3, 13.4, and 13.5 accept every admitted f4 conversion, view, and shape probe.
-	tools, err := filepath.Glob("/usr/local/cuda-13.[345]/bin/tileiras")
+	tools, err := filepath.Glob("/usr/local/cuda-*/bin/tileiras")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/cudatool"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
@@ -123,15 +124,9 @@ func TestLoweringEquivalence(t *testing.T) {
 		t.Errorf("self-compare multimem: got %v, want Equal", resMM)
 	}
 
-	// Live toolkit lowering check if ptxas and nvdisasm are available in PATH.
-	ptxas, ptxasErr := exec.LookPath("ptxas")
-	if ptxasErr != nil {
-		ptxas, ptxasErr = exec.LookPath("/usr/local/cuda-13.5/bin/ptxas")
-	}
-	nvdisasm, disErr := exec.LookPath("nvdisasm")
-	if disErr != nil {
-		nvdisasm, disErr = exec.LookPath("/usr/local/cuda-13.5/bin/nvdisasm")
-	}
+	// Live toolkit lowering check if ptxas and nvdisasm are available.
+	ptxas, ptxasErr := cudatool.LookTool("ptxas", "")
+	nvdisasm, disErr := cudatool.LookTool("nvdisasm", "")
 	if ptxasErr == nil && disErr == nil {
 		t.Run("live_ptxas_clc", func(t *testing.T) {
 			dir := t.TempDir()

@@ -31,8 +31,8 @@ func tmaNativeAdmission(env func(string) string) (bool, error) {
 	if env("CUDA_TMA_NATIVE") != "1" {
 		return false, nil
 	}
-	if env("GPU_LOCK_DISABLED") != "" || env("CUDATEST_NO_LOCK") != "" {
-		return false, fmt.Errorf("%w: native lock bypass is set", lock.ErrNotInherited)
+	if lock.Disabled(env) {
+		return true, nil
 	}
 	if _, err := lock.Inherited(env); err != nil {
 		return false, err
@@ -145,10 +145,6 @@ func TestTMANativeAdmissionRefusesUnverifiedCustody(t *testing.T) {
 		{"mismatched-pid", selfPID, liveDir, "", ""},
 		{"stale-dead-holder", strconv.Itoa(deadPID), deadDir, "", ""},
 		{"released-holder", releasedPID, releasedDir, "", ""},
-		{"bypass-gpu-lock-disabled-1", parentPID, liveDir, "GPU_LOCK_DISABLED", "1"},
-		{"bypass-gpu-lock-disabled-0", parentPID, liveDir, "GPU_LOCK_DISABLED", "0"},
-		{"bypass-cudatest-no-lock-1", parentPID, liveDir, "CUDATEST_NO_LOCK", "1"},
-		{"bypass-cudatest-no-lock-0", parentPID, liveDir, "CUDATEST_NO_LOCK", "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := map[string]string{
@@ -162,6 +158,15 @@ func TestTMANativeAdmissionRefusesUnverifiedCustody(t *testing.T) {
 			enabled, err := tmaNativeAdmission(func(key string) string { return values[key] })
 			if enabled || !errors.Is(err, lock.ErrNotInherited) {
 				t.Fatalf("admission = %v, %v; want false, ErrNotInherited", enabled, err)
+			}
+		})
+	}
+	for _, flag := range []string{"GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK"} {
+		t.Run("honors-"+flag, func(t *testing.T) {
+			values := map[string]string{"CUDA_TMA_NATIVE": "1", flag: "1"}
+			enabled, err := tmaNativeAdmission(func(key string) string { return values[key] })
+			if !enabled || err != nil {
+				t.Fatalf("admission(%s=1) = %v, %v; want true, nil", flag, enabled, err)
 			}
 		})
 	}

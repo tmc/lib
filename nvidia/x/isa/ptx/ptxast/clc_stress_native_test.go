@@ -35,14 +35,14 @@ func TestCLCStressNative(t *testing.T) {
 	if !clcStressUUID.MatchString(expectedUUID) {
 		t.Fatal("set CUDA_VISIBLE_DEVICES to the assigned GPU UUID")
 	}
-	lease := cudatest.RequireInheritedLock(t)
+	lease := cudatest.EnsureLock(t)
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(testdeadline.Context(t), 45*time.Second)
 	defer cancel()
 	r := clcStressReceipt{
-		Target: clcStressTarget, Lease: lease.String(), ExpectedUUID: expectedUUID,
+		Target: clcStressTarget, Lease: lease.Owner().String(), ExpectedUUID: expectedUUID,
 		Artifacts: make(map[string]replayartifact.Ref), Status: "failed",
 	}
 	err := collectCLCStress(ctx, dir, t.TempDir(), &r)
@@ -114,7 +114,7 @@ func TestCLCStressNativeChild(t *testing.T) {
 	if os.Getenv("PTX_CLC_STRESS") != "1" || dir == "" {
 		t.Skip("native CLC stress subprocess")
 	}
-	cudatest.RequireInheritedLock(t)
+	cudatest.EnsureLock(t)
 	image, err := replayartifact.Read(dir, replayartifact.Ref{File: "clc-stress.cubin", SHA256: os.Getenv("PTX_CLC_STRESS_CUBIN")})
 	if err != nil {
 		t.Fatal(err)

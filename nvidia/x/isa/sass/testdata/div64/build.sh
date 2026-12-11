@@ -3,8 +3,11 @@
 # Run where nvcc and nvdisasm are on PATH, such as the GB10 host.
 set -eu
 cd "$(dirname "$0")"
-nvcc -cubin -arch=sm_121a -O3 -o div64.cubin div64.cu
+: "${ARCH:=sm_121a}"
+: "${NVCC:=nvcc}"
+: "${NVDISASM:=nvdisasm}"
+"$NVCC" -cubin -arch="$ARCH" -O3 -o div64.cubin div64.cu
 xxd -p div64.cubin | tr -d '\n' > div64.cubin.hex
-nvdisasm -hex div64.cubin > div64.sass
+"$NVDISASM" -hex div64.cubin > div64.sass
 rm div64.cubin
-echo "nvcc: $(nvcc --version | tail -2 | head -1)" > VERSIONS
+echo "nvcc: $("$NVCC" --version | tail -2 | head -1)" > VERSIONS

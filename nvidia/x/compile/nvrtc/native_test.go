@@ -7,6 +7,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestNativeProbeToolchain probes the NVRTC and driver libraries this
@@ -51,7 +52,16 @@ func TestNativeProbeToolchain(t *testing.T) {
 	if p.DriverVersion <= 0 {
 		t.Errorf("DriverVersion = %d, want > 0", p.DriverVersion)
 	}
-	id, err := nvrtc.CurrentEnvironmentIdentity("sm_121a", nil, 0)
+	arch := "sm_90a"
+	if err := cuda.Init(); err == nil {
+		if dev, err := cuda.NewDevice(0); err == nil {
+			defer dev.Close()
+			if sm, err := dev.SM(); err == nil {
+				arch = sm.ArchAccelerated().Target()
+			}
+		}
+	}
+	id, err := nvrtc.CurrentEnvironmentIdentity(arch, nil, 0)
 	if err != nil {
 		t.Fatalf("CurrentEnvironmentIdentity: %v", err)
 	}

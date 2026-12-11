@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/cudatool"
 )
 
 // golden15Bases are the 15 canonical non-setmaxnreg cudalower golden .cu
@@ -37,16 +39,11 @@ var golden15Bases = []string{
 }
 
 func findCUDATool(name string) string {
-	if p, err := exec.LookPath(name); err == nil {
-		return p
+	p, err := cudatool.LookTool(name, "")
+	if err != nil {
+		return ""
 	}
-	for _, dir := range []string{"/usr/local/cuda-13.4/bin", "/usr/local/cuda/bin"} {
-		cand := filepath.Join(dir, name)
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand
-		}
-	}
-	return ""
+	return p
 }
 
 func instBodyEqual(a, b *Function) bool {

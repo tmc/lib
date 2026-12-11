@@ -11,8 +11,10 @@
 # hand -- a fixture edited to agree with the parser proves nothing. Each file
 # keeps the NVVM header comment naming the CUDA release that produced it.
 set -e
-: "${CUDA:=/usr/local/cuda}"
-NVCC="$CUDA/bin/nvcc"
+: "${CUDA:=${CUDA_HOME:-/usr/local/cuda}}"
+: "${ARCH:=sm_121a}"
+ARCH_STEM=$(printf '%s' "$ARCH" | tr -d '_')
+NVCC="${NVCC:-$CUDA/bin/nvcc}"
 BUILD=/tmp/cudaptx-fixtures
 SRC=$(cd "$(dirname "$0")" && pwd)
 
@@ -23,8 +25,8 @@ cd "$BUILD"
 
 "$NVCC" -ptx -arch=sm_90 minimal.cu -o "$SRC/minimal.sm90.ptx"
 "$NVCC" -lineinfo -rdc=true -ptx -arch=sm_90 lexer.cu -o "$SRC/lexer.sm90.ptx"
-"$NVCC" -lineinfo -rdc=true -ptx -arch=sm_121a lexer.cu -o "$SRC/lexer.sm121a.ptx"
+"$NVCC" -lineinfo -rdc=true -ptx -arch="$ARCH" lexer.cu -o "$SRC/lexer.${ARCH_STEM}.ptx"
 "$NVCC" -lineinfo -ptx -arch=sm_90 vector.cu -o "$SRC/vector.sm90.ptx"
-"$NVCC" -O3 -ptx -arch=sm_121a yield.cu -o "$SRC/yield.sm121a.ptx"
+"$NVCC" -O3 -ptx -arch="$ARCH" yield.cu -o "$SRC/yield.${ARCH_STEM}.ptx"
 
 "$NVCC" --version | tail -2

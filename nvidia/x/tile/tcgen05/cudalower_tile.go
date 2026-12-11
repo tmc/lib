@@ -3,7 +3,30 @@ package tcgen05
 import (
 	"fmt"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
+
+// SupportsCvtF16x2E2M1x2 reports whether target supports hardware
+// cvt.rn.f16x2.e2m1x2 according to devicetable.
+func SupportsCvtF16x2E2M1x2(target string) bool {
+	return devicetable.Ask(target, "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent)
+}
+
+// BlackwellFP4HelpersForTarget returns the Blackwell FP4 helper block for
+// target. When devicetable does not report hardware cvt.rn.f16x2.e2m1x2
+// support for target, it emits the portable software widening path only.
+func BlackwellFP4HelpersForTarget(target string) string {
+	if SupportsCvtF16x2E2M1x2(target) {
+		return BlackwellFP4Helpers
+	}
+	return strings.Replace(
+		BlackwellFP4Helpers,
+		"#elif defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 1000))",
+		"#elif 0 // cvt_f16x2_e2m1x2 absent in devicetable for target",
+		1,
+	)
+}
 
 // CUDALowerTileGEMMOpts configures [CUDALowerTileGEMMOpts.CUDA].
 type CUDALowerTileGEMMOpts struct {

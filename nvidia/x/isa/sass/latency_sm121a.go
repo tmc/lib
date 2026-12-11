@@ -152,10 +152,15 @@ func MeasuredLatencies(sm string) (Latencies, error) {
 //
 // RecomputeSwap clears operand-reuse hints on the swapped pair, checks that any
 // preceding instruction does not carry a reuse hint into position min(i,j), and
-// verifies intra-block hazard safety against [SM121aLatencies]. When the pair's
-// original stall counts differ or swapping them creates an intra-block hazard,
-// RecomputeSwap searches for a hazard- and boundary-safe stall assignment.
+// verifies intra-block hazard safety against [SM121aLatencies]. Only [SM121a]
+// has measured hardware latencies; any other arch returns an error wrapping
+// [cuda.ErrUnsupported]. When the pair's original stall counts differ or
+// swapping them creates an intra-block hazard, RecomputeSwap searches for a
+// hazard- and boundary-safe stall assignment.
 func RecomputeSwap(b BasicBlock, i, j int, arch Arch) (firstAfter, secondAfter ControlCode, err error) {
+	if arch != SM121a {
+		return ControlCode{}, ControlCode{}, fmt.Errorf("recompute swap on %q: %w (only %s has measured latencies)", arch, cuda.ErrUnsupported, SM121a)
+	}
 	if i < 0 || i >= len(b.Instructions) || j < 0 || j >= len(b.Instructions) {
 		return ControlCode{}, ControlCode{}, errors.New("position out of range")
 	}

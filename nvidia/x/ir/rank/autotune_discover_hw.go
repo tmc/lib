@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
@@ -35,13 +36,27 @@ type HardwareTwin struct {
 // datasheet ones. The Rubin profile is sm_107a's; sm_107f, its family
 // target, uses it too.
 var twinProducts = map[string]string{
+	"sm_75":   "T4",
+	"sm_80":   "A100",
+	"sm_86":   "RTX 3090",
+	"sm_89":   "L40S",
+	"sm_90":   "H200",
 	"sm_90a":  "H200",
+	"sm_100":  "B200",
 	"sm_100a": "B200",
+	"sm_100f": "B200",
+	"sm_103":  "GB300",
 	"sm_103a": "GB300",
+	"sm_103f": "GB300",
 	"sm_107a": "Rubin",
 	"sm_107f": "Rubin",
+	"sm_110a": "Thor",
+	"sm_120":  "RTX 5090",
 	"sm_120a": "RTX 5090",
+	"sm_120f": "RTX 5090",
+	"sm_121":  "GB10",
 	"sm_121a": "GB10",
+	"sm_121f": "GB10",
 }
 
 // tmemColumnBytes is the size of one Tensor Memory column: 128 lanes of 32
@@ -74,11 +89,14 @@ func TwinForTarget(target string) (HardwareTwin, error) {
 	}
 	p, err := devicetable.LookupProfile(product)
 	if err != nil {
-		return HardwareTwin{}, fmt.Errorf("twin for target %s: %w", t, err)
+		p, err = devicetable.LookupProfile(t)
+		if err != nil {
+			return twin, nil
+		}
 	}
-	tcgen05, err := p.Supports("tcgen05")
-	if err != nil {
-		return HardwareTwin{}, fmt.Errorf("twin for target %s: %w", t, err)
+	tcgen05 := devicetable.Ask(t, "tcgen05").Or(devicetable.AssumeAbsent)
+	if pTcgen05, err := p.Supports("tcgen05"); err == nil {
+		tcgen05 = pTcgen05
 	}
 	twin.SMCount = int(p.SMs.Value)
 	twin.HBMBytes = p.MemoryBytes.Value
@@ -109,59 +127,50 @@ func probedL2(target, product string) (int64, bool) {
 }
 
 // handTwin returns target's compute capability and the PTX features its
-// target admits, from PTX ISA 9.5: cvt.rn.f16x2.e2m1x2 (§9.7.9.21) is
-// supported on sm_100a, sm_110a, sm_120a and the sm_100f family, which
-// includes sm_103a and sm_107a; .decompress::lut::b (§9.7.18.10) and
-// .sync_restrict::shared::read::mma::a on sm_107f.
+// target admits. Hardware cvt.rn.f16x2.e2m1x2 support is read from
+// [devicetable.Ask]; .decompress::lut::b (§9.7.18.10) and
+// .sync_restrict::shared::read::mma::a apply on sm_107a/sm_107f.
 func handTwin(t string) (HardwareTwin, bool) {
-	switch t {
-	case "sm_90a":
-		return HardwareTwin{Target: t, ComputeMajor: 9, ComputeMinor: 0}, true
-	case "sm_100a":
-		return HardwareTwin{Target: t, ComputeMajor: 10, ComputeMinor: 0, SupportsHardwareCvtE2M1ToF16: true}, true
-	case "sm_103a":
-		return HardwareTwin{Target: t, ComputeMajor: 10, ComputeMinor: 3, SupportsHardwareCvtE2M1ToF16: true}, true
-	case "sm_107a", "sm_107f":
-		return HardwareTwin{
-			Target:                       t,
-			ComputeMajor:                 10,
-			ComputeMinor:                 7,
-			SupportsLUTDecompressB:       true,
-			SupportsSyncRestrictReadA:    true,
-			SupportsHardwareCvtE2M1ToF16: true,
-		}, true
-	case "sm_120a":
-		return HardwareTwin{Target: t, ComputeMajor: 12, ComputeMinor: 0, SupportsHardwareCvtE2M1ToF16: true}, true
-	case "sm_121a":
-		return HardwareTwin{Target: t, ComputeMajor: 12, ComputeMinor: 1}, true
+	sm, err := cuda.ParseSM(t)
+	if err != nil {
+		return HardwareTwin{}, false
+	}
+	switch sm.Number() {
+	case 75, 80, 86, 89, 90, 100, 103, 107, 110, 120, 121:
 	default:
 		return HardwareTwin{}, false
 	}
+	twin := HardwareTwin{
+		Target:                       sm.Target(),
+		ComputeMajor:                 sm.Major,
+		ComputeMinor:                 sm.Minor,
+		SupportsHardwareCvtE2M1ToF16: devicetable.Ask(sm.Target(), "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent),
+	}
+	if sm.Major == 10 && sm.Minor == 7 {
+		twin.SupportsLUTDecompressB = true
+		twin.SupportsSyncRestrictReadA = true
+	}
+	return twin, true
 }
 
 // AutoDiscoverTarget maps a runtime GPU compute capability (major, minor) and
 // fabric/TMEM capability flags to the optimal [HardwareTwin].
 func AutoDiscoverTarget(major, minor int, hasNVLinkFabric, hasExclusiveTMEM bool) (HardwareTwin, error) {
+	sm := cuda.SM{Major: major, Minor: minor}
+	switch sm.Number() {
+	case 75, 80, 86, 89, 90, 100, 103, 107, 110, 120, 121:
+	default:
+		return HardwareTwin{}, fmt.Errorf("auto discover target: unsupported compute capability %d.%d", major, minor)
+	}
 	var target string
-	switch {
-	case major == 9 && minor == 0:
-		target = "sm_90a"
-	case major == 10 && minor == 0:
-		target = "sm_100a"
-	case major == 10 && minor == 3:
-		target = "sm_103a"
-	case major == 10 && minor == 7:
+	if major == 10 && minor == 7 {
 		if hasNVLinkFabric {
 			target = "sm_107f"
 		} else {
 			target = "sm_107a"
 		}
-	case major == 12 && minor == 0:
-		target = "sm_120a"
-	case major == 12 && minor == 1:
-		target = "sm_121a"
-	default:
-		return HardwareTwin{}, fmt.Errorf("auto discover target: unsupported compute capability %d.%d", major, minor)
+	} else {
+		target = sm.ArchAccelerated().Target()
 	}
 
 	twin, err := TwinForTarget(target)

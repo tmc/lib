@@ -19,13 +19,14 @@
 # gen-life.sh records lowering.sm121a.rr24.life.sass, the rr24 life-range
 # build for sm_121a, in a pinned CUDA 13.5 container.
 set -e
-: "${CUDA:=/usr/local/cuda}"
+: "${CUDA:=${CUDA_HOME:-/usr/local/cuda}}"
+: "${ARCH:=sm_121a}"
+ARCH_STEM=$(printf '%s' "$ARCH" | tr -d '_')
 BIN="$CUDA/bin"
 LLVM_BIN="${LLVM_BIN:-/usr/bin}"
 SRC=$(cd "$(dirname "$0")" && pwd)
 
-mkdir -p "$HOME/tmp"
-BUILD=$(mktemp -d "$HOME/tmp/cudalowering-fixtures.XXXXXX")
+BUILD=$(mktemp -d "${TMPDIR:-/tmp}/cudalowering-fixtures.XXXXXX")
 trap 'rm -rf "$BUILD"' EXIT HUP INT TERM
 mkdir -p "$BUILD"
 cp "$SRC"/*.cu "$BUILD"
@@ -41,9 +42,9 @@ cd "$BUILD"
 "$BIN/nvdisasm" -c --print-life-ranges --life-range-mode count rr24.cubin \
 	> "$SRC/lowering.sm90.rr24.life.sass"
 
-"$BIN/nvcc" -lineinfo -ptx -arch=sm_121a lowering.cu -o "$SRC/lowering.sm121a.ptx"
-"$BIN/ptxas" -arch=sm_121a -lineinfo "$SRC/lowering.sm121a.ptx" -o lowering121a.cubin
-"$BIN/nvdisasm" -c lowering121a.cubin > "$SRC/lowering.sm121a.sass"
+"$BIN/nvcc" -lineinfo -ptx -arch="$ARCH" lowering.cu -o "$SRC/lowering.${ARCH_STEM}.ptx"
+"$BIN/ptxas" -arch="$ARCH" -lineinfo "$SRC/lowering.${ARCH_STEM}.ptx" -o "lowering.${ARCH_STEM}.cubin"
+"$BIN/nvdisasm" -c "lowering.${ARCH_STEM}.cubin" > "$SRC/lowering.${ARCH_STEM}.sass"
 
 "$BIN/nvcc" -lineinfo -ptx -arch=sm_90 other.cu -o "$SRC/other.sm90.ptx"
 "$BIN/ptxas" -arch=sm_90 -lineinfo "$SRC/other.sm90.ptx" -o other.cubin

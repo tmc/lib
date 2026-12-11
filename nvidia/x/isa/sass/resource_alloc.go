@@ -37,7 +37,7 @@ const (
 // CaveAllocRequest specifies the scratch resources a cave requires and the
 // kernel's current resource configuration.
 type CaveAllocRequest struct {
-	Arch            Arch // Target architecture; empty defaults to SM121a.
+	Arch            Arch // Target architecture (required; empty returns cuda.ErrUnsupported).
 	AttrRegCount    int  // Kernel's current EIATTR_REGCOUNT (0..255).
 	NeedGPRs        int  // Scratch GPRs required above AttrRegCount.
 	NeedPreds       int  // Scratch predicate registers (P0..P6) required.
@@ -122,11 +122,8 @@ func AllocateCaveResources(fn *Function, req CaveAllocRequest) (*CaveResources, 
 		return nil, fmt.Errorf("cudasass: nil function")
 	}
 	arch := req.Arch
-	if arch == "" {
-		arch = SM121a
-	}
 	if arch != SM121a {
-		return nil, fmt.Errorf("%w: cave resource allocation is calibrated for %s only, not %s", cudaerrors.ErrUnsupported, SM121a, arch)
+		return nil, fmt.Errorf("%w: cave resource allocation is calibrated for %s only, not %q", cudaerrors.ErrUnsupported, SM121a, arch)
 	}
 	if err := validateAllocRequest(req); err != nil {
 		return nil, err
@@ -373,11 +370,8 @@ func instructionRegisters(inst Instruction) []Register {
 // bumping AttrRegCount from oldRegCount to newRegCount on arch. If
 // threadsPerBlock <= 0, it defaults to 256 threads per block.
 func EstimateOccupancyDelta(arch Arch, oldRegCount, newRegCount, threadsPerBlock, sharedMemBytes int) (OccupancyDelta, error) {
-	if arch == "" {
-		arch = SM121a
-	}
 	if arch != SM121a {
-		return OccupancyDelta{}, fmt.Errorf("%w: occupancy estimation is calibrated for %s only, not %s", cudaerrors.ErrUnsupported, SM121a, arch)
+		return OccupancyDelta{}, fmt.Errorf("%w: occupancy estimation is calibrated for %s only, not %q", cudaerrors.ErrUnsupported, SM121a, arch)
 	}
 	if oldRegCount < 0 || oldRegCount > SM121aMaxGPRs || newRegCount < 0 || newRegCount > SM121aMaxGPRs {
 		return OccupancyDelta{}, fmt.Errorf("cudasass: register count (%d -> %d) out of range [0, %d]", oldRegCount, newRegCount, SM121aMaxGPRs)

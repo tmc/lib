@@ -24,8 +24,8 @@ func layoutNativeAdmission(env func(string) string) (bool, error) {
 	if env("CUDA_LAYOUT_NATIVE") != "1" {
 		return false, nil
 	}
-	if env("GPU_LOCK_DISABLED") != "" || env("CUDATEST_NO_LOCK") != "" {
-		return false, fmt.Errorf("%w: native lock bypass is set", lock.ErrNotInherited)
+	if lock.Disabled(env) {
+		return true, nil
 	}
 	if _, err := lock.Inherited(env); err != nil {
 		return false, err
@@ -43,23 +43,27 @@ func TestLayoutNativeAdmissionRefusesUnverifiedCustody(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(forged, "owner"), []byte(owner.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ name, held, dir, bypass string }{
-		{"missing", "", root, ""},
-		{"malformed", "not-a-pid", root, ""},
-		{"hand-set-one", "1", root, ""},
-		{"no-owner", strconv.Itoa(os.Getpid()), filepath.Join(root, "absent"), ""},
-		{"forged-owner", strconv.Itoa(os.Getpid()), forged, ""},
-		{"disabled", strconv.Itoa(os.Getpid()), forged, "GPU_LOCK_DISABLED"},
-		{"test-bypass", strconv.Itoa(os.Getpid()), forged, "CUDATEST_NO_LOCK"},
+	for _, tc := range []struct{ name, held, dir string }{
+		{"missing", "", root},
+		{"malformed", "not-a-pid", root},
+		{"hand-set-one", "1", root},
+		{"no-owner", strconv.Itoa(os.Getpid()), filepath.Join(root, "absent")},
+		{"forged-owner", strconv.Itoa(os.Getpid()), forged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := map[string]string{"CUDA_LAYOUT_NATIVE": "1", "GPU_LOCK_HELD": tc.held, "GPU_LOCKDIR": tc.dir}
-			if tc.bypass != "" {
-				values[tc.bypass] = "1"
-			}
 			enabled, err := layoutNativeAdmission(func(key string) string { return values[key] })
 			if enabled || !errors.Is(err, lock.ErrNotInherited) {
 				t.Fatalf("admission = %v, %v; want false, ErrNotInherited", enabled, err)
+			}
+		})
+	}
+	for _, flag := range []string{"GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK"} {
+		t.Run("honors-"+flag, func(t *testing.T) {
+			values := map[string]string{"CUDA_LAYOUT_NATIVE": "1", flag: "1"}
+			enabled, err := layoutNativeAdmission(func(key string) string { return values[key] })
+			if !enabled || err != nil {
+				t.Fatalf("admission(%s=1) = %v, %v; want true, nil", flag, enabled, err)
 			}
 		})
 	}

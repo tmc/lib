@@ -16,15 +16,11 @@ import (
 )
 
 func normNativeCapability(target string) (major, minor int, ok bool) {
-	switch target {
-	case "sm_90", "sm_90a":
-		return 9, 0, true
-	case "sm_100a":
-		return 10, 0, true
-	case "sm_121a":
-		return 12, 1, true
+	sm, err := cuda.ParseSM(target)
+	if err != nil {
+		return 0, 0, false
 	}
-	return 0, 0, false
+	return sm.Major, sm.Minor, true
 }
 
 func normNativeDeviceMatches(target string, major, minor int) bool {
@@ -38,7 +34,7 @@ func TestNativeNormQuantReference(t *testing.T) {
 	}
 	target := os.Getenv("CUDAQUANT_TARGET")
 	if _, _, ok := normNativeCapability(target); !ok {
-		t.Fatal("CUDAQUANT_TARGET must name sm_90, sm_90a, sm_100a or sm_121a")
+		t.Fatalf("CUDAQUANT_TARGET %q must name a valid SM target", target)
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAQUANT_DEVICE"))
 	if err != nil || ordinal < 0 {
@@ -46,7 +42,7 @@ func TestNativeNormQuantReference(t *testing.T) {
 	}
 	lockCtx, cancelLock := context.WithTimeout(context.Background(), time.Minute)
 	defer cancelLock()
-	lease, err := lock.Acquire(lockCtx, lock.WithLabel(t.Name()))
+	lease, err := lock.Ensure(lockCtx, lock.WithLabel(t.Name()))
 	if err != nil {
 		t.Fatal(err)
 	}

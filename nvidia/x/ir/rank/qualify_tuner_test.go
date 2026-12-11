@@ -82,6 +82,27 @@ ptxas info    : Used 120 registers, 1024 bytes smem, 384 bytes cmem[0]
 	if len(rejected) != 4 {
 		t.Fatalf("len(rejected) = %d, want 4", len(rejected))
 	}
+
+	// Verify ResidentCTAsPerSMForArch uses devicetable per-SM limits rather than Hopper constants.
+	vLargeSmem := Variant{
+		Name:   "smem_128k",
+		Op:     "tile_gemm",
+		Launch: QualifyLaunch{Block: 256, Warps: 8, SharedBytes: 128 * 1024},
+	}
+	hCTAs, err := ResidentCTAsPerSMForArch(vLargeSmem, 64, 0, "sm_90a")
+	if err != nil || hCTAs != 1 {
+		t.Errorf("ResidentCTAsPerSMForArch(128KiB, sm_90a) = (%d, %v), want (1, nil)", hCTAs, err)
+	}
+	gbCTAs, err := ResidentCTAsPerSMForArch(vLargeSmem, 64, 0, "sm_121a")
+	if err != nil || gbCTAs != 0 {
+		t.Errorf("ResidentCTAsPerSMForArch(128KiB, sm_121a) = (%d, %v), want (0, nil)", gbCTAs, err)
+	}
+	if _, err := ResidentCTAsPerSMForArch(vLargeSmem, 64, 0, ""); err == nil {
+		t.Errorf("ResidentCTAsPerSMForArch(empty arch) succeeded, want error")
+	}
+	if _, err := ResidentCTAsPerSMForArch(vLargeSmem, 64, 0, "sm_999a"); err == nil {
+		t.Errorf("ResidentCTAsPerSMForArch(unknown arch) succeeded, want error")
+	}
 }
 
 func TestRankVariantsAndSelectByPairedTiming(t *testing.T) {

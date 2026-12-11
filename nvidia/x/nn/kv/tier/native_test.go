@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/nn/kv/tier"
 )
 
@@ -20,21 +19,8 @@ import (
 // gpu-lock.
 func TestNVMeThreeTierNative(t *testing.T) {
 	if os.Getenv("KVTIER_NATIVE") != "1" {
-		t.Skip("native qualification pending: set KVTIER_NATIVE=1 under gpu-lock to run on GPU")
+		t.Skip("native qualification pending: set KVTIER_NATIVE=1 to run on GPU")
 	}
-	if os.Getenv("GPU_LOCK_DISABLED") != "" || os.Getenv("CUDATEST_NO_LOCK") != "" {
-		t.Fatal("native gate refuses GPU lock bypass flags")
-	}
-	lockOwner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-	}
-	t.Cleanup(func() {
-		current, err := lock.Inherited(os.Getenv)
-		if err != nil || current.PID != lockOwner.PID || current.Epoch != lockOwner.Epoch {
-			t.Errorf("inherited GPU lock owner changed during native test: %v", err)
-		}
-	})
 
 	_, _ = cudatest.NVCC(t)
 

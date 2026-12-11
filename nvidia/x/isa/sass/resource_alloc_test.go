@@ -240,12 +240,17 @@ func TestAllocateCaveResources_RefusesPastArchLimit255(t *testing.T) {
 
 func TestAllocateCaveResources_RefusesUnsupportedArch(t *testing.T) {
 	fn := &cudasass.Function{Name: "k"}
-	_, err := cudasass.AllocateCaveResources(fn, cudasass.CaveAllocRequest{
-		Arch:         "sm_90",
-		AttrRegCount: 32,
-	})
-	if !errors.Is(err, cudaerrors.ErrUnsupported) {
-		t.Errorf("err = %v, want wrapping ErrUnsupported", err)
+	for _, arch := range []cudasass.Arch{"", "sm_90"} {
+		_, err := cudasass.AllocateCaveResources(fn, cudasass.CaveAllocRequest{
+			Arch:         arch,
+			AttrRegCount: 32,
+		})
+		if !errors.Is(err, cudaerrors.ErrUnsupported) {
+			t.Errorf("AllocateCaveResources(%q) err = %v, want wrapping ErrUnsupported", arch, err)
+		}
+		if _, err := cudasass.EstimateOccupancyDelta(arch, 32, 36, 256, 0); !errors.Is(err, cudaerrors.ErrUnsupported) {
+			t.Errorf("EstimateOccupancyDelta(%q) err = %v, want wrapping ErrUnsupported", arch, err)
+		}
 	}
 }
 
@@ -259,6 +264,7 @@ func TestAllocateCaveResources_UnclassifiedOpcodeAndSinks(t *testing.T) {
 	}
 
 	res, err := cudasass.AllocateCaveResources(fn, cudasass.CaveAllocRequest{
+		Arch:         cudasass.SM121a,
 		AttrRegCount: 8,
 		NeedGPRs:     2,
 		NeedPreds:    1,

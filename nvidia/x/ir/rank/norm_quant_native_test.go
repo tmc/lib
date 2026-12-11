@@ -139,8 +139,8 @@ func TestNativeNormQuantSearch(t *testing.T) {
 		t.Skip("CUDASEARCH_NORM_QUANT_NATIVE=1 requires scoped hardware authorization")
 	}
 	target := os.Getenv("CUDASEARCH_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("CUDASEARCH_TARGET must be sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("CUDASEARCH_TARGET must name a valid SM target: %v", err)
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDASEARCH_DEVICE"))
 	if err != nil || ordinal < 0 {
@@ -148,7 +148,7 @@ func TestNativeNormQuantSearch(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	lease, err := lock.Acquire(ctx, lock.WithLabel(t.Name()))
+	lease, err := lock.Ensure(ctx, lock.WithLabel(t.Name()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -313,10 +312,7 @@ func TestNativeMoEMegaSharedWeights(t *testing.T) {
 	if os.Getenv("MOE_MEGA_NATIVE") != "1" {
 		t.Skip("scoped native packet not requested")
 	}
-	pid, e := strconv.Atoi(os.Getenv("GPU_LOCK_HELD"))
-	if e != nil || pid <= 0 || os.Getenv("GPU_LOCK_DISABLED") != "" || os.Getenv("CUDATEST_NO_LOCK") != "" {
-		t.Fatal("real inherited gpu-lock required")
-	}
+	cudatest.EnsureLock(t)
 	dir, out := os.Getenv("MOE_MEGA_PACKET"), os.Getenv("MOE_MEGA_RESULTS")
 	if !filepath.IsAbs(dir) || !filepath.IsAbs(out) {
 		t.Fatal("absolute packet/results required")

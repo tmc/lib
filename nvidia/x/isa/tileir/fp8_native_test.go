@@ -1392,7 +1392,7 @@ func TestF4ViewRulesTileirasAndDevice(t *testing.T) {
 		}
 	}
 
-	tools, err := filepath.Glob("/usr/local/cuda-13.[345]/bin/tileiras")
+	tools, err := filepath.Glob("/usr/local/cuda-*/bin/tileiras")
 	if err != nil {
 		t.Fatal(err)
 	}

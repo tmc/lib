@@ -27,8 +27,8 @@ func compiledResourceAdmission(env func(string) string) (bool, error) {
 	if env == nil {
 		return false, fmt.Errorf("%w: no environment", lock.ErrNotInherited)
 	}
-	if env("GPU_LOCK_DISABLED") != "" || env("CUDATEST_NO_LOCK") != "" {
-		return false, fmt.Errorf("%w: compiled-resource fixture lock bypass is set", lock.ErrNotInherited)
+	if lock.Disabled(env) {
+		return true, nil
 	}
 	if env("GPU_LOCK_HELD") == "" {
 		return false, nil
@@ -42,7 +42,7 @@ func compiledResourceAdmission(env func(string) string) (bool, error) {
 func TestCompiledResourceAdmissionAbsent(t *testing.T) {
 	enabled, err := compiledResourceAdmission(func(key string) string {
 		switch key {
-		case "GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK", "GPU_LOCK_HELD":
+		case "GPU_LOCK_REQUIRE", "GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK", "SLURM_JOB_ID", "KUBERNETES_SERVICE_HOST", "GPU_LOCK_HELD":
 			return ""
 		default:
 			t.Fatalf("absent opt-in inspected %q", key)
@@ -59,33 +59,32 @@ func TestCompiledResourceAdmissionRefuses(t *testing.T) {
 		t.Fatalf("nil admission = %v, %v", enabled, err)
 	}
 	for _, tc := range []struct {
-		name   string
-		held   string
-		bypass string
-		value  string
+		name string
+		held string
 	}{
 		{name: "malformed", held: "not-a-holder"},
 		{name: "negative", held: "-1"},
 		{name: "zero", held: "0"},
 		{name: "legacy-one", held: "1"},
 		{name: "unknown-owner", held: strconv.Itoa(os.Getppid())},
-		{name: "gpu-disabled-one", held: "1", bypass: "GPU_LOCK_DISABLED", value: "1"},
-		{name: "gpu-disabled-zero", held: "1", bypass: "GPU_LOCK_DISABLED", value: "0"},
-		{name: "test-no-lock-one", held: "1", bypass: "CUDATEST_NO_LOCK", value: "1"},
-		{name: "test-no-lock-zero", held: "1", bypass: "CUDATEST_NO_LOCK", value: "0"},
-		{name: "bypass-without-held", bypass: "CUDATEST_NO_LOCK", value: "1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := map[string]string{
 				"GPU_LOCK_HELD": tc.held,
 				"GPU_LOCKDIR":   filepath.Join(t.TempDir(), "unknown-lock"),
 			}
-			if tc.bypass != "" {
-				values[tc.bypass] = tc.value
-			}
 			enabled, err := compiledResourceAdmission(func(key string) string { return values[key] })
 			if enabled || !errors.Is(err, lock.ErrNotInherited) {
 				t.Fatalf("admission = %v, %v; want false,ErrNotInherited", enabled, err)
+			}
+		})
+	}
+	for _, flag := range []string{"GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK"} {
+		t.Run("honors-"+flag, func(t *testing.T) {
+			values := map[string]string{flag: "1"}
+			enabled, err := compiledResourceAdmission(func(key string) string { return values[key] })
+			if !enabled || err != nil {
+				t.Fatalf("admission(%s=1) = %v, %v; want true,nil", flag, enabled, err)
 			}
 		})
 	}

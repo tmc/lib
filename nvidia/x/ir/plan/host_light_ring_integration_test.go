@@ -262,17 +262,14 @@ func hostLightNativeAdmission(env func(string) string) ([]string, error) {
 	if env == nil || env("LIB_HOST_LIGHT_NATIVE") != "1" {
 		return nil, errors.New("LIB_HOST_LIGHT_NATIVE=1 required")
 	}
-	for _, key := range []string{"GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK", "CUDATEST_FORCE_NO_LOCK"} {
-		if env(key) != "" {
-			return nil, fmt.Errorf("lock bypass %s refused", key)
-		}
-	}
 	ids := strings.Split(env("LIB_HOST_LIGHT_NATIVE_UUIDS"), ",")
 	if len(ids) != 2 || ids[0] == ids[1] || !hostLightUUID.MatchString(ids[0]) || !hostLightUUID.MatchString(ids[1]) {
 		return nil, errors.New("LIB_HOST_LIGHT_NATIVE_UUIDS must name two distinct physical GPU UUIDs")
 	}
-	if _, err := cudalock.Inherited(env); err != nil {
-		return nil, err
+	if !cudalock.Disabled(env) {
+		if _, err := cudalock.Inherited(env); err != nil {
+			return nil, err
+		}
 	}
 	return ids, nil
 }
@@ -304,9 +301,8 @@ func TestHostLightNativeAdmission(t *testing.T) {
 	}{
 		{name: "admitted host control", ok: true},
 		{name: "no opt-in", key: "LIB_HOST_LIGHT_NATIVE", value: ""},
-		{name: "GPU_LOCK_DISABLED", key: "GPU_LOCK_DISABLED", value: "1"},
-		{name: "CUDATEST_NO_LOCK", key: "CUDATEST_NO_LOCK", value: "1"},
-		{name: "CUDATEST_FORCE_NO_LOCK", key: "CUDATEST_FORCE_NO_LOCK", value: "1"},
+		{name: "GPU_LOCK_DISABLED", key: "GPU_LOCK_DISABLED", value: "1", ok: true},
+		{name: "CUDATEST_NO_LOCK", key: "CUDATEST_NO_LOCK", value: "1", ok: true},
 		{name: "one device", key: "LIB_HOST_LIGHT_NATIVE_UUIDS", value: "GPU-00000000-0000-0000-0000-000000000001"},
 		{name: "same device twice", key: "LIB_HOST_LIGHT_NATIVE_UUIDS", value: "GPU-00000000-0000-0000-0000-000000000001,GPU-00000000-0000-0000-0000-000000000001"},
 		{name: "ordinal not UUID", key: "LIB_HOST_LIGHT_NATIVE_UUIDS", value: "0,1"},

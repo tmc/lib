@@ -550,8 +550,10 @@ func ds4Units() []unit {
 					if err != nil {
 						return nil, err
 					}
-					// Record with the GB10 host's pinned CUDA 13.5 toolkit.
-					return append(opts, nvrtc.WithIncludePaths("/usr/local/cuda-13.5/targets/sbsa-linux/include")), nil
+					if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
+						opts = append(opts, nvrtc.WithIncludePaths(inc))
+					}
+					return opts, nil
 				},
 			},
 			kernels: []kernel{
@@ -639,9 +641,9 @@ func ds4DSparkUnits() []unit {
 		return &nvrtcProgram{name: name, headers: headers, options: func(arch string) ([]nvrtc.Option, error) {
 			opts := []nvrtc.Option{nvrtc.WithPhysicalArchTarget(arch)}
 			if toolkitHeaders {
-				// The native GB10 census uses CUDA_HOME=/usr/local/cuda-13.5.
-				// Its headers are distinct from the host's default toolkit.
-				opts = append(opts, nvrtc.WithIncludePaths("/usr/local/cuda-13.5/targets/sbsa-linux/include"))
+				if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
+					opts = append(opts, nvrtc.WithIncludePaths(inc))
+				}
 			}
 			return opts, nil
 		}}

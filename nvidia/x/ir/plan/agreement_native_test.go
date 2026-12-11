@@ -11,9 +11,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
-
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	cudaagreement "github.com/tmc/lib/nvidia/x/ir/plan"
 )
 
@@ -40,14 +38,12 @@ func newHarness(t *testing.T) *harness {
 	if os.Getenv("CUDAAGREEMENT_NATIVE") != "1" {
 		t.Skip("native qualification pending: set CUDAAGREEMENT_NATIVE=1 under gpu-lock")
 	}
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatalf("native agreement run requires an inherited GPU lock: %v", err)
-	}
+	lease := cudatest.EnsureLock(t)
+	owner := lease.Owner()
 	t.Logf("gpu lock: pid=%d host=%s label=%q", owner.PID, owner.Host, owner.Label)
 	target := os.Getenv("CUDAAGREEMENT_NATIVE_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("set CUDAAGREEMENT_NATIVE_TARGET to sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("set CUDAAGREEMENT_NATIVE_TARGET to a valid SM target: %v", err)
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAAGREEMENT_NATIVE_DEVICE"))
 	if err != nil || ordinal < 0 {

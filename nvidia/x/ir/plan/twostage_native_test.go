@@ -23,6 +23,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	cudagreen "github.com/tmc/lib/nvidia/x/cuda/graph"
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -595,12 +596,10 @@ func TestTwoStageChild(t *testing.T) {
 	if err := json.Unmarshal(data, &j); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("two-stage child requires an inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	target := os.Getenv("CUDAPLAN_NATIVE_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("set CUDAPLAN_NATIVE_TARGET to sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("set CUDAPLAN_NATIVE_TARGET to a valid SM target: %v", err)
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAPLAN_NATIVE_DEVICE"))
 	if err != nil || ordinal < 0 {

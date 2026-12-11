@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // IdiomKind identifies a class of sub-byte PTX/SASS micro-idioms to synthesize
@@ -137,13 +139,7 @@ func isValidTarget(target string) bool {
 }
 
 func supportsHardwareE2M1CVT(target string) bool {
-	switch target {
-	case "sm_100a", "sm_103a", "sm_107a", "sm_107f", "sm_120a":
-		return true
-	default:
-		// sm_90a and sm_121a (DGX Spark GB10) lack native cvt.rn.f16x2.e2m1x2 hardware.
-		return false
-	}
+	return devicetable.Ask(target, "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent)
 }
 
 func supportsPTX94Rubin(target string) bool {

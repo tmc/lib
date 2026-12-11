@@ -15,7 +15,8 @@ import (
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	irgraph "github.com/tmc/lib/nvidia/x/ir/graph"
 	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
 	nnref "github.com/tmc/lib/nvidia/x/nn/ref"
@@ -128,17 +129,15 @@ func (f nativeBackwardFixture) checkRequirements(plan *cudaplan.ExecutablePlan) 
 
 func nativeBackwardDevice(t *testing.T) (int, string) {
 	t.Helper()
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	lease := cudatest.EnsureLock(t)
+	owner := lease.Owner()
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAAUTOGRAD_NATIVE_DEVICE"))
 	if err != nil || ordinal < 0 {
 		t.Fatal("set CUDAAUTOGRAD_NATIVE_DEVICE to an explicit ordinal")
 	}
 	target := os.Getenv("CUDAAUTOGRAD_NATIVE_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("set CUDAAUTOGRAD_NATIVE_TARGET to sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("set CUDAAUTOGRAD_NATIVE_TARGET to a valid SM target: %v", err)
 	}
 	t.Logf("lease_pid=%d lease_label=%q device=%d target=%s", owner.PID, owner.Label, ordinal, target)
 	return ordinal, target

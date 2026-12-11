@@ -42,7 +42,7 @@ func newNativeRig(t *testing.T, gate, what string) *nativeRig {
 	}
 	target := os.Getenv("CUDAQUANT_TARGET")
 	if _, _, ok := normNativeCapability(target); !ok {
-		t.Fatal("CUDAQUANT_TARGET must name sm_90, sm_90a, sm_100a or sm_121a")
+		t.Fatalf("CUDAQUANT_TARGET %q must name a valid SM target", target)
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAQUANT_DEVICE"))
 	if err != nil || ordinal < 0 {
@@ -50,7 +50,7 @@ func newNativeRig(t *testing.T, gate, what string) *nativeRig {
 	}
 	lockCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	lease, err := lock.Acquire(lockCtx, lock.WithLabel(t.Name()))
+	lease, err := lock.Ensure(lockCtx, lock.WithLabel(t.Name()))
 	if err != nil {
 		t.Fatal(err)
 	}

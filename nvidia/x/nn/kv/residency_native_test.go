@@ -5,13 +5,11 @@ package kv_test
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	nnkv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
@@ -19,22 +17,7 @@ import (
 // source is compiled by host gates; native execution requires its own admitted
 // target/lease tuple. No overlap, timing or HBM-allocation reclamation is claimed.
 func TestResidencyNativeRoundTrip(t *testing.T) {
-	lockOwner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatalf("native residency requires canonical inherited GPU ownership: %v", err)
-	}
-	if os.Getenv("GPU_LOCK_DISABLED") != "" || os.Getenv("CUDATEST_NO_LOCK") != "" {
-		t.Fatal("native residency refuses GPU lock bypass flags")
-	}
-	// Register first so this check runs after all native-resource and nested
-	// Require cleanup. Owner is borrowed metadata, not a handle to release.
-	t.Cleanup(func() {
-		current, err := lock.Inherited(os.Getenv)
-		if err != nil || current.PID != lockOwner.PID || current.Host != lockOwner.Host || current.Epoch != lockOwner.Epoch || current.Label != lockOwner.Label || !current.At.Equal(lockOwner.At) {
-			t.Errorf("native residency inherited owner changed during scope: %v", err)
-		}
-	})
-	dev := cudatest.Require(t)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 	pc, err := nnkv.NewPagedCache(dev, 2, 1, 2, 2, 4)
 	if pc != nil {
 		t.Cleanup(func() {
