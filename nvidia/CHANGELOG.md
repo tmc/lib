@@ -4,6 +4,68 @@ All notable changes to `github.com/tmc/lib/nvidia` are documented in this file.
 Versioning and compatibility rules are defined in [VERSIONING.md](VERSIONING.md)
 and [doc.go](doc.go).
 
+## v0.1.3
+
+Host-verified portability, GPU locking, and concurrency/FFI release for
+`github.com/tmc/lib/nvidia` (zero public API changes across the 36 generated
+binding packages).
+
+### Accelerator-agnostic CUDA & device targets
+
+- Added `x/cuda` foundation primitives: `SM` (`ParseSM`, `ArchAccelerated`,
+  `AtLeast`, `Family`, `MinPTXVersion`, `Device.SM`), 3-tier `MemoryModel`
+  (`Discrete`, `CoherentC2C`, `Integrated`), `DeviceCaps` (`Device.Caps`,
+  `HasHMM`, `ConcurrentManaged`), and `PeerLink`/`PeerTopology`.
+- Added `x/host/sys.LookCUDATool` / `sys.ErrToolNotFound` (searching
+  versioned `/usr/local/cuda-*` installs newest-first) and
+  `x/isa/devicetable` one-table lint (`onetable_lint_test.go`),
+  `cvt_f16x2_e2m1x2` feature probe, and probed GB10 `clusterSizeOptin=12`.
+- Generalized SM/capability gates, ELF `EFlagsFor` (`internal/nvdisasmoracle`),
+  CUPTI unified-memory counters (`cupti_memory.h`), and replay custody checks
+  (`internal/replayartifact`) across `x/{compile,ir,isa,nn,tile,obs}` and
+  `nvjitlink`.
+
+### Portable GPU lock & test admission
+
+- Updated `x/cuda/lock` with portable lock directories (`$GPU_LOCKDIR`,
+  `$XDG_RUNTIME_DIR/cuda-gpu-lock/lock`, or uid-owned `0700`
+  `$TMPDIR/cuda-gpu-lock-<uid>/lock`), `<dir>.lease` `flock(2)` crash
+  reclamation, `WithDevices`, `WithHostExclusive`, `Handle.Dirs`, `Disabled`,
+  `Ensure`, and host-wide `Inherited` authorization across
+  `CUDA_VISIBLE_DEVICES` children without self-deadlock.
+- Updated `x/cuda/cudatest` with two-tier admission helpers: Tier-1
+  (`RequireOwned`, `EnsureLock`, `IsolateCache`, `DeviceArchFor`,
+  `ExactCompute`, `RequireFeature`, `RequireMemoryModel`) and Tier-2
+  (`RequireBenchmarkOwned`, NVML `CheckDeviceIdle`).
+
+### Sentinels, FFI/concurrency fixes & release gates
+
+- Exported typed sentinel errors (`cuda.ErrUnsupported`,
+  `cuda.ErrHardwarePending`, `hotswap.ErrNoCheckConfigured`,
+  `hostemu.ErrCompile`, `hostemu.ErrDeviceFault`) and switched `x/obs`
+  (`cudas2r`, `cudapmreg`, `cudapmpred`, `diag/mioprobe`),
+  `autonomous_pipeline`, `flight_bucket`, `hostemu_stage`, and
+  `hotreload/ratchet.IsContextPoisonError` to `errors.Is` and runtime
+  SASS/observability admission.
+- Fixed `x/cuda` `registerHost` GC retention of host `[]byte` across
+  `cuMemHostRegister` lifetime, added a `-race` regression test for
+  concurrent `Upgrader.snapshotForHandoff` and `MappedSlab.Close` in
+  `x/cuda/handoff` (extending the `vmmarena`, `handoff`, and `nvtx` fixes
+  landed in `v0.1.1`), and ensured deferred closes/finalizers run before
+  `os.Exit`.
+- Added `internal/cmd/hostgate` zero-GPU portability ratchet
+  (`portability_allowlist.txt` with hard-banned rule enforcement and stale-entry
+  checks), `race/nvidia` tier, and `scripts/modules.txt` / `scripts/gowork.sh`
+  release plumbing.
+
+### Packaging & scope notes
+
+- `nvidia/x/cmd` remains untagged (`v0.1.3` covers `github.com/tmc/lib/nvidia`;
+  `x/cmd` tagging awaits `v0.2.0`).
+- `x/ir/lower.TestGoldenCensus` (`*.census.json`) and
+  `x/compile/budget.TestKernelBudgets` (`testdata/census.jsonl`) remain
+  `nvcc`/Docker CUDA 13.5-gated for fixture regeneration.
+
 ## v0.1.2
 
 CI, dependency, and cross-architecture test-fix release for
