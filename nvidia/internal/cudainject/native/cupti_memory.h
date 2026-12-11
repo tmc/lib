@@ -122,11 +122,7 @@ static void mem_track_stream_capture(CUpti_CallbackDomain domain, CUpti_Callback
 static int um_enable_result = -1;
 static int um_results[4] = {-1, -1, -1, -1};
 static const char *um_state = "off";
-#if defined(__aarch64__) || defined(_M_ARM64)
-static const char *um_architecture_policy = "unsupported_arm";
-#else
 static const char *um_architecture_policy = "permitted";
-#endif
 static const char *um_layout_check = "unprobed";
 static const CUpti_ActivityUnifiedMemoryCounterKind um_kinds[4] = {
  CUPTI_ACTIVITY_UNIFIED_MEMORY_COUNTER_KIND_BYTES_TRANSFER_HTOD,
@@ -160,15 +156,6 @@ static void configure_memory_activity(uint32_t runtime_version, memory_size_quer
   if (result == CUPTI_SUCCESS) supported++;
  }
  if (supported == 0) { um_state = "configuration_refused"; return; }
-#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(CUDAPROF_TEST_ALLOW_UM)
- /* Record measured configuration results separately from the ARM policy. */
- for (unsigned i = 0; i < 4; i++) if (um_results[i] == 0) {
-  CUpti_ActivityUnifiedMemoryCounterConfig config = {0};
-  config.scope = CUPTI_ACTIVITY_UNIFIED_MEMORY_COUNTER_SCOPE_PROCESS_ALL_DEVICES;
-  config.kind = um_kinds[i]; config.enable = 0; (void)configure(&config, 1);
- }
- um_state = "architecture_unsupported"; return;
-#endif
  CUptiResult enabled = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER);
  um_enable_result = (int)enabled;
  if (enabled != CUPTI_SUCCESS) { um_state = "activity_enable_refused"; return; }

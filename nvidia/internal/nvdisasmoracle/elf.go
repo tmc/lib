@@ -8,12 +8,44 @@ import (
 	"strings"
 )
 
-// CUDA ELF64 header constants accepted by nvdisasm for sm_121a.
+// CUDA ELF64 header constants accepted by nvdisasm.
 const (
 	OSABICUDA    uint8  = 0x41
 	ABIVersion1  uint8  = 1
 	EFlagsSM121a uint32 = 0x7908
 )
+
+// EFlags maps CUDA SM targets (Turing through Blackwell) to the ELF e_flags
+// value used with [OSABICUDA] and [ABIVersion1] in [WrapCUBIN]. Bits 8-15
+// encode the SM number and bit 3 (0x08) marks architecture-accelerated ("a")
+// targets.
+var EFlags = map[string]uint32{
+	"sm_75":   0x4b00,
+	"sm_80":   0x5000,
+	"sm_86":   0x5600,
+	"sm_89":   0x5900,
+	"sm_90":   0x5a00,
+	"sm_90a":  0x5a08,
+	"sm_100":  0x6400,
+	"sm_100a": 0x6408,
+	"sm_103":  0x6700,
+	"sm_103a": 0x6708,
+	"sm_120":  0x7800,
+	"sm_120a": 0x7808,
+	"sm_121":  0x7900,
+	"sm_121a": EFlagsSM121a,
+}
+
+// EFlagsFor returns the ELF e_flags value for a CUDA SM target name such as
+// "sm_90a" or "SM121a".
+func EFlagsFor(target string) (uint32, bool) {
+	key := strings.ToLower(strings.TrimSpace(target))
+	if strings.HasPrefix(key, "sm") && !strings.HasPrefix(key, "sm_") {
+		key = "sm_" + key[2:]
+	}
+	flags, ok := EFlags[key]
+	return flags, ok
+}
 
 const stoCUDAEntry = 0x10
 

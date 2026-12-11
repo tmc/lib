@@ -78,6 +78,7 @@ func writeCustodyFile(t *testing.T, dir, name, text string) {
 }
 
 func TestLegacyCustody(t *testing.T) {
+	t.Setenv("GPU_LOCK_DISABLED", "")
 	const original = "pid=71 host=example label=run epoch=1795730000 at=2026-11-26T15:00:00-08:00"
 	const group = " pgid=72"
 	uuid := DeviceUUID([16]byte{1})
@@ -141,5 +142,210 @@ func TestLegacyCustody(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestCustodyTargets(t *testing.T) {
+	const lease = "pid=71 host=node0 label=run-t epoch=1795730000 at=2026-11-26T15:00:00-08:00 pgid=72"
+	uuid := DeviceUUID([16]byte{0x42})
+
+	for _, tc := range []struct {
+		target string
+		cc     string
+	}{
+		{"sm_75", "7.5"},
+		{"sm_80", "8.0"},
+		{"sm_86", "8.6"},
+		{"sm_89", "8.9"},
+		{"sm_90", "9.0"},
+		{"sm_90a", "9.0"},
+		{"sm_100", "10.0"},
+		{"sm_100a", "10.0"},
+		{"sm_100f", "10.0"},
+		{"sm_103", "10.3"},
+		{"sm_103a", "10.3"},
+		{"sm_103f", "10.3"},
+		{"sm_120", "12.0"},
+		{"sm_120a", "12.0"},
+		{"sm_120f", "12.0"},
+		{"sm_121", "12.1"},
+		{"sm_121a", "12.1"},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			run := t.TempDir()
+			writeCustodyFile(t, run, "owner.txt", lease+" token=<redacted>\n")
+			writeCustodyFile(t, run, "job-pgid.txt", "72\n")
+			writeCustodyFile(t, run, "device-before-lock.csv", uuid+", NVIDIA GPU, "+tc.cc+", 580.1, 100 MiB, 100 MiB\n")
+			c, err := ReadCustody(filepath.Join(run, "case"), tc.target)
+			if err != nil {
+				t.Fatalf("ReadCustody(%q): %v", tc.target, err)
+			}
+			if err := c.Check(lease, uuid, true); err != nil {
+				t.Fatalf("Check(%q): %v", tc.target, err)
+			}
+		})
+	}
+
+	for _, bad := range []string{"", "sm_", "sm_9", "sm_09", "sm_121b", "compute_90", "sm_90 ", "9.0"} {
+		t.Run("reject_"+bad, func(t *testing.T) {
+			run := t.TempDir()
+			if _, err := ReadCustody(filepath.Join(run, "case"), bad); err == nil {
+				t.Fatalf("ReadCustody(%q) unexpectedly succeeded", bad)
+			}
+		})
+	}
+}
+
+func TestCustodyMultiGPU(t *testing.T) {
+	const lease = "pid=71 host=dgx-h100 label=multi epoch=1795730000 at=2026-11-26T15:00:00-08:00 pgid=72"
+	gpu0 := DeviceUUID([16]byte{0x10})
+	gpu1 := DeviceUUID([16]byte{0x11})
+	gpuOther := DeviceUUID([16]byte{0x99})
+
+	t.Run("homogeneous_multi_gpu", func(t *testing.T) {
+		run := t.TempDir()
+		writeCustodyFile(t, run, "owner.txt", lease+" token=<redacted>\n")
+		writeCustodyFile(t, run, "job-pgid.txt", "72\n")
+		csvData := gpu0 + ", NVIDIA H100, 9.0, 580.1, 80000 MiB, 80000 MiB\n" +
+			gpu1 + ", NVIDIA H100, 9.0, 580.1, 80000 MiB, 80000 MiB\n"
+		writeCustodyFile(t, run, "device-before-lock.csv", csvData)
+
+		c, err := ReadCustody(filepath.Join(run, "case"), "sm_90a")
+		if err != nil {
+			t.Fatalf("ReadCustody: %v", err)
+		}
+		if err := c.Check(lease, gpu0, true); err != nil {
+			t.Errorf("Check(gpu0): %v", err)
+		}
+		if err := c.Check(lease, gpu1, true); err != nil {
+			t.Errorf("Check(gpu1): %v", err)
+		}
+		if err := c.Check(lease, gpuOther, true); err == nil {
+			t.Error("Check(unrecorded gpu) unexpectedly succeeded")
+		}
+	})
+
+	t.Run("heterogeneous_multi_gpu", func(t *testing.T) {
+		run := t.TempDir()
+		writeCustodyFile(t, run, "owner.txt", lease+" token=<redacted>\n")
+		writeCustodyFile(t, run, "job-pgid.txt", "72\n")
+		csvData := gpu0 + ", NVIDIA L40S, 8.9, 580.1, 46068 MiB, 46068 MiB\n" +
+			gpu1 + ", NVIDIA RTX 5090, 12.0, 580.1, 32607 MiB, 32607 MiB\n"
+		writeCustodyFile(t, run, "device-before-lock.csv", csvData)
+
+		c, err := ReadCustody(filepath.Join(run, "case"), "sm_120a")
+		if err != nil {
+			t.Fatalf("ReadCustody: %v", err)
+		}
+		if err := c.Check(lease, gpu1, true); err != nil {
+			t.Errorf("Check(matching gpu1): %v", err)
+		}
+		if err := c.Check(lease, gpu0, true); err == nil {
+			t.Error("Check(wrong-capability gpu0) unexpectedly succeeded")
+		}
+	})
+
+	t.Run("malformed_row_rejected", func(t *testing.T) {
+		run := t.TempDir()
+		writeCustodyFile(t, run, "owner.txt", lease+" token=<redacted>\n")
+		writeCustodyFile(t, run, "job-pgid.txt", "72\n")
+		csvData := gpu0 + ", NVIDIA H100, 9.0, 580.1, 80000 MiB, 80000 MiB\n" +
+			"not-a-uuid, NVIDIA H100, 9.0, 580.1, 80000 MiB, 80000 MiB\n"
+		writeCustodyFile(t, run, "device-before-lock.csv", csvData)
+
+		if _, err := ReadCustody(filepath.Join(run, "case"), "sm_90"); err == nil {
+			t.Fatal("ReadCustody unexpectedly accepted malformed UUID row")
+		}
+	})
+}
+
+func TestCustodyStructuredLeaseMetadata(t *testing.T) {
+	t.Setenv("GPU_LOCK_DISABLED", "")
+	const owner = "pid=71 host=example label=run epoch=1795730000 at=2026-11-26T15:00:00-08:00"
+	uuid := DeviceUUID([16]byte{0x22})
+
+	for _, tc := range []struct {
+		name      string
+		leaseJSON string
+		extraFile string
+		extraData string
+		wantErr   string
+	}{
+		{
+			name:      "valid_released",
+			leaseJSON: `{"label":"run","released":true,"exit_code":0}`,
+		},
+		{
+			name:      "disabled_flag",
+			leaseJSON: `{"disabled":true}`,
+		},
+		{
+			name:      "nonzero_exit",
+			leaseJSON: `{"label":"run","released":true,"exit_code":2}`,
+			wantErr:   "nonzero GPU lease exit",
+		},
+		{
+			name:      "not_released",
+			leaseJSON: `{"label":"run","released":false,"exit_code":0}`,
+			wantErr:   "matching GPU lease release",
+		},
+		{
+			name:      "wrong_label",
+			leaseJSON: `{"label":"other","released":true,"exit_code":0}`,
+			wantErr:   "matching GPU lease release",
+		},
+		{
+			name:      "invalid_json",
+			leaseJSON: `{not json`,
+			wantErr:   "invalid lease.json",
+		},
+		{
+			name:      "nonempty_survivors_rejected",
+			leaseJSON: `{"label":"run","released":true,"exit_code":0}`,
+			extraFile: "group-survivors.txt",
+			extraData: "72\n",
+			wantErr:   "process closure",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := t.TempDir()
+			writeCustodyFile(t, run, "owner.txt", owner+" token=<redacted>\n")
+			writeCustodyFile(t, run, "job-pgid.txt", "72\n")
+			writeCustodyFile(t, run, "device-before-lock.csv", uuid+", NVIDIA H100, 9.0, 580.1, 80000 MiB, 80000 MiB\n")
+			writeCustodyFile(t, run, "lease.json", tc.leaseJSON)
+			if tc.extraFile != "" {
+				writeCustodyFile(t, run, tc.extraFile, tc.extraData)
+			}
+			c, err := ReadCustody(filepath.Join(run, "case"), "sm_90a")
+			if err != nil {
+				t.Fatalf("ReadCustody: %v", err)
+			}
+			err = c.Check(owner, uuid, true)
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("Check = %v, want nil", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("Check = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestCustodyLockDisabledEnv(t *testing.T) {
+	t.Setenv("GPU_LOCK_DISABLED", "1")
+	const owner = "pid=71 host=example label=run epoch=1795730000 at=2026-11-26T15:00:00-08:00"
+	uuid := DeviceUUID([16]byte{0x33})
+
+	run := t.TempDir()
+	writeCustodyFile(t, run, "owner.txt", owner+" token=<redacted>\n")
+	writeCustodyFile(t, run, "job-pgid.txt", "72\n")
+	writeCustodyFile(t, run, "device-before-lock.csv", uuid+", NVIDIA A100, 8.0, 580.1, 80000 MiB, 80000 MiB\n")
+
+	c, err := ReadCustody(filepath.Join(run, "case"), "sm_80")
+	if err != nil {
+		t.Fatalf("ReadCustody: %v", err)
+	}
+	if err := c.Check(owner, uuid, true); err != nil {
+		t.Fatalf("Check with GPU_LOCK_DISABLED=1: %v", err)
 	}
 }

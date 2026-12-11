@@ -83,6 +83,69 @@ func TestWrapCUBIN(t *testing.T) {
 	}
 }
 
+func TestEFlags(t *testing.T) {
+	want := []struct {
+		target string
+		flags  uint32
+	}{
+		{"sm_75", 0x4b00},
+		{"sm_80", 0x5000},
+		{"sm_86", 0x5600},
+		{"sm_89", 0x5900},
+		{"sm_90", 0x5a00},
+		{"sm_90a", 0x5a08},
+		{"sm_100", 0x6400},
+		{"sm_100a", 0x6408},
+		{"sm_103", 0x6700},
+		{"sm_103a", 0x6708},
+		{"sm_120", 0x7800},
+		{"sm_120a", 0x7808},
+		{"sm_121", 0x7900},
+		{"sm_121a", nvdisasmoracle.EFlagsSM121a},
+	}
+	if len(nvdisasmoracle.EFlags) != len(want) {
+		t.Fatalf("len(EFlags) = %d, want %d", len(nvdisasmoracle.EFlags), len(want))
+	}
+
+	nop := nvdisasmoracle.EncodeWord(0x0000000000007918, 0x000fc00000000000)
+	for _, tc := range want {
+		t.Run(tc.target, func(t *testing.T) {
+			got, ok := nvdisasmoracle.EFlags[tc.target]
+			if !ok || got != tc.flags {
+				t.Fatalf("EFlags[%q] = (%#x, %v), want (%#x, true)", tc.target, got, ok, tc.flags)
+			}
+			for _, alias := range []string{
+				tc.target,
+				strings.ToUpper(tc.target),
+				strings.Replace(tc.target, "_", "", 1),
+				" " + strings.ToUpper(strings.Replace(tc.target, "_", "", 1)) + " ",
+			} {
+				if f, ok := nvdisasmoracle.EFlagsFor(alias); !ok || f != tc.flags {
+					t.Errorf("EFlagsFor(%q) = (%#x, %v), want (%#x, true)", alias, f, ok, tc.flags)
+				}
+			}
+			cubin, err := nvdisasmoracle.WrapCUBIN(got, "kern", nop[:])
+			if err != nil {
+				t.Fatalf("WrapCUBIN(%#x): %v", got, err)
+			}
+			if gotFlags := binary.LittleEndian.Uint32(cubin[48:52]); gotFlags != tc.flags {
+				t.Errorf("cubin e_flags = %#x, want %#x", gotFlags, tc.flags)
+			}
+			ef, err := host_elf.OpenCubin(bytes.NewReader(cubin))
+			if err != nil {
+				t.Fatalf("OpenCubin(%s): %v", tc.target, err)
+			}
+			ef.Close()
+		})
+	}
+
+	for _, bad := range []string{"", "sm_50", "sm_80a", "sm_99", "compute_90", "sm_121b"} {
+		if f, ok := nvdisasmoracle.EFlagsFor(bad); ok {
+			t.Errorf("EFlagsFor(%q) = (%#x, true), want false", bad, f)
+		}
+	}
+}
+
 func TestFromEnv(t *testing.T) {
 	t.Setenv(nvdisasmoracle.EnvCommand, "")
 	if o, ok := nvdisasmoracle.FromEnv(); ok || o != nil {

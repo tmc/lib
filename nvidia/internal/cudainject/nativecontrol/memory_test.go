@@ -14,7 +14,7 @@ import (
 )
 
 func TestUnifiedMemoryCollection(t *testing.T) {
-	bin := controlBinary(t, "-DCUPTI_API_VERSION=28", "-DCUDAPROF_TEST_ALLOW_UM=1")
+	bin := controlBinary(t, "-DCUPTI_API_VERSION=28")
 	for _, tt := range []struct {
 		name, result, state string
 		count               int
@@ -79,15 +79,16 @@ func TestUnifiedMemoryCollection(t *testing.T) {
 				}
 				var capability struct {
 					UM struct {
-						State     string `json:"state"`
-						Results   []int  `json:"native_configuration_results"`
-						Residency bool   `json:"residency_observed"`
+						State              string `json:"state"`
+						ArchitecturePolicy string `json:"architecture_policy"`
+						Results            []int  `json:"native_configuration_results"`
+						Residency          bool   `json:"residency_observed"`
 					} `json:"unified_memory"`
 				}
 				if err := json.Unmarshal(record.Payload, &capability); err != nil {
 					t.Fatal(err)
 				}
-				if capability.UM.State != tt.state || capability.UM.Residency || len(capability.UM.Results) != 4 {
+				if capability.UM.State != tt.state || capability.UM.ArchitecturePolicy != "permitted" || capability.UM.Residency || len(capability.UM.Results) != 4 {
 					t.Fatalf("capability = %+v", capability)
 				}
 				found = true
