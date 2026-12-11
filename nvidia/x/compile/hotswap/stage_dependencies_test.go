@@ -3,7 +3,6 @@ package hotswap
 import (
 	"context"
 	"io"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -46,9 +45,6 @@ func TestQualifiedStageRetainsKernelGenerations(t *testing.T) {
 		Functions: []StageFunction{{Name: "compute", Kernel: "kernel"}},
 	}
 	flags := []string{"-g0"}
-	if runtime.GOOS == "darwin" {
-		flags = append(flags, "-Wl,-install_name,@rpath/dependencies.so")
-	}
 	const code = `int stage(struct stage_ctx *ctx) {
  return ctx->function_count == 1 && ctx->buffer_count == 1 &&
         (uintptr_t)ctx->functions[0].handle == ctx->buffers[0].pointer ? 0 : 71;

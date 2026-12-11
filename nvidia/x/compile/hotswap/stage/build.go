@@ -158,7 +158,7 @@ func (b *Builder) Build(ctx context.Context, source Source) (*Artifact, error) {
 	if source.CUDA {
 		args = append(args, "-shared", "-Xcompiler=-fPIC", "-std=c++17")
 	} else if runtime.GOOS == "darwin" {
-		args = append(args, "-dynamiclib", "-fPIC", "-Werror", "-std=c11")
+		args = append(args, "-dynamiclib", "-fPIC", "-Werror", "-std=c11", "-Wl,-install_name,@rpath/stage.so")
 	} else {
 		args = append(args, "-shared", "-fPIC", "-Werror", "-std=c11")
 	}

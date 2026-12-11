@@ -111,9 +111,6 @@ func TestQualifiedStageActualHostEndpoint(t *testing.T) {
 int stage(struct stage_ctx *ctx) { return ctx && fixture_version > 0 ? 0 : 88; }`,
 		Flags: []string{"-g0", "-DVERSION=1"},
 	}
-	if runtime.GOOS == "darwin" {
-		source.Flags = append(source.Flags, "-Wl,-install_name,@rpath/qualification-endpoint.so")
-	}
 	updated := stage.Source{Code: source.Code, Flags: append([]string(nil), source.Flags...)}
 	updated.Flags[1] = "-DVERSION=2"
 	approve := func(compiled stage.Source) (StageQualification, string) {

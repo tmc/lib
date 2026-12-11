@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,9 +17,6 @@ func TestQualifiedStagePreservesRequestsAcrossPublication(t *testing.T) {
 	ctx := t.Context()
 	spec := StageSpec{HostOnly: true}
 	flags := []string{"-DBUILD_ID=1", "-g0"}
-	if runtime.GOOS == "darwin" {
-		flags = append(flags, "-Wl,-install_name,@rpath/qualification.so")
-	}
 	loadMarker := filepath.Join(t.TempDir(), "loaded")
 	code := fmt.Sprintf(`#include <stdio.h>
 #if BUILD_ID == 2
