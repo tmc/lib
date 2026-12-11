@@ -16,6 +16,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 )
 
 func runCounterGEMVOptimizer(o counterGEMVOptions, out io.Writer) (err error) {
@@ -128,7 +129,7 @@ func readOptimizerGEMVCubin(path, allow string) ([]byte, error) {
 	if digest != digests[0] && digest != digests[1] {
 		return nil, errors.New("counter-gemv optimizer: cubin bytes do not match either audited digest")
 	}
-	e, err := elf.NewFile(bytes.NewReader(image))
+	e, err := elfinspect.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		return nil, fmt.Errorf("read CUDA ELF: %w", err)
 	}

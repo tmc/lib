@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
@@ -368,7 +368,7 @@ func optimizerCampaignCubins(t *testing.T) ([]byte, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := elf.NewFile(bytes.NewReader(image))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		t.Fatal(err)
 	}

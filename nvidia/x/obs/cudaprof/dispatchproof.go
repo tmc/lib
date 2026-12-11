@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
@@ -291,7 +292,7 @@ func syntheticCLCLaunch(name string, module uint32) bool {
 }
 
 func dispatchSectionDigests(blob []byte) map[string]string {
-	f, err := elf.NewFile(bytes.NewReader(blob))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(blob))
 	if err != nil || f.Machine != elf.EM_CUDA {
 		return nil
 	}

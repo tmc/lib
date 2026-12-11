@@ -2,7 +2,6 @@ package kernelfuzz
 
 import (
 	"bytes"
-	"debug/elf"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
@@ -52,7 +52,7 @@ func selectSteeredRegisterBudget(plan *OptimizerPlan, m *stallmap.Map, ast *ptxa
 	if err != nil || arch.String() != ast.Target() {
 		return 0, fmt.Errorf("register steering requires a retained cubin for the exact PTX target")
 	}
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return 0, fmt.Errorf("read steered cubin: %w", err)
 	}

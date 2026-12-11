@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 )
 
 func litmusCUBINFixture(t *testing.T, target, entry string) []byte {
@@ -22,7 +24,7 @@ func litmusCUBINFixture(t *testing.T, target, entry string) []byte {
 		t.Fatal(err)
 	}
 	// Give the real ptxas fixture a test-specific section and symbol name.
-	f, err := elf.NewFile(bytes.NewReader(image))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +75,7 @@ func litmusCUBINFixture(t *testing.T, target, entry string) []byte {
 func brokenLitmusCUBIN(t *testing.T, field string) []byte {
 	t.Helper()
 	image := litmusCUBINFixture(t, "sm_103a", "litmus")
-	f, err := elf.NewFile(bytes.NewReader(image))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		t.Fatal(err)
 	}

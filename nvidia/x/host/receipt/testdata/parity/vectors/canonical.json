@@ -176,7 +176,7 @@
               8,
               4
             ],
-            "sha256": "sha256:eb6b6f4e15861d94ac0c253218d4546d1665e3b268dbccd01061b08ff1cb6ffe"
+            "sha256": "sha256:4f5a3498c028e489c4f3dcd7095ccb05e6068171ef1b7a1352ff6edd1b303838"
           },
           {
             "name": "topk_margin",
@@ -186,7 +186,7 @@
               2,
               8
             ],
-            "sha256": "sha256:89d6bde4779aca0e8f56dfc236ec7b8f1855a9333a33d5149670c113f6c8c21c"
+            "sha256": "sha256:a78bc9fdad8098ad0ffe1b1537f03738b0cb9cb9bbaa8c0b8a2cff28eb87ad50"
           }
         ],
         "s0/stress": [
@@ -199,7 +199,7 @@
               8,
               4
             ],
-            "sha256": "sha256:547fc5157a94375633cfb78377dd424cee1c7489b0fe07251ba6bd9fc6298908"
+            "sha256": "sha256:c43b8b4e3589f8856cc029cd7dd747eb307fb90687ad545c389035488a6a577e"
           },
           {
             "name": "topk_margin",
@@ -209,7 +209,7 @@
               2,
               8
             ],
-            "sha256": "sha256:89d6bde4779aca0e8f56dfc236ec7b8f1855a9333a33d5149670c113f6c8c21c"
+            "sha256": "sha256:a78bc9fdad8098ad0ffe1b1537f03738b0cb9cb9bbaa8c0b8a2cff28eb87ad50"
           }
         ]
       },
@@ -267,7 +267,7 @@
   "checks": [
     {
       "name": "device-parity",
-      "definition_digest": "sha256:42fe764f826cb8651239a87e8776cc074cbdaad5b1dbc9413890fd3eed3ef2b7",
+      "definition_digest": "sha256:cfc14e6f8863b580723d4149264dc7c9a9a1bad56c35e3729b686942d2fca105",
       "tool": "cudabin",
       "tool_sha256": "sha256:0a1fb4bf7741439d3b265d5c0447be1077251b2f00019cb0fe27ade6277e2fb7",
       "verdict": "FAIL"
@@ -394,9 +394,9 @@
           "all_fp64": {
             "n": 64,
             "bad": 0,
-            "max_abs": 0.004602345849551215,
-            "max_tol_ratio": 0.028665874082764123,
-            "mean_abs": 0.002085839938512009
+            "max_abs": 0.0046024322509765625,
+            "max_tol_ratio": 0.02866902757090312,
+            "mean_abs": 0.0020858943462371826
           },
           "graded": {
             "n": 60,
@@ -408,9 +408,9 @@
           "non_outlier": {
             "n": 45,
             "bad": 0,
-            "max_abs": 0.004602345849551215,
-            "max_tol_ratio": 0.02842994033822907,
-            "mean_abs": 0.0019828797149792562
+            "max_abs": 0.0046024322509765625,
+            "max_tol_ratio": 0.028431172273596938,
+            "mean_abs": 0.0019829220241970487
           }
         },
         "calls": [
@@ -448,9 +448,9 @@
           "all_fp64": {
             "n": 64,
             "bad": 48,
-            "max_abs": 49.98706165147125,
-            "max_tol_ratio": 10.413971177389845,
-            "mean_abs": 1.4438198246579468
+            "max_abs": 49.987060546875,
+            "max_tol_ratio": 10.413970947265625,
+            "mean_abs": 1.4438201785087585
           },
           "graded": {
             "n": 60,
@@ -462,15 +462,15 @@
           "non_outlier": {
             "n": 45,
             "bad": 45,
-            "max_abs": 0.915366060768414,
-            "max_tol_ratio": 5.941516225209793,
-            "mean_abs": 0.9014006152307619
+            "max_abs": 0.9153671264648438,
+            "max_tol_ratio": 5.94152706185567,
+            "mean_abs": 0.9014009263780381
           }
         },
         "comparative": {
-          "candidate": 0.915366060768414,
-          "worst_control": 0.010596318539235927,
-          "factor": 86.38529102150025
+          "candidate": 0.9153671264648438,
+          "worst_control": 0.01059722900390625,
+          "factor": 86.37796976241901
         },
         "calls": [
           {

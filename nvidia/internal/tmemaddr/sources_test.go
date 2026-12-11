@@ -1,10 +1,14 @@
 package tmemaddr
 
 import (
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -16,6 +20,8 @@ var generators = map[string]string{
 	"x/fabric/nvl72/context_parallel.go":                         "nvl72.TestTMEMAddressUniform",
 	"x/fabric/nvl72/switch_moe_bwd.go":                           "nvl72.TestTMEMAddressUniform",
 	"x/ir/rank/qualify_sdc.go":                                   "rank.TestTMEMAddressUniform",
+	"x/isa/devicetable/instrument/peaks.go":                      "tmemaddr.TestGeneratorLiteralsUniform",
+	"x/isa/ptx/ptxast/litmus.go":                                 "tmemaddr.TestGeneratorLiteralsUniform",
 	"x/nn/train/blackwell_bwd.go":                                "train.TestTMEMAddressUniform",
 	"x/tile/layout/tmem_fixture.go":                              "layout.TestTMEMAddressUniform",
 	"x/tile/tcgen05/attention.go":                                "tcgen05.TestTMEMAddressUniform",
@@ -147,4 +153,101 @@ func TestSources(t *testing.T) {
 		t.Error("no CUDA or PTX file has a tcgen05.ld or tcgen05.st")
 	}
 	t.Logf("checked %d CUDA and PTX files with tcgen05.ld or tcgen05.st; %d Go generator files listed", files, len(seen))
+}
+
+// TestGeneratorLiteralsUniform checks the CUDA C++ and PTX literals embedded
+// in generators that do not have a package-local TestTMEMAddressUniform.
+func TestGeneratorLiteralsUniform(t *testing.T) {
+	root := filepath.Join("..", "..")
+	t.Run("peaks", func(t *testing.T) {
+		src := extractFuncStringLiteral(t, filepath.Join(root, "x/isa/devicetable/instrument/peaks.go"), "peakMMA")
+		n, bad, err := CheckCUDA(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			t.Fatal("peakMMA has no tcgen05.ld or tcgen05.st")
+		}
+		for _, s := range bad {
+			t.Errorf("lane-dependent tensor memory address: %v", s)
+		}
+	})
+	t.Run("litmus", func(t *testing.T) {
+		src := extractConstStringLiteral(t, filepath.Join(root, "x/isa/ptx/ptxast/litmus.go"), "litmusTCGen05")
+		src = strings.ReplaceAll(src, "SENTINEL", "1")
+		n, bad := CheckPTX(src)
+		if n == 0 {
+			t.Fatal("litmusTCGen05 has no tcgen05.ld or tcgen05.st")
+		}
+		for _, s := range bad {
+			t.Errorf("lane-dependent tensor memory address: %v", s)
+		}
+	})
+}
+
+func extractFuncStringLiteral(t *testing.T, path, funcName string) string {
+	t.Helper()
+	f, err := parser.ParseFile(gotoken.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != funcName || fn.Body == nil {
+			continue
+		}
+		for _, stmt := range fn.Body.List {
+			ret, ok := stmt.(*ast.ReturnStmt)
+			if !ok || len(ret.Results) != 1 {
+				continue
+			}
+			lit, ok := ret.Results[0].(*ast.BasicLit)
+			if !ok || lit.Kind != gotoken.STRING {
+				continue
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+	}
+	t.Fatalf("%s: string literal return in %s not found", path, funcName)
+	return ""
+}
+
+func extractConstStringLiteral(t *testing.T, path, constName string) string {
+	t.Helper()
+	f, err := parser.ParseFile(gotoken.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != gotoken.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if name.Name != constName || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != gotoken.STRING {
+					continue
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+		}
+	}
+	t.Fatalf("%s: string literal const %s not found", path, constName)
+	return ""
 }

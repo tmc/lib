@@ -3,12 +3,12 @@ package kernelfuzz
 import (
 	"bytes"
 	"context"
-	"debug/elf"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/ir/lean"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
@@ -301,7 +301,7 @@ func checkGateCubin(ctx context.Context, req GateRequest, clc bool) []string {
 	if arch.String() != req.TargetArch {
 		return []string{"cubin_arch_mismatch"}
 	}
-	f, err := elf.NewFile(bytes.NewReader(req.Cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(req.Cubin))
 	if err != nil {
 		return []string{"malformed_cubin"}
 	}

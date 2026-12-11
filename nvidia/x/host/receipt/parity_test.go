@@ -30,14 +30,18 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, o: map[string][]float64{}, margin: map[string][]float64{}, author: map[string][]float64{},
 		cand: map[string][]float64{}, ctl: map[string][]float64{}, cand2: map[string][]float64{}}
 	n := 64
+	// Quantize trig outputs to exact 2^-20 dyadic rationals so the synthetic
+	// fixture is bit-identical across architectures regardless of math.Sin/Cos
+	// FMA contraction.
+	q20 := func(v float64) float64 { return math.Round(v*(1<<20)) / (1 << 20) }
 	for ci, id := range fxCases {
 		o := make([]float64, n)
 		for i := range o {
-			o[i] = math.Sin(float64(i)*0.37+float64(ci)) * float64(1+3*ci)
+			o[i] = q20(math.Sin(float64(float64(i)*0.37)+float64(ci))) * float64(1+3*ci)
 		}
 		m := make([]float64, 16)
 		for i := range m {
-			m[i] = 0.01 + float64(i)*1e-3
+			m[i] = 0.01 + float64(float64(i)*1e-3)
 		}
 		m[3] = 0.5e-4      // a tie row
 		m[9] = math.Inf(1) // too few blocks: never a tie
@@ -46,8 +50,8 @@ func newFixture(t *testing.T) *fixture {
 		ctl := make([]float64, n)
 		cand := make([]float64, n)
 		for i := range o {
-			ctl[i] = o[i] + 0.004*math.Cos(float64(i))
-			cand[i] = o[i] + 0.003*math.Sin(float64(i))
+			ctl[i] = o[i] + float64(0.004*q20(math.Cos(float64(i))))
+			cand[i] = o[i] + float64(0.003*q20(math.Sin(float64(i))))
 		}
 		if id == "s0/stress" {
 			for i := range cand {

@@ -7,11 +7,11 @@
       "gate_version": "2",
       "grading": "f64_unfused_fsum_v1",
       "inputs": "sha256:7b5f7a6a966cf3f54ec4edb6464dd7dd9a3ea91bc13b23a5161b2ef8e53fc863",
-      "oracles": "sha256:eea316fbed4e524d4e2380f4856ec1f6f4b665553089a2f9e9ff23a3cf039496",
+      "oracles": "sha256:67c04e53a8ebba20d9970c77e6f17f3e14f4e78d531a79bb862fb5b20d1a1e19",
       "spec": "sha256:48b7a44bd14b7d45c5362d2856df431daea12846a1c86f0306893a6b54579157",
       "subjects": "sha256:360f1956baf04acb142dc54b36f9e5f34f394fdde53c8e1e8315de596ade00ab"
     },
-    "definition_digest": "sha256:42fe764f826cb8651239a87e8776cc074cbdaad5b1dbc9413890fd3eed3ef2b7"
+    "definition_digest": "sha256:cfc14e6f8863b580723d4149264dc7c9a9a1bad56c35e3729b686942d2fca105"
   },
   {
     "name": "respelled",
@@ -21,11 +21,11 @@
       "gate_version": "2",
       "grading": "f64_unfused_fsum_v1",
       "inputs": "sha256:7b5f7a6a966cf3f54ec4edb6464dd7dd9a3ea91bc13b23a5161b2ef8e53fc863",
-      "oracles": "sha256:eea316fbed4e524d4e2380f4856ec1f6f4b665553089a2f9e9ff23a3cf039496",
+      "oracles": "sha256:67c04e53a8ebba20d9970c77e6f17f3e14f4e78d531a79bb862fb5b20d1a1e19",
       "spec": "sha256:48b7a44bd14b7d45c5362d2856df431daea12846a1c86f0306893a6b54579157",
       "subjects": "sha256:360f1956baf04acb142dc54b36f9e5f34f394fdde53c8e1e8315de596ade00ab"
     },
-    "definition_digest": "sha256:42fe764f826cb8651239a87e8776cc074cbdaad5b1dbc9413890fd3eed3ef2b7"
+    "definition_digest": "sha256:cfc14e6f8863b580723d4149264dc7c9a9a1bad56c35e3729b686942d2fca105"
   },
   {
     "name": "env-observed",
@@ -35,11 +35,11 @@
       "gate_version": "2",
       "grading": "f64_unfused_fsum_v1",
       "inputs": "sha256:7b5f7a6a966cf3f54ec4edb6464dd7dd9a3ea91bc13b23a5161b2ef8e53fc863",
-      "oracles": "sha256:eea316fbed4e524d4e2380f4856ec1f6f4b665553089a2f9e9ff23a3cf039496",
+      "oracles": "sha256:67c04e53a8ebba20d9970c77e6f17f3e14f4e78d531a79bb862fb5b20d1a1e19",
       "spec": "sha256:48b7a44bd14b7d45c5362d2856df431daea12846a1c86f0306893a6b54579157",
       "subjects": "sha256:360f1956baf04acb142dc54b36f9e5f34f394fdde53c8e1e8315de596ade00ab"
     },
-    "definition_digest": "sha256:42fe764f826cb8651239a87e8776cc074cbdaad5b1dbc9413890fd3eed3ef2b7"
+    "definition_digest": "sha256:cfc14e6f8863b580723d4149264dc7c9a9a1bad56c35e3729b686942d2fca105"
   },
   {
     "name": "unknown-member",
