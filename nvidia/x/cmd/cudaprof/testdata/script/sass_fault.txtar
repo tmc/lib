@@ -1,26 +1,26 @@
 # cudaprof sass-fault backward parameter-slice diagnosis for a recorded fault PC.
 
 # sm_90a parameter bank (0x160): diagnoses param #3 and maps to PagedKVArgs.BlockTable.
-exec cudaprof sass-fault -pc 0x02c0 -param-bank 0x160 -params params.json -layout layout.json paged_attn.sass
+exec cudaprof sass-fault -arch sm_121a -pc 0x02c0 -param-bank 0x160 -params params.json -layout layout.json paged_attn.sass
 stdout 'Function: paged_attn_decode_v2  Arch: sm_121a  FaultPC: 0x02c0  Instruction: LDG.E.128 R16, \[R6.64\+0x0\]'
 stdout 'ParamBank: 0x160  ParamOrdinal: 3  ParamOffset: 0x178'
 stdout 'Field: PagedKVArgs.BlockTable \(cuda.Slice\[uint8\]\)'
 stdout 'Slice \(3 steps\):'
 
 # sm_121a parameter bank (0x380): diagnoses param #0 on sm_121a.
-exec cudaprof sass-fault -pc 0x0040 -param-bank 0x380 -params sm121_params.json -layout sm121_layout.json sm121_fault.sass
+exec cudaprof sass-fault -arch sm_121a -pc 0x0040 -param-bank 0x380 -params sm121_params.json -layout sm121_layout.json sm121_fault.sass
 stdout 'ParamBank: 0x380  ParamOrdinal: 0  ParamOffset: 0x380'
 stdout 'Field: KernelArgs.Dst \(\*float32\)'
 
 # Structured JSON output.
-exec cudaprof sass-fault -json -pc 0x02c0 -param-bank 0x160 -params params.json -layout layout.json paged_attn.sass
+exec cudaprof sass-fault -arch sm_121a -json -pc 0x02c0 -param-bank 0x160 -params params.json -layout layout.json paged_attn.sass
 stdout '"function": "paged_attn_decode_v2"'
 stdout '"param_bank": 352'
 stdout '"param_ordinal": 3'
 stdout '"Name": "PagedKVArgs.BlockTable"'
 
 # Missing parameter bank (0) fails cleanly.
-! exec cudaprof sass-fault -pc 0x02c0 -params params.json paged_attn.sass
+! exec cudaprof sass-fault -arch sm_121a -pc 0x02c0 -params params.json paged_attn.sass
 stderr 'no parameter bank'
 
 # Malformed cubin exits nonzero.

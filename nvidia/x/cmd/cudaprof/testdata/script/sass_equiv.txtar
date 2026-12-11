@@ -1,22 +1,22 @@
 # cudaprof sass-equiv symbolic value-graph equivalence, witness, and scramble.
 
 # Identical / register-renamed functions compare equal with witness pairs.
-exec cudaprof sass-equiv -witness orig.sass renamed.sass
+exec cudaprof sass-equiv -arch sm_121a -witness orig.sass renamed.sass
 stdout 'add_mul: equal'
 stdout 'Witness pairs:'
 
 # Rounding-mode mutant compares different.
-exec cudaprof sass-equiv orig.sass mutant.sass
+exec cudaprof sass-equiv -arch sm_121a orig.sass mutant.sass
 stdout 'add_mul: different'
 
 # Scramble mode renames/reorders a single function and proves equivalence with witness.
-exec cudaprof sass-equiv -scramble -scramble-seed 42 orig.sass
+exec cudaprof sass-equiv -arch sm_121a -scramble -scramble-seed 42 orig.sass
 stdout 'ScrambleSeed: 42  Arch: sm_121a'
 stdout 'add_mul: equal'
 stdout 'Witness pairs:'
 
 # Structured JSON output.
-exec cudaprof sass-equiv -json -witness orig.sass renamed.sass
+exec cudaprof sass-equiv -arch sm_121a -json -witness orig.sass renamed.sass
 stdout '"function": "add_mul"'
 stdout '"verdict": "equal"'
 stdout '"witness": \['

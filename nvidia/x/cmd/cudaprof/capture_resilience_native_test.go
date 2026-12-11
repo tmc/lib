@@ -101,13 +101,13 @@ func resilienceRealDeviceWork() error {
 	if id == 0 {
 		return fmt.Errorf("actual CUPTI correlation push failed")
 	}
-	h := sha256.Sum256([]byte(resiliencePTX))
+	sum := sha256.Sum256([]byte(resiliencePTX))
 	input := sha256.Sum256(nil)
 	major, minor, err := dev.ComputeCapability()
 	if err != nil {
 		return err
 	}
-	p := cudatest.CUDAOutputPolicy{Target: fmt.Sprintf("sm_%d%d", major, minor), DType: "fp32", MathMode: "constant-fp32", SourceDigest: hex.EncodeToString(h[:]), InputDigest: hex.EncodeToString(input[:]), Elements: 1, NaN: "reject", Infinity: "reject", Zero: "equal"}
+	p := cudatest.CUDAOutputPolicy{Target: fmt.Sprintf("sm_%d%d", major, minor), DType: "fp32", MathMode: "constant-fp32", SourceDigest: hex.EncodeToString(sum[:]), InputDigest: hex.EncodeToString(input[:]), Elements: 1, NaN: "reject", Infinity: "reject", Zero: "equal"}
 	raw, err := json.Marshal(struct {
 		Process      uint64
 		ExternalID   uint64
