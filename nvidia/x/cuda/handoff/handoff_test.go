@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -809,6 +810,70 @@ func TestUpgraderCloseNil(t *testing.T) {
 	for range 2 {
 		if err := nilUpgrader.Close(); err != nil {
 			t.Fatalf("nilUpgrader.Close() = %v, want nil", err)
+		}
+	}
+}
+
+func TestSnapshotForHandoffConcurrentMappedSlabClose(t *testing.T) {
+	for range 64 {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("os.Pipe: %v", err)
+		}
+		_ = w.Close()
+		fd, err := dupCloexec(int(r.Fd()))
+		_ = r.Close()
+		if err != nil {
+			t.Fatalf("dupCloexec: %v", err)
+		}
+
+		ms := &MappedSlab{
+			Name:        "weights",
+			Size:        2 << 20,
+			Granularity: 2 << 20,
+			Mode:        RequireSameVA,
+			FD:          fd,
+		}
+		u := &Upgrader{
+			runID:           "race-test",
+			registeredSlabs: make(map[string]*registeredSlab),
+			adoptedSlabs:    map[string]*MappedSlab{"weights": ms},
+			adoptedOrder:    []string{"weights"},
+		}
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var snapErr, closeErr error
+		var snapFDs []int
+		var snapManifest Manifest
+
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			snapManifest, snapFDs, snapErr = u.snapshotForHandoff()
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			closeErr = ms.Close()
+		}()
+		close(start)
+		wg.Wait()
+
+		for _, dfd := range snapFDs {
+			if err := unix.Close(dfd); err != nil {
+				t.Fatalf("unix.Close(snapFD=%d): %v", dfd, err)
+			}
+		}
+		if closeErr != nil {
+			t.Fatalf("ms.Close: %v", closeErr)
+		}
+		if snapErr != nil {
+			t.Fatalf("snapshotForHandoff raced with MappedSlab.Close: %v", snapErr)
+		}
+		if len(snapManifest.Slabs) != len(snapFDs) {
+			t.Fatalf("manifest slabs = %d, fds = %d", len(snapManifest.Slabs), len(snapFDs))
 		}
 	}
 }
