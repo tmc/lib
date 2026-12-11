@@ -2,8 +2,10 @@ package cuda
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 	"unsafe"
+	"weak"
 
 	"github.com/tmc/lib/nvidia/driver"
 )
@@ -80,4 +82,38 @@ func TestRegisterHost(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRegisterHostRetainsBackingSlice(t *testing.T) {
+	direct := func(fn func() error) error { return fn() }
+	register := func() (Slice[byte], weak.Pointer[byte]) {
+		host := make([]byte, 4096)
+		w := weak.Make(&host[0])
+		s, err := registerHost(&Device{}, host, HostRegisterDeviceMap, direct,
+			func(uintptr, uint, uint32) error { return nil },
+			func(uintptr, uint32) (driver.DevicePtr, error) { return 0x7000_0000, nil },
+			func(uintptr) error { return nil },
+		)
+		if err != nil {
+			t.Fatalf("registerHost: %v", err)
+		}
+		return s, w
+	}
+
+	s, w := register()
+	runtime.GC()
+	runtime.GC()
+	if w.Value() == nil {
+		t.Fatal("backing host slice was garbage-collected while registered")
+	}
+
+	if err := s.alloc.free(direct, s.alloc.releaseFunc()); err != nil {
+		t.Fatalf("free: %v", err)
+	}
+	runtime.GC()
+	runtime.GC()
+	if w.Value() != nil {
+		t.Fatal("backing host slice remained retained after unregister/free")
+	}
+	runtime.KeepAlive(s)
 }

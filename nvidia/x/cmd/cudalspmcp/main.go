@@ -794,28 +794,33 @@ func main() {
 		cfg.YieldParam = yieldParam
 	}
 
-	h, err := newHarness(cfg)
-	if err != nil {
+	if err := runServer(cfg, *lspAddr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+func runServer(cfg harnessConfig, lspAddr string) error {
+	h, err := newHarness(cfg)
+	if err != nil {
+		return err
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	if *lspAddr != "" {
+	if lspAddr != "" {
 		connectCtx, stop := context.WithTimeout(ctx, 15*time.Second)
-		err := h.connectLSP(connectCtx, *lspAddr)
+		err := h.connectLSP(connectCtx, lspAddr)
 		stop()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "cudalspmcp: connect LSP:", err)
-			os.Exit(1)
+			return fmt.Errorf("cudalspmcp: connect LSP: %w", err)
 		}
 		defer h.closeRemote()
 	}
 
 	if err := newServer(h).Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
-		fmt.Fprintln(os.Stderr, "cudalspmcp:", err)
-		os.Exit(1)
+		return fmt.Errorf("cudalspmcp: %w", err)
 	}
+	return nil
 }

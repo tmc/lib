@@ -252,6 +252,8 @@ extern "C" int serve_attn_run(const void* qkv, const void* k, const void* v, con
     ServeAttention4<<<dim3(kv_heads, nrows, splits), 128, 0, s>>>((const float*)qkv, (const bf16*)k, (const bf16*)v,
         (const int*)rows, (const int*)slots, (const int*)pos, (bf16*)out, (float*)partial,
         q_heads, kv_heads, head_dim, max_seq, 0, 1, scale);
+    cudaError_t err = cudaGetLastError();
+    if (err != cudaSuccess) return (int)err;
     if (splits > 1)
         ServeAttentionCombine<<<dim3(kv_heads, nrows), 256, 0, s>>>((const float*)partial, (const int*)rows, (bf16*)out,
             q_heads, kv_heads, head_dim, splits);

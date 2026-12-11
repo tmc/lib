@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda/hotreload"
 )
 
@@ -449,5 +451,31 @@ func TestLazyPaneCacheSingleflightAndLiveViewEndpoint(t *testing.T) {
 	}
 	if got.Name != "SASS" || !strings.Contains(got.Diff, "+ /*0000*/ NOP;") {
 		t.Fatalf("unexpected lazy pane response: %+v", got)
+	}
+}
+
+func TestIsContextPoisonErrorDriverSentinels(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "ErrIllegalAddress", err: driver.ErrIllegalAddress, want: true},
+		{name: "wrapped ErrIllegalAddress", err: fmt.Errorf("launch: %w", driver.ErrIllegalAddress), want: true},
+		{name: "ErrAssert", err: driver.ErrAssert, want: true},
+		{name: "wrapped ErrAssert", err: fmt.Errorf("sync: %w", driver.ErrAssert), want: true},
+		{name: "ErrLaunchTimeout", err: driver.ErrLaunchTimeout, want: true},
+		{name: "wrapped ErrLaunchTimeout", err: fmt.Errorf("kernel: %w", driver.ErrLaunchTimeout), want: true},
+		{name: "ErrContextIsDestroyed", err: driver.ErrContextIsDestroyed, want: true},
+		{name: "wrapped ErrContextIsDestroyed", err: fmt.Errorf("ctx: %w", driver.ErrContextIsDestroyed), want: true},
+		{name: "non-poison driver error", err: driver.ErrInvalidValue, want: false},
+		{name: "wrapped non-poison driver error", err: fmt.Errorf("arg: %w", driver.ErrInvalidValue), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hotreload.IsContextPoisonError(tt.err); got != tt.want {
+				t.Errorf("IsContextPoisonError(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
 	}
 }

@@ -67,13 +67,18 @@ func main() {
 	units := flag.String("units", "", "write each kernel's unit and build artifacts to this `dir` for the cudalineinfo command")
 	flag.Parse()
 
+	if err := runMain(*arch, *nvdisasm, *units, cfg); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+
+func runMain(arch, nvdisasm, units string, cfg profileConfig) error {
 	// A Go program leaves through exit_group, which runs none of the exits
 	// an attached cudaprof capture agent flushes on; asking is what makes
 	// `cudaprof capture -- source-wiring` hold the kernels it ran.
 	defer cudaprof.Finalize()
-	if err := run(*arch, *nvdisasm, *units, cfg); err != nil {
-		log.Fatal(err)
-	}
+	return run(arch, nvdisasm, units, cfg)
 }
 
 func run(arch, nvdisasm, units string, cfg profileConfig) error {

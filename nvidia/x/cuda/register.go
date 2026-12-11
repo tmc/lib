@@ -3,6 +3,7 @@ package cuda
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -57,10 +58,19 @@ func registerHost(dev *Device, host []byte, flags uint32,
 		}
 		return nil
 	})
+	runtime.KeepAlive(host)
 	if err != nil {
 		return Slice[byte]{}, fmt.Errorf("cudamem: register host: %w", err)
 	}
+	retained := host
 	return Slice[byte]{ptr: ptr, len: n, cap: n, elemSize: 1,
 		alloc: &allocation{ptr: ptr, bytes: uint64(n), device: dev,
-			release: func(driver.DevicePtr) error { return unregister(p) }}}, nil
+			release: func(driver.DevicePtr) error {
+				err := unregister(p)
+				runtime.KeepAlive(retained)
+				if err == nil {
+					retained = nil
+				}
+				return err
+			}}}, nil
 }

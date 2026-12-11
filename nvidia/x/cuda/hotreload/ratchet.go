@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tmc/lib/nvidia/driver"
 )
 
 // Sentinel errors returned by [Ratchet].
@@ -90,7 +92,11 @@ func IsContextPoisonError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, driver.ErrIllegalAddress) ||
+		errors.Is(err, driver.ErrAssert) ||
+		errors.Is(err, driver.ErrLaunchTimeout) ||
+		errors.Is(err, driver.ErrContextIsDestroyed) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())

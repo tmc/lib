@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -20,26 +22,33 @@ func main() {
 	otrDBPath := flag.String("otr-db", "", "DuckDB path for otr span store (empty = in-memory)")
 	flag.Parse()
 
+	if err := run(*httpAddr, *tracePath, *database, *dbPath, *otrDBPath); err != nil {
+		log.Printf("%v", err)
+		os.Exit(1)
+	}
+}
+
+func run(httpAddr, tracePath, database, dbPath, otrDBPath string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st, err := otrstore.Open(*otrDBPath)
+	st, err := otrstore.Open(otrDBPath)
 	if err != nil {
-		log.Fatalf("open otr store: %v", err)
+		return fmt.Errorf("open otr store: %w", err)
 	}
 	defer st.Close()
 
-	eng, err := openEngine(*dbPath, *database)
+	eng, err := openEngine(dbPath, database)
 	if err != nil {
-		log.Fatalf("open sql engine: %v", err)
+		return fmt.Errorf("open sql engine: %w", err)
 	}
 	defer eng.Close()
 
 	var ds *Dataset
-	if *tracePath != "" {
-		ds, err = LoadTraceFile(*tracePath)
+	if tracePath != "" {
+		ds, err = LoadTraceFile(tracePath)
 		if err != nil {
-			log.Fatalf("load trace file: %v", err)
+			return fmt.Errorf("load trace file: %w", err)
 		}
 	} else {
 		ds = SampleDataset()
@@ -47,11 +56,11 @@ func main() {
 
 	srv := NewServer(st, eng)
 	if err := srv.LoadDataset(ctx, ds); err != nil {
-		log.Fatalf("load dataset: %v", err)
+		return fmt.Errorf("load dataset: %w", err)
 	}
 
 	httpSrv := &http.Server{
-		Addr:              *httpAddr,
+		Addr:              httpAddr,
 		Handler:           srv,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -64,11 +73,12 @@ func main() {
 	}()
 
 	log.Printf("otr-chdb listening on http://%s (backend=%s, database=%s, spans=%d)",
-		*httpAddr, eng.BackendName(), eng.Database(), len(ds.Spans))
+		httpAddr, eng.BackendName(), eng.Database(), len(ds.Spans))
 	log.Printf("combined UI: http://%s/  |  OTR waterfall: http://%s/otr/  |  SQL API: http://%s/api/query",
-		*httpAddr, *httpAddr, *httpAddr)
+		httpAddr, httpAddr, httpAddr)
 
 	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("http server: %v", err)
+		return fmt.Errorf("http server: %w", err)
 	}
+	return nil
 }
