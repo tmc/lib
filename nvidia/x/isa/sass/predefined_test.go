@@ -19,7 +19,7 @@ func TestPredefinedProperties(t *testing.T) {
 		{SM103, DeviceProperties{Architecture: "sm_103", MaxThreadsPerBlock: 1024, WarpSize: 32, MaxWarpsPerSM: 64, MaxBlocksPerSM: 32, MaxRegistersPerSM: 65536, MaxSharedMemoryPerSM: 233472, MaxSharedMemoryPerBlock: 49152, MaxSharedMemoryOptin: 232448, RegAllocationUnit: 256, SmemAllocationUnit: 128, TMEMColumnsPerSM: 512, MaxClusterSize: 16}},
 		{SM110, DeviceProperties{Architecture: "sm_110", MaxThreadsPerBlock: 1024, WarpSize: 32, MaxWarpsPerSM: 48, MaxBlocksPerSM: 24, MaxRegistersPerSM: 65536, MaxSharedMemoryPerSM: 233472, MaxSharedMemoryPerBlock: 49152, MaxSharedMemoryOptin: 232448, RegAllocationUnit: 256, SmemAllocationUnit: 128, TMEMColumnsPerSM: 512, MaxClusterSize: 8}},
 		{SM120, DeviceProperties{Architecture: "sm_120", MaxThreadsPerBlock: 1024, WarpSize: 32, MaxWarpsPerSM: 48, MaxBlocksPerSM: 24, MaxRegistersPerSM: 65536, MaxSharedMemoryPerSM: 102400, MaxSharedMemoryPerBlock: 49152, MaxSharedMemoryOptin: 101376, RegAllocationUnit: 256, SmemAllocationUnit: 128, MaxClusterSize: 8}},
-		{SM121, DeviceProperties{Architecture: "sm_121", MaxThreadsPerBlock: 1024, WarpSize: 32, MaxWarpsPerSM: 48, MaxBlocksPerSM: 24, MaxRegistersPerSM: 65536, MaxSharedMemoryPerSM: 102400, MaxSharedMemoryPerBlock: 49152, MaxSharedMemoryOptin: 101376, RegAllocationUnit: 256, SmemAllocationUnit: 128, MaxClusterSize: 8}},
+		{SM121, DeviceProperties{Architecture: "sm_121", MaxThreadsPerBlock: 1024, WarpSize: 32, MaxWarpsPerSM: 48, MaxBlocksPerSM: 24, MaxRegistersPerSM: 65536, MaxSharedMemoryPerSM: 102400, MaxSharedMemoryPerBlock: 49152, MaxSharedMemoryOptin: 101376, RegAllocationUnit: 256, SmemAllocationUnit: 128, MaxClusterSize: 12}},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {
