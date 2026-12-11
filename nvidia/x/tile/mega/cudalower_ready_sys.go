@@ -51,12 +51,13 @@ const readyPrelude = `#ifndef EG_READY_PRELUDE
     eg_emu_ready_stage(slot, epoch, expected, ptr, bytes)
 inline void eg_emu_asm_bar_sync(const char* s) {
     int id = 0, count = 0;
-    if (std::sscanf(s, "bar.sync %d, %d;", &id, &count) == 2) {
+    if (std::sscanf(s, "\"bar.sync %d, %d;", &id, &count) == 2 ||
+        std::sscanf(s, "bar.sync %d, %d;", &id, &count) == 2) {
         eg_emu_bar_sync(id, count);
     }
 }
 #define asm
-#define volatile(...) eg_emu_asm_bar_sync(__VA_ARGS__)
+#define volatile(...) eg_emu_asm_bar_sync(#__VA_ARGS__)
 #else
 #define EG_READY_STAGE(slot, epoch, expected, ptr, bytes) ((void)0)
 #endif

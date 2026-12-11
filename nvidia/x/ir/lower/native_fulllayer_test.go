@@ -633,7 +633,7 @@ func TestFullLayerMegakernelNativeClosedGateControl(t *testing.T) {
 	}
 
 	wantSubstrings := []string{
-		`asm volatile("bar.sync 1, 128;")`,
+		`asm volatile("bar.sync 1, 128;" ::: "memory")`,
 		`if (threadIdx.x >= 128) return;`,
 		`eg_ready_resolve_epoch`,
 		`full_layer_2l_unfused_run(`,

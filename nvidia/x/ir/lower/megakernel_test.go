@@ -916,7 +916,7 @@ func TestMegakernelSkinnyMMA(t *testing.T) {
 	if !strings.Contains(cudaSrc, "if (threadIdx.x >= 128) return;") {
 		t.Fatal("missing threadIdx.x >= 128 guard in SkinnyMMA stage")
 	}
-	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;")`) {
+	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;" ::: "memory")`) {
 		t.Fatal("missing bar.sync 1, 128 in SkinnyMMA stage")
 	}
 
@@ -1096,7 +1096,7 @@ func TestMegakernelFullLayer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CUDA: %v", err)
 	}
-	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;")`) {
+	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;" ::: "memory")`) {
 		t.Fatal("missing bar.sync 1, 128 in CUDA source")
 	}
 	if strings.Count(cudaSrc, "if (threadIdx.x >= 128) return;") < 2 {

@@ -189,7 +189,7 @@ func TestFullLayerMegakernel1Layer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mega.CUDA(): %v", err)
 	}
-	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;")`) {
+	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;" ::: "memory")`) {
 		t.Fatal("missing bar.sync 1, 128; in CUDA source")
 	}
 	if strings.Count(cudaSrc, "if (threadIdx.x >= 128) return;") < 2 {
@@ -299,7 +299,7 @@ func TestFullLayerMegakernel2Layer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mega.CUDA(): %v", err)
 	}
-	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;")`) {
+	if !strings.Contains(cudaSrc, `asm volatile("bar.sync 1, 128;" ::: "memory")`) {
 		t.Fatal("missing bar.sync 1, 128; in 2-layer CUDA source")
 	}
 	if strings.Count(cudaSrc, "if (threadIdx.x >= 128) return;") < 4 {
