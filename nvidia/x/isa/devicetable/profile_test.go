@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestLookupProfile checks a product's own profile, and that a target's
@@ -381,6 +383,39 @@ func TestValidateUnknown(t *testing.T) {
 		p.SMs = tt.v
 		if err := p.Validate(); (err == nil) != tt.ok {
 			t.Errorf("%s: Validate() = %v, want ok %v", tt.name, err, tt.ok)
+		}
+	}
+}
+
+func TestProfileMemoryModel(t *testing.T) {
+	wantUnified := map[string]bool{
+		"GB10":        true,
+		"Orin":        true,
+		"Thor":        true,
+		"GB200":       true,
+		"GB300":       true,
+		"GB300 Max-Q": true,
+		"Rubin":       true,
+	}
+
+	seen := map[string]bool{}
+	for _, p := range datasheet {
+		seen[p.Product] = true
+		got, err := LookupProfile(p.Product)
+		if err != nil {
+			t.Fatalf("LookupProfile(%q): %v", p.Product, err)
+		}
+		want := cuda.MemoryDiscrete
+		if wantUnified[p.Product] {
+			want = cuda.MemoryUnified
+		}
+		if got.MemoryModel != want {
+			t.Errorf("LookupProfile(%q).MemoryModel = %v, want %v", p.Product, got.MemoryModel, want)
+		}
+	}
+	for name := range wantUnified {
+		if !seen[name] {
+			t.Errorf("expected unified product %q not found in datasheet", name)
 		}
 	}
 }

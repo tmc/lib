@@ -119,3 +119,29 @@ func TestTargetFeatureMismatch(t *testing.T) {
 		t.Fatal("negative control failed: invalid target passed validation")
 	}
 }
+
+func TestKnownTargetsDerivedFromDeviceTable(t *testing.T) {
+	wantTargets := []string{
+		"sm_75", "sm_80", "sm_86", "sm_87", "sm_89",
+		"sm_90", "sm_90a",
+		"sm_100", "sm_100a",
+		"sm_103", "sm_103a",
+		"sm_107", "sm_107a",
+		"sm_110", "sm_110a",
+		"sm_120", "sm_120a",
+		"sm_121", "sm_121a",
+	}
+	for _, target := range wantTargets {
+		info, err := kernel.ProbedTargetSM(target)
+		if err != nil {
+			t.Errorf("ProbedTargetSM(%q): %v", target, err)
+			continue
+		}
+		if info.Estimated {
+			t.Errorf("ProbedTargetSM(%q) marked Estimated", target)
+		}
+		if info.MaxSharedMemoryBytes == 0 || info.WarpsPerSM == 0 || info.MaxBlocksPerSM == 0 {
+			t.Errorf("ProbedTargetSM(%q) has zero geometry: %+v", target, info)
+		}
+	}
+}

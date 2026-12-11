@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // FactsEnv names the environment variable that supplies records to this
@@ -227,6 +229,13 @@ func (f Facts) overlay(p *Profile) {
 	for name, v := range p.values() {
 		if a, ok := f.Attributes[name]; ok {
 			*v = a
+		}
+	}
+	if a, ok := f.Attributes["integrated"]; ok && a.Value != 0 {
+		p.MemoryModel = cuda.MemoryUnified
+	} else if pt, ok1 := f.Attributes["pageableMemoryAccessUsesHostPageTables"]; ok1 && pt.Value != 0 {
+		if ha, ok2 := f.Attributes["hostNativeAtomicSupported"]; ok2 && ha.Value != 0 {
+			p.MemoryModel = cuda.MemoryUnified
 		}
 	}
 	if m := f.Memory; m != nil && m.Instrument == "cuDeviceTotalMem" {

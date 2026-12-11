@@ -1,5 +1,7 @@
 package devicetable
 
+import "github.com/tmc/lib/nvidia/x/cuda"
+
 // The datasheet is the one hand-entered table in this package. It exists
 // because a generator must be able to plan for hardware nobody here has
 // attached, and it is kept honest the same way the probed table is: every
@@ -179,6 +181,7 @@ var datasheet = []Profile{
 		p.NVLinkGen = sheet(5, "[product] HGX B200: NVLink 5")
 	}),
 	product("sm_100a", "GB200", hopperBlackwellDC, func(p *Profile) {
+		p.MemoryModel = cuda.MemoryUnified
 		p.TMEMPerSM = sheet(256<<10, "[ptx] 128 lanes × 512 columns × 4 bytes")
 		p.ClusterSizeOptin = sheet(16, "[bw] B200 allows a non-portable cluster size of 16; GB200 uses the same GPU")
 		p.SMs = sheet(148, "uncertain: assumed equal to B200's 148")
@@ -187,6 +190,7 @@ var datasheet = []Profile{
 		p.NVLinkGen = sheet(5, "[product] GB200 NVL72: NVLink 5; "+measureNVLinkGen)
 	}),
 	product("sm_103a", "GB300", hopperBlackwellDC, func(p *Profile) {
+		p.MemoryModel = cuda.MemoryUnified
 		p.TMEMPerSM = sheet(256<<10, "[ultra] 256 KB of TMEM per SM")
 		p.ClusterSizeOptin = sheet(16, "uncertain: [bw] documents 16 for B200; assumed unchanged at 10.3")
 		p.SMs = reported(152, `152 live SMs read from the driver on GB300 (sm_103a, driver 580.178.04, CUDA 13.0; commits 55b551450a, 643e80bd65, and nvidia/x/tile/tcgen05/mmaarith/testdata/sm103a_observed.json); [ultra] gives up to 160 SMs for the full Blackwell Ultra die`)
@@ -203,6 +207,7 @@ var datasheet = []Profile{
 		p.NVLinkGen = sheet(5, "[ultra] NVLink 5")
 	}),
 	product("sm_103a", "GB300 Max-Q", hopperBlackwellDC, func(p *Profile) {
+		p.MemoryModel = cuda.MemoryUnified
 		p.TMEMPerSM = sheet(256<<10, "[ultra] 256 KB of TMEM per SM")
 		p.ClusterSizeOptin = sheet(16, "uncertain: [bw] documents 16 for B200; assumed unchanged at 10.3")
 		p.SMs = reported(152, `read from the driver of a device that reports its name as "NVIDIA GB300 Max-Q", compute capability 10.3, with driver 580.178.04 and CUDA 13.0`)
@@ -220,6 +225,7 @@ var datasheet = []Profile{
 	// Rubin is the GPU of the Vera Rubin NVL72. [cudah] names compute
 	// capability 10.7 Rubin; no source ties the product to 10.7 directly.
 	product("sm_107a", "Rubin", rubin, func(p *Profile) {
+		p.MemoryModel = cuda.MemoryUnified
 		p.SMs = sheet(224, `[rubinplat]: "the Rubin GPU with 224 SMs"; [vr] does not state it; measure: DevAttrMultiprocessorCount`)
 		p.MemoryGBps = sheet(19200, `[vr] NVIDIA Rubin GPU: "288 GB HBM4 | 19.2 TB/s"; [rubinarch] says "up to 22 TB/s of peak bandwidth"; `+measureMemory)
 		p.NVLinkGBps = sheet(3000, `[vr] NVIDIA Rubin GPU: "NVLink Bandwidth ... 3 TB/s"; [rubinplat] says "3.6 TB/s of bidirectional GPU-to-GPU bandwidth per GPU"; `+measureNVLink)
@@ -238,12 +244,14 @@ var datasheet = []Profile{
 		p.NVLinkGen = sheet(0, "[product] no NVLink")
 	}),
 	product("sm_121a", "GB10", blackwellEdge, func(p *Profile) {
+		p.MemoryModel = cuda.MemoryUnified
 		p.SMs = sheet(48, "[product] DGX Spark GB10; replaced by the probe")
 		p.MemoryGBps = sheet(273, "[product] DGX Spark: 273 GB/s LPDDR5x, the datasheet peak, not a measurement; the measured record testdata/facts-gb10.json read 234.3 GB/s and replaces this value where it is supplied")
 		p.NVLinkGBps = sheet(0, "[product] no GPU-to-GPU NVLink; NVLink-C2C joins the GPU to the Grace CPU")
 		p.NVLinkGen = sheet(0, "[product] no GPU-to-GPU NVLink; NVLink-C2C joins the GPU to the Grace CPU")
 	}),
 	product("sm_110a", "Thor", thor, func(p *Profile) {
+		p.MemoryModel = cuda.MemoryUnified
 		p.SMs = sheet(20, "uncertain: [product] Jetson AGX Thor has 2560 CUDA cores, 20 SMs at 128 per SM; its 96 Tensor Cores would make 24 at 4 per SM")
 		p.MemoryGBps = sheet(273, "[product] Jetson AGX Thor: 273 GB/s LPDDR5X")
 		p.NVLinkGBps = sheet(0, "[product] no NVLink")
@@ -268,6 +276,7 @@ var datasheet = []Profile{
 		p.NVLinkGen = sheet(0, "[product] no NVLink")
 	}),
 	product("sm_87", "Orin", orin, func(p *Profile) {
+		p.MemoryModel = cuda.MemoryUnified
 		p.SMs = sheet(16, "[product] Jetson AGX Orin 64GB: 2048 CUDA cores, 128 per SM")
 		p.MemoryGBps = sheet(204, "[product] Jetson AGX Orin 64GB: 204.8 GB/s LPDDR5")
 		p.NVLinkGBps = sheet(0, "[product] no NVLink")

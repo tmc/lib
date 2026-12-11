@@ -55,11 +55,8 @@ type TargetInfo struct {
 }
 
 // knownTargets holds the targets whose geometry is recorded, keyed by
-// target name. It is filled at startup from [cudadevicetable].
+// target name. It is filled at startup from [devicetable.Targets].
 var knownTargets = map[string]TargetInfo{}
-
-// recordedTargets lists the targets knownTargets describes.
-var recordedTargets = []string{"sm_89", "sm_90", "sm_90a", "sm_100", "sm_100a", "sm_121", "sm_121a"}
 
 // profileTarget returns the geometry of arch from the cudadevicetable
 // profile of its architecture. A feature suffix selects an instruction set,
@@ -101,12 +98,23 @@ var featureNames = map[string]func(*TargetInfo, bool){
 // FeatureSource, which is the honest record of "not measured" rather than
 // a row of confident falses.
 func init() {
-	for _, arch := range recordedTargets {
+	for _, arch := range devicetable.Targets() {
 		info, err := profileTarget(arch)
 		if err != nil {
-			panic("cudakernel: " + err.Error())
+			continue
 		}
 		knownTargets[arch] = info
+		// Also register the unsuffixed base target (e.g. sm_103 for sm_103a)
+		// because the feature suffix selects an instruction set, not different
+		// silicon geometry.
+		if info.Suffix != "" {
+			base := fmt.Sprintf("sm_%d%d", info.Major, info.Minor)
+			if _, ok := knownTargets[base]; !ok {
+				if baseInfo, err := profileTarget(base); err == nil {
+					knownTargets[base] = baseInfo
+				}
+			}
+		}
 	}
 	for arch, info := range knownTargets {
 		tgt, ok := devicetable.LookupTarget(arch)

@@ -29,22 +29,26 @@ func TestUnknownTargetGeometryIsMarked(t *testing.T) {
 	}
 }
 
-func TestRubinTargetGeometryIsUnread(t *testing.T) {
-	info, err := TargetSM("sm_107a")
+func TestRubinTargetGeometryFromDeviceTable(t *testing.T) {
+	info, err := ProbedTargetSM("sm_107a")
 	if err != nil {
-		t.Fatalf("TargetSM(sm_107a): %v", err)
+		t.Fatalf("ProbedTargetSM(sm_107a): %v", err)
 	}
 	if info.Major != 10 || info.Minor != 7 || info.Suffix != "a" {
 		t.Fatalf("sm_107a identity = %d.%d%q, want 10.7a", info.Major, info.Minor, info.Suffix)
 	}
-	if !info.Estimated {
-		t.Fatal("sm_107a geometry is not marked Estimated")
+	if info.Estimated {
+		t.Fatal("sm_107a geometry is marked Estimated, want recorded from devicetable")
 	}
-	if info.FeatureSource != "" {
-		t.Fatalf("sm_107a has an unsupported feature source %q", info.FeatureSource)
+	if info.MaxSharedMemoryBytes != 328<<10 || info.MaxOptInSharedBytes != 327<<10 || info.WarpsPerSM != 32 || info.MaxBlocksPerSM != 16 {
+		t.Fatalf("sm_107a geometry = (sm=%d, optin=%d, warps=%d, blocks=%d), want (328KiB, 327KiB, 32, 16)",
+			info.MaxSharedMemoryBytes, info.MaxOptInSharedBytes, info.WarpsPerSM, info.MaxBlocksPerSM)
 	}
-	if _, err := ProbedTargetSM("sm_107a"); err == nil {
-		t.Fatal("ProbedTargetSM accepted unmeasured Rubin geometry")
+	if info.FeatureSource == "" {
+		t.Fatal("sm_107a missing probed feature source from devicetable")
+	}
+	if !info.SupportsTCGen05 {
+		t.Fatal("sm_107a SupportsTCGen05 = false, want true")
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // A Profile is what a code generator needs to know about the GPU it emits
@@ -28,6 +30,10 @@ type Profile struct {
 
 	Target  string // PTX target the generator emits for, such as "sm_103a"
 	Product string // product the per-product values describe, such as "GB300"
+
+	// MemoryModel reports whether the product uses dedicated VRAM or coherent
+	// unified memory shared with the host CPU.
+	MemoryModel cuda.MemoryModel
 
 	SMs                 Value // streaming multiprocessors
 	SharedPerBlock      Value // bytes of shared memory a block may use without opt-in, the static limit
@@ -203,6 +209,9 @@ func commonProfile(ps []Profile) Profile {
 	p.LocalityDomains = nil
 	vs := p.values()
 	for _, q := range ps[1:] {
+		if q.MemoryModel != p.MemoryModel {
+			p.MemoryModel = cuda.MemoryDiscrete
+		}
 		for name, v := range q.values() {
 			if vs[name].Known() && vs[name].Value != v.Value {
 				*vs[name] = Value{Source: Unknown, Note: fmt.Sprintf("%s products %s differ; look one up by name", p.Target, strings.Join(products, ", "))}
