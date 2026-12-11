@@ -331,7 +331,7 @@ func TestArtifactWorkspaceNativeOwnerRouting(t *testing.T) {
 			pos += i + len(part)
 		}
 	}
-	sequence(`t.Cleanup(`, `closeNativePlanOwners(owners)`, `setupNativePlanOwners(owners,`, `lock.Inherited(os.Getenv)`, `lock.Acquire(`, `returnlease.Release,err`, `cuda.NewDevice(ordinal)`, `returndev.Close,err`, `iferr!=nil{t.Fatal(err)}`, `check:=func(errerror){retainNativePlanError(owners,err)`, `stream,err:=dev.NewStream()`, `owners.ownStream(stream)`, `check(err)`, `cuda.Alloc[float32]`, `ifb.Ptr()!=0{owners.add(workflowBuffer,`, `check(err)`, `cudaplan.Compile(`, `ifp!=nil{owners.add(workflowPlan,`, `check(err)`, `p.Execute(`, `owners.retainCompletion(completion)`, `check(err)`)
+	sequence(`t.Cleanup(`, `closeNativePlanOwners(owners)`, `setupNativePlanOwners(owners,`, `func()error{returnnil}`, `lock.Ensure(`, `returnlease.Release,err`, `cuda.NewDevice(ordinal)`, `returndev.Close,err`, `iferr!=nil{t.Fatal(err)}`, `check:=func(errerror){retainNativePlanError(owners,err)`, `stream,err:=dev.NewStream()`, `owners.ownStream(stream)`, `check(err)`, `cuda.Alloc[float32]`, `ifb.Ptr()!=0{owners.add(workflowBuffer,`, `check(err)`, `cudaplan.Compile(`, `ifp!=nil{owners.add(workflowPlan,`, `check(err)`, `p.Execute(`, `owners.retainCompletion(completion)`, `check(err)`)
 	if strings.Contains(text, `GPU_LOCK_HELD`) || strings.Contains(text, `lease.Release()`) {
 		t.Fatal("native fixture bypasses inherited admission or ownership chain")
 	}

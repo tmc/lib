@@ -8,6 +8,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 	discover "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 	mega "github.com/tmc/lib/nvidia/x/tile/mega"
@@ -154,10 +155,14 @@ func SelectArchDispatchPlan(target string, profile *OnlineMegakernelProfile) (Ar
 			ConsumerMaxRegs:    168,
 		}
 	case "sm_121a":
+		dequant := "prmt.b32 (eg_e2m1x4_to_bf16x4)"
+		if devicetable.Ask("sm_121a", "cvt_f16x2_e2m1x2").Or(devicetable.AssumeAbsent) {
+			dequant = "cvt.rn.f16x2.e2m1x2"
+		}
 		plan = ArchDispatchPlan{
 			Target:             "sm_121a",
 			TensorCoreMnemonic: "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale",
-			DequantMnemonic:    "prmt.b32 (eg_e2m1x4_to_bf16x4)",
+			DequantMnemonic:    dequant,
 			CollectiveMnemonic: "cp.async.bulk.global.to.shared::cta",
 			WorkStealMnemonic:  "clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128",
 			UsesTMEM:           false,

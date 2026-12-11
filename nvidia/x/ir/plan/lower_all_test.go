@@ -163,7 +163,7 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 				EPRanks:         576,
 			},
 			wantTMEM:     true,
-			wantIdiomSub: "cvt.rn.f16x2.e2m1x2",
+			wantIdiomSub: "prmt.b32",
 			wantMegaSub:  "multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2",
 			wantGemmSubs: []string{
 				"rubin_tcgen05_lut_decompress_gemm",
@@ -214,12 +214,12 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 				SeqLen: 2048,
 			},
 			wantTMEM:     false,
-			wantIdiomSub: "prmt.b32",
-			wantMegaSub:  "prmt.b32 (eg_e2m1x4_to_bf16x4)",
+			wantIdiomSub: "cvt.rn.f16x2.e2m1x2",
+			wantMegaSub:  "cvt.rn.f16x2.e2m1x2",
 			wantGemmSubs: []string{
 				"sm120_block_scaled_gemm",
 				"mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale",
-				"eg_e2m1x4_to_bf16x4",
+				"cvt.rn.f16x2.e2m1x2",
 			},
 			wantAttnSubs: []string{
 				"sm120_paged_attention",
@@ -406,7 +406,7 @@ func ExampleCompileProductionModel() {
 		len(plan.Fatbin.Units) >= 6,
 	)
 	// Output:
-	// sm_107f native_cvt_f16x2_e2m1x2 576 true true
+	// sm_107f prmt_lop3_lut_e2m1_dequant 576 true true
 }
 
 // Telemetry describes hardware behavior, not a contract allowing weight pruning.
