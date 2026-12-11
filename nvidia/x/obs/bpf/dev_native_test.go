@@ -141,8 +141,8 @@ func TestNativeInjection(t *testing.T) {
 		t.Fatal("CUDABPFDEV_DEVICE must name an explicit nonnegative ordinal")
 	}
 	target := os.Getenv("CUDABPFDEV_TARGET")
-	if target != "sm_100a" && target != "sm_121a" {
-		t.Fatal("CUDABPFDEV_TARGET must be sm_100a or sm_121a")
+	if _, err := cuda.ParseSM(target); err != nil {
+		t.Fatalf("CUDABPFDEV_TARGET=%q must be a valid SM target: %v", target, err)
 	}
 	repetitions := 5
 	if s := os.Getenv("CUDABPFDEV_REPETITIONS"); s != "" {
@@ -153,7 +153,7 @@ func TestNativeInjection(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	lease, err := lock.Acquire(ctx, lock.WithLabel(t.Name()))
+	lease, err := lock.Ensure(ctx, lock.WithLabel(t.Name()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,8 +13,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // quarantineKernels share the signature (in, out, n). Each candidate but
@@ -110,9 +110,7 @@ func TestQuarantineNative(t *testing.T) {
 	if os.Getenv("LIB_CUDA_HARDWARE_TEST") != "1" {
 		t.Skip("set LIB_CUDA_HARDWARE_TEST=1 under gpu-lock")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("run under gpu-lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	dev, err := openQuarantineDevice()
 	if err != nil {
 		t.Fatal(err)

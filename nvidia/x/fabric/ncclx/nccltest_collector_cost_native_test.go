@@ -13,6 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"golang.org/x/sys/unix"
 	"io"
@@ -371,9 +372,7 @@ func TestNativeCollectorCostArm(t *testing.T) {
 	if driver.Loaded() || nccl.Loaded() || nvml.Loaded() {
 		t.Fatal("vendor library loaded before inherited GPU lock admission")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	if !filepath.IsAbs(armDir) || filepath.Clean(armDir) != armDir {
 		t.Fatal("clean absolute NCCLCOST_ARM_DIR required")
 	}

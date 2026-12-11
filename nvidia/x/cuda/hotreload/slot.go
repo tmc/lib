@@ -314,10 +314,19 @@ const gatherTopKBaselineSource = `extern "C" __global__ void gatherTopK(const fl
 `
 
 // GatherTopKSlot returns the built-in first autonomous optimization target:
-// gatherTopK (~9.7 us/launch baseline on sm_121a), defaulting to fidelity "a"
-// with validated editable launch bounds and distinct real training and unseen
+// gatherTopK (portable sm_80+ baseline), defaulting to fidelity "a" with
+// validated editable launch bounds and distinct real training and unseen
 // held-out shapes.
 func GatherTopKSlot() KernelSlot {
+	return GatherTopKSlotForArch("sm_80")
+}
+
+// GatherTopKSlotForArch returns the built-in gatherTopK [KernelSlot] targeting
+// arch (defaulting to "sm_80" when arch is empty).
+func GatherTopKSlotForArch(arch string) KernelSlot {
+	if strings.TrimSpace(arch) == "" {
+		arch = "sm_80"
+	}
 	sig := `extern "C" __global__ void gatherTopK(const float* __restrict__ in, const int* __restrict__ indices, float* __restrict__ out, int rows, int k, int cols)`
 	paramSizes := []uint{8, 8, 8, 4, 4, 4}
 	return KernelSlot{
@@ -358,7 +367,7 @@ func GatherTopKSlot() KernelSlot {
 		},
 		DefaultFidelity: FidelityTimingCUPTI,
 		ReferenceDigest: SourceSHA256(gatherTopKBaselineSource),
-		DeviceArch:      "sm_121a",
+		DeviceArch:      arch,
 		BaselineUS:      9.7,
 	}
 }

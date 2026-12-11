@@ -18,7 +18,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
@@ -82,6 +81,14 @@ func TestDedupOfflinePreparation(t *testing.T) {
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		t.Fatal(e)
 	}
+	archEnv := os.Getenv("DEDUP_PREP_ARCH")
+	if archEnv == "" {
+		archEnv = "sm_80"
+	}
+	targetSM, err := cuda.ParseSM(archEnv)
+	if err != nil {
+		t.Fatalf("DEDUP_PREP_ARCH=%q: %v", archEnv, err)
+	}
 	for _, c := range dedupPacketCases() {
 		t.Run(c.name, func(t *testing.T) {
 			k := mustDedupSources(t, c.spec)
@@ -92,11 +99,11 @@ func TestDedupOfflinePreparation(t *testing.T) {
 			var images []*kernel.Artifact
 			var keys []string
 			for i, s := range k {
-				cm, e := nvrtc.Compile(s.Source, nvrtc.WithArch(12, 1), nvrtc.WithFlag("--fmad=false"), nvrtc.WithNoCache())
+				cm, e := nvrtc.Compile(s.Source, nvrtc.WithArch(targetSM.Major, targetSM.Minor), nvrtc.WithFlag("--fmad=false"), nvrtc.WithNoCache())
 				if e != nil {
 					t.Fatal(e)
 				}
-				a, e := cm.ToArtifact(s.Name, s.Schema, "compute_121")
+				a, e := cm.ToArtifact(s.Name, s.Schema, targetSM.Compute())
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -237,21 +244,10 @@ func (in *dedupNativeInput) update(t *testing.T, s DedupSpec, epoch int) {
 }
 
 func TestNativeDedupExpertConsumer(t *testing.T) {
-	if os.Getenv("DEDUP_NATIVE") != "1" || os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Skip("explicit DEDUP_NATIVE=1 and gpu-lock required")
+	if os.Getenv("DEDUP_NATIVE") != "1" {
+		t.Skip("explicit DEDUP_NATIVE=1 required")
 	}
-	if _, e := lock.Inherited(os.Getenv); e != nil {
-		t.Fatal(e)
-	}
-	dev, e := cuda.NewDevice(0)
-	if e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() {
-		if e := dev.Close(); e != nil {
-			t.Error(e)
-		}
-	})
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 	stream, e := dev.NewStream()
 	if e != nil {
 		t.Fatal(e)

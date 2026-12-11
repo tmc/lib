@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 )
 
 // TestAssemblePTX is a CPU-only CUDA toolkit gate, separate from device tests.
@@ -25,10 +26,17 @@ func TestAssemblePTX(t *testing.T) {
 	}
 	must(t, os.MkdirAll(dir, 0755))
 	root := os.Getenv("CUDAFABRIC_TOOLKIT")
-	if root == "" {
-		root = "/usr/local/cuda-13.5"
+	var compiler, nvdisasm string
+	if root != "" {
+		compiler = filepath.Join(root, "bin", "ptxas")
+		nvdisasm = filepath.Join(root, "bin", "nvdisasm")
+	} else {
+		var err error
+		compiler, err = sys.LookCUDATool("ptxas", "")
+		must(t, err)
+		nvdisasm, err = sys.LookCUDATool("nvdisasm", "")
+		must(t, err)
 	}
-	compiler := filepath.Join(root, "bin", "ptxas")
 	ctx := testdeadline.Context(t)
 	version, err := testdeadline.Command(ctx, compiler, "--version").CombinedOutput()
 	must(t, os.WriteFile(filepath.Join(dir, "ptxas-version.txt"), version, 0644))
@@ -48,7 +56,7 @@ func TestAssemblePTX(t *testing.T) {
 				if err != nil {
 					t.Fatalf("assemble: %v\n%s", testdeadline.Err(ctx, err), out)
 				}
-				out, err = testdeadline.Command(ctx, filepath.Join(root, "bin", "nvdisasm"), stem+".cubin").CombinedOutput()
+				out, err = testdeadline.Command(ctx, nvdisasm, stem+".cubin").CombinedOutput()
 				must(t, os.WriteFile(stem+".sass", out, 0644))
 				if err != nil {
 					t.Fatalf("disassemble: %v\n%s", testdeadline.Err(ctx, err), out)

@@ -14,12 +14,13 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudas2r"
 )
 
 func isNativeGateEnabled() bool {
-	return os.Getenv("CUDA_S2R_NATIVE") == "1" || os.Getenv("TEST_GB10_NATIVE") == "1"
+	return os.Getenv("CUDA_S2R_NATIVE") == "1"
 }
 
 func TestS2ROracleNative_ClosedGate(t *testing.T) {
@@ -40,34 +41,21 @@ func TestS2ROracleNative(t *testing.T) {
 	if !isNativeGateEnabled() {
 		t.Skip("native qualification pending: CUDA_S2R_NATIVE=1 required")
 	}
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-	}
-	t.Logf("acquired lock under owner pid=%d", owner.PID)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 
 	nvcc, ver := cudatest.NVCC(t)
 	t.Logf("toolchain provenance nvcc=%s version=%s", nvcc, ver)
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpDir, err := os.MkdirTemp(filepath.Join(home, "tmp"), "s2r-native-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatalf("cuda.NewDevice(0): %v", err)
-	}
-	defer dev.Close()
+	tmpDir := t.TempDir()
 
 	devName, _ := dev.Name()
-	major, minor, _ := dev.ComputeCapability()
-	t.Logf("device=%q compute_capability=sm_%d%d", devName, major, minor)
+	sm, err := dev.SM()
+	if err != nil {
+		t.Fatalf("dev.SM: %v", err)
+	}
+	t.Logf("device=%q compute_capability=%s", devName, sm.Base())
+	ptxMaj, ptxMin := sm.MinPTXVersion()
+	arch := sm.Base()
 
 	// Build a probing kernel that reads key special registers into output buffer.
 	// We probe:
@@ -85,9 +73,9 @@ func TestS2ROracleNative(t *testing.T) {
 	// Index 100 (SR_PM0)
 	// Index 102 (SR_PM1)
 	// Index 255 (SRZ)
-	ptxSrc := `.version 9.0
-.target sm_120
-.address_size 64
+	ptxSrc := fmt.Sprintf(`.version %d.%d
+.target %s
+.address_size 64`, ptxMaj, ptxMin, arch) + `
 
 .visible .entry probe_sr_kernel(
     .param .u64 out_ptr
@@ -139,7 +127,11 @@ func TestS2ROracleNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "/usr/local/cuda-13.5/bin/ptxas", "-m64", "-arch=sm_120", ptxPath, "-o", cubinPath)
+	ptxas, err := sys.LookCUDATool("ptxas", "")
+	if err != nil {
+		t.Fatalf("look up ptxas: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, ptxas, "-m64", "-arch="+arch, ptxPath, "-o", cubinPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("ptxas compilation failed: %v\n%s", err, out)
 	}
@@ -264,6 +256,6 @@ func TestS2ROracleNative(t *testing.T) {
 	}
 
 	// Five-part qualification claim: GPU/SM, driver, CUDA version, workload, metric with unit
-	t.Logf("QUALIFICATION CLAIM: GPU/SM=%s/sm_%d%d driver=%s CUDA=%s workload=cudas2r_oracle_probe metric=%d_special_registers_measured",
-		devName, major, minor, "580.173.02", ver, len(probed))
+	t.Logf("QUALIFICATION CLAIM: GPU/SM=%s/%s CUDA=%s workload=cudas2r_oracle_probe metric=%d_special_registers_measured",
+		devName, sm.Base(), ver, len(probed))
 }

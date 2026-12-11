@@ -14,7 +14,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 )
 
 const cuHadronCommit = "0a6c6d5"
@@ -23,27 +25,35 @@ func TestNativeRunExternalDetectorExecControl(t *testing.T) {
 	if os.Getenv("CUDATRIAL_NATIVE") != "1" {
 		t.Skip("native detector qualification requires CUDATRIAL_NATIVE=1")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal("CUDATRIAL_NATIVE=1 requires gpu-lock: ", err)
+	h, err := lock.Ensure(t.Context(), lock.WithLabel(t.Name()))
+	if err != nil {
+		t.Fatalf("acquire gpu lock: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Errorf("release gpu lock: %v", err)
+		}
+	})
 	arch := os.Getenv("CUDATRIAL_NATIVE_ARCH")
 	if arch == "" {
-		arch = "sm_121a"
-	}
-	if arch != "sm_121a" {
-		t.Fatalf("exec-control qualification requires GB10 target sm_121a, got %q", arch)
-	}
-	if err := requireGB10(); err != nil {
-		t.Fatal(err)
+		if err := cuda.Init(); err != nil {
+			t.Fatalf("cuda.Init: %v", err)
+		}
+		dev, err := cuda.NewDevice(0)
+		if err != nil {
+			t.Fatalf("cuda.NewDevice(0): %v", err)
+		}
+		defer dev.Close()
+		sm, err := dev.SM()
+		if err != nil {
+			t.Fatalf("query device SM: %v", err)
+		}
+		arch = sm.ArchAccelerated().Target()
 	}
 	root := prepareCuHadronBinaries(t, arch)
 	t.Setenv("CUHADRON_BINARY_ROOT", root)
 
-	sanitizer := os.Getenv("COMPUTE_SANITIZER")
-	if sanitizer == "" {
-		sanitizer = "compute-sanitizer"
-	}
-	sanitizer, err := exec.LookPath(sanitizer)
+	sanitizer, err := sys.LookCUDATool("compute-sanitizer", os.Getenv("COMPUTE_SANITIZER"))
 	if err != nil {
 		t.Fatal("compute-sanitizer is required: ", err)
 	}
@@ -81,21 +91,6 @@ func requireDetectedPlantedControl(results []EvaluationResult) error {
 		}
 	}
 	return fmt.Errorf("planted race control result is missing")
-}
-
-func requireGB10() error {
-	tool, err := exec.LookPath("nvidia-smi")
-	if err != nil {
-		return fmt.Errorf("nvidia-smi is required to identify the native device: %w", err)
-	}
-	out, err := exec.Command(tool, "--query-gpu=name,compute_cap", "--format=csv,noheader").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("query GB10 device: %w: %s", err, out)
-	}
-	if !strings.Contains(strings.ToLower(string(out)), "gb10") || !strings.Contains(string(out), "12.1") {
-		return fmt.Errorf("native exec-control gate requires GB10 (compute capability 12.1), got %q", out)
-	}
-	return nil
 }
 
 func prepareCuHadronBinaries(t *testing.T, arch string) string {

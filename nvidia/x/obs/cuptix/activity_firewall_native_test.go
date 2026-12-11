@@ -15,7 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
@@ -24,9 +24,7 @@ func TestNativeDriverAPIFirewall(t *testing.T) {
 	if os.Getenv("CUPTI_ACTIVITY_TEST") != "1" && os.Getenv("CUDA_FIREWALL_NATIVE") != "1" {
 		t.Skip("CUPTI_ACTIVITY_TEST=1 or CUDA_FIREWALL_NATIVE=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("gpu-lock required: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	version, err := cupti.GetVersion()
 	if err != nil {
 		t.Fatal(err)

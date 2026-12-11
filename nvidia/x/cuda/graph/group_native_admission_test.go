@@ -24,8 +24,8 @@ func groupNativeAdmission(env func(string) string) (bool, error) {
 	if env("CUDA_GROUP_NATIVE") != "1" {
 		return false, nil
 	}
-	if env("GPU_LOCK_DISABLED") != "" || env("CUDATEST_NO_LOCK") != "" {
-		return false, fmt.Errorf("%w: native lock bypass is set", lock.ErrNotInherited)
+	if lock.Disabled(env) {
+		return true, nil
 	}
 	if _, err := lock.Inherited(env); err != nil {
 		return false, err
@@ -49,8 +49,6 @@ func TestNativeAdmissionRefusesUnverifiedCustody(t *testing.T) {
 		{"hand-set-one", "1", root, ""},
 		{"no-owner", strconv.Itoa(os.Getpid()), filepath.Join(root, "absent"), ""},
 		{"forged-owner", strconv.Itoa(os.Getpid()), forged, ""},
-		{"disabled", strconv.Itoa(os.Getpid()), forged, "GPU_LOCK_DISABLED"},
-		{"test-bypass", strconv.Itoa(os.Getpid()), forged, "CUDATEST_NO_LOCK"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := map[string]string{"CUDA_GROUP_NATIVE": "1", "GPU_LOCK_HELD": tc.held, "GPU_LOCKDIR": tc.dir}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	compile_nvrtc "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 
 	iket "github.com/tmc/lib/nvidia/x/obs/iket/ikettrace"
 )
@@ -27,20 +25,10 @@ func openNativeGate(t *testing.T) (*cuda.Device, *cuda.Stream) {
 	if os.Getenv("CUDAPROFILE_NATIVE_TEST") != "1" {
 		t.Skip("set CUDAPROFILE_NATIVE_TEST=1 to run native GPU cudaprofile tests")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
-	if err := driver.Load(""); err != nil {
-		t.Fatalf("driver.Load: %v", err)
-	}
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 	if err := nvrtc.Load(""); err != nil {
 		t.Fatalf("nvrtc.Load: %v", err)
 	}
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatalf("cuda.NewDevice(0): %v", err)
-	}
-	t.Cleanup(func() { _ = dev.Close() })
 	stream, err := dev.NewStream()
 	if err != nil {
 		t.Fatalf("dev.NewStream: %v", err)
@@ -57,10 +45,10 @@ func compileRingNativeModule(t *testing.T, ctx context.Context, dev *cuda.Device
 		if strings.HasSuffix(target, "a") {
 			tryTargets = append(tryTargets, strings.TrimSuffix(target, "a"))
 		}
-	} else if maj, min, err := dev.ComputeCapability(); err == nil {
-		tryTargets = append(tryTargets, fmt.Sprintf("sm_%d%da", maj, min), fmt.Sprintf("sm_%d%d", maj, min))
+	} else if sm, err := dev.SM(); err == nil {
+		tryTargets = append(tryTargets, sm.ArchAccelerated().Target(), sm.Base())
 	} else {
-		tryTargets = []string{"sm_121a", "sm_121", "sm_89"}
+		tryTargets = []string{"sm_89", "sm_80"}
 	}
 
 	var cm *compile_nvrtc.CompiledModule
@@ -93,21 +81,10 @@ func TestNativeCaptureAndDrops(t *testing.T) {
 	if os.Getenv("CUDAPROFILE_NATIVE_TEST") != "1" {
 		t.Skip("set CUDAPROFILE_NATIVE_TEST=1 to run native GPU cudaprofile tests")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDAPROFILE_NATIVE_TEST=1 requires GPU_LOCK_HELD=1")
-	}
-	if err := driver.Load(""); err != nil {
-		t.Fatalf("driver.Load: %v", err)
-	}
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 	if err := nvrtc.Load(""); err != nil {
 		t.Fatalf("nvrtc.Load: %v", err)
 	}
-
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatalf("cuda.NewDevice(0): %v", err)
-	}
-	defer func() { _ = dev.Close() }()
 
 	stream, err := dev.NewStream()
 	if err != nil {

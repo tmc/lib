@@ -22,6 +22,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvjitlink"
 	"github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // kernelSource writes a value derived from the thread index so that the host
@@ -45,20 +46,6 @@ func want() []int32 {
 		xs[i] = int32(i*i + bias)
 	}
 	return xs
-}
-
-// gpuArch returns the compute capability of device 0 as a "89" style string.
-func gpuArch(t *testing.T) string {
-	t.Helper()
-	dev, err := driver.DeviceGet(0)
-	if err != nil {
-		t.Skipf("no CUDA device: %v", err)
-	}
-	major, minor, err := dev.ComputeCapability()
-	if err != nil {
-		t.Fatalf("compute capability: %v", err)
-	}
-	return strconv.Itoa(major) + strconv.Itoa(minor)
 }
 
 // compilePTX builds kernelSource to PTX with NVRTC.
@@ -113,15 +100,14 @@ func loadOverride(t *testing.T) {
 func TestLinkAndRun(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := driver.Init(0); err != nil {
-		t.Skipf("CUDA driver unavailable: %v", err)
-	}
-	arch := gpuArch(t)
-	t.Logf("device compute capability sm_%s", arch)
-	dev, err := driver.DeviceGet(0)
+	cudaDev, _ := cudatest.RequireOwned(t.Context(), t)
+	sm, err := cudaDev.SM()
 	if err != nil {
-		t.Skipf("no CUDA device: %v", err)
+		t.Fatalf("compute capability: %v", err)
 	}
+	arch := strconv.Itoa(sm.Major) + strconv.Itoa(sm.Minor)
+	t.Logf("device compute capability %s", sm.Base())
+	dev := cudaDev.Raw()
 	ctx, err := dev.PrimaryCtxRetain()
 	if err != nil {
 		t.Fatalf("retain primary context: %v", err)

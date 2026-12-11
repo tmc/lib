@@ -12,7 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // nativeDevice opens the native gate and returns device 0 with its
@@ -24,9 +24,7 @@ func nativeDevice(t *testing.T) (driver.Device, string, int, Granularity) {
 	if os.Getenv("CUDA_GREEN_NATIVE") != "1" {
 		t.Skip("set CUDA_GREEN_NATIVE=1 to create green contexts on device 0")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
 	if err := driver.Init(0); err != nil {

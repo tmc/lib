@@ -14,7 +14,6 @@ import (
 	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // multicastSource stores and reduces through the multicast address of a
@@ -152,9 +151,7 @@ func TestNativeMulticast(t *testing.T) {
 	// Multicast reaches only the GPUs of one NVLink domain, which the
 	// ranks of one process already cover.
 	skipUnderLauncher(t)
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
 	if err := driver.Init(0); err != nil {

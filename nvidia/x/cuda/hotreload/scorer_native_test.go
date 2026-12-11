@@ -19,8 +19,8 @@ import (
 	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/hotreload"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 const (
@@ -421,18 +421,7 @@ func TestScorerABBAAcceptanceNative(t *testing.T) {
 	if os.Getenv("HOTRELOAD_NATIVE_SCORER") != "1" {
 		t.Skip("native qualification pending: HOTRELOAD_NATIVE_SCORER=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-	}
-
-	if err := cuda.Init(); err != nil {
-		t.Fatalf("cuda.Init: %v", err)
-	}
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatalf("cuda.NewDevice(0): %v", err)
-	}
-	defer dev.Close()
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 
 	devName, err := dev.Name()
 	if err != nil {

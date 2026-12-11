@@ -27,8 +27,8 @@ func rangeCaptureNativeAdmission(env func(string) string) (bool, error) {
 	if env("CUPTI_RANGE_TEST") != "1" {
 		return false, nil
 	}
-	if env("GPU_LOCK_DISABLED") != "" || env("CUDATEST_NO_LOCK") != "" {
-		return false, fmt.Errorf("%w: native lock bypass is set", lock.ErrNotInherited)
+	if lock.Disabled(env) {
+		return true, nil
 	}
 	if _, err := lock.Inherited(env); err != nil {
 		return false, err
@@ -72,29 +72,23 @@ func TestRangeCaptureNativeAdmissionDisabled(t *testing.T) {
 	}
 }
 
-func TestRangeCaptureNativeAdmissionRefusesBypassBeforeOwnerLookup(t *testing.T) {
+func TestRangeCaptureNativeAdmissionHonorsLockOptOut(t *testing.T) {
 	for _, flag := range []string{"GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK"} {
-		for _, value := range []string{"1", "0"} {
-			t.Run(flag+"="+value, func(t *testing.T) {
-				enabled, err := rangeCaptureNativeAdmission(func(key string) string {
-					switch key {
-					case "CUPTI_RANGE_TEST":
-						return "1"
-					case "GPU_LOCK_DISABLED", "CUDATEST_NO_LOCK":
-						if key == flag {
-							return value
-						}
-						return ""
-					default:
-						t.Fatalf("bypass admission inspected %s", key)
-						return ""
-					}
-				})
-				if enabled || !errors.Is(err, lock.ErrNotInherited) {
-					t.Fatalf("admission = %v, %v", enabled, err)
+		t.Run(flag+"=1", func(t *testing.T) {
+			enabled, err := rangeCaptureNativeAdmission(func(key string) string {
+				switch key {
+				case "CUPTI_RANGE_TEST":
+					return "1"
+				case flag:
+					return "1"
+				default:
+					return ""
 				}
 			})
-		}
+			if !enabled || err != nil {
+				t.Fatalf("admission with %s=1 = %v, %v; want true, nil", flag, enabled, err)
+			}
+		})
 	}
 }
 

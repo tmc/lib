@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	// TestAgentPeriodicDrainNative is an explicitly enabled finite gate. The
@@ -29,10 +30,8 @@ func TestAgentPeriodicDrainNative(t *testing.T) {
 	if os.Getenv("CUDAINJECT_NATIVE") != "1" {
 		t.Skip("CUDAINJECT_NATIVE=1 required")
 	}
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := cudatest.EnsureLock(t)
+	owner := h.Owner()
 	compiler, home := os.Getenv("CUDAINJECT_CC"), os.Getenv("CUDAINJECT_CUDA_HOME")
 	dir := os.Getenv("CUDAINJECT_RESULTS")
 	if !filepath.IsAbs(dir) {

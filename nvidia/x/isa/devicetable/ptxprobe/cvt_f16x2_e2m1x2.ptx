@@ -1,0 +1,17 @@
+// Feature: cvt_f16x2_e2m1x2 -- hardware FP4 (e2m1x2) to FP16x2 conversion
+// (PTX ISA 8.6+, supported on sm_100a, sm_103a, sm_107a, sm_110a, sm_120a, sm_121a).
+.version 9.4
+.target TARGET
+.address_size 64
+.visible .entry probe(.param .u64 p)
+{
+  .reg .b8 %q;
+  .reg .b32 %r<3>;
+  .reg .b64 %rd<2>;
+  ld.param.u64 %rd1, [p];
+  ld.global.u32 %r1, [%rd1];
+  cvt.u8.u32 %q, %r1;
+  cvt.rn.f16x2.e2m1x2 %r2, %q;
+  st.global.u32 [%rd1], %r2;
+  ret;
+}

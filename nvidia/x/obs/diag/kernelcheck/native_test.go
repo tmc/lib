@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
@@ -43,29 +42,20 @@ func TestKernelCheckNative(t *testing.T) {
 	if os.Getenv("CUDA_KERNELCHECK_NATIVE") != "1" {
 		t.Skip("native qualification pending: CUDA_KERNELCHECK_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
+	sm, err := dev.SM()
+	if err != nil {
+		t.Fatal(err)
 	}
+	arch := sm.ArchAccelerated().Target()
 	nvcc, _ := cudatest.NVCC(t)
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	scratchRoot := filepath.Join(home, "tmp", "lib", "20261118-receipt-v0")
-	if err := os.MkdirAll(scratchRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(scratchRoot, "kernelcheck-native-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := t.TempDir()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	// Compile clean vector-add cubin and planted mutant (off-by-one + 1.0f error) for sm_121a.
+	// Compile clean vector-add cubin and planted mutant (off-by-one + 1.0f error).
 	cleanSrc := `extern "C" __global__ void __launch_bounds__(128) add_kernel(const float* x, const float* y, float* out, int n) {
 	int idx = blockIdx.x * blockDim.x + threadIdx.x;
 	if (idx < n) out[idx] = x[idx] + y[idx];
@@ -82,7 +72,7 @@ func TestKernelCheckNative(t *testing.T) {
 		if err := os.WriteFile(cuPath, []byte(src), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.CommandContext(ctx, nvcc, "-arch=sm_121a", "-cubin", "-o", cbPath, cuPath)
+		cmd := exec.CommandContext(ctx, nvcc, "-arch="+arch, "-cubin", "-o", cbPath, cuPath)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("nvcc %s: %v\n%s", name, err, out)
 		}

@@ -21,7 +21,6 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/diag/obsmodel"
@@ -241,9 +240,7 @@ func requireNativeStepGate(t *testing.T) {
 	if os.Getenv("CUDAPROF_NATIVE_TEST") != "1" {
 		t.Skip("native qualification pending: CUDAPROF_NATIVE_TEST=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("gpu-lock required: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	nvccPath, cudaVer := cudatest.NVCC(t)
 	t.Logf("toolchain provenance: nvcc=%s version=%s", nvccPath, cudaVer)
 }

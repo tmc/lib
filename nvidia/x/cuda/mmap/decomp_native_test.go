@@ -10,16 +10,26 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/internal/cudatool"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // nativeTarget returns the target the native tests assemble for.
-// CUDA_DECOMP_NATIVE_ARCH names another.
-func nativeTarget() string {
+// CUDA_DECOMP_NATIVE_ARCH names another; otherwise the attached device's
+// arch-accelerated target is used (falling back to sm_80 if unavailable).
+func nativeTarget(t *testing.T) string {
+	t.Helper()
 	if target := os.Getenv("CUDA_DECOMP_NATIVE_ARCH"); target != "" {
 		return target
 	}
-	return "sm_121a"
+	if err := driver.Init(0); err == nil {
+		if dev, err := driver.DeviceGet(0); err == nil {
+			if maj, min, err := dev.ComputeCapability(); err == nil {
+				return cuda.SM{Major: maj, Minor: min}.ArchAccelerated().Target()
+			}
+		}
+	}
+	return "sm_80"
 }
 
 func requireNative(t *testing.T) {
@@ -27,9 +37,7 @@ func requireNative(t *testing.T) {
 	if os.Getenv("CUDA_DECOMP_NATIVE") != "1" {
 		t.Skip("set CUDA_DECOMP_NATIVE=1 to assemble the merge kernel and query the device")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 }
 
 // TestNativeAssembleMerge requires ptxas to accept the merge kernel.
@@ -39,7 +47,7 @@ func TestNativeAssembleMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ptxas unavailable: %v", err)
 	}
-	target := nativeTarget()
+	target := nativeTarget(t)
 	ptx, err := EmitBytePlaneMergePTX("merge_planes", target)
 	if err != nil {
 		t.Fatal(err)

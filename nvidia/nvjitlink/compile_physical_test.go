@@ -4,62 +4,68 @@ package nvjitlink_test
 
 import (
 	"bytes"
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvjitlink"
-	cudaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
+	"fmt"
 	"math"
 	"os"
 	"runtime"
 	"testing"
 	"unsafe"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/nvjitlink"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	cudaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
 )
 
-// TestCompilePTX95AndRun is the explicit sm_121a qualification gate. Unlike
-// generic physical probes it fails, rather than skips, when prerequisites are
-// missing. Run only under the host coordinator's GPU lease.
+// TestCompilePTX95AndRun is the explicit PTX 9.5 qualification gate. Unlike
+// generic physical probes it fails, rather than skips, when nvJitLink 13.5+ is
+// missing once a GPU is admitted.
 func TestCompilePTX95AndRun(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+	sm, err := dev.SM()
+	check(err)
+	target := sm.ArchAccelerated().Target()
+
 	major, minor, err := nvjitlink.Version()
 	check(err)
-	t.Logf("nvJitLink %d.%d path=%s", major, minor, nvjitlink.Path())
-	if major != 13 || minor < 5 {
+	t.Logf("nvJitLink %d.%d path=%s target=%s", major, minor, nvjitlink.Path(), target)
+	if major < 13 || (major == 13 && minor < 5) {
 		t.Fatalf("need nvJitLink 13.5+, got %d.%d", major, minor)
 	}
-	const ptx = `.version 9.5
-.target sm_121a
+	ptx := fmt.Sprintf(`.version 9.5
+.target %s
 .address_size 64
 .visible .entry sin_probe(.param .u64 output) {
- .reg .b64 %rd;
- .reg .f32 %f;
- ld.param.u64 %rd, [output];
- mov.f32 %f, 0f3E800000;
- sin.approx.2pi.ftz.f32 %f, %f;
- st.global.f32 [%rd], %f;
+ .reg .b64 %%rd;
+ .reg .f32 %%f;
+ ld.param.u64 %%rd, [output];
+ mov.f32 %%f, 0f3E800000;
+ sin.approx.2pi.ftz.f32 %%f, %%f;
+ st.global.f32 [%%rd], %%f;
  ret;
-}`
+}`, target)
 	parsed, err := cudaptx.ParseString(ptx)
 	check(err)
 	check(parsed.AuditArchitecture(""))
 	check(parsed.AuditVersion(""))
-	cubin, info, err := nvjitlink.CompilePTX([]byte(ptx), "sm_121a")
+	cubin, info, err := nvjitlink.CompilePTX([]byte(ptx), target)
 	check(err)
 	t.Log(info)
 	if !bytes.HasPrefix(cubin, []byte("\x7fELF")) {
 		t.Fatal("not an ELF cubin")
 	}
-	check(driver.Init(0))
-	dev, err := driver.DeviceGet(0)
+	rawDev := dev.Raw()
+	ctx, err := rawDev.PrimaryCtxRetain()
 	check(err)
-	ctx, err := dev.PrimaryCtxRetain()
-	check(err)
-	defer func() { check(dev.PrimaryCtxRelease()) }()
+	defer func() { check(rawDev.PrimaryCtxRelease()) }()
 	check(ctx.SetCurrent())
 	mod, err := driver.ModuleLoadData(cubin)
 	check(err)
@@ -81,5 +87,5 @@ func TestCompilePTX95AndRun(t *testing.T) {
 	if math.Abs(float64(got)-want) > 1e-5 {
 		t.Fatalf("sin(2*pi*0.25)=%g want %g", got, want)
 	}
-	t.Logf("PTX9.5 -> %d-byte sm_121a cubin; kernel output=%g", len(cubin), got)
+	t.Logf("PTX9.5 -> %d-byte %s cubin; kernel output=%g", len(cubin), target, got)
 }

@@ -735,7 +735,7 @@ func measuredFacts(t testing.TB) Facts {
 	f := gb10Facts(t)
 	const note = "a kernel with no compile-time cluster dims, 32-thread blocks, 0 bytes of dynamic shared memory, a 192-block grid"
 	f.Attributes["clusterSize"] = Value{Value: 4, Source: Probed, Instrument: "cuOccupancyMaxPotentialClusterSize", Note: note}
-	f.Attributes["clusterSizeOptin"] = Value{Value: 12, Source: Probed, Instrument: "cuOccupancyMaxPotentialClusterSize", Note: note + ", non-portable sizes allowed"}
+	f.Attributes["clusterSizeOptin"] = Value{Value: 14, Source: Probed, Instrument: "cuOccupancyMaxPotentialClusterSize", Note: note + ", non-portable sizes allowed"}
 	f.Copies = []Copy{
 		{Kind: CopyHostToDevice, Locality: LocalityLocal, Method: "fake", Bytes: 1 << 30, Runs: 5, MedianGBps: 55.56, MinGBps: 50, MaxGBps: 56},
 		{Kind: CopyHostToDevice, Locality: LocalityRemote, Method: "fake", Bytes: 1 << 30, Runs: 5, MedianGBps: 30.4, MinGBps: 30, MaxGBps: 31},
@@ -772,7 +772,7 @@ func TestProfileTakesMeasuredValues(t *testing.T) {
 	}{
 		{"totalGlobalMem", p.MemoryBytes, before.MemoryBytes, 130662936576, "cuDeviceTotalMem", ""},
 		{"clusterSize", p.ClusterSize, before.ClusterSize, 4, "cuOccupancyMaxPotentialClusterSize", "32-thread blocks"},
-		{"clusterSizeOptin", p.ClusterSizeOptin, before.ClusterSizeOptin, 12, "cuOccupancyMaxPotentialClusterSize", "non-portable"},
+		{"clusterSizeOptin", p.ClusterSizeOptin, before.ClusterSizeOptin, 14, "cuOccupancyMaxPotentialClusterSize", "non-portable"},
 		{"hostToDeviceBandwidthGBps", p.HostToDeviceGBps, before.HostToDeviceGBps, 56, "cuMemcpyHtoDAsync",
 			"55.6 GB/s, the median of 5 copies of 1024 MiB from pinned host memory on the GPU's own NUMA node, as the measurer stated, measured 2026-11-12 on gpu-host; rounded"},
 		{"hostToDeviceRemoteBandwidthGBps", p.HostToDeviceRemoteGBps, before.HostToDeviceRemoteGBps, 30, "cuMemcpyHtoDAsync",

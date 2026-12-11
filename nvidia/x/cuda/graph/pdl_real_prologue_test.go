@@ -221,7 +221,7 @@ func TestRealKernelPrologueTimestamps(t *testing.T) {
 	if os.Getenv(pdlAblationEnv) != "1" {
 		t.Skipf("%s=1 required: needs NVIDIA GPU with CUDA 13.0 PDL support", pdlAblationEnv)
 	}
-	dev := cudatest.Require(t)
+	dev := cudatest.Require(t, cudatest.MinCompute(9, 0))
 
 	compiled, err := nvrtc.Compile(realPrologueKernelSource, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
 	if err != nil {
@@ -359,7 +359,7 @@ func TestRealKernelPrologueAblationRun(t *testing.T) {
 	if os.Getenv(pdlAblationEnv) != "1" {
 		t.Skipf("%s=1 required: needs NVIDIA GPU with CUDA 13.0 PDL support", pdlAblationEnv)
 	}
-	dev := cudatest.Require(t)
+	dev := cudatest.Require(t, cudatest.MinCompute(9, 0))
 
 	compiled, err := nvrtc.Compile(realPrologueKernelSource, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
 	if err != nil {

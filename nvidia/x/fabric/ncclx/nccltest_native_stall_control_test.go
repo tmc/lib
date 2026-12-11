@@ -15,7 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nccl"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"golang.org/x/sys/unix"
 	"io"
 	"net"
@@ -126,9 +126,7 @@ func TestNativeTwoRankStallControl(t *testing.T) {
 	if os.Getenv("NCCLSTALL_NATIVE") != "1" {
 		t.Skip("explicit native admission required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	source := os.Getenv("NCCLSTALL_SOURCE")
 	if raw, err := hex.DecodeString(source); err != nil || len(raw) != 20 {
 		t.Fatal("exact source revision required")
@@ -379,9 +377,7 @@ func TestNativeStallRank(t *testing.T) {
 	if os.Getenv("NCCLSTALL_NATIVE") != "1" || os.Getenv("NCCLSTALL_CHILD") == "" {
 		t.Skip("internal native rank entry point")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	rank, err := strconv.Atoi(os.Getenv("NCCLSTALL_CHILD"))
 	if err != nil || rank < 0 || rank > 1 {
 		t.Fatal("invalid child rank")

@@ -123,16 +123,11 @@ func NewTransport(cfg FabricConfig) (_ Transport, err error) {
 			return nil, e
 		}
 		t.fabric = true
-		// Match exact architecture-specific targets; numeric family similarity
-		// does not establish binary compatibility.
-		switch {
-		case c.Major == 10 && c.Minor == 0:
-			t.target = "sm_100a"
-		case c.Major == 12 && c.Minor == 1:
-			t.target = "sm_121a"
-		default:
-			return nil, fmt.Errorf("cudafabric: no emitted kernel target for sm_%d%d: %w", c.Major, c.Minor, cuda.ErrUnsupported)
+		sm := cuda.SM{Major: c.Major, Minor: c.Minor}
+		if !sm.AtLeast(10, 0) {
+			return nil, fmt.Errorf("cudafabric: no emitted kernel target for %s: %w", sm.Base(), cuda.ErrUnsupported)
 		}
+		t.target = sm.ArchAccelerated().Target()
 	}
 	return t, nil
 }

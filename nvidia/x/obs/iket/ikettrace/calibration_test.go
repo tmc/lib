@@ -16,7 +16,6 @@ import (
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 
 	iket "github.com/tmc/lib/nvidia/x/obs/iket/ikettrace"
 )
@@ -466,9 +465,7 @@ func TestNativeClockCalibrationSleepBracketAndStitch(t *testing.T) {
 		t.Skip("native qualification pending: CUDAPROFILE_NATIVE_TEST=1 required")
 	}
 	if os.Getenv("CUDAPROFILE_SKIP_CUDALOCK") != "1" {
-		if _, err := lock.Inherited(os.Getenv); err != nil {
-			t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-		}
+		cudatest.EnsureLock(t)
 	}
 	cudatest.NVCC(t)
 	if err := driver.Load(""); err != nil {

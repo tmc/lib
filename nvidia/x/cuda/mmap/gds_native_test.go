@@ -8,7 +8,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 func requireNativeMmap(t *testing.T) {
@@ -16,9 +15,7 @@ func requireNativeMmap(t *testing.T) {
 	if os.Getenv("LIB_NVIDIA_NATIVE_MMAP") != "1" {
 		t.Skip("set LIB_NVIDIA_NATIVE_MMAP=1 to run native cuFile batch GDS tests")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 }
 
 func TestCuFileBatchNative(t *testing.T) {

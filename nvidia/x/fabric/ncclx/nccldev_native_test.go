@@ -23,7 +23,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/graph"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // native is a one-rank NCCL communicator on device 0's primary context.
@@ -44,9 +43,7 @@ func openNative(t *testing.T) *native {
 		t.Skip("set NCCLDEV_NATIVE_TEST=1 to run NCCL on device 0")
 	}
 	skipUnderLauncher(t)
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
 	if err := driver.Init(0); err != nil {
@@ -1313,9 +1310,7 @@ func TestNativeTwoRank(t *testing.T) {
 		t.Skip("set NCCLDEV_NATIVE_TEST=1 to run two-rank NCCL test")
 	}
 	skipUnderLauncher(t)
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
 	if err := driver.Init(0); err != nil {

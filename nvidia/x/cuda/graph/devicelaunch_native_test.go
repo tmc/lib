@@ -287,7 +287,7 @@ func TestDeviceGraphLaunchGB10(t *testing.T) {
 	if os.Getenv("CUDA_DEVICE_LAUNCH_NATIVE") != "1" {
 		t.Skip("set CUDA_DEVICE_LAUNCH_NATIVE=1 to launch graphs from device code")
 	}
-	cudatest.RequireInheritedLock(t)
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	lab := newDLLab(t)

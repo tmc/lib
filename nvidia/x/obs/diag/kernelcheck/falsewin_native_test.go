@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
@@ -25,9 +24,12 @@ func TestFalseWinsNative(t *testing.T) {
 	if os.Getenv("CUDA_KERNELCHECK_NATIVE") != "1" {
 		t.Skip("CUDA_KERNELCHECK_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
+	sm, err := dev.SM()
+	if err != nil {
+		t.Fatal(err)
 	}
+	arch := sm.ArchAccelerated().Target()
 	nvcc, _ := cudatest.NVCC(t)
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -35,7 +37,7 @@ func TestFalseWinsNative(t *testing.T) {
 	compile := func(name string) string {
 		cb := filepath.Join(dir, name+".cubin")
 		src := filepath.Join("testdata", "falsewin", name+".cu")
-		if out, err := exec.CommandContext(ctx, nvcc, "-arch=sm_121a", "-cubin", "-o", cb, src).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(ctx, nvcc, "-arch="+arch, "-cubin", "-o", cb, src).CombinedOutput(); err != nil {
 			t.Fatalf("nvcc %s: %v\n%s", name, err, out)
 		}
 		return cb

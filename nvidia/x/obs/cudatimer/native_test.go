@@ -20,7 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/iket/ikettrace"
 )
@@ -341,9 +341,7 @@ func TestNative(t *testing.T) {
 	if os.Getenv("CUDATIMER_NATIVE") != "1" {
 		t.Skip("set CUDATIMER_NATIVE=1 to probe the timers of device 0")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate without an inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	out := os.Getenv("CUDATIMER_OUT")
 	if out == "" {
 		out = t.TempDir()

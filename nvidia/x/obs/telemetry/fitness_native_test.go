@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // TestCheckFitnessNative reads every GPU through NVMLHealthReader and
@@ -17,8 +18,8 @@ func TestCheckFitnessNative(t *testing.T) {
 	if os.Getenv("NVTELEMETRY_NATIVE_TEST") != "1" {
 		t.Skip("set NVTELEMETRY_NATIVE_TEST=1 under gpu-lock to read a real GPU")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" && os.Getenv("NVTELEMETRY_ALLOW_UNLOCKED") != "1" {
-		t.Fatal("NVTELEMETRY_NATIVE_TEST=1 requires running under gpu-lock (GPU_LOCK_HELD must be set)")
+	if os.Getenv("NVTELEMETRY_ALLOW_UNLOCKED") != "1" {
+		cudatest.EnsureLock(t)
 	}
 	if err := nvml.Init(); err != nil {
 		t.Fatal(err)

@@ -17,6 +17,18 @@
           "source": "probed",
           "instrument": "DevAttrClockRate"
         },
+        "clusterSize": {
+          "value": 8,
+          "source": "probed",
+          "instrument": "cuOccupancyMaxPotentialClusterSize",
+          "note": "cuOccupancyMaxPotentialClusterSize for an empty kernel compiled by NVRTC with no compile-time cluster dims, 32-thread blocks, 0 bytes of dynamic shared memory, a 192-block grid on 48 SMs (testdata/facts-gb10-20261116.json)"
+        },
+        "clusterSizeOptin": {
+          "value": 12,
+          "source": "probed",
+          "instrument": "cuOccupancyMaxPotentialClusterSize",
+          "note": "cuOccupancyMaxPotentialClusterSize for an empty kernel compiled by NVRTC with no compile-time cluster dims, 32-thread blocks, 0 bytes of dynamic shared memory, a 192-block grid on 48 SMs; with non-portable cluster sizes allowed (testdata/facts-gb10-20261116.json)"
+        },
         "globalMemoryBusWidth": {
           "value": 256,
           "source": "probed",
@@ -144,6 +156,13 @@
           "source": "probed",
           "instrument": "ptxas -arch=sm_100 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_100'"
         },
         "f32x2": {
           "supported": true,
@@ -295,6 +314,12 @@
           "instrument": "ptxas -arch=sm_100a cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx"
+        },
         "f32x2": {
           "supported": true,
           "source": "probed",
@@ -441,6 +466,12 @@
           "instrument": "ptxas -arch=sm_103a cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx"
+        },
         "f32x2": {
           "supported": true,
           "source": "probed",
@@ -586,6 +617,13 @@
           "source": "probed",
           "instrument": "ptxas -arch=sm_107 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_107'"
         },
         "f32x2": {
           "supported": true,
@@ -737,6 +775,12 @@
           "instrument": "ptxas -arch=sm_107a cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx"
+        },
         "f32x2": {
           "supported": true,
           "source": "probed",
@@ -883,6 +927,12 @@
           "instrument": "ptxas -arch=sm_110a cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx"
+        },
         "f32x2": {
           "supported": true,
           "source": "probed",
@@ -1028,6 +1078,13 @@
           "source": "probed",
           "instrument": "ptxas -arch=sm_120 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_120'"
         },
         "f32x2": {
           "supported": true,
@@ -1179,6 +1236,12 @@
           "instrument": "ptxas -arch=sm_120a cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx"
+        },
         "f32x2": {
           "supported": true,
           "source": "probed",
@@ -1326,6 +1389,13 @@
           "source": "probed",
           "instrument": "ptxas -arch=sm_121 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_121'"
         },
         "f32x2": {
           "supported": true,
@@ -1477,6 +1547,12 @@
           "instrument": "ptxas -arch=sm_121a cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx"
+        },
         "f32x2": {
           "supported": true,
           "source": "probed",
@@ -1627,6 +1703,13 @@
           "instrument": "ptxas -arch=sm_75 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx",
           "diagnostic": "ptxas cpasyncmbarrier.ptx, line 10; error   : Feature 'cp.async.mbarrier.arrive' requires .target sm_80 or higher"
+        },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_75'"
         },
         "f32x2": {
           "supported": false,
@@ -1793,6 +1876,13 @@
           "instrument": "ptxas -arch=sm_80 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_80'"
+        },
         "f32x2": {
           "supported": false,
           "source": "probed",
@@ -1955,6 +2045,13 @@
           "source": "probed",
           "instrument": "ptxas -arch=sm_86 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_86'"
         },
         "f32x2": {
           "supported": false,
@@ -2119,6 +2216,13 @@
           "instrument": "ptxas -arch=sm_87 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_87'"
+        },
         "f32x2": {
           "supported": false,
           "source": "probed",
@@ -2282,6 +2386,13 @@
           "instrument": "ptxas -arch=sm_89 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_89'"
+        },
         "f32x2": {
           "supported": false,
           "source": "probed",
@@ -2444,6 +2555,13 @@
           "instrument": "ptxas -arch=sm_90 cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
         },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_90'"
+        },
         "f32x2": {
           "supported": false,
           "source": "probed",
@@ -2596,6 +2714,13 @@
           "source": "probed",
           "instrument": "ptxas -arch=sm_90a cpasyncmbarrier.ptx",
           "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "cvt_f16x2_e2m1x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a cvt_f16x2_e2m1x2.ptx",
+          "fixture": "ptxprobe/cvt_f16x2_e2m1x2.ptx",
+          "diagnostic": "ptxas cvt_f16x2_e2m1x2.ptx, line 13; error   : Instruction 'cvt.rn.f16x2.e2m1x2' not supported on .target 'sm_90a'"
         },
         "f32x2": {
           "supported": false,

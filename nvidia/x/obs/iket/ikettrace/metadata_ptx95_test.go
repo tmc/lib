@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/host/sys"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 	iket "github.com/tmc/lib/nvidia/x/obs/iket/ikettrace"
 )
@@ -451,10 +452,16 @@ func TestAssemblePTX95TraceMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := os.Getenv("IKET_CUDA_TOOLKIT")
-	if root == "" {
-		root = "/usr/local/cuda-13.5"
+	tool := func(name string) string {
+		if root != "" {
+			return filepath.Join(root, "bin", name)
+		}
+		p, err := sys.LookCUDATool(name, "")
+		if err != nil {
+			t.Fatalf("look up %s: %v", name, err)
+		}
+		return p
 	}
-	tool := func(name string) string { return filepath.Join(root, "bin", name) }
 	run := func(log string, name string, args ...string) ([]byte, error) {
 		out, err := exec.Command(tool(name), args...).CombinedOutput()
 		if werr := os.WriteFile(filepath.Join(dir, log), out, 0o644); werr != nil {

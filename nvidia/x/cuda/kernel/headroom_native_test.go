@@ -22,7 +22,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
@@ -49,10 +48,8 @@ func TestNativeConfiguredHeadroom(t *testing.T) {
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("receipt directory is unavailable or is a symlink")
 	}
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatalf("native gate requires actual inherited gpu-lock owner: %v", err)
-	}
+	h := cudatest.EnsureLock(t)
+	owner := h.Owner()
 	dev := cudatest.RequireDevice(t)
 	var partial partialOwner
 	defer func() {

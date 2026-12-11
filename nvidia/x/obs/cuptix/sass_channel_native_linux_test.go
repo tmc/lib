@@ -126,27 +126,20 @@ func TestTelemetryChannel_NativeMappedChannel(t *testing.T) {
 	if os.Getenv("CUPTISASS_NATIVE_CHANNEL") != "1" {
 		t.Skip("native qualification pending: CUPTISASS_NATIVE_CHANNEL=1 required")
 	}
-	// gpu-lock exports GPU_LOCK_HELD=$$, the holder's pid.
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("native gate enabled but no GPU_LOCK_HELD: run under gpu-lock")
-	}
+	cudaDev, _ := cudatest.RequireOwned(t.Context(), t)
 	target := os.Getenv("CUPTISASS_NATIVE_CHANNEL_ARCH")
 	if target == "" {
-		target = "sm_121a"
+		sm, err := cudaDev.SM()
+		if err != nil {
+			t.Fatal(err)
+		}
+		target = sm.ArchAccelerated().Target()
 	}
 	if err := cuptix.CheckDeviceChannel(target); !errors.Is(err, cuda.ErrHardwarePending) {
 		t.Fatalf("CheckDeviceChannel(%q) = %v; this run qualifies a pending target", target, err)
 	}
 	nvcc, _ := cudatest.NVCC(t)
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(filepath.Join(home, "tmp"), "cuptisass-native-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := t.TempDir()
 	src := filepath.Join(dir, "chan.cu")
 	if err := os.WriteFile(src, []byte(channelKernels), 0o644); err != nil {
 		t.Fatal(err)

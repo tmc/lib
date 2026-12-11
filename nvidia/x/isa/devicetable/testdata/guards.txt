@@ -2,6 +2,7 @@
 guard clc defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
 guard cluster defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
 guard cpasyncmbarrier defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard cvt_f16x2_e2m1x2 defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM107_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL))
 guard f32x2 defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
 guard fenceproxyasync defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
 guard griddepcontrol defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
@@ -24,6 +25,7 @@ guard wgmma defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM90_ALL))
 eval sm_100 clc yes
 eval sm_100 cluster yes
 eval sm_100 cpasyncmbarrier yes
+eval sm_100 cvt_f16x2_e2m1x2 no
 eval sm_100 f32x2 yes
 eval sm_100 fenceproxyasync yes
 eval sm_100 griddepcontrol yes
@@ -46,6 +48,7 @@ eval sm_100 wgmma no
 eval sm_100a clc yes
 eval sm_100a cluster yes
 eval sm_100a cpasyncmbarrier yes
+eval sm_100a cvt_f16x2_e2m1x2 yes
 eval sm_100a f32x2 yes
 eval sm_100a fenceproxyasync yes
 eval sm_100a griddepcontrol yes
@@ -68,6 +71,7 @@ eval sm_100a wgmma no
 eval sm_103a clc yes
 eval sm_103a cluster yes
 eval sm_103a cpasyncmbarrier yes
+eval sm_103a cvt_f16x2_e2m1x2 yes
 eval sm_103a f32x2 yes
 eval sm_103a fenceproxyasync yes
 eval sm_103a griddepcontrol yes
@@ -90,6 +94,7 @@ eval sm_103a wgmma no
 eval sm_107 clc yes
 eval sm_107 cluster yes
 eval sm_107 cpasyncmbarrier yes
+eval sm_107 cvt_f16x2_e2m1x2 no
 eval sm_107 f32x2 yes
 eval sm_107 fenceproxyasync yes
 eval sm_107 griddepcontrol yes
@@ -112,6 +117,7 @@ eval sm_107 wgmma no
 eval sm_107a clc yes
 eval sm_107a cluster yes
 eval sm_107a cpasyncmbarrier yes
+eval sm_107a cvt_f16x2_e2m1x2 yes
 eval sm_107a f32x2 yes
 eval sm_107a fenceproxyasync yes
 eval sm_107a griddepcontrol yes
@@ -134,6 +140,7 @@ eval sm_107a wgmma no
 eval sm_110a clc yes
 eval sm_110a cluster yes
 eval sm_110a cpasyncmbarrier yes
+eval sm_110a cvt_f16x2_e2m1x2 yes
 eval sm_110a f32x2 yes
 eval sm_110a fenceproxyasync yes
 eval sm_110a griddepcontrol yes
@@ -156,6 +163,7 @@ eval sm_110a wgmma no
 eval sm_120 clc yes
 eval sm_120 cluster yes
 eval sm_120 cpasyncmbarrier yes
+eval sm_120 cvt_f16x2_e2m1x2 no
 eval sm_120 f32x2 yes
 eval sm_120 fenceproxyasync yes
 eval sm_120 griddepcontrol yes
@@ -178,6 +186,7 @@ eval sm_120 wgmma no
 eval sm_120a clc yes
 eval sm_120a cluster yes
 eval sm_120a cpasyncmbarrier yes
+eval sm_120a cvt_f16x2_e2m1x2 yes
 eval sm_120a f32x2 yes
 eval sm_120a fenceproxyasync yes
 eval sm_120a griddepcontrol yes
@@ -200,6 +209,7 @@ eval sm_120a wgmma no
 eval sm_121 clc yes
 eval sm_121 cluster yes
 eval sm_121 cpasyncmbarrier yes
+eval sm_121 cvt_f16x2_e2m1x2 no
 eval sm_121 f32x2 yes
 eval sm_121 fenceproxyasync yes
 eval sm_121 griddepcontrol yes
@@ -222,6 +232,7 @@ eval sm_121 wgmma no
 eval sm_121a clc yes
 eval sm_121a cluster yes
 eval sm_121a cpasyncmbarrier yes
+eval sm_121a cvt_f16x2_e2m1x2 yes
 eval sm_121a f32x2 yes
 eval sm_121a fenceproxyasync yes
 eval sm_121a griddepcontrol yes
@@ -244,6 +255,7 @@ eval sm_121a wgmma no
 eval sm_75 clc no
 eval sm_75 cluster no
 eval sm_75 cpasyncmbarrier no
+eval sm_75 cvt_f16x2_e2m1x2 no
 eval sm_75 f32x2 no
 eval sm_75 fenceproxyasync no
 eval sm_75 griddepcontrol no
@@ -266,6 +278,7 @@ eval sm_75 wgmma no
 eval sm_80 clc no
 eval sm_80 cluster no
 eval sm_80 cpasyncmbarrier yes
+eval sm_80 cvt_f16x2_e2m1x2 no
 eval sm_80 f32x2 no
 eval sm_80 fenceproxyasync no
 eval sm_80 griddepcontrol no
@@ -288,6 +301,7 @@ eval sm_80 wgmma no
 eval sm_86 clc no
 eval sm_86 cluster no
 eval sm_86 cpasyncmbarrier yes
+eval sm_86 cvt_f16x2_e2m1x2 no
 eval sm_86 f32x2 no
 eval sm_86 fenceproxyasync no
 eval sm_86 griddepcontrol no
@@ -310,6 +324,7 @@ eval sm_86 wgmma no
 eval sm_87 clc no
 eval sm_87 cluster no
 eval sm_87 cpasyncmbarrier yes
+eval sm_87 cvt_f16x2_e2m1x2 no
 eval sm_87 f32x2 no
 eval sm_87 fenceproxyasync no
 eval sm_87 griddepcontrol no
@@ -332,6 +347,7 @@ eval sm_87 wgmma no
 eval sm_89 clc no
 eval sm_89 cluster no
 eval sm_89 cpasyncmbarrier yes
+eval sm_89 cvt_f16x2_e2m1x2 no
 eval sm_89 f32x2 no
 eval sm_89 fenceproxyasync no
 eval sm_89 griddepcontrol no
@@ -354,6 +370,7 @@ eval sm_89 wgmma no
 eval sm_90 clc no
 eval sm_90 cluster yes
 eval sm_90 cpasyncmbarrier yes
+eval sm_90 cvt_f16x2_e2m1x2 no
 eval sm_90 f32x2 no
 eval sm_90 fenceproxyasync yes
 eval sm_90 griddepcontrol yes
@@ -376,6 +393,7 @@ eval sm_90 wgmma no
 eval sm_90a clc no
 eval sm_90a cluster yes
 eval sm_90a cpasyncmbarrier yes
+eval sm_90a cvt_f16x2_e2m1x2 no
 eval sm_90a f32x2 no
 eval sm_90a fenceproxyasync yes
 eval sm_90a griddepcontrol yes

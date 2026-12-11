@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nccl"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/fabric/ncclx/ncclboot"
 	"net"
 	"net/http/httptest"
@@ -55,9 +55,7 @@ func TestNativeOTLPCollectiveCounts(t *testing.T) {
 	if os.Getenv(nativeRankEnv) != "" {
 		t.Skip("rank process")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	plugin := os.Getenv("NCCLINSPECTOR_PLUGIN")
 	if !filepath.IsAbs(plugin) {
 		t.Fatal("NCCLINSPECTOR_PLUGIN must name the Inspector plugin by absolute path")

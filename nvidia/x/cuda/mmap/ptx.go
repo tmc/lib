@@ -4,18 +4,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-)
 
-// ptxVersions maps the targets [EmitBytePlaneMergePTX] accepts to the
-// first PTX ISA version that supports them.
-var ptxVersions = map[string]string{
-	"sm_80":   "7.0",
-	"sm_90":   "7.8",
-	"sm_90a":  "8.0",
-	"sm_100a": "8.6",
-	"sm_120a": "8.7",
-	"sm_121a": "8.8",
-}
+	"github.com/tmc/lib/nvidia/x/cuda"
+)
 
 // Merge selectors for prmt.b32 with the low-byte word as its first operand
 // and the high-byte word as its second: byte k of the result is byte s_k of
@@ -36,10 +27,15 @@ func EmitBytePlaneMergePTX(name, target string) (string, error) {
 	if !ptxIdent.MatchString(name) {
 		return "", fmt.Errorf("cudadecompress: bad kernel name %q", name)
 	}
-	version, ok := ptxVersions[target]
-	if !ok {
+	sm, err := cuda.ParseSM(target)
+	if err != nil || target != sm.Target() || !sm.AtLeast(8, 0) {
 		return "", fmt.Errorf("cudadecompress: unsupported target %q", target)
 	}
+	ptxMaj, ptxMin := sm.MinPTXVersion()
+	if ptxMaj == 0 {
+		return "", fmt.Errorf("cudadecompress: unsupported target %q", target)
+	}
+	version := fmt.Sprintf("%d.%d", ptxMaj, ptxMin)
 	var b strings.Builder
 	fmt.Fprintf(&b, ".version %s\n.target %s\n.address_size 64\n\n", version, target)
 	fmt.Fprintf(&b, ".visible .entry %[1]s(\n\t.param .u64 %[1]s_hi,\n\t.param .u64 %[1]s_lo,\n\t.param .u64 %[1]s_out,\n\t.param .u32 %[1]s_n\n)\n{\n", name)

@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
 	"os"
 	"runtime"
@@ -22,9 +21,7 @@ func TestNativeFallback(t *testing.T) {
 	if os.Getenv("CUDAFABRIC_NATIVE") != "1" {
 		t.Skip("set CUDAFABRIC_NATIVE=1 under the owned GPU lock")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	must := func(err error) {
@@ -134,9 +131,7 @@ func TestNativeRankgroupStreams(t *testing.T) {
 	if os.Getenv("CUDAFABRIC_NATIVE") != "1" {
 		t.Skip("set CUDAFABRIC_NATIVE=1 under the owned GPU lock")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		t.Fatal(err)

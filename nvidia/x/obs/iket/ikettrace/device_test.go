@@ -20,7 +20,6 @@ import (
 	compile_nvrtc "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 
 	obsiket "github.com/tmc/lib/nvidia/x/obs/iket"
@@ -35,10 +34,10 @@ func compileNativeModule(t *testing.T, ctx context.Context, dev *cuda.Device, na
 		if strings.HasSuffix(target, "a") {
 			tryTargets = append(tryTargets, strings.TrimSuffix(target, "a"))
 		}
-	} else if maj, min, err := dev.ComputeCapability(); err == nil {
-		tryTargets = append(tryTargets, fmt.Sprintf("sm_%d%da", maj, min), fmt.Sprintf("sm_%d%d", maj, min))
+	} else if sm, err := dev.SM(); err == nil {
+		tryTargets = append(tryTargets, sm.ArchAccelerated().Target(), sm.Base())
 	} else {
-		tryTargets = []string{"sm_121a", "sm_121", "sm_89"}
+		tryTargets = []string{"sm_89", "sm_80"}
 	}
 
 	var cm *compile_nvrtc.CompiledModule
@@ -72,21 +71,11 @@ func openIKETNativeGate(t *testing.T) (*cuda.Device, *cuda.Stream) {
 	if os.Getenv("CUDAPROFILE_NATIVE_TEST") != "1" {
 		t.Skip("native qualification pending: CUDAPROFILE_NATIVE_TEST=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-	}
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 	cudatest.NVCC(t)
-	if err := driver.Load(""); err != nil {
-		t.Fatalf("driver.Load: %v", err)
-	}
 	if err := nvrtc.Load(""); err != nil {
 		t.Fatalf("nvrtc.Load: %v", err)
 	}
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatalf("cuda.NewDevice(0): %v", err)
-	}
-	t.Cleanup(func() { _ = dev.Close() })
 	devName, _ := dev.Name()
 	maj, minCC, _ := dev.ComputeCapability()
 	t.Logf("device=%q arch=sm_%d%d", devName, maj, minCC)

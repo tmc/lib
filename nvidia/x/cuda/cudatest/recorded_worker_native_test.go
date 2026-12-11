@@ -18,7 +18,6 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 )
 
@@ -115,9 +114,7 @@ func TestRecordedOutputWorker(t *testing.T) {
 	if err := ptx.RunRecordedHelper(context.Background(), []string{"worker-ready"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	image, err := recordedImage(os.Args[len(os.Args)-1])
 	if err != nil {
 		t.Fatal(err)
@@ -147,13 +144,11 @@ func TestRecordedOutputWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	major, minor, err := owner.dev.ComputeCapability()
+	sm, err := owner.dev.SM()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if major != 12 || minor != 1 {
-		t.Fatalf("output worker target sm_%d%d differs from sm_121", major, minor)
-	}
+	t.Logf("output worker device %s", sm.Base())
 	if err := owner.dev.WithContext(func() error {
 		var err error
 		owner.module, err = driver.ModuleLoadData(append(append([]byte(nil), image...), 0))

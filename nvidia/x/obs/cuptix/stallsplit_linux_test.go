@@ -19,7 +19,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
@@ -81,9 +81,7 @@ func TestStallSplitPositiveControl(t *testing.T) {
 	if os.Getenv(stallSplitEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", stallSplitEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", stallSplitEnv, err)
-	}
+	cudatest.EnsureLock(t)
 	var buf bytes.Buffer
 	native, err := runStallSplit(&buf)
 	for _, k := range slices.Sorted(maps.Keys(native)) {

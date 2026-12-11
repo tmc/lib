@@ -6,13 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
 )
 
@@ -47,13 +47,10 @@ func compileVictimCubin(t *testing.T, nvcc, arch, dir string) []byte {
 func requireNativeSanpatchGate(t *testing.T) {
 	t.Helper()
 	if os.Getenv("SANPATCH_NATIVE") != "1" {
-		t.Skip("native qualification pending: set SANPATCH_NATIVE=1 under gpu-lock to run native GPU sanitizer patch qualification")
+		t.Skip("native qualification pending: set SANPATCH_NATIVE=1 to run native GPU sanitizer patch qualification")
 	}
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatalf("SANPATCH_NATIVE=1 requires inherited gpu-lock (GPU_LOCK_HELD): %v", err)
-	}
-	t.Logf("inherited gpu-lock: %s", owner.String())
+	h := cudatest.EnsureLock(t)
+	t.Logf("gpu-lock: %s", h.Owner().String())
 }
 
 // TestSanpatchNativeGates5And6 runs Gates 5 & 6 on real CUDA hardware:
@@ -72,7 +69,13 @@ func TestSanpatchNativeGates5And6(t *testing.T) {
 	nvcc, _ := cudatest.NVCC(t)
 	targetArch := os.Getenv("SANPATCH_ARCH")
 	if targetArch == "" {
-		targetArch = "sm_121a"
+		targetArch = "sm_80"
+		if out, err := exec.Command("nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader").Output(); err == nil {
+			line := strings.TrimSpace(strings.Split(string(out), "\n")[0])
+			if sm, err := cuda.ParseSM(line); err == nil {
+				targetArch = sm.ArchAccelerated().Target()
+			}
+		}
 	}
 	cudatest.SkipUnlessTarget(t, nvcc, targetArch)
 

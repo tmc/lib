@@ -17,7 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
@@ -28,9 +28,7 @@ func TestNativeRangeMatchesReferenceSample(t *testing.T) {
 	if os.Getenv("CUPTI_RANGE_REFERENCE_TEST") != "1" {
 		t.Skip("CUPTI_RANGE_REFERENCE_TEST=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("CUPTI_RANGE_REFERENCE_TEST=1 requires an inherited gpu-lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	chip := os.Getenv("CUPTI_CHIP")
 	if chip == "" {
 		t.Fatal("CUPTI_CHIP must identify the qualified device chip")

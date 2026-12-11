@@ -325,3 +325,51 @@ func TestOutcomeClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestCvtF16x2E2M1x2Feature(t *testing.T) {
+	tests := []struct {
+		target string
+		want   bool
+	}{
+		{"sm_75", false},
+		{"sm_80", false},
+		{"sm_86", false},
+		{"sm_87", false},
+		{"sm_89", false},
+		{"sm_90", false},
+		{"sm_90a", false},
+		{"sm_100", false},
+		{"sm_100a", true},
+		{"sm_103a", true},
+		{"sm_107", false},
+		{"sm_107a", true},
+		{"sm_110a", true},
+		{"sm_120", false},
+		{"sm_120a", true},
+		{"sm_121", false},
+		{"sm_121a", true},
+	}
+	for _, tt := range tests {
+		a := Ask(tt.target, "cvt_f16x2_e2m1x2")
+		if !a.Measured {
+			t.Errorf("Ask(%q, cvt_f16x2_e2m1x2): not measured", tt.target)
+			continue
+		}
+		if a.Supported != tt.want {
+			t.Errorf("Ask(%q, cvt_f16x2_e2m1x2) = %v, want %v", tt.target, a.Supported, tt.want)
+		}
+	}
+}
+
+func TestGB10ClusterSizeOptinPrefersProbed(t *testing.T) {
+	p, err := LookupProfile("sm_121a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ClusterSizeOptin.Value != 12 || p.ClusterSizeOptin.Source != Probed {
+		t.Fatalf("GB10 ClusterSizeOptin = %d (%s), want 12 (probed)", p.ClusterSizeOptin.Value, p.ClusterSizeOptin.Source)
+	}
+	if p.ClusterSizeOptin.Instrument != "cuOccupancyMaxPotentialClusterSize" {
+		t.Errorf("GB10 ClusterSizeOptin.Instrument = %q, want cuOccupancyMaxPotentialClusterSize", p.ClusterSizeOptin.Instrument)
+	}
+}

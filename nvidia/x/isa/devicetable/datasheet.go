@@ -246,6 +246,7 @@ var datasheet = []Profile{
 	product("sm_121a", "GB10", blackwellEdge, func(p *Profile) {
 		p.MemoryModel = cuda.MemoryIntegrated
 		p.SMs = sheet(48, "[product] DGX Spark GB10; replaced by the probe")
+		p.ClusterSizeOptin = sheet(8, "superseded by probed value 12 in devices.json (cuOccupancyMaxPotentialClusterSize, testdata/facts-gb10-20261116.json); [cluster] portable maximum was 8")
 		p.MemoryGBps = sheet(273, "[product] DGX Spark: 273 GB/s LPDDR5x, the datasheet peak, not a measurement; the measured record testdata/facts-gb10.json read 234.3 GB/s and replaces this value where it is supplied")
 		p.NVLinkGBps = sheet(0, "[product] no GPU-to-GPU NVLink; NVLink-C2C joins the GPU to the Grace CPU")
 		p.NVLinkGen = sheet(0, "[product] no GPU-to-GPU NVLink; NVLink-C2C joins the GPU to the Grace CPU")

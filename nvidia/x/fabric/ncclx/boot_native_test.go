@@ -46,7 +46,7 @@ func skipUnderLauncher(t *testing.T) {
 // as not inherited, so it retries briefly.
 func requireInheritedLock(t *testing.T) {
 	t.Helper()
-	cudatest.RequireInheritedLock(t)
+	cudatest.EnsureLock(t)
 }
 
 // openRanks returns the ranks this process drives. Under nccllaunch

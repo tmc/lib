@@ -19,7 +19,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvjitlink"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/cubin"
 )
 
@@ -364,17 +363,15 @@ func affine(a, b float32) func([]float32) []float32 {
 // linked cubin with.
 func TestNativeLink(t *testing.T) {
 	if os.Getenv("CUBIN_NATIVE") != "1" {
-		t.Skip("set CUBIN_NATIVE=1 under gpu-lock to run on the GPU")
+		t.Skip("set CUBIN_NATIVE=1 to run on the GPU")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("CUBIN_NATIVE=1 but %v: run under gpu-lock", err)
-	}
-	nvcc, _ := cudatest.NVCC(t)
-	dev, err := cuda.NewDevice(0)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
+	sm, err := dev.SM()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dev.Close()
+	arch := sm.ArchAccelerated().Target()
+	nvcc, _ := cudatest.NVCC(t)
 	const n = 64
 	buf, err := cuda.Alloc[float32](dev, n)
 	if err != nil {
@@ -398,7 +395,7 @@ func TestNativeLink(t *testing.T) {
 					t.Fatal(err)
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-				out, err := exec.CommandContext(ctx, nvcc, "-arch=sm_121a", "-rdc=true", "-cubin", "-O3", "-o", o, cu).CombinedOutput()
+				out, err := exec.CommandContext(ctx, nvcc, "-arch="+arch, "-rdc=true", "-cubin", "-O3", "-o", o, cu).CombinedOutput()
 				cancel()
 				if err != nil {
 					t.Fatalf("nvcc: %v\n%s", err, out)
@@ -427,7 +424,7 @@ func TestNativeLink(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err := nvjitlink.Link(ins, "-arch=sm_121a")
+			r, err := nvjitlink.Link(ins, "-arch="+arch)
 			if err != nil {
 				t.Fatal(err)
 			}

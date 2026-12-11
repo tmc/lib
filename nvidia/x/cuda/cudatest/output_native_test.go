@@ -22,7 +22,6 @@ import (
 	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 const outputSource = `extern "C" __global__ void output_contract(float* out, int n, int corrupt) {
@@ -44,7 +43,15 @@ func TestOutputContract_Prepare(t *testing.T) {
 	if dir == "" {
 		t.Skip("compile-only output packet directory not selected")
 	}
-	compiled, err := nvrtc.Compile(outputSource, nvrtc.WithArch(12, 1))
+	archEnv := os.Getenv("OUTPUT_CONTRACT_ARCH")
+	if archEnv == "" {
+		archEnv = "sm_80"
+	}
+	targetSM, err := cuda.ParseSM(archEnv)
+	if err != nil {
+		t.Fatalf("OUTPUT_CONTRACT_ARCH=%q: %v", archEnv, err)
+	}
+	compiled, err := nvrtc.Compile(outputSource, nvrtc.WithArch(targetSM.Major, targetSM.Minor))
 	if err != nil {
 		var owner io.Closer
 		if errors.As(err, &owner) {
@@ -65,7 +72,7 @@ func TestOutputContract_Prepare(t *testing.T) {
 	if len(ptx) == 0 {
 		t.Fatal("compiler returned empty PTX")
 	}
-	meta := preparedOutput{SourceDigest: hashBytes([]byte(outputSource)), PTXDigest: hashBytes(ptx), NVRTCPath: rawnvrtc.Path(), Arch: "sm_121", NVRTCMajor: major, NVRTCMinor: minor}
+	meta := preparedOutput{SourceDigest: hashBytes([]byte(outputSource)), PTXDigest: hashBytes(ptx), NVRTCPath: rawnvrtc.Path(), Arch: targetSM.Base(), NVRTCMajor: major, NVRTCMinor: minor}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -133,9 +140,7 @@ func newOutputFixture(t *testing.T) (*outputFixture, driver.Function, preparedOu
 	if os.Getenv("OUTPUT_CONTRACT_NATIVE") != "1" {
 		t.Skip("native output contract dispatch not selected")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	EnsureLock(t)
 	dir := os.Getenv("OUTPUT_CONTRACT_PACKET_DIR")
 	if dir == "" {
 		t.Fatal("missing prepared output packet")
@@ -152,7 +157,8 @@ func newOutputFixture(t *testing.T) (*outputFixture, driver.Function, preparedOu
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta.SourceDigest != hashBytes([]byte(outputSource)) || meta.PTXDigest != hashBytes(ptx) || meta.Arch != "sm_121" || meta.NVRTCPath == "" || meta.NVRTCMajor <= 0 {
+	preparedSM, err := cuda.ParseSM(meta.Arch)
+	if err != nil || meta.SourceDigest != hashBytes([]byte(outputSource)) || meta.PTXDigest != hashBytes(ptx) || meta.NVRTCPath == "" || meta.NVRTCMajor <= 0 {
 		t.Fatal("prepared source or PTX identity mismatch")
 	}
 	f := &outputFixture{}
@@ -165,12 +171,12 @@ func newOutputFixture(t *testing.T) (*outputFixture, driver.Function, preparedOu
 		}
 	})
 	f.dev = RequireDevice(t)
-	major, minor, err := f.dev.ComputeCapability()
+	devSM, err := f.dev.SM()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if major != 12 || minor != 1 {
-		t.Fatalf("prepared target sm_121 differs from sm_%d%d", major, minor)
+	if !devSM.AtLeast(preparedSM.Major, preparedSM.Minor) {
+		t.Skipf("device %s is older than prepared PTX target %s", devSM.Base(), preparedSM.Base())
 	}
 	err = f.dev.WithContext(func() error { var err error; f.module, err = driver.ModuleLoadData(append(ptx, 0)); return err })
 	if err != nil {

@@ -16,7 +16,6 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/cubin"
 )
 
@@ -49,13 +48,16 @@ extern "C" __global__ void collatz(unsigned *out, int n) {
 // cudavet binary to vet each patched cubin with.
 func TestNative(t *testing.T) {
 	if os.Getenv("CUBIN_NATIVE") != "1" {
-		t.Skip("set CUBIN_NATIVE=1 under gpu-lock to run on the GPU")
+		t.Skip("set CUBIN_NATIVE=1 to run on the GPU")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("CUBIN_NATIVE=1 but %v: run under gpu-lock", err)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
+	sm, err := dev.SM()
+	if err != nil {
+		t.Fatal(err)
 	}
+	arch := sm.ArchAccelerated().Target()
 	nvcc, ver := cudatest.NVCC(t)
-	t.Logf("nvcc %s %v", nvcc, ver)
+	t.Logf("nvcc %s %v arch=%s", nvcc, ver, arch)
 	dir := t.TempDir()
 	cu := filepath.Join(dir, "k.cu")
 	if err := os.WriteFile(cu, []byte(nativeSource), 0o644); err != nil {
@@ -65,7 +67,7 @@ func TestNative(t *testing.T) {
 		out := filepath.Join(dir, name)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		args := append([]string{"-arch=sm_121a", "-cubin", "-o", out}, flags...)
+		args := append([]string{"-arch=" + arch, "-cubin", "-o", out}, flags...)
 		if b, err := exec.CommandContext(ctx, nvcc, append(args, cu)...).CombinedOutput(); err != nil {
 			t.Fatalf("nvcc: %v\n%s", err, b)
 		}
@@ -76,11 +78,6 @@ func TestNative(t *testing.T) {
 		return b
 	}
 
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dev.Close()
 	const n = 64
 	buf, err := cuda.Alloc[uint32](dev, n)
 	if err != nil {

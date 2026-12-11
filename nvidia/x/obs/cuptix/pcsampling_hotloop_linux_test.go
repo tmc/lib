@@ -28,7 +28,7 @@ import (
 	compile_nvrtc "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 
 	host_elf "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
@@ -122,9 +122,7 @@ func testHotLoopUserPCs(t *testing.T, load compile_nvrtc.OutputKind) {
 	if os.Getenv(hotLoopEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
-	}
+	cudatest.EnsureLock(t)
 	report, err := runHotLoop(load, []hotLoopArm{
 		{Iters: hotLoopIters, Period: hotLoopPeriod},
 		{Iters: 2 * hotLoopIters, Period: hotLoopPeriod},
@@ -185,9 +183,7 @@ func TestNativeHotLoopShortPeriod(t *testing.T) {
 	if os.Getenv(hotLoopEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
-	}
+	cudatest.EnsureLock(t)
 	report, _ := runHotLoop(compile_nvrtc.OutputCUBIN, []hotLoopArm{
 		{Iters: 1 << 13, Period: 10},
 		{Iters: 1 << 20, Period: 10},
@@ -357,9 +353,7 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 	if os.Getenv(hotLoopEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
-	}
+	cudatest.EnsureLock(t)
 	subscriberModules.Store(0)
 	var sub cupti.Subscriber
 	subscribe := func() error {
@@ -520,9 +514,7 @@ func testHotLoopCallback(t *testing.T, mode callbackSubscriber) {
 	if os.Getenv(hotLoopEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
-	}
+	cudatest.EnsureLock(t)
 	var profiled, loads atomic.Int64
 	var sub *cuptix.Subscription
 	subscribe := func() error {
@@ -899,9 +891,7 @@ func TestNativeOtherContextIsUnsampled(t *testing.T) {
 	if os.Getenv(hotLoopEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
-	}
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	dev, err := cuda.NewDevice(0)
@@ -1024,9 +1014,7 @@ func TestNativeTileIRKernel(t *testing.T) {
 	if os.Getenv(hotLoopEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling, NVRTC 13.3 and a driver that loads Tile IR", hotLoopEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
-	}
+	cudatest.EnsureLock(t)
 	const (
 		kernel = "pc_tile_loop"
 		grid   = 4096

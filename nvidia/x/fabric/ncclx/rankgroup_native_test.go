@@ -7,7 +7,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func nativeDevice(t *testing.T) *cuda.Device {
@@ -15,9 +15,7 @@ func nativeDevice(t *testing.T) *cuda.Device {
 	if os.Getenv("CUDA_RANKGROUP_NATIVE") != "1" {
 		t.Skip("set CUDA_RANKGROUP_NATIVE=1 to run ranks on device 0")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		t.Fatal(err)

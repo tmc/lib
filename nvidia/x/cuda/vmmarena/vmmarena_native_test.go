@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/vmmarena"
 )
 
@@ -14,9 +15,7 @@ func requireNativeVMMGate(t *testing.T) {
 	if os.Getenv("LIB_NVIDIA_NATIVE_VMMARENA") != "1" {
 		t.Skip("set LIB_NVIDIA_NATIVE_VMMARENA=1 to run native GPU VMM tests")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("LIB_NVIDIA_NATIVE_VMMARENA=1 requires GPU_LOCK_HELD (run under gpu-lock)")
-	}
+	cudatest.EnsureLock(t)
 }
 
 func TestVMMArenaDMABufNative(t *testing.T) {

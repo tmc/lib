@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func TestNative(t *testing.T) {
 	if os.Getenv("DIEPROBE_NATIVE") != "1" {
 		t.Skip("set DIEPROBE_NATIVE=1 under gpu-lock")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("DIEPROBE_NATIVE requires gpu-lock")
-	}
+	cudatest.EnsureLock(t)
 	commit := os.Getenv("DIEPROBE_COMMIT")
 	if len(commit) != 40 || strings.Trim(commit, "0123456789abcdef") != "" {
 		t.Fatal("set DIEPROBE_COMMIT to the full source revision")

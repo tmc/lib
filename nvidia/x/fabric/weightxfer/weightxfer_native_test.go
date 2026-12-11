@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/fabric/weightxfer"
 )
 
@@ -14,9 +15,7 @@ func requireNativeWeightXferGate(t *testing.T) {
 	if os.Getenv("LIB_NVIDIA_NATIVE_WEIGHTXFER") != "1" {
 		t.Skip("set LIB_NVIDIA_NATIVE_WEIGHTXFER=1 to run native GPU fabric weightxfer tests")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("LIB_NVIDIA_NATIVE_WEIGHTXFER=1 requires GPU_LOCK_HELD (run under gpu-lock)")
-	}
+	cudatest.EnsureLock(t)
 }
 
 func TestWeightXferNative(t *testing.T) {

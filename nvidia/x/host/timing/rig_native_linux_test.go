@@ -15,8 +15,8 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/graph"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	cudalayer "github.com/tmc/lib/nvidia/x/nn/attn"
 	"github.com/tmc/lib/nvidia/x/tile/mega"
@@ -56,9 +56,7 @@ type rig struct {
 // (default 17) of the SMs. It closes what it opened when the test ends.
 func openRig(t *testing.T) *rig {
 	t.Helper()
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
 	if err := driver.Init(0); err != nil {

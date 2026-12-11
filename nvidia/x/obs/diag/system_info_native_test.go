@@ -14,9 +14,7 @@ func TestNativeSystemInfoCapture(t *testing.T) {
 	if os.Getenv("CUDADIAG_NATIVE_TEST") != "1" && os.Getenv("CUDATEST_NATIVE") != "1" {
 		t.Skip("skipping native SystemInfo capture test; set CUDADIAG_NATIVE_TEST=1 under gpu-lock")
 	}
-	if os.Getenv("GPU_LOCK_HELD") != "1" {
-		t.Fatal("GPU_LOCK_HELD=1 is required when CUDADIAG_NATIVE_TEST=1")
-	}
+	cudatest.EnsureLock(t)
 	_, _ = cudatest.NVCC(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

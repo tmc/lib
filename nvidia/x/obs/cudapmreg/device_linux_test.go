@@ -15,7 +15,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
@@ -49,9 +49,7 @@ func admitDevice(t *testing.T) *cuda.Device {
 	if os.Getenv("CUDAPMREG_DEVICE_TEST") != "1" {
 		t.Skip("CUDAPMREG_DEVICE_TEST=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("device test needs an inherited gpu-lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		t.Fatal(err)

@@ -17,8 +17,8 @@ func TestNativeTelemetryDCGMOracle(t *testing.T) {
 	if os.Getenv("NVTELEMETRY_NATIVE_TEST") != "1" && os.Getenv("CUDATEST_NATIVE") != "1" {
 		t.Skip("skipping native telemetry oracle test; set NVTELEMETRY_NATIVE_TEST=1 to run")
 	}
-	if os.Getenv("GPU_LOCK_HELD") == "" && os.Getenv("NVTELEMETRY_ALLOW_UNLOCKED") != "1" {
-		t.Fatal("NVTELEMETRY_NATIVE_TEST=1 requires running under gpu-lock (GPU_LOCK_HELD must be set)")
+	if os.Getenv("NVTELEMETRY_ALLOW_UNLOCKED") != "1" {
+		cudatest.EnsureLock(t)
 	}
 	_, _ = cudatest.NVCC(t)
 

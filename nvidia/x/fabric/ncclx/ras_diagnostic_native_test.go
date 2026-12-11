@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
 	"io"
 	"net"
@@ -31,9 +31,7 @@ func TestNativeMultiGPUDiagnostics(t *testing.T) {
 	if os.Getenv("NCCLDIAG_NATIVE") != "1" {
 		t.Skip("multi-GPU NCCL qualification pending: explicit native admission required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatal(err)
-	}
+	cudatest.EnsureLock(t)
 	parts := strings.Split(os.Getenv("NCCLDIAG_DEVICES"), ",")
 	if len(parts) != 2 {
 		t.Fatal("NCCLDIAG_DEVICES must explicitly name two distinct device ordinals")

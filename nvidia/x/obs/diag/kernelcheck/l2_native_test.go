@@ -44,9 +44,12 @@ func TestPairedTimingL2Native(t *testing.T) {
 	if os.Getenv("CUDA_KERNELCHECK_NATIVE") != "1" {
 		t.Skip("CUDA_KERNELCHECK_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
+	sm, err := dev.SM()
+	if err != nil {
+		t.Fatal(err)
 	}
+	arch := sm.ArchAccelerated().Target()
 	nvcc, _ := cudatest.NVCC(t)
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -58,7 +61,7 @@ func TestPairedTimingL2Native(t *testing.T) {
 		if err := os.WriteFile(cu, []byte(src), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := exec.CommandContext(ctx, nvcc, "-arch=sm_121a", "-cubin", "-o", cb, cu).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(ctx, nvcc, "-arch="+arch, "-cubin", "-o", cb, cu).CombinedOutput(); err != nil {
 			t.Fatalf("nvcc %s: %v\n%s", name, err, out)
 		}
 		paths[name] = cb

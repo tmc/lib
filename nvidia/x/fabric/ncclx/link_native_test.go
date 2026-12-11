@@ -106,6 +106,10 @@ func TestLinkDeviceLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	arch := os.Getenv("NCCLDEV_LINK_ARCH")
+	if arch == "" {
+		arch = "sm_90a"
+	}
 	for _, tcCase := range []struct {
 		name string
 		src  string
@@ -113,14 +117,14 @@ func TestLinkDeviceLibrary(t *testing.T) {
 		{"lsa_probe", probeSource},
 		{"gin_probe", ginProbeSource},
 	} {
-		cubin, err := tc.CompileAndLink(tcCase.src, "sm_121a")
+		cubin, err := tc.CompileAndLink(tcCase.src, arch)
 		if err != nil {
 			t.Fatalf("%s: %v", tcCase.name, err)
 		}
-		t.Logf("%s: linked %d-byte cubin", tcCase.name, len(cubin))
+		t.Logf("%s: linked %d-byte cubin (%s)", tcCase.name, len(cubin), arch)
 		alone := tc
 		alone.LTOIR = ""
-		_, err = alone.CompileAndLink(tcCase.src, "sm_121a")
+		_, err = alone.CompileAndLink(tcCase.src, arch)
 		if err == nil || !strings.Contains(err.Error(), "Unresolved extern function") {
 			t.Fatalf("%s without the device library: %v, want unresolved extern function", tcCase.name, err)
 		}

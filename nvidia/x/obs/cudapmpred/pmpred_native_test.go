@@ -2,6 +2,7 @@ package cudapmpred_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,12 +14,13 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudapmpred"
 )
 
 func isNativeGateEnabled() bool {
-	return os.Getenv("CUDA_PMPRED_NATIVE") == "1" || os.Getenv("TEST_GB10_NATIVE") == "1"
+	return os.Getenv("CUDA_PMPRED_NATIVE") == "1"
 }
 
 func TestPMPredNative_ClosedGate(t *testing.T) {
@@ -40,39 +42,26 @@ func TestPMPredNative(t *testing.T) {
 	if !isNativeGateEnabled() {
 		t.Skip("native qualification pending: CUDA_PMPRED_NATIVE=1 required")
 	}
-	owner, err := lock.Inherited(os.Getenv)
-	if err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-	}
-	t.Logf("acquired lock under owner pid=%d", owner.PID)
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 
 	nvcc, ver := cudatest.NVCC(t)
 	t.Logf("toolchain provenance nvcc=%s version=%s", nvcc, ver)
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpDir, err := os.MkdirTemp(filepath.Join(home, "tmp"), "pmpred-native-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatalf("cuda.NewDevice(0): %v", err)
-	}
-	defer dev.Close()
+	tmpDir := t.TempDir()
 
 	devName, _ := dev.Name()
-	major, minor, _ := dev.ComputeCapability()
-	t.Logf("device=%q compute_capability=sm_%d%d", devName, major, minor)
+	sm, err := dev.SM()
+	if err != nil {
+		t.Fatalf("dev.SM: %v", err)
+	}
+	t.Logf("device=%q compute_capability=%s", devName, sm.Base())
+	ptxMaj, ptxMin := sm.MinPTXVersion()
+	arch := sm.Base()
 
 	// PTX kernel reading %pm0..%pm3 baseline counters and triggering events.
-	ptxSrc := `.version 9.0
-.target sm_120
-.address_size 64
+	ptxSrc := fmt.Sprintf(`.version %d.%d
+.target %s
+.address_size 64`, ptxMaj, ptxMin, arch) + `
 
 .visible .entry pmpred_benchmark(
     .param .u64 out_ptr,
@@ -126,7 +115,11 @@ $done:
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "/usr/local/cuda-13.5/bin/ptxas", "-m64", "-arch=sm_120", ptxPath, "-o", cubinPath)
+	ptxas, err := sys.LookCUDATool("ptxas", "")
+	if err != nil {
+		t.Fatalf("look up ptxas: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, ptxas, "-m64", "-arch="+arch, ptxPath, "-o", cubinPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("ptxas compilation failed: %v\n%s", err, out)
 	}
@@ -232,6 +225,6 @@ $done:
 	t.Logf("counter deltas over %d pmevent iterations: deltaPM0=%d deltaPM1=%d deltaPM2=%d deltaPM3=%d", iters, deltaPM0, deltaPM1, deltaPM2, deltaPM3)
 
 	// Five-part qualification claim: GPU/SM, driver, CUDA version, workload, metric with unit
-	t.Logf("QUALIFICATION CLAIM: GPU/SM=%s/sm_%d%d driver=%s CUDA=%s workload=cudapmpred_pmevent_delta metric=%d_events",
-		devName, major, minor, "580.173.02", ver, deltaPM0)
+	t.Logf("QUALIFICATION CLAIM: GPU/SM=%s/%s CUDA=%s workload=cudapmpred_pmevent_delta metric=%d_events",
+		devName, sm.Base(), ver, deltaPM0)
 }

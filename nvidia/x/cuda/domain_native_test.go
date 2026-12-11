@@ -4,7 +4,6 @@ package cuda_test
 
 import (
 	"context"
-	"os"
 	"slices"
 	"testing"
 
@@ -22,15 +21,7 @@ import (
 // each domain it was asked for. It skips when the driver does not report
 // locality domains.
 func TestLocalizedNative(t *testing.T) {
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Skip("native locality-domain test requires gpu-lock")
-	}
-	dev := cudatest.RequireDevice(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev, _ := cudatest.RequireOwned(t.Context(), t)
 	l, err := devicetable.ReadLocalityDomains(dev.Raw())
 	if err != nil {
 		t.Fatal(err)
