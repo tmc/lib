@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0
-	github.com/tmc/lib/nvidia v0.1.1
+	github.com/tmc/lib/nvidia v0.1.2
 )
 
 require (

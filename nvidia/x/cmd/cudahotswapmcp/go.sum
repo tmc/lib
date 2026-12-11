@@ -20,8 +20,8 @@ github.com/tmc/lib/ebpfhost v0.1.0 h1:GAlEBB2sAeyjjxzWBp8lRSdQWm9NWXCxL5krneeL3K
 github.com/tmc/lib/ebpfhost v0.1.0/go.mod h1:fhOeECCh4oP1Fd04F/ExTfoipTuJ7Q2JVg5nmzHiQlk=
 github.com/tmc/lib/egraphcore v0.1.0 h1:pzam0e91kCW+eGR+FUIqTtwOV93W1m8goP65Hp27hLs=
 github.com/tmc/lib/egraphcore v0.1.0/go.mod h1:Uo+fPnbJQR1+2Er8H/7jzk7BIPNgpfza2Vtm5EdWeGE=
-github.com/tmc/lib/nvidia v0.1.1 h1:0uBMHG2+XtbzhUOjPpBy1CUNv37wV6AD+6OggGf9gkM=
-github.com/tmc/lib/nvidia v0.1.1/go.mod h1:J5aY/qjKB/d5nsTckIz8pt+iSNS3eHUyOZFeXuBPJzI=
+github.com/tmc/lib/nvidia v0.1.2 h1:OEdTSNtZt5FUf4SIYRWISBsQ3jcFxbreMexW2QqJ8k0=
+github.com/tmc/lib/nvidia v0.1.2/go.mod h1:6qja8pQhzEgti/NXyGdPTwuO7/K0wpko02+xKX+Y0k0=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
 golang.org/x/oauth2 v0.35.0 h1:Mv2mzuHuZuY2+bkyWXIHMfhNdJAdwW3FuWeCPYN5GVQ=
