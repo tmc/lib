@@ -22,6 +22,7 @@ import (
 type cudaEval struct {
 	spec  *spec
 	dev   *cuda.Device
+	lease *lock.Handle
 	nvcc  string
 	arch  string
 	minOf int
@@ -36,22 +37,25 @@ type cudaEval struct {
 }
 
 // newCUDAEval opens device, allocates a device buffer for each of s's
-// buffers and outputs, and uploads the inputs. The caller must hold the
-// GPU lock.
+// buffers and outputs, and uploads the inputs.
 func newCUDAEval(s *spec, device int, nvcc string, minOf int) (*cudaEval, error) {
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		return nil, fmt.Errorf("shapesweep: run under gpu-lock: %w", err)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("shapesweep"))
+	if err != nil {
+		return nil, fmt.Errorf("shapesweep: acquire gpu lock: %w", err)
 	}
 	if minOf <= 0 {
+		_ = lease.Close()
 		return nil, fmt.Errorf("shapesweep: min-of %d is not positive", minOf)
 	}
 	dev, err := cuda.NewDevice(device)
 	if err != nil {
+		_ = lease.Close()
 		return nil, fmt.Errorf("shapesweep: open device %d: %w", device, err)
 	}
 	e := &cudaEval{
 		spec:    s,
 		dev:     dev,
+		lease:   lease,
 		nvcc:    nvcc,
 		arch:    s.Arch,
 		minOf:   minOf,
@@ -69,11 +73,11 @@ func newCUDAEval(s *spec, device int, nvcc string, minOf int) (*cudaEval, error)
 
 func (e *cudaEval) open() error {
 	if e.arch == "" {
-		major, minor, err := e.dev.ComputeCapability()
+		sm, err := e.dev.SM()
 		if err != nil {
 			return err
 		}
-		e.arch = fmt.Sprintf("sm_%d%da", major, minor)
+		e.arch = sm.ArchAccelerated().Target()
 	}
 	for name, data := range e.spec.inputs {
 		buf, err := cuda.Alloc[byte](e.dev, len(data))
@@ -106,7 +110,7 @@ func poison(ref []byte) []byte {
 	return bytes.Repeat([]byte{fill}, len(ref))
 }
 
-// Close frees the device buffers and releases the device.
+// Close frees the device buffers, releases the device, and releases the GPU lock.
 func (e *cudaEval) Close() error {
 	var errs []error
 	for _, buf := range e.inputs {
@@ -115,7 +119,11 @@ func (e *cudaEval) Close() error {
 	for _, buf := range e.outputs {
 		errs = append(errs, buf.Close())
 	}
-	return errors.Join(append(errs, e.dev.Close())...)
+	errs = append(errs, e.dev.Close())
+	if e.lease != nil {
+		errs = append(errs, e.lease.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // args returns the kernel's argument list for configuration c.

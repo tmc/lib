@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"debug/elf"
 	"errors"
@@ -25,11 +26,16 @@ func runCounterGEMVOptimizer(o counterGEMVOptions, out io.Writer) (err error) {
 		_, err := io.WriteString(out, optimizerGEMVOutput(o, counterGEMVFloatHash(expected)))
 		return err
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("cudaprof-counter-gemv"))
 	if err != nil {
 		return fmt.Errorf("counter-gemv optimizer: %w", err)
 	}
+	defer lease.Close()
+	owner := lease.Owner()
 	checkLease := func() error {
+		if lock.Disabled(os.Getenv) {
+			return nil
+		}
 		current, err := lock.Inherited(os.Getenv)
 		if err != nil {
 			return fmt.Errorf("counter-gemv optimizer: %w", err)

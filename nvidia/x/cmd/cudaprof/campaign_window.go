@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,13 +95,20 @@ func runOptimizerWindow(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("window-run requires an unused receipt path")
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	handle, err := lock.Ensure(context.Background(), lock.WithLabel("cudaprof-window-run"))
 	if err != nil {
 		return err
 	}
-	lease := captureProcessIdentity(owner.PID)
-	if owned, known := isolationDescendant(os.Getpid(), lease); !known || !owned || lease.Host != owner.Host {
-		return errors.New("window-run cannot establish its inherited lease generation and ancestry")
+	defer handle.Close()
+	owner := handle.Owner()
+	var lease cudaprof.Process
+	if !lock.Disabled(os.Getenv) {
+		lease = captureProcessIdentity(owner.PID)
+		if owned, known := isolationDescendant(os.Getpid(), lease); !known || !owned || lease.Host != owner.Host {
+			return errors.New("window-run cannot establish its inherited lease generation and ancestry")
+		}
+	} else {
+		lease = captureProcessIdentity(os.Getpid())
 	}
 	data, err := readOptimizerWindowFile(args[7])
 	if err != nil {
@@ -129,6 +137,9 @@ func runOptimizerWindow(args []string, stdin io.Reader, stdout, stderr io.Writer
 		GPU: gpu, Clock: optimizerWindowClock, Lease: lease, PlanSHA256: opts.optimizer.planDigest, Exit: -1,
 	}
 	checkLease := func() bool {
+		if lock.Disabled(os.Getenv) {
+			return true
+		}
 		now, err := lock.Inherited(os.Getenv)
 		return err == nil && now.String() == owner.String() && captureProcessIdentity(owner.PID) == lease
 	}

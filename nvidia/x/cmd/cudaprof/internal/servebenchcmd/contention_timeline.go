@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // ErrBlindContentionSampler reports that a contention timeline collected zero
@@ -570,6 +572,5 @@ func isUnifiedMemoryGPU(g *GPU) bool {
 	if g == nil {
 		return false
 	}
-	up := strings.ToUpper(g.Name)
-	return strings.Contains(up, "GB10") || strings.Contains(up, "GRACE") || strings.Contains(up, "SM_121")
+	return diag.IsUnifiedMemoryGPU(g.Name, "")
 }

@@ -8,7 +8,7 @@
 // Flags:
 //
 //	-dir string
-//	    Lock directory path (default $GPU_LOCKDIR or $HOME/ml-explore/.gpu-lock/lock)
+//	    Lock directory path (default lock.DefaultDir())
 //	-label string
 //	    Descriptive label recorded in lock (default $GPU_LOCK_LABEL or current PID)
 //	-timeout duration

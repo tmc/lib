@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/nn/serve"
@@ -72,9 +73,11 @@ func runHillclimbLive(ctx context.Context, cfg hillclimbLiveConfig) (*hillclimbL
 	if endpoint == "" {
 		return nil, errors.New("hillclimb live: endpoint is required")
 	}
-	if cfg.Cohort != "sm_121a" && cfg.Cohort != "sm_103a" {
-		return nil, fmt.Errorf("hillclimb live: unsupported cohort %q", cfg.Cohort)
+	sm, err := cuda.ParseSM(cfg.Cohort)
+	if err != nil {
+		return nil, fmt.Errorf("hillclimb live: unsupported cohort %q: %w", cfg.Cohort, err)
 	}
+	cfg.Cohort = sm.Target()
 	if cfg.Name == "" || cfg.Kernel == "" {
 		return nil, errors.New("hillclimb live: kernel registration name and entry are required")
 	}

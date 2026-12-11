@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -117,9 +118,11 @@ func run(fixturePath, patchPath, pass, dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		return fmt.Errorf("check inherited gpu-lock: %w", err)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("gate7-calibrate"))
+	if err != nil {
+		return fmt.Errorf("acquire gpu-lock: %w", err)
 	}
+	defer func() { err = errors.Join(err, lease.Close()) }()
 	withoutNVBit := role == launchjoin.RouteA
 	withoutSanpatch := role == launchjoin.NVBit
 	fmt.Fprintln(os.Stderr, attachenv.Describe("child", os.Getenv))

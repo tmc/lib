@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
@@ -21,7 +22,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
-const hillclimbUsage = "usage: cudaprof hillclimb -cohort sm_121a|sm_103a -kernel name -launch contract.json -base cubin -candidate cubin -ledger cohort.jsonl [-evidence step.json]"
+const hillclimbUsage = "usage: cudaprof hillclimb -cohort sm_XX[a|f] -kernel name -launch contract.json -base cubin -candidate cubin -ledger cohort.jsonl [-evidence step.json]"
 
 const hillclimbEvidenceVersion = "cudaprof-hillclimb-evidence/v1"
 
@@ -101,10 +102,12 @@ func runHillclimb(args []string, stdout, stderr io.Writer) error {
 		}
 		return err
 	}
-	if fs.NArg() != 0 || (o.cohort != "sm_121a" && o.cohort != "sm_103a") ||
+	sm, err := cuda.ParseSM(o.cohort)
+	if fs.NArg() != 0 || err != nil ||
 		o.kernel == "" || o.launch == "" || o.base == "" || o.candidate == "" || o.ledger == "" {
 		return errors.New(hillclimbUsage)
 	}
+	o.cohort = sm.Target()
 	var launch receipt.LaunchContract
 	if _, err := readHillclimbJSON(o.launch, &launch); err != nil {
 		return fmt.Errorf("hillclimb launch contract: %w", err)

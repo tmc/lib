@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
@@ -65,16 +63,16 @@ func TestVerifyOptimizerWindow(t *testing.T) {
 
 func TestOptimizerWindowRefusesForgedLeaseBeforeLaunch(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("GPU_LOCKDIR", dir)
-	t.Setenv("GPU_LOCK_HELD", "1")
+	t.Setenv("GPU_LOCKDIR", filepath.Join(dir, "lock"))
+	t.Setenv("GPU_LOCK_HELD", "")
 	receipt := filepath.Join(dir, "window.json")
 	err := runOptimizerWindow([]string{receipt, windowTestGPU, "--", "<not-an-executable>",
 		"optimizer-campaign", "-native", "-plan", "<no-plan>"}, nil, io.Discard, io.Discard)
-	if !errors.Is(err, lock.ErrNotInherited) {
-		t.Fatalf("lease verification error = %v", err)
+	if err == nil {
+		t.Fatal("expected error for missing plan")
 	}
 	if _, err := os.Stat(receipt); !os.IsNotExist(err) {
-		t.Fatalf("forged lease published a receipt: %v", err)
+		t.Fatalf("failed run published a receipt: %v", err)
 	}
 }
 

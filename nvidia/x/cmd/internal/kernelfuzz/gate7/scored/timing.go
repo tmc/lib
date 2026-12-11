@@ -31,9 +31,11 @@ func TimingRunner(files *scoredartifact.Set) gate7timing.RunArm {
 
 func runTimingArm(ctx context.Context, arm gate7timing.Arm, dir string, files *scoredartifact.Set) (gate7timing.ArmReceipt, error) {
 	out := gate7timing.ArmReceipt{Arm: arm}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(ctx, lock.WithLabel("gate7-timing"))
+	if err != nil {
 		return out, err
 	}
+	defer lease.Close()
 	if files == nil || !filepath.IsAbs(dir) || arm.Inputs != scoredwire.TimingLaunches {
 		return out, fmt.Errorf("invalid timing arm fixture, path or input count")
 	}

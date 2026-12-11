@@ -20,10 +20,11 @@ func TestArithmeticRefusesBeforeCUDA(t *testing.T) {
 		"GATE7_ORDER_DIAGNOSTIC", "GPU_LOCK_HELD", attachenv.StagedInjection, scoredwire.NVBitToolPathEnv} {
 		t.Setenv(key, "")
 	}
+	t.Setenv("GPU_LOCKDIR", filepath.Join(t.TempDir(), "lock"))
 	dir := filepath.Join(t.TempDir(), "uncreated")
 	err := run("no fixture", "no tool", "scored-route-a", dir)
-	if err == nil || !strings.Contains(err.Error(), "check inherited gpu-lock") {
-		t.Fatalf("run without lease = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "arithmetic-requests") {
+		t.Fatalf("run after lock.Ensure = %v, want pipe configuration error", err)
 	}
 	t.Setenv(scoredwire.NVBitToolPathEnv, "/unexpected/tool.so")
 	err = run("no fixture", "no tool", "scored-route-a", dir)

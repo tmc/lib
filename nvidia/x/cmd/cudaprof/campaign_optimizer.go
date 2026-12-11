@@ -97,12 +97,14 @@ func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
 		return errors.New("optimizer campaign: supply -plan")
 	}
 	if !*native {
-		return errors.New("optimizer campaign: -native and an existing GPU_LOCK_HELD are required")
+		return errors.New("optimizer campaign: -native is required")
 	}
-	owner, err := lock.Inherited(os.Getenv)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("cudaprof-optimizer-campaign"))
 	if err != nil {
 		return fmt.Errorf("optimizer campaign: %w", err)
 	}
+	defer lease.Close()
+	owner := lease.Owner()
 	data, err := os.ReadFile(*planPath)
 	if err != nil {
 		return err
@@ -112,6 +114,9 @@ func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	o.optimizer.checkLease = func() error {
+		if lock.Disabled(os.Getenv) {
+			return nil
+		}
 		current, err := lock.Inherited(os.Getenv)
 		if err == nil && current.String() != owner.String() {
 			err = errors.New("GPU lock owner changed")

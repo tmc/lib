@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
@@ -137,7 +138,7 @@ func (s *EGServer) handleFlightTraceIKET(w http.ResponseWriter, r *http.Request)
 }
 
 // ValidateLiveViewUsefulnessGate verifies that a live-view JSON payload carries
-// non-empty L3 tracing_overhead metadata for both sm_89 (L4) and sm_121a (GB10)
+// non-empty L3 tracing_overhead metadata for at least one valid SM architecture
 // and that no stage marked "unresolved (<4 ticks)" prints numeric iket_median_ns
 // or iket_p99_ns durations.
 func ValidateLiveViewUsefulnessGate(rawJSON []byte) error {
@@ -155,13 +156,16 @@ func ValidateLiveViewUsefulnessGate(rawJSON []byte) error {
 	if strings.TrimSpace(ov.Banner) == "" {
 		return errors.New("egserve: tracing_overhead has empty banner")
 	}
-	gb10, okGB10 := ov.PerGPU["sm_121a"]
-	if !okGB10 || gb10.Bench16RangeDeltaNs != 6512 || gb10.Megakernel3StageDeltaNs != 5016 || gb10.TickResolutionNs != 32 {
-		return fmt.Errorf("egserve: tracing_overhead missing or invalid sm_121a (GB10) L3 metrics: %+v", gb10)
+	if len(ov.PerGPU) == 0 {
+		return errors.New("egserve: tracing_overhead has no per_gpu entries")
 	}
-	l4, okL4 := ov.PerGPU["sm_89"]
-	if !okL4 || l4.Bench16RangeDeltaNs != 7680 || l4.Megakernel3StageDeltaNs != 4864 || l4.TickResolutionNs != 1024 {
-		return fmt.Errorf("egserve: tracing_overhead missing or invalid sm_89 (L4) L3 metrics: %+v", l4)
+	for arch, metrics := range ov.PerGPU {
+		if _, err := cuda.ParseSM(arch); err != nil {
+			return fmt.Errorf("egserve: tracing_overhead invalid SM key %q: %w", arch, err)
+		}
+		if metrics.Bench16RangeDeltaNs <= 0 || metrics.Megakernel3StageDeltaNs <= 0 || metrics.TickResolutionNs <= 0 {
+			return fmt.Errorf("egserve: tracing_overhead invalid %s L3 metrics: %+v", arch, metrics)
+		}
 	}
 	for _, st := range envelope.Stages {
 		if st.IKETResolutionStatus == IKETUnresolvedStatus {

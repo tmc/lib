@@ -86,7 +86,7 @@ func New(opts Options) (*Runner, error) {
 		r.opts.RunTimeout = DefaultRunTimeout
 	}
 	if r.opts.CheckLock == nil {
-		r.opts.CheckLock = inheritedLock
+		// Default GPU lock admission is handled via lock.Ensure in run().
 	}
 	if r.opts.WorkDir == "" {
 		d, err := os.MkdirTemp("", "parityrun-")
@@ -132,13 +132,6 @@ func (r *Runner) DriverDigest() string {
 		return Digest(data)
 	}
 	return paritydriver.Digest()
-}
-
-func inheritedLock() error {
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		return fmt.Errorf("GPU run needs gpu-lock: run under gpu-lock with a limit and label: %w", err)
-	}
-	return nil
 }
 
 // RunSubject runs s on c for s.Calls calls in one fresh process and
@@ -197,8 +190,16 @@ func (r *Runner) run(ctx context.Context, mode, id, hint string, src []byte, env
 	c Case, outputs []Output, calls int, pin Runtime, gpu bool) (*Info, map[int][]Tensor, error) {
 	what := fmt.Sprintf("%s %s on %s", mode, id, c.ID)
 	if gpu {
-		if err := r.opts.CheckLock(); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", what, err)
+		if r.opts.CheckLock != nil {
+			if err := r.opts.CheckLock(); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", what, err)
+			}
+		} else {
+			lease, err := lock.Ensure(ctx, lock.WithLabel("parityrun"))
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: acquire gpu lock: %w", what, err)
+			}
+			defer lease.Close()
 		}
 	}
 	if len(outputs) == 0 {

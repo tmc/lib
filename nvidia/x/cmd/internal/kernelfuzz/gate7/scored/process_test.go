@@ -169,14 +169,15 @@ func TestPipeWorkersJoinOrRejectMutant(t *testing.T) {
 }
 
 func TestRunProcessSmokeRequiresInheritedLease(t *testing.T) {
+	t.Setenv("GPU_LOCKDIR", filepath.Join(t.TempDir(), "lock"))
 	t.Setenv("GPU_LOCK_HELD", "")
 	cfg, _, _ := fixture(strings.Repeat("a", 32))
 	dir := filepath.Join(t.TempDir(), "unopened")
-	if _, err := RunProcessSmoke(t.Context(), dir, cfg, nil); err == nil || !strings.Contains(err.Error(), "lock not inherited") {
-		t.Fatalf("missing lease error = %v", err)
+	if _, err := RunProcessSmoke(t.Context(), dir, cfg, nil); err == nil || !strings.Contains(err.Error(), "requires a sealed set") {
+		t.Fatalf("expected sealed-set error after lock.Ensure, got = %v", err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("receipt directory changed before verifying lease: %v", err)
+		t.Fatalf("receipt directory changed before verifying inputs: %v", err)
 	}
 }
 

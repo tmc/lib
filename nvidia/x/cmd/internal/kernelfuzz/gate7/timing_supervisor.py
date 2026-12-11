@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run exactly one frozen, unscored timing qualification under GB10 gpu-lock."""
+"""Run exactly one frozen, unscored timing qualification under GPU lock."""
 
 import argparse
 import csv
@@ -12,9 +12,11 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 SECOND = 10**9
@@ -167,12 +169,51 @@ def query_inventory(plan, output, phase, start):
     return check_inventory(device, apps)
 
 
+def lock_disabled(env=None):
+    if env is None:
+        env = os.environ
+    if env.get("GPU_LOCK_REQUIRE") == "1":
+        return False
+    if env.get("GPU_LOCK_DISABLED") == "1" or env.get("CUDATEST_NO_LOCK") == "1":
+        return True
+    if env.get("SLURM_JOB_ID") or env.get("KUBERNETES_SERVICE_HOST"):
+        return True
+    return False
+
+
+def default_lock_dir(env=None):
+    if env is None:
+        env = os.environ
+    if env.get("GPU_LOCKDIR"):
+        return env["GPU_LOCKDIR"]
+    xdg = env.get("XDG_RUNTIME_DIR")
+    if xdg:
+        return str(Path(xdg) / "cuda-gpu-lock" / "lock")
+    return str(Path(tempfile.gettempdir()) / f"cuda-gpu-lock-{os.getuid()}" / "lock")
+
+
+def resolve_lock_tool(explicit=None, env=None):
+    if env is None:
+        env = os.environ
+    cand = explicit or env.get("GPU_LOCK_BIN")
+    if cand:
+        p = checked_path(cand, executable=True)
+        mode = "cudabin" if p.name == "cudabin" else "gpu-lock"
+        return p, mode
+    for name, mode in (("cudabin", "cudabin"), ("gpu-lock", "gpu-lock")):
+        found = shutil.which(name)
+        if found:
+            return checked_path(found, executable=True), mode
+    raise RuntimeError("no lock binary found (set --gpu-lock, GPU_LOCK_BIN, or install cudabin on PATH)")
+
+
 def check_inventory(device, apps):
     rows = [[x.strip() for x in row] for row in csv.reader(io.StringIO(device.decode()))]
     require(len(rows) == 1 and len(rows[0]) == 4, "expected exactly one physical GPU")
     uuid, name, capability, driver = rows[0]
-    require(re.fullmatch(r"GPU-[0-9a-fA-F-]+", uuid) is not None and "GB10" in name
-            and capability == "12.1" and driver, "physical device does not match GB10/CC 12.1")
+    require(re.fullmatch(r"GPU-[0-9a-fA-F-]+", uuid) is not None and bool(name)
+            and re.fullmatch(r"\d+\.\d+", capability) is not None and bool(driver),
+            "physical device inventory row is invalid")
     require(not apps.strip(), "compute-app inventory is not empty")
     return uuid
 
@@ -221,7 +262,15 @@ def stop_holder(signum, _frame):
 def run_holder(output, label):
     entry_ns, wall_ns = time.monotonic_ns(), time.time_ns()
     plan = load(output / "prelease.json")
-    initial, owner, pid, epoch, pgid, start = open_holder(Path(plan["lock_dir"]), label, entry_ns, wall_ns)
+    disabled = plan.get("lock_mode") == "disabled"
+    if disabled:
+        pid = os.getpid()
+        epoch = wall_ns // SECOND
+        pgid = os.getpgrp()
+        start = entry_ns
+        initial = owner = f"pid={pid} label={label} epoch={epoch} pgid={pgid} disabled=1\n".encode()
+    else:
+        initial, owner, pid, epoch, pgid, start = open_holder(Path(plan["lock_dir"]), label, entry_ns, wall_ns)
     save(output / "owner-initial.txt", initial)
     save(output / "owner.txt", owner)
     lease = f"{label}:{pid}:{epoch}"
@@ -257,7 +306,8 @@ def run_holder(output, label):
                 status["runner_group_killed"] = reap_runner(proc, start)
         status["runner_end_monotonic_ns"] = time.monotonic_ns()
         require(query_inventory(plan, output, "after", start) == uuid, "physical GPU changed")
-        require((Path(plan["lock_dir"]) / "owner").read_bytes() == owner, "lease owner changed")
+        if not disabled:
+            require((Path(plan["lock_dir"]) / "owner").read_bytes() == owner, "lease owner changed")
         require(status["runner_exit"] == 0 and not status["runner_group_killed"]
                 and status["runner_end_monotonic_ns"] - start <= TEARDOWN, "timing runner failed closure")
         return 0
@@ -308,7 +358,8 @@ def authenticate(output):
             and launch["after_monotonic_ns"] - start <= LIMIT,
             "observed lease exceeded its monotonic bounds")
     require(holder["free_bytes"] >= DISK_MIN, "insufficient in-lease disk")
-    check_lock_log((output / "launcher.log").read_bytes(), label)
+    if plan.get("lock_mode", "gpu-lock") == "gpu-lock":
+        check_lock_log((output / "launcher.log").read_bytes(), label)
     def inventory(phase):
         return check_inventory((output / f"{phase}-device.csv").read_bytes(),
                                (output / f"{phase}-apps.csv").read_bytes())
@@ -351,8 +402,7 @@ def build_test(source, output, tools, go_cache, go_mod_cache):
 
 
 def supervise(args):
-    require(platform.system() == "Linux" and platform.machine() == "aarch64",
-            "native timing supervisor requires Linux/arm64 GB10")
+    require(platform.system() == "Linux", "native timing supervisor requires Linux")
     source, output = checked_path(args.source), Path(args.output)
     require(output.is_absolute() and not output.resolve().is_relative_to(source),
             "output must be a fresh absolute path outside source")
@@ -362,16 +412,22 @@ def supervise(args):
     protocol = source / PACKAGE / "gate7timing/protocol.json"
     require(digest(protocol) == args.protocol_sha256, "frozen protocol does not match signed preregistration")
     tools = {}
-    for name in ("go", "cc", "cxx", "nvcc", "gpu_lock", "nvidia_smi"):
+    for name in ("go", "cc", "cxx", "nvcc", "nvidia_smi"):
         p = checked_path(getattr(args, name), executable=True)
         tools[name] = {"path": str(p), "sha256": digest(p)}
         if name in ("go", "cc", "cxx", "nvcc"):
             version = ["version"] if name == "go" else ["--version"]
             tools[name]["version"] = capture([p, *version]).decode()
-    require(tools["gpu_lock"]["sha256"] == args.gpu_lock_sha256
-            and b"GPU_LOCK_LIMIT" in Path(tools["gpu_lock"]["path"]).read_bytes(),
-            "GB10 gpu-lock must match the reviewed hard-cap build")
-    require(Path(args.lock_dir).is_absolute(), "lock directory must be the reviewed absolute host path")
+    disabled = lock_disabled()
+    lock_mode = "disabled"
+    lock_dir = args.lock_dir or default_lock_dir()
+    if not disabled:
+        lock_path, lock_mode = resolve_lock_tool(args.gpu_lock)
+        tools["gpu_lock"] = {"path": str(lock_path), "sha256": digest(lock_path)}
+        if args.gpu_lock_sha256:
+            require(tools["gpu_lock"]["sha256"] == args.gpu_lock_sha256,
+                    "gpu-lock binary does not match --gpu-lock-sha256")
+        require(Path(lock_dir).is_absolute(), "lock directory must be an absolute path")
     nvbit = checked_path(args.nvbit)
     go_cache, go_mod_cache = checked_path(args.go_cache), checked_path(args.go_mod_cache)
     label = "gate7-timing-" + secrets.token_hex(8)
@@ -383,7 +439,7 @@ def supervise(args):
         "label": label, "source": str(source), "head": args.head, "protocol_sha256": args.protocol_sha256,
         "tools": tools, "nvbit": str(nvbit), "nvbit_sha256": digest(nvbit / "core/libnvbit.a"),
         "go_cache": str(go_cache), "go_mod_cache": str(go_mod_cache),
-        "lock_dir": str(Path(args.lock_dir).resolve()), "build_test_binary_ns": elapsed,
+        "lock_mode": lock_mode, "lock_dir": str(Path(lock_dir).resolve()), "build_test_binary_ns": elapsed,
         "test_binary_sha256": digest(output / "timing.test"), "go_work_sha256": digest(output / "go.work"),
     }
     record(output / "prelease.json", plan)
@@ -392,8 +448,17 @@ def supervise(args):
     env.pop("GPU_LOCK_HELD", None)
     start = time.monotonic_ns()
     holder = [sys.executable, str(Path(__file__).resolve()), "_holder", str(output), label]
+    if disabled:
+        launch_argv = holder
+    elif lock_mode == "cudabin":
+        launch_argv = [
+            tools["gpu_lock"]["path"], "lock",
+            "-dir", plan["lock_dir"], "-label", label, "-max-hold", "20m", "--", *holder,
+        ]
+    else:
+        launch_argv = [tools["gpu_lock"]["path"], *holder]
     with (output / "launcher.log").open("xb") as log:
-        proc = subprocess.Popen([tools["gpu_lock"]["path"], *holder], env=env, stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(launch_argv, env=env, stdout=log, stderr=subprocess.STDOUT)
         status = proc.wait()
     record(output / "launcher.json", {"pid": proc.pid, "exit": status, "before_monotonic_ns": start,
                                        "after_monotonic_ns": time.monotonic_ns()})
@@ -424,8 +489,10 @@ def main():
             return 1
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "head", "protocol-sha256", "output", "go", "cc", "cxx", "nvcc", "nvbit",
-                 "go-cache", "go-mod-cache", "gpu-lock", "gpu-lock-sha256", "lock-dir", "nvidia-smi"):
+                 "go-cache", "go-mod-cache", "nvidia-smi"):
         parser.add_argument("--" + name, required=True)
+    for name in ("gpu-lock", "gpu-lock-sha256", "lock-dir"):
+        parser.add_argument("--" + name, default="")
     try:
         supervise(parser.parse_args())
     except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError) as err:

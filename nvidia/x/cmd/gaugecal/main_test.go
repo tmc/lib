@@ -99,11 +99,14 @@ func TestZeroEnergyWindow(t *testing.T) {
 	if err != nil || r.Gauge == nil || len(r.Allan) != 1 {
 		t.Fatalf("energy trace: gauge=%+v Allan=%+v err=%v", r.Gauge, r.Allan, err)
 	}
-	input.Source = "gb10-abba"
-	if _, err := analyze(input); err == nil {
-		t.Fatal("accepted zero device time in a gauge pair")
+	for _, src := range []string{"gb10-abba", "cuda-abba", "sm_90a-abba"} {
+		input.Source = src
+		if _, err := analyze(input); err == nil {
+			t.Fatalf("%s: accepted zero device time in a gauge pair", src)
+		}
 	}
 	input.Sessions = nil
+	input.Source = "cuda-abba"
 	if _, err := analyze(input); err == nil {
 		t.Fatal("accepted zero device time in an Allan series")
 	}

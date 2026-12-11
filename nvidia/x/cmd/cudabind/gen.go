@@ -600,11 +600,11 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	g.p("}")
 	g.p("` }")
 	g.p("func %sSentinelPointer(t *testing.T,dev *cuda.Device) driver.DevicePtr {", cfg.typeName)
-	g.p("t.Helper();if _,err:=lock.Inherited(os.Getenv);err!=nil{t.Fatal(err)}")
+	g.p("t.Helper();lease,err:=lock.Ensure(t.Context());if err!=nil{t.Fatal(err)};t.Cleanup(func(){if err:=lease.Close();err!=nil{t.Error(err)}})")
 	g.p("buffer,err:=cuda.Alloc[byte](dev,1);t.Cleanup(func(){if err:=buffer.Close();err!=nil{t.Error(err)}});if err!=nil{t.Fatal(err)};return buffer.Ptr()")
 	g.p("}")
 	g.p("func %sReadLayout(t *testing.T, dev *cuda.Device, m *%s) []int64 {", cfg.typeName, cfg.typeName)
-	g.p("t.Helper(); if _,err:=lock.Inherited(os.Getenv); err!=nil {t.Fatal(err)}")
+	g.p("t.Helper(); lease,err:=lock.Ensure(t.Context()); if err!=nil {t.Fatal(err)}; t.Cleanup(func(){if err:=lease.Close();err!=nil{t.Error(err)}})")
 	g.p("want,err:=%sLayoutExpected();if err!=nil{t.Fatal(err)}", cfg.typeName)
 	g.p("kernel,err:=m.mod.Function(\"cudabind_layout\");if err!=nil{t.Fatal(err)}")
 	g.p("out,err:=cuda.Alloc[int64](dev,len(want));defer func(){if err:=out.Close();err!=nil{t.Error(err)}}();if err!=nil{t.Fatal(err)}")
@@ -661,7 +661,7 @@ func (g *gen) header(cfg *config) {
 
 func (g *gen) nativeGuard() {
 	g.p("if os.Getenv(\"CUDABIND_NATIVE\") != \"1\" { t.Skip(\"set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution\") }")
-	g.p("if _,err := lock.Inherited(os.Getenv); err != nil { t.Fatal(err) }")
+	g.p("lease,err := lock.Ensure(t.Context()); if err != nil { t.Fatal(err) }; t.Cleanup(func() { if err := lease.Close(); err != nil { t.Error(err) } })")
 }
 
 // format removes the unused imports from src and formats it.

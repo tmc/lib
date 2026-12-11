@@ -25,6 +25,7 @@
 package streamceilingcmd
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -80,9 +81,11 @@ func run(out string, bytes uint64, runs int, commit, smsFlag string) error {
 	if commit == "" {
 		return errors.New("no -commit and no VCS stamp in the binary")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(context.Background(), lock.WithHostExclusive(), lock.WithLabel("streamceiling"))
+	if err != nil {
 		return err
 	}
+	defer lease.Close()
 	runtime.LockOSThread()
 	if err := driver.Init(0); err != nil {
 		return err

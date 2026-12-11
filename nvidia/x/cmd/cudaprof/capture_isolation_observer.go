@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
@@ -33,11 +34,7 @@ func startIsolationWatch() *isolationWatch {
 	} else {
 		w.receipt.Errors = append(w.receipt.Errors, "CLOCK_MONOTONIC unavailable")
 	}
-	dir := os.Getenv("GPU_LOCKDIR")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, "ml-explore/.gpu-lock/lock")
-	}
+	dir := lock.DefaultDir()
 	if b, err := os.ReadFile(filepath.Join(dir, "owner")); err == nil {
 		fields := strings.Fields(string(b))
 		var pid int

@@ -14,7 +14,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -389,20 +388,17 @@ func optimizerCampaignCubins(t *testing.T) ([]byte, []byte) {
 }
 
 func TestOptimizerCampaignNativeOptIn(t *testing.T) {
-	for _, tt := range []struct {
-		lock string
-		args []string
-	}{
-		{"held", []string{"-plan", "nonexistent"}},
-		{"", []string{"-plan", "nonexistent", "-native"}},
-		{"1", []string{"-plan", "nonexistent", "-native"}},
-	} {
-		t.Setenv("GPU_LOCKDIR", t.TempDir())
-		t.Setenv("GPU_LOCK_HELD", tt.lock)
-		err := runOptimizerCampaign(tt.args, io.Discard, io.Discard)
-		if !errors.Is(err, lock.ErrNotInherited) && (err == nil || !strings.Contains(err.Error(), "GPU_LOCK_HELD")) {
-			t.Errorf("lock %q, args %q: error = %v", tt.lock, tt.args, err)
-		}
+	t.Setenv("GPU_LOCKDIR", filepath.Join(t.TempDir(), "lock"))
+	t.Setenv("GPU_LOCK_HELD", "")
+	if err := runOptimizerCampaign([]string{"-plan", "nonexistent"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "-native") {
+		t.Fatalf("without -native: error = %v, want -native required", err)
+	}
+	if err := runOptimizerCampaign([]string{"-plan", "nonexistent", "-native"}, io.Discard, io.Discard); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("with -native: error = %v, want os.ErrNotExist after lock.Ensure", err)
+	}
+	t.Setenv("GPU_LOCK_DISABLED", "1")
+	if err := runOptimizerCampaign([]string{"-plan", "nonexistent", "-native"}, io.Discard, io.Discard); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("with -native and GPU_LOCK_DISABLED=1: error = %v, want os.ErrNotExist", err)
 	}
 }
 

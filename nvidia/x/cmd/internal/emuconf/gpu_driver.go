@@ -12,13 +12,24 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
-// CompileCubin invokes nvcc to compile src directly to a native sm_121a SASS
-// cubin, avoiding PTX ISA JIT mismatches between newer nvcc toolkits and the
-// host CUDA driver.
+// CompileCubin invokes nvcc to compile src directly to a native SASS cubin for
+// the attached CUDA device (or CUDA_ARCH if set), avoiding PTX ISA JIT
+// mismatches between newer nvcc toolkits and the host CUDA driver.
 func CompileCubin(ctx context.Context, nvccPath, dir, name, src string, extraFlags []string) ([]byte, error) {
+	sm, err := resolveCompileSM()
+	if err != nil {
+		return nil, err
+	}
+	return CompileCubinForSM(ctx, nvccPath, dir, name, src, sm, extraFlags)
+}
+
+// CompileCubinForSM invokes nvcc to compile src directly to a native SASS cubin
+// targeting sm.
+func CompileCubinForSM(ctx context.Context, nvccPath, dir, name, src string, sm cuda.SM, extraFlags []string) ([]byte, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -27,10 +38,14 @@ func CompileCubin(ctx context.Context, nvccPath, dir, name, src string, extraFla
 	if err := os.WriteFile(cuPath, []byte(src), 0o644); err != nil {
 		return nil, err
 	}
+	target := sm.ArchAccelerated()
+	if sm.Suffix != "" {
+		target = sm
+	}
 	args := []string{
 		"-cubin",
 		"-std=c++17",
-		"-gencode", "arch=compute_121a,code=sm_121a",
+		"-gencode", fmt.Sprintf("arch=%s,code=%s", target.Compute(), target.Target()),
 	}
 	args = append(args, extraFlags...)
 	args = append(args, "-o", cubinPath, cuPath)
@@ -41,6 +56,33 @@ func CompileCubin(ctx context.Context, nvccPath, dir, name, src string, extraFla
 		return nil, fmt.Errorf("nvcc %s (%v): %v\n%s", name, extraFlags, err, out)
 	}
 	return os.ReadFile(cubinPath)
+}
+
+func resolveCompileSM() (cuda.SM, error) {
+	if raw := strings.TrimSpace(os.Getenv("CUDA_ARCH")); raw != "" {
+		sm, err := cuda.ParseSM(raw)
+		if err != nil {
+			return cuda.SM{}, fmt.Errorf("CUDA_ARCH: %w", err)
+		}
+		return sm, nil
+	}
+	var sm cuda.SM
+	err := withDeviceContext(func(dev driver.Device) error {
+		maj, err := dev.Attribute(driver.DevAttrComputeCapabilityMajor)
+		if err != nil {
+			return fmt.Errorf("query compute capability major: %w", err)
+		}
+		min, err := dev.Attribute(driver.DevAttrComputeCapabilityMinor)
+		if err != nil {
+			return fmt.Errorf("query compute capability minor: %w", err)
+		}
+		sm = (cuda.SM{Major: int(maj), Minor: int(min)}).ArchAccelerated()
+		return nil
+	})
+	if err != nil {
+		return cuda.SM{}, fmt.Errorf("resolve compile target SM: %w", err)
+	}
+	return sm, nil
 }
 
 func withDeviceContext(fn func(dev driver.Device) error) error {

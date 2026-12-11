@@ -10,7 +10,9 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
@@ -67,12 +69,26 @@ func (b bounds) compare(x *float64) string {
 	}
 }
 
+func isABBATimingSource(source string) bool {
+	switch source {
+	case "cuda-abba", "gpu-abba", "gb10-abba":
+		return true
+	}
+	if prefix, ok := strings.CutSuffix(source, "-abba"); ok {
+		if _, err := cuda.ParseSM(prefix); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func analyze(t trace) (report, error) {
 	r := report{Source: t.Source, Effect: t.Effect, Reference: t.Reference, GRRStatus: "unmeasured"}
-	switch t.Source {
-	case "gb10-abba":
+	abbaSource := isABBATimingSource(t.Source)
+	switch {
+	case abbaSource:
 		r.Unit, r.MREPrediction, r.TauPrediction = "us", bounds{0.02, 0.02}, bounds{30, 60}
-	case "m4max-ioreport":
+	case t.Source == "m4max-ioreport":
 		r.Unit, r.MREPrediction, r.TauPrediction = "mJ", bounds{0.05, 0.08}, bounds{5, 15}
 	default:
 		return report{}, fmt.Errorf("unknown source %q", t.Source)
@@ -88,21 +104,21 @@ func analyze(t trace) (report, error) {
 		}
 	}
 	for i, block := range t.ABBABlocks {
-		if t.Source != "gb10-abba" {
-			return report{}, errors.New("abba blocks require the GB10 source")
+		if !abbaSource {
+			return report{}, errors.New("abba blocks require an abba timing source")
 		}
 		if _, err := block.Ratio(0, timing.Geometric); err != nil {
 			return report{}, fmt.Errorf("abba block %d: %w", i+1, err)
 		}
 	}
 	r.ABBABlocks = len(t.ABBABlocks)
-	if t.Source == "gb10-abba" && r.ABBABlocks == 0 {
+	if abbaSource && r.ABBABlocks == 0 {
 		r.Missing = append(r.Missing, "abba_blocks")
 	}
 	if len(t.Sessions) == 0 {
 		r.Missing = append(r.Missing, "cold_restart_sessions")
 	} else {
-		if t.Source == "gb10-abba" {
+		if abbaSource {
 			for i, pairs := range t.Sessions {
 				for j, p := range pairs {
 					if !positive(p.A1) || !positive(p.A2) {
@@ -159,7 +175,7 @@ func analyzeSeries(s series, r *report) error {
 		if x < 0 || math.IsNaN(x) || math.IsInf(x, 0) {
 			return fmt.Errorf("series reading %d must be finite and nonnegative", i+1)
 		}
-		if x == 0 && r.Source == "gb10-abba" {
+		if x == 0 && isABBATimingSource(r.Source) {
 			return fmt.Errorf("series reading %d must be a positive device time", i+1)
 		}
 	}

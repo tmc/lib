@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
@@ -155,7 +155,7 @@ func (g *GPU) unified() bool {
 	if g == nil || g.Error != "" {
 		return false
 	}
-	return strings.Contains(g.Name, "GB10") || strings.Contains(g.Name, "GH200") || g.MemoryMiB == "[N/A]"
+	return diag.IsUnifiedMemoryGPU(g.Name, "") || g.MemoryMiB == "[N/A]"
 }
 
 // A GPUSample is one nvidia-smi compute-apps query (and, on unified-memory

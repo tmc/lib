@@ -299,7 +299,7 @@ func generateTileIRTest(cfg *config, m *module, compileName string) ([]byte, err
 		}
 	}
 	g.p("if os.Getenv(\"CUDABIND_NATIVE\") != \"1\" { return }")
-	g.p("if _, err := lock.Inherited(os.Getenv); err != nil { t.Fatal(err) }")
+	g.p("lease, err := lock.Ensure(t.Context()); if err != nil { t.Fatal(err) }; t.Cleanup(func() { if err := lease.Close(); err != nil { t.Error(err) } })")
 	g.p("dev := cudatest.Require(t)")
 	g.p("t.Cleanup(func() { if err := dev.Close(); err != nil { t.Error(err) } })")
 	g.p("cm, err := %s(dev, %sStaticAssertSource())", compileName, t)

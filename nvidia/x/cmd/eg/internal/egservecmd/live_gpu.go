@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	kernelstream "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
@@ -411,6 +412,12 @@ func runLocalGPUBenchmark(ctx context.Context, benchSrc, arch string, cfg LiveGP
 		return "", "", fmt.Errorf("nvcc benchmark build (%s): %w: %s", arch, err, strings.TrimSpace(buildOut.String()))
 	}
 
+	lease, err := lock.Ensure(ctx, lock.WithLabel("egserve-live-gpu"))
+	if err != nil {
+		return "", "", fmt.Errorf("acquire gpu lock: %w", err)
+	}
+	defer lease.Close()
+
 	cmdRun := exec.CommandContext(ctx, binPath)
 	var stdout, stderr bytes.Buffer
 	cmdRun.Stdout = &stdout
@@ -444,9 +451,14 @@ if [ -n "$PRE_PIDS" ]; then
     echo "refusing gpu run: foreign compute pids before launch: $PRE_PIDS" >&2
     exit 2
 fi
-GPU_LOCK=$(command -v gpu-lock || echo "$HOME/ml-explore/bin/gpu-lock")
-if [ -x "$GPU_LOCK" ]; then
-    "$GPU_LOCK" "$WDIR/benchmark_bin"
+if [ "${GPU_LOCK_DISABLED:-0}" = "1" ] || [ -n "${SLURM_JOB_ID:-}" ] || [ -n "${KUBERNETES_SERVICE_HOST:-}" ]; then
+    "$WDIR/benchmark_bin"
+elif [ -n "${GPU_LOCK_BIN:-}" ] && [ -x "${GPU_LOCK_BIN}" ]; then
+    "${GPU_LOCK_BIN}" "$WDIR/benchmark_bin"
+elif command -v cudabin >/dev/null 2>&1; then
+    cudabin lock -- "$WDIR/benchmark_bin"
+elif command -v gpu-lock >/dev/null 2>&1; then
+    gpu-lock "$WDIR/benchmark_bin"
 else
     "$WDIR/benchmark_bin"
 fi

@@ -23,9 +23,11 @@ import (
 // joined evidence. The caller supplies already-built approved artifacts and
 // verifies outer lease closure separately.
 func RunProcessSmoke(ctx context.Context, dir string, cfg Config, files *scoredartifact.Set) (Receipt, error) {
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(ctx, lock.WithLabel("gate7-process-smoke"))
+	if err != nil {
 		return Receipt{}, fmt.Errorf("fixture wire smoke: %w", err)
 	}
+	defer lease.Close()
 	if !filepath.IsAbs(dir) || files == nil {
 		return Receipt{}, fmt.Errorf("fixture wire smoke requires a sealed set and absolute receipt path")
 	}

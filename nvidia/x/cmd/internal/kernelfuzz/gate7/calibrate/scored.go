@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -28,9 +29,11 @@ func runArithmetic(fixturePath, patchPath, dir string, role launchjoin.Role, mod
 	if err := checkArithmeticEnv(role, dir); err != nil {
 		return err
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		return fmt.Errorf("check inherited gpu-lock: %w", err)
+	lease, err := lock.Ensure(context.Background(), lock.WithLabel("gate7-calibrate-scored"))
+	if err != nil {
+		return fmt.Errorf("acquire gpu-lock: %w", err)
 	}
+	defer func() { err = errors.Join(err, lease.Close()) }()
 	var protocolSHA256 string
 	if mode == scoredwire.Timing {
 		protocolSHA256, err = timingProtocolDigest()
