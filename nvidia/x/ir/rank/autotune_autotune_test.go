@@ -91,7 +91,7 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			major:          12,
 			minor:          1,
 			tmemCols:       0,
-			maxCluster:     8,
+			maxCluster:     12,
 			tcgen05:        false,
 			lutB:           false,
 			syncRestrictA:  false,

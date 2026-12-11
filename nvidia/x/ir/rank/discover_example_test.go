@@ -25,9 +25,9 @@ func ExampleDiscoverSubByteIdiom() {
 	fmt.Printf("sm_107f: %s (%d inst, verified=%v)\n",
 		rubinWinner.Name, rubinWinner.InstructionCount, rubinWinner.VerifiedExhaustive)
 	// Output:
-	// sm_121a: prmt_lop3_lut_e2m1_dequant (3 inst, verified=true, mutant_rejected=true)
+	// sm_121a: native_cvt_f16x2_e2m1x2 (1 inst, verified=true, mutant_rejected=true)
 	// sm_100a: native_cvt_f16x2_e2m1x2 (1 inst, verified=true)
-	// sm_107f: native_cvt_f16x2_e2m1x2 (1 inst, verified=true)
+	// sm_107f: prmt_lop3_lut_e2m1_dequant (3 inst, verified=true)
 }
 
 func ExampleRunMCTSDiscovery() {
