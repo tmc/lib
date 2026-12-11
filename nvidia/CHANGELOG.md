@@ -14,8 +14,8 @@ binding packages).
 
 - Added `x/cuda` foundation primitives: `SM` (`ParseSM`, `ArchAccelerated`,
   `AtLeast`, `Family`, `MinPTXVersion`, `Device.SM`), 3-tier `MemoryModel`
-  (`Discrete`, `CoherentC2C`, `Integrated`), `DeviceCaps` (`Device.Caps`,
-  `HasHMM`, `ConcurrentManaged`), and `PeerLink`/`PeerTopology`.
+  (`MemoryDiscrete`, `MemoryCoherentC2C`, `MemoryIntegrated`), `DeviceCaps`
+  (`Device.Caps`, `HasHMM`, `ConcurrentManaged`), and `PeerLink`/`PeerTopology`.
 - Added `x/host/sys.LookCUDATool` / `sys.ErrToolNotFound` (searching
   versioned `/usr/local/cuda-*` installs newest-first) and
   `x/isa/devicetable` one-table lint (`onetable_lint_test.go`),
@@ -40,12 +40,12 @@ binding packages).
 
 ### Sentinels, FFI/concurrency fixes & release gates
 
-- Exported typed sentinel errors (`cuda.ErrUnsupported`,
-  `cuda.ErrHardwarePending`, `hotswap.ErrNoCheckConfigured`,
-  `hostemu.ErrCompile`, `hostemu.ErrDeviceFault`) and switched `x/obs`
-  (`cudas2r`, `cudapmreg`, `cudapmpred`, `diag/mioprobe`),
+- Exported typed sentinel errors (`hotswap.ErrNoCheckConfigured`,
+  `hostemu.ErrCompile`, `hostemu.ErrDeviceFault`), adopted `cuda.ErrUnsupported`
+  in `x/obs` (`cudas2r`, `cudapmreg`, `cudapmpred`, `diag/mioprobe`) and
+  `x/isa/sass` (`ControlDecodeError.Unwrap`), and switched
   `autonomous_pipeline`, `flight_bucket`, `hostemu_stage`, and
-  `hotreload/ratchet.IsContextPoisonError` to `errors.Is` and runtime
+  `hotreload.IsContextPoisonError` to `errors.Is` and runtime
   SASS/observability admission.
 - Fixed `x/cuda` `registerHost` GC retention of host `[]byte` across
   `cuMemHostRegister` lifetime, added a `-race` regression test for
