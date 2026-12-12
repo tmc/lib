@@ -109,26 +109,63 @@ func TestStreamSynchronizeCancelMidKernel(t *testing.T) {
 		t.Fatalf("cleanup ran on cancellation: calls = %d", n)
 	}
 
-	// The abandoned wait holds the stream until the kernel ends, so Query
-	// blocks and then reports idle.
+	// The abandoned wait holds only a read lock on the stream, so Query
+	// returns immediately while the kernel is still running.
 	idle, err := stream.Query()
 	queried := time.Now()
-	if err != nil || !idle {
-		t.Fatalf("Query after cancelled Synchronize = %v, %v; want true, nil", idle, err)
+	if err != nil || idle {
+		t.Fatalf("Query after cancelled Synchronize = %v, %v; want false, nil", idle, err)
 	}
-	if d := queried.Sub(launched); d < 12*time.Millisecond {
-		t.Errorf("Query returned %v after launch of a 16ms kernel; want it to wait for the kernel", d)
+	if d := queried.Sub(launched); d >= 12*time.Millisecond {
+		t.Errorf("Query returned %v after launch of a 16ms kernel; want < 12ms", d)
 	}
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("cleanup ran before a successful Synchronize: calls = %d", n)
 	}
-	for range 2 {
+	for i := range 2 {
 		if err := stream.Synchronize(context.Background()); err != nil {
 			t.Fatalf("Synchronize after cancel = %v", err)
+		}
+		if i == 0 {
+			if d := time.Since(launched); d < 12*time.Millisecond {
+				t.Errorf("Synchronize after cancel returned %v after launch of a 16ms kernel; want >= 12ms", d)
+			}
 		}
 	}
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("cleanup calls = %d, want 1", n)
+	}
+
+	// Cancel at 4ms into another 16ms kernel; Close acquires the write lock
+	// and blocks until the abandoned driver wait finishes.
+	if err := k.launch(stream, 16*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	launched = time.Now()
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	cancelled.Store(0)
+	closeTimer := time.AfterFunc(4*time.Millisecond, func() {
+		cancelled.Store(time.Now().UnixNano())
+		cancel()
+	})
+	defer closeTimer.Stop()
+	err = stream.Synchronize(ctx)
+	returned = time.Now()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Synchronize before Close = %v, want %v", err, context.Canceled)
+	}
+	latency = returned.Sub(time.Unix(0, cancelled.Load()))
+	t.Logf("cancel before Close at %v after launch, Synchronize returned %v after cancel", time.Unix(0, cancelled.Load()).Sub(launched), latency)
+	if latency > time.Millisecond {
+		t.Errorf("Synchronize before Close returned %v after cancel, want < 1ms", latency)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed := time.Now()
+	if d := closed.Sub(launched); d < 12*time.Millisecond {
+		t.Errorf("Close returned %v after launch of a 16ms kernel; want it to wait for the kernel", d)
 	}
 }
 
