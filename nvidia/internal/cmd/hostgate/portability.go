@@ -92,6 +92,45 @@ func isTextFileExt(name string) bool {
 	return base == "Makefile" || base == "Dockerfile"
 }
 
+func resolveGitCommonDir(root string) string {
+	gitPath := filepath.Join(root, ".git")
+	info, err := os.Stat(gitPath)
+	if err != nil {
+		return ""
+	}
+	if info.IsDir() {
+		return gitPath
+	}
+	// Linked git worktrees store "gitdir: <path>" in .git and optionally
+	// a "commondir" file inside that gitdir pointing to the shared .git dir.
+	raw, err := os.ReadFile(gitPath)
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(string(raw), "\n")
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	if !ok {
+		return ""
+	}
+	gitDir := strings.TrimSpace(rest)
+	if gitDir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(root, gitDir)
+	}
+	if commonRaw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+		common := strings.TrimSpace(string(commonRaw))
+		if common != "" {
+			if !filepath.IsAbs(common) {
+				common = filepath.Join(gitDir, common)
+			}
+			return filepath.Clean(common)
+		}
+	}
+	return filepath.Clean(gitDir)
+}
+
 func loadLocalBannedRules(root string) ([]portabilityRule, error) {
 	var paths []string
 	if envPath, ok := os.LookupEnv("HOSTGATE_BANNED_FILE"); ok {
@@ -99,9 +138,8 @@ func loadLocalBannedRules(root string) ([]portabilityRule, error) {
 			paths = append(paths, envPath)
 		}
 	} else {
-		gitDir := filepath.Join(root, ".git")
-		if info, err := os.Stat(gitDir); err == nil && info.IsDir() {
-			paths = append(paths, filepath.Join(gitDir, "info", "portability-banned.txt"))
+		if commonDir := resolveGitCommonDir(root); commonDir != "" {
+			paths = append(paths, filepath.Join(commonDir, "info", "portability-banned.txt"))
 		}
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			paths = append(paths, filepath.Join(home, ".config", "hostgate", "banned.txt"))

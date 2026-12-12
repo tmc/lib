@@ -590,6 +590,50 @@ func TestPortabilityLocalBannedFile(t *testing.T) {
 	}
 }
 
+func TestPortabilityLocalBannedWorktreeCommonDir(t *testing.T) {
+	// Unset HOSTGATE_BANNED_FILE so loadLocalBannedRules resolves .git/info.
+	t.Setenv("HOSTGATE_BANNED_FILE", "")
+	// Re-unset via os.Unsetenv after t.Setenv registers restoration.
+	if err := os.Unsetenv("HOSTGATE_BANNED_FILE"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+
+	base := t.TempDir()
+	commonGit := filepath.Join(base, "repo.git")
+	wtGit := filepath.Join(commonGit, "worktrees", "wt1")
+	wtRoot := filepath.Join(base, "wt1")
+	for _, d := range []string{
+		filepath.Join(commonGit, "info"),
+		wtGit,
+		filepath.Join(wtRoot, "nvidia"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtGit, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(commonGit, "info", "portability-banned.txt"), []byte("wt-ban \\bwt-secret-[0-9]{4}\\b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "nvidia", "bad.go"), []byte("package nvidia\nconst h = \"wt-secret-1234\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := runPortability(wtRoot)
+	if res.OK {
+		t.Fatalf("expected worktree common-dir banlist to catch violation, got PASS: %+v", res)
+	}
+	if !strings.Contains(res.Output, "[wt-ban]") {
+		t.Errorf("output %q missing [wt-ban]", res.Output)
+	}
+}
+
 func TestPortabilityAllowlistHardBannedRejected(t *testing.T) {
 	t.Setenv("HOSTGATE_BANNED_FILE", "")
 	writeTree := func(t *testing.T, files map[string]string) string {
