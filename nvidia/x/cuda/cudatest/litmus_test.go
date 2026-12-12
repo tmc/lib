@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/cudatool"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
@@ -150,27 +151,124 @@ func TestLitmusCheck(t *testing.T) {
 	}
 }
 
-// nvcc returns CUDA_HOME's nvcc, or the one on PATH.
+// litmusNVCC resolves nvcc via [cudatool.LookTool], preferring CUDA toolkit
+// installs (CUDA_HOME, CUDA_PATH, CUDA_ROOT, /usr/local/cuda, newest
+// /usr/local/cuda-*) over PATH, and skips when no nvcc is available.
 func litmusNVCC(t *testing.T) string {
-	if h := os.Getenv("CUDA_HOME"); h != "" {
-		if p := filepath.Join(h, "bin", "nvcc"); litmusFileExists(p) {
-			return p
-		}
-	}
-	p, err := exec.LookPath("nvcc")
+	t.Helper()
+	return litmusNVCCFrom(t, cudatool.LookTool)
+}
+
+func litmusNVCCFrom(t *testing.T, look func(tool, explicit string) (string, error)) string {
+	t.Helper()
+	p, err := look("nvcc", "")
 	if err != nil {
-		t.Skip("no nvcc")
+		t.Skipf("no nvcc: %v", err)
 	}
 	return p
 }
 
-func litmusFileExists(name string) bool {
-	_, err := os.Stat(name)
-	return err == nil
+func TestLitmusNVCCLookup(t *testing.T) {
+	t.Run("delegates to LookTool with empty explicit", func(t *testing.T) {
+		var gotTool, gotExplicit string
+		const want = "/usr/local/cuda/bin/nvcc"
+		got := litmusNVCCFrom(t, func(tool, explicit string) (string, error) {
+			gotTool, gotExplicit = tool, explicit
+			return want, nil
+		})
+		if gotTool != "nvcc" || gotExplicit != "" {
+			t.Errorf("look called with (%q, %q), want (%q, %q)", gotTool, gotExplicit, "nvcc", "")
+		}
+		if got != want {
+			t.Errorf("litmusNVCCFrom = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("skips when missing", func(t *testing.T) {
+		ranAfter := false
+		t.Run("inner", func(t *testing.T) {
+			_ = litmusNVCCFrom(t, func(string, string) (string, error) {
+				return "", cudatool.ErrToolNotFound
+			})
+			ranAfter = true
+		})
+		if ranAfter {
+			t.Fatal("litmusNVCCFrom returned instead of skipping on ErrToolNotFound")
+		}
+	})
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	t.Run("prefers toolkit install over PATH on linux", func(t *testing.T) {
+		tmp := t.TempDir()
+		toolkitNVCC := filepath.Join(tmp, "toolkit", "bin", "nvcc")
+		pathDir := filepath.Join(tmp, "pathbin")
+		pathNVCC := filepath.Join(pathDir, "nvcc")
+		for _, p := range []string{toolkitNVCC, pathNVCC} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("CUDA_HOME", filepath.Join(tmp, "toolkit"))
+		t.Setenv("CUDA_PATH", "")
+		t.Setenv("CUDA_ROOT", "")
+		t.Setenv("PATH", pathDir)
+
+		got := litmusNVCC(t)
+		want := pathNVCC
+		if runtime.GOOS == "linux" {
+			want = toolkitNVCC
+		}
+		if got != want {
+			t.Errorf("litmusNVCC() = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestLitmusSkipUnlessTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture requires unix")
+	}
+	fakeNVCC := filepath.Join(t.TempDir(), "nvcc")
+	const script = "#!/bin/sh\necho sm_80\necho sm_89\necho sm_90\n"
+	if err := os.WriteFile(fakeNVCC, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("supported target runs", func(t *testing.T) {
+		ranAfter := false
+		t.Run("inner", func(t *testing.T) {
+			SkipUnlessTarget(t, fakeNVCC, "sm_90a")
+			ranAfter = true
+		})
+		if !ranAfter {
+			t.Fatal("SkipUnlessTarget unexpectedly skipped supported target sm_90a")
+		}
+	})
+
+	t.Run("unsupported target skips", func(t *testing.T) {
+		ranAfter := false
+		t.Run("inner", func(t *testing.T) {
+			SkipUnlessTarget(t, fakeNVCC, "sm_121a")
+			ranAfter = true
+		})
+		if ranAfter {
+			t.Fatal("SkipUnlessTarget returned instead of skipping unsupported target sm_121a")
+		}
+	})
 }
 
 func runLitmus(t *testing.T, ctx context.Context, flags ...string) *LitmusReport {
-	rep, err := RunLitmus(ctx, litmusNVCC(t), flags...)
+	nvcc := litmusNVCC(t)
+	if target, err := DeviceArch(); err == nil {
+		SkipUnlessTarget(t, nvcc, target)
+	}
+	rep, err := RunLitmus(ctx, nvcc, flags...)
 	if errors.Is(err, ErrLitmusNoDevice) {
 		t.Skip("no CUDA device")
 	}
