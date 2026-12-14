@@ -187,8 +187,14 @@ func runLive(ctx context.Context, cfg Config) (*RunSummary, error) {
 	defer dev.Close()
 
 	devName, _ := dev.Name()
-	maj, min, _ := dev.ComputeCapability()
-	computeCap := fmt.Sprintf("sm_%d%d", maj, min)
+	sm, err := dev.SM()
+	if err != nil {
+		return nil, fmt.Errorf("device SM: %w", err)
+	}
+	if cfg.Arch == "" {
+		cfg.Arch = sm.ArchAccelerated().Target()
+	}
+	computeCap := sm.Base()
 
 	cache := newArtifactCache()
 	loader, err := hotswap.NewPTXLoader(dev, ptxcubin.Options{

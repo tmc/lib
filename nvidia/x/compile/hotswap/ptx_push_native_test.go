@@ -14,12 +14,12 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/ptxcubin"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/host/shape"
 )
 
-// TestNativePushPTXHotSwap proves in-process direct-PTX hot-swapping on GB10
-// (sm_121a): it registers swiglu_f32 using div.rn.f32, swaps it in-process to
+// TestNativePushPTXHotSwap proves in-process direct-PTX hot-swapping on the
+// admitted device. It registers swiglu_f32 using div.rn.f32, swaps it in-process to
 // rcp.approx.ftz.f32 without restarting, verifies numerical output parity, and
 // confirms bad-ABI and sasslint-rejected candidates leave the active generation
 // undisturbed.
@@ -27,25 +27,27 @@ func TestNativePushPTXHotSwap(t *testing.T) {
 	if os.Getenv("HOTSWAP_PTX_NATIVE") != "1" {
 		t.Skip("native qualification pending: HOTSWAP_PTX_NATIVE=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	dev, err := cuda.NewDevice(0)
+	dev, _ := cudatest.RequireOwned(ctx, t)
+	sm, err := dev.SM()
 	if err != nil {
-		t.Fatalf("cuda.NewDevice(0): %v", err)
+		t.Fatal(err)
 	}
-	defer func() {
-		if err := dev.Close(); err != nil {
-			t.Errorf("dev.Close: %v", err)
+	arch := sm.ArchAccelerated().Target()
+	retarget := func(ptx string) string {
+		before, after, ok := strings.Cut(ptx, ".target ")
+		_, rest, newline := strings.Cut(after, "\n")
+		if !ok || !newline {
+			t.Fatal("missing PTX target directive")
 		}
-	}()
+		return before + ".target " + arch + "\n" + rest
+	}
 
 	svc, err := NewPTXService(dev, ptxcubin.Options{
-		Arch: "sm_121a",
+		Arch: arch,
 		Tool: ptxcubin.PTXAS,
 	})
 	if err != nil {
@@ -131,7 +133,7 @@ func TestNativePushPTXHotSwap(t *testing.T) {
 	}
 
 	// 1. Register baseline swiglu_f32 (div.rn.f32).
-	reg, err := svc.Register(ctx, "swiglu", Source{Code: testSwigluDivPTX, Entry: "swiglu_f32"}, "baseline-div")
+	reg, err := svc.Register(ctx, "swiglu", Source{Code: retarget(testSwigluDivPTX), Entry: "swiglu_f32"}, "baseline-div")
 	if err != nil {
 		t.Fatalf("Register baseline: %v", err)
 	}
@@ -158,9 +160,9 @@ func TestNativePushPTXHotSwap(t *testing.T) {
 
 	t0 := time.Now()
 	res, err := svc.PushPTXWithAdmission(ctx, "swiglu", PTXSource{
-		PTX:   testSwigluRcpPTX,
+		PTX:   retarget(testSwigluRcpPTX),
 		Entry: "swiglu_f32",
-		Arch:  "sm_121a",
+		Arch:  arch,
 	}, "patch-rcp", admitClean)
 	swapWall := time.Since(t0)
 	if err != nil {
@@ -176,9 +178,9 @@ func TestNativePushPTXHotSwap(t *testing.T) {
 
 	// 4. RED: bad ABI candidate is rejected without disturbing gen 2.
 	if _, err := svc.PushPTX(ctx, "swiglu", PTXSource{
-		PTX:   testSwigluBadABIPTX,
+		PTX:   retarget(testSwigluBadABIPTX),
 		Entry: "swiglu_f32",
-		Arch:  "sm_121a",
+		Arch:  arch,
 	}, "bad-abi"); err == nil {
 		t.Fatalf("bad ABI candidate unexpectedly succeeded")
 	}
@@ -193,9 +195,9 @@ func TestNativePushPTXHotSwap(t *testing.T) {
 		}}, nil
 	}, false)
 	if _, err := svc.PushPTXWithAdmission(ctx, "swiglu", PTXSource{
-		PTX:   strings.Clone(testSwigluDivPTX),
+		PTX:   retarget(testSwigluDivPTX),
 		Entry: "swiglu_f32",
-		Arch:  "sm_121a",
+		Arch:  arch,
 	}, "rejected-div", admitReject); !errors.Is(err, ErrAdmission) {
 		t.Fatalf("sasslint rejection err = %v, want ErrAdmission", err)
 	}

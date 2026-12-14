@@ -270,7 +270,7 @@ var swigluBrokenParityPTX = strings.Replace(
 	1,
 )
 
-// retargetPTX rewrites the .target directive in ptx when arch != "sm_121a".
+// retargetPTX rewrites the .target directive in ptx for the requested architecture.
 func retargetPTX(ptx, arch string) string {
 	if arch == "" || arch == "sm_121a" {
 		return ptx
@@ -285,7 +285,7 @@ func retargetPTX(ptx, arch string) string {
 // numeric mutant (Tier 1 parity rollback).
 func ProposeSwigluCandidates(arch string) []Candidate {
 	if arch == "" {
-		arch = "sm_121a"
+		return nil
 	}
 	divPTX := retargetPTX(swigluDivPTX, arch)
 	rcpPTX := retargetPTX(swigluRcpPTX, arch)

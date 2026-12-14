@@ -38,9 +38,6 @@ type Config struct {
 }
 
 func (c Config) withDefaults() Config {
-	if c.Arch == "" {
-		c.Arch = "sm_121a"
-	}
 	if c.Elements <= 0 {
 		c.Elements = 4 * 1024 * 1024 // 4M float32 = 16 MB/buf (48 MB total VRAM)
 	}

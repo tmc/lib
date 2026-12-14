@@ -13,7 +13,7 @@ func main() {
 	var timeout time.Duration
 
 	flag.StringVar(&cfg.OutDir, "out", "", "output directory for candidates.jsonl, pareto.txt, and summary.json")
-	flag.StringVar(&cfg.Arch, "arch", "sm_121a", "target SM architecture for ptxas and sasslint")
+	flag.StringVar(&cfg.Arch, "arch", "", "target SM architecture (default: active device)")
 	flag.IntVar(&cfg.SMLimit, "sm-limit", 8, "green-context SM limit (0 uses all device SMs)")
 	flag.IntVar(&cfg.Elements, "elements", 4*1024*1024, "number of float32 elements in swiglu_f32 benchmark")
 	flag.IntVar(&cfg.BlockThreads, "block", 256, "threads per CTA block")

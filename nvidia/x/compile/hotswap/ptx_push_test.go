@@ -199,13 +199,10 @@ func (l *fakePTXLoader) CompilePTX(ctx context.Context, ptx []byte, opt ptxcubin
 	if l.compileF != nil {
 		return l.compileF(ctx, ptx, opt)
 	}
-	arch := opt.Arch
-	if arch == "" {
-		arch = "sm_121a"
-	}
+
 	return &ptxcubin.Result{
 		CUBIN: append([]byte("SYNTHETIC_CUBIN:"), ptx...),
-		Arch:  arch,
+		Arch:  opt.Arch,
 		Tool:  ptxcubin.PTXAS,
 	}, nil
 }
@@ -264,6 +261,7 @@ func newTestPTXService(t *testing.T) (*Service, *fakePTXLoader, *atomic.Int32) {
 }
 
 func TestCandidateFromPTX(t *testing.T) {
+	const wantArch = "sm_121a"
 	ctx := context.Background()
 	compiler := PTXCompileFunc(func(_ context.Context, ptx []byte, opt ptxcubin.Options) (*ptxcubin.Result, error) {
 		return &ptxcubin.Result{
@@ -276,7 +274,7 @@ func TestCandidateFromPTX(t *testing.T) {
 	cand, err := CandidateFromPTX(ctx, PTXSource{
 		PTX:   testSwigluVec2PTX,
 		Entry: "swiglu_f32",
-		Arch:  "sm_121a",
+		Arch:  wantArch,
 		Contract: Contract{
 			Identity: ConfigIdentity{Model: "qwen3", DType: "f32", Bucket: "b1"},
 		},
@@ -284,7 +282,7 @@ func TestCandidateFromPTX(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CandidateFromPTX: %v", err)
 	}
-	if cand.Arch != "sm_121a" {
+	if cand.Arch != wantArch {
 		t.Fatalf("Arch = %q, want sm_121a", cand.Arch)
 	}
 	if len(cand.Signature.Params) != 4 {

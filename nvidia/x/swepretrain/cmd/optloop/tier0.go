@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/compile/ptxcubin"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/sasslint"
@@ -78,17 +79,16 @@ func (t *LocalToolchain) CompileAndDisasm(ctx context.Context, req CompileReques
 	}
 	arch := req.Arch
 	if arch == "" {
-		arch = "sm_121a"
+		return nil, errors.New("tier0 compile: missing target architecture")
 	}
-	ptxasBin := t.PTXAS
-	if ptxasBin == "" {
-		ptxasBin = findCUDABinary("ptxas")
+	ptxasBin, err := cudatool.LookTool("ptxas", t.PTXAS)
+	if err != nil {
+		return nil, fmt.Errorf("find ptxas: %w", err)
 	}
-	nvdisasmBin := t.NVDisasm
-	if nvdisasmBin == "" {
-		nvdisasmBin = findCUDABinary("nvdisasm")
+	nvdisasmBin, err := cudatool.LookTool("nvdisasm", t.NVDisasm)
+	if err != nil {
+		return nil, fmt.Errorf("find nvdisasm: %w", err)
 	}
-
 	dir, err := os.MkdirTemp("", "optloop-t0-")
 	if err != nil {
 		return nil, fmt.Errorf("tier0 tempdir: %w", err)
@@ -152,27 +152,6 @@ func (t *LocalToolchain) CompileAndDisasm(ctx context.Context, req CompileReques
 		CompileWall: compileWall,
 		DisasmWall:  disasmWall,
 	}, nil
-}
-
-func findCUDABinary(name string) string {
-	var dirs []string
-	if home := os.Getenv("CUDA_HOME"); home != "" {
-		dirs = append(dirs, filepath.Join(home, "bin"))
-	}
-	if path := os.Getenv("CUDA_PATH"); path != "" {
-		dirs = append(dirs, filepath.Join(path, "bin"))
-	}
-	dirs = append(dirs, "/usr/local/cuda/bin", "/usr/local/cuda-13.4/bin", "/usr/local/cuda-13.0/bin", "/usr/local/cuda-12.8/bin")
-	for _, dir := range dirs {
-		cand := filepath.Join(dir, name)
-		if _, err := os.Stat(cand); err == nil {
-			return cand
-		}
-	}
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	return name
 }
 
 // RunTier0 compiles and disassembles req, then evaluates sasslint.LintText

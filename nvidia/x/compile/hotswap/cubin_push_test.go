@@ -384,12 +384,13 @@ func TestVetCubinForSwapGreenAndRedGates(t *testing.T) {
 	}
 
 	// GREEN: valid sm_121a cubin passes all gates.
-	validCubin := buildSyntheticCubin(standardProbeSpec())
+	spec := standardProbeSpec()
+	validCubin := buildSyntheticCubin(spec)
 	info, err := VetCubinForSwap(ctx, validCubin, "entry", basePolicy)
 	if err != nil {
 		t.Fatalf("VetCubinForSwap valid sm_121a cubin: %v", err)
 	}
-	if info.ELFArchSM != 121 || info.Target.String() != "sm_121a" || !info.HasTKInfo {
+	if int(info.ELFArchSM) != int(spec.sm) || info.Target.String() != spec.tkinfoArch || !info.HasTKInfo {
 		t.Fatalf("unexpected target info: %+v", info)
 	}
 	if info.Registers != 64 || info.FrameBytes != 0 || info.SharedBytes != 4096 || info.ParamBytes != 0x1c {
