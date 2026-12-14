@@ -1,13 +1,13 @@
 package nvl72
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // TestChooseTraysOnRackemu scores trays by fan-out measured on the
@@ -15,12 +15,10 @@ import (
 // checks that the chosen placement moves off that tray, at 8 and at 72
 // emulated ranks.
 //
-// The cost is each tray's minimum latency. A loaded host can push any
-// percentile of any tray past 100 us, but no rank of the slow tray reads
-// a step sooner than 100 us after the planner's write, and over 200
-// steps every other tray reads sooner at least once, so the minimum
-// separates them whatever the load.
+// Use virtual clocks so host scheduling cannot obscure the planted delay.
+// TestEmuFanoutTable measures real-time fan-out separately.
 func TestChooseTraysOnRackemu(t *testing.T) {
+	const delay = 100 * time.Microsecond
 	tests := []struct {
 		ranks, slow int
 		p           Placement
@@ -35,20 +33,21 @@ func TestChooseTraysOnRackemu(t *testing.T) {
 			}
 			rack := Topology{Trays: tt.ranks / 4, GPUsPerTray: 4}
 			c := EmuConfig{
-				Ranks:    tt.ranks,
-				Topology: rack,
-				Steps:    200,
-				Period:   time.Millisecond,
-				Deadline: 900 * time.Microsecond,
-				Epoch:    1,
+				Ranks:        tt.ranks,
+				Topology:     rack,
+				Steps:        200,
+				Period:       time.Millisecond,
+				Deadline:     900 * time.Microsecond,
+				Epoch:        1,
+				VirtualClock: true,
 				Hop1: func(tray, step int) time.Duration {
 					if tray == tt.slow {
-						return 100 * time.Microsecond
+						return delay
 					}
 					return 0
 				},
 			}
-			r, err := RunEmuFanout(context.Background(), c)
+			r, err := RunEmuFanout(t.Context(), c)
 			if errors.Is(err, hostemu.ErrNoCompiler) {
 				t.Skip(err)
 			}
@@ -56,10 +55,19 @@ func TestChooseTraysOnRackemu(t *testing.T) {
 				t.Fatal(err)
 			}
 			var cost []time.Duration
-			for _, s := range r.PerTray(nil) {
+			for tray, s := range r.PerTray(nil) {
+				want := c.Steps * rack.GPUsPerTray
+				if s.N != want || s.Missed != 0 || s.Min != s.Max {
+					t.Fatalf("tray %d: want %d reads at a fixed latency, got %v", tray, want, s)
+				}
 				cost = append(cost, s.Min)
 			}
 			t.Logf("tray min latency: %v", cost)
+			for tray, d := range cost {
+				if tray != tt.slow && cost[tt.slow]-d != delay {
+					t.Fatalf("tray %d: latency %v, want %v less than tray %d", tray, d, delay, tt.slow)
+				}
+			}
 			trays, err := ChooseTrays(tt.p, rack, cost)
 			if err != nil {
 				t.Fatal(err)
