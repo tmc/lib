@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -22,6 +23,7 @@ const (
 )
 
 type cudaBackend struct {
+	cudaCleanup
 	mu          sync.Mutex
 	device      int
 	dev         *cuda.Device
@@ -48,6 +50,12 @@ func defaultBackend(device int) (Backend, error) {
 	}
 
 	b := &cudaBackend{
+		cudaCleanup: cudaCleanup{
+			withContext: cdev.WithContext,
+			unmap:       driver.DevicePtr.MemUnmap,
+			release:     driver.MemRelease,
+			free:        driver.DevicePtr.MemAddressFree,
+		},
 		device: device,
 		dev:    cdev,
 		rawDev: raw,
@@ -76,25 +84,9 @@ func defaultBackend(device int) (Backend, error) {
 	return b, nil
 }
 
-func (b *cudaBackend) withContext(fn func() error) error {
-	b.mu.Lock()
-	dev := b.dev
-	b.mu.Unlock()
-	if dev == nil {
-		return errors.New("vmmarena: backend is closed")
-	}
-	return dev.WithContext(fn)
-}
-
 func (b *cudaBackend) Close() error {
-	b.mu.Lock()
-	dev := b.dev
-	b.dev = nil
-	b.mu.Unlock()
-	if dev == nil {
-		return nil
-	}
-	return dev.Close()
+	// Device.Close retains its context on failure for a later retry.
+	return b.dev.Close()
 }
 
 func (b *cudaBackend) allocProp(handleType driver.MemAllocationHandleType) driver.MemAllocationProp {
@@ -120,13 +112,19 @@ func (b *cudaBackend) Reserve(totalBytes uint64) (driver.DevicePtr, error) {
 		return 0, err
 	}
 	var base driver.DevicePtr
+	var reserved bool
 	err = b.withContext(func() error {
 		var err error
 		base, err = driver.DevicePtr(0).MemAddressReserve(uint(rounded), uint(b.granularity), 0)
+		reserved = err == nil
 		return err
 	})
 	if err != nil {
-		return 0, fmt.Errorf("cuMemAddressReserve(%d): %w", rounded, err)
+		err = fmt.Errorf("cuMemAddressReserve(%d): %w", rounded, err)
+		if reserved {
+			err = b.rollbackReserve(base, rounded, err)
+		}
+		return 0, err
 	}
 	return base, nil
 }
@@ -141,6 +139,7 @@ func (b *cudaBackend) Allocate(va driver.DevicePtr, size uint64) (uint64, error)
 	b.mu.Unlock()
 
 	var handle uint64
+	rec := liveAlloc{va: va, size: size, unmapped: true}
 	err := b.withContext(func() error {
 		if fab != fabricUnsupported {
 			prop := b.allocProp(driver.MemHandleTypeFabric)
@@ -170,11 +169,11 @@ func (b *cudaBackend) Allocate(va driver.DevicePtr, size uint64) (uint64, error)
 			}
 		}
 
+		rec.handle = handle
 		if err := va.MemMap(uint(size), 0, handle, 0); err != nil {
-			_ = driver.MemRelease(handle)
-			handle = 0
 			return fmt.Errorf("cuMemMap(0x%x, %d): %w", uint64(va), size, err)
 		}
+		rec.unmapped = false
 
 		desc := driver.MemAccessDesc{
 			Location: driver.MemLocation{
@@ -184,46 +183,39 @@ func (b *cudaBackend) Allocate(va driver.DevicePtr, size uint64) (uint64, error)
 			Flags: driver.MemAccessFlagsProtReadwrite,
 		}
 		if err := va.MemSetAccess(uint(size), &desc, 1); err != nil {
-			_ = va.MemUnmap(uint(size))
-			_ = driver.MemRelease(handle)
-			handle = 0
 			return fmt.Errorf("cuMemSetAccess(0x%x, %d): %w", uint64(va), size, err)
 		}
 		return nil
 	})
 	if err != nil {
+		if rec.handle != 0 {
+			err = b.rollbackAllocation(rec, err)
+		}
 		return 0, err
 	}
 	return handle, nil
 }
 
-func (b *cudaBackend) Deallocate(va driver.DevicePtr, size uint64, handle uint64) error {
-	return b.withContext(func() error {
-		return errors.Join(va.MemUnmap(uint(size)), driver.MemRelease(handle))
-	})
-}
-
-func (b *cudaBackend) ReleaseReserve(base driver.DevicePtr, totalBytes uint64) error {
-	return b.withContext(func() error {
-		return base.MemAddressFree(uint(totalBytes))
-	})
-}
-
 func (b *cudaBackend) ExportDMABuf(base driver.DevicePtr, size uint64) (int, error) {
 	var fd32 int32 = -1
+	var exported bool
 	err := b.withContext(func() error {
 		var pin runtime.Pinner
 		pin.Pin(&fd32)
 		defer pin.Unpin()
-		return base.MemGetHandleForAddressRange(
+		err := base.MemGetHandleForAddressRange(
 			unsafe.Pointer(&fd32),
 			uint(size),
 			driver.MemRangeHandleTypeDmaBufFd,
 			0,
 		)
+		exported = err == nil
+		return err
 	})
 	if err != nil {
-		if errors.Is(err, driver.ErrNotSupported) {
+		if exported && fd32 >= 0 {
+			err = errors.Join(err, syscall.Close(int(fd32)))
+		} else if errors.Is(err, driver.ErrNotSupported) {
 			return -1, fmt.Errorf("cuMemGetHandleForAddressRange(dmabuf): %w", cuda.ErrUnsupported)
 		}
 		return -1, fmt.Errorf("cuMemGetHandleForAddressRange(dmabuf): %w", err)

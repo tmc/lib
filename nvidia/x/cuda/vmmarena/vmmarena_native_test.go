@@ -1,6 +1,7 @@
 package vmmarena_test
 
 import (
+	"errors"
 	"os"
 	"syscall"
 	"testing"
@@ -31,7 +32,7 @@ func TestVMMArenaDMABufNative(t *testing.T) {
 	}
 	arena, err := vmmarena.New(4*gran, backend)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("New: %v", errors.Join(err, arena.Close()))
 	}
 	defer func() {
 		if err := arena.Close(); err != nil {

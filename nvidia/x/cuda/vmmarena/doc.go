@@ -7,8 +7,8 @@
 // granularity-aligned physical allocation (cuMemCreate, cuMemMap,
 // cuMemSetAccess). [Arena.Free] unmaps and releases individual chunks,
 // leaving virtual-address holes while keeping the high-water bump range
-// [Arena.RegisteredRange] monotonic for single-MR dmabuf export via
-// [Arena.ExportDMABuf].
+// [Arena.RegisteredRange] monotonic. [Arena.ExportDMABuf] requires the
+// entire range to be mapped and rejects ranges with holes.
 //
 // [DiscoverAllocations] queries cuMemGetAddressRange to identify unique
 // backing allocations without merging adjacent cudaMalloc blocks, and rejects
@@ -28,7 +28,7 @@
 //	}
 //	arena, err := vmmarena.New(1<<30, backend)
 //	if err != nil {
-//		log.Fatal(err)
+//		log.Fatal(errors.Join(err, arena.Close()))
 //	}
 //	defer arena.Close()
 //

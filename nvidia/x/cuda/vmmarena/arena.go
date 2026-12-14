@@ -7,13 +7,16 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // DefaultReserveBytes is the default virtual address reservation size (16 TiB).
 const DefaultReserveBytes uint64 = 16 << 40
 
 // Backend abstracts CUDA VMM driver calls so [Arena] can be tested on hosts
-// without a GPU.
+// without a GPU. Custom backends must support retries after a failed
+// Deallocate, ReleaseReserve or optional Close. Wrappers must preserve
+// errors from these operations so the arena can recover cleanup progress.
 type Backend interface {
 	Granularity() (uint64, error)
 	Reserve(totalBytes uint64) (driver.DevicePtr, error)
@@ -43,10 +46,12 @@ func setGPUDirectRDMACapable(prop *driver.MemAllocationProp) {
 }
 
 type liveAlloc struct {
-	va      driver.DevicePtr
-	size    uint64
-	handle  uint64
-	freeing bool
+	va       driver.DevicePtr
+	size     uint64
+	handle   uint64
+	freeing  bool
+	unmapped bool
+	retry    func() error
 }
 
 // Arena is a per-allocation-handle CUDA VMM bump allocator.
@@ -54,21 +59,28 @@ type liveAlloc struct {
 // The zero value is not usable; construct one with [New]. All methods are safe
 // for concurrent use.
 type Arena struct {
-	mu          sync.Mutex
-	cond        *sync.Cond
-	backend     Backend
-	base        driver.DevicePtr
-	totalBytes  uint64
-	granularity uint64
-	usedBytes   uint64
-	mappedBytes uint64
-	allocs      map[driver.DevicePtr]liveAlloc
-	inFlight    int
-	closed      bool
+	mu              sync.Mutex
+	cond            *sync.Cond
+	backend         Backend
+	base            driver.DevicePtr
+	totalBytes      uint64
+	granularity     uint64
+	usedBytes       uint64
+	mappedBytes     uint64
+	mappedAllocs    int
+	uncertain       bool
+	allocs          map[driver.DevicePtr]liveAlloc
+	freeing         int
+	exporting       int
+	closed          bool
+	closing         bool
+	reserveReleased bool
 }
 
 // New reserves a virtual address range of at least totalBytes (rounded up to
-// backend.Granularity()) and returns a new [Arena].
+// backend.Granularity()) and returns a new [Arena]. If cleanup of a failed
+// reservation is incomplete, New returns an arena and an error. Call
+// [Arena.Close] on every non-nil arena.
 func New(totalBytes uint64, backend Backend) (*Arena, error) {
 	if totalBytes == 0 {
 		return nil, errors.New("vmmarena: totalBytes must be > 0")
@@ -89,7 +101,12 @@ func New(totalBytes uint64, backend Backend) (*Arena, error) {
 	}
 	base, err := backend.Reserve(rounded)
 	if err != nil {
-		return nil, fmt.Errorf("vmmarena: reserve %d bytes: %w", rounded, err)
+		err = fmt.Errorf("vmmarena: reserve %d bytes: %w", rounded, err)
+		var rollback *rollbackError
+		if !errors.As(err, &rollback) {
+			return nil, err
+		}
+		base = rollback.pending.va
 	}
 	a := &Arena{
 		backend:     backend,
@@ -97,9 +114,17 @@ func New(totalBytes uint64, backend Backend) (*Arena, error) {
 		totalBytes:  rounded,
 		granularity: gran,
 		allocs:      make(map[driver.DevicePtr]liveAlloc),
+		closed:      err != nil,
 	}
 	a.cond = sync.NewCond(&a.mu)
-	return a, nil
+	if err == nil && uint64(base) > math.MaxUint64-rounded {
+		err = fmt.Errorf("vmmarena: reservation [0x%x, +%d) overflows uint64", uint64(base), rounded)
+		if closeErr := a.Close(); closeErr != nil {
+			return a, errors.Join(err, closeErr)
+		}
+		return nil, err
+	}
+	return a, err
 }
 
 // Base returns the base virtual address of the reserved arena.
@@ -119,7 +144,8 @@ func (a *Arena) Granularity() uint64 {
 
 // Alloc allocates size bytes (rounded up to [Arena.Granularity]) from the
 // bump pointer, backs it with a physical handle via [Backend.Allocate], and
-// returns its virtual address.
+// returns its virtual address. A failed allocation whose rollback also
+// fails closes the arena to new work. Call [Arena.Close] to finish cleanup.
 func (a *Arena) Alloc(size uint64) (driver.DevicePtr, error) {
 	if size == 0 {
 		return 0, errors.New("vmmarena: alloc size must be > 0")
@@ -140,6 +166,16 @@ func (a *Arena) Alloc(size uint64) (driver.DevicePtr, error) {
 	va := a.base + driver.DevicePtr(a.usedBytes)
 	handle, err := a.backend.Allocate(va, rounded)
 	if err != nil {
+		var rollback *rollbackError
+		if errors.As(err, &rollback) {
+			// Never reuse an address that may still be mapped.
+			a.closed = true
+			a.allocs[va] = rollback.pending
+			if !rollback.pending.unmapped {
+				a.mappedAllocs++
+				a.mappedBytes += rounded
+			}
+		}
 		return 0, fmt.Errorf("vmmarena: allocate %d bytes at 0x%x: %w", rounded, uint64(va), err)
 	}
 	a.allocs[va] = liveAlloc{
@@ -149,49 +185,72 @@ func (a *Arena) Alloc(size uint64) (driver.DevicePtr, error) {
 	}
 	a.usedBytes += rounded
 	a.mappedBytes += rounded
+	a.mappedAllocs++
 	return va, nil
 }
 
 // Free unmaps and releases the allocation at ptr. Unrecognized pointers are a
-// no-op. Freeing decrements [Arena.MappedBytes] and [Arena.LiveAllocations]
-// while leaving the high-water bump range [Arena.RegisteredRange] unchanged.
+// no-op. Free returns [cuda.ErrInUse] while an export is in progress.
+// Unmapping decrements [Arena.MappedBytes] and [Arena.LiveAllocations]
+// while leaving [Arena.RegisteredRange] unchanged. If cleanup fails, call
+// Free again or [Arena.Close] to retry the remaining work.
 func (a *Arena) Free(ptr driver.DevicePtr) error {
 	a.mu.Lock()
-	var rec liveAlloc
+	defer a.mu.Unlock()
 	for {
 		if a.closed {
-			a.mu.Unlock()
 			return errors.New("vmmarena: arena is closed")
 		}
-		var ok bool
-		rec, ok = a.allocs[ptr]
+		rec, ok := a.allocs[ptr]
 		if !ok {
-			a.mu.Unlock()
 			return nil
 		}
+		if a.exporting > 0 {
+			return cuda.ErrInUse
+		}
 		if !rec.freeing {
-			break
+			return a.deallocateLocked(rec)
 		}
 		a.cond.Wait()
 	}
+}
+
+// deallocateLocked drops a.mu during the driver calls. The freeing flag
+// protects this record until the result is published under a.mu.
+func (a *Arena) deallocateLocked(rec liveAlloc) error {
 	rec.freeing = true
-	a.allocs[ptr] = rec
-	a.inFlight++
+	a.allocs[rec.va] = rec
+	a.freeing++
 	a.mu.Unlock()
 
-	err := a.backend.Deallocate(rec.va, rec.size, rec.handle)
+	wasMapped := !rec.unmapped
+	var err error
+	if rec.retry != nil {
+		err = rec.retry()
+	} else {
+		err = a.backend.Deallocate(rec.va, rec.size, rec.handle)
+	}
+	rec.unmapped, rec.retry = cleanupProgress(err)
 
 	a.mu.Lock()
-	if err == nil {
-		delete(a.allocs, ptr)
+	// A backend error without progress may conceal a successful unmap.
+	// This arena never fills holes, so even a successful retry cannot
+	// make its entire high-water range exportable again.
+	if !rec.unmapped {
+		a.uncertain = true
+	}
+	if wasMapped && rec.unmapped {
 		a.mappedBytes -= rec.size
+		a.mappedAllocs--
+	}
+	if rec.unmapped && rec.retry == nil {
+		delete(a.allocs, rec.va)
 	} else {
 		rec.freeing = false
-		a.allocs[ptr] = rec
+		a.allocs[rec.va] = rec
 	}
-	a.inFlight--
+	a.freeing--
 	a.cond.Broadcast()
-	a.mu.Unlock()
 
 	if err != nil {
 		return fmt.Errorf("vmmarena: free 0x%x (%d bytes): %w", uint64(rec.va), rec.size, err)
@@ -211,7 +270,7 @@ func (a *Arena) RegisteredRange() (base driver.DevicePtr, used uint64) {
 func (a *Arena) LiveAllocations() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return len(a.allocs)
+	return a.mappedAllocs
 }
 
 // MappedBytes returns the total bytes currently backed by live physical handles.
@@ -222,6 +281,8 @@ func (a *Arena) MappedBytes() uint64 {
 }
 
 // ExportDMABuf exports a dma_buf file descriptor covering [Arena.RegisteredRange].
+// It refuses ranges with holes and allocations being freed. While the backend
+// exports the range, [Arena.Free] returns [cuda.ErrInUse].
 //
 // When allowMultiHandle is false, ExportDMABuf refuses if more than one live
 // allocation exists, because cuda_ipc fabric handles only cover the first
@@ -237,29 +298,31 @@ func (a *Arena) ExportDMABuf(allowMultiHandle bool) (int, error) {
 		a.mu.Unlock()
 		return -1, errors.New("vmmarena: cannot export dmabuf for empty arena")
 	}
-	live := len(a.allocs)
-	if live == 0 {
+	if a.freeing > 0 {
 		a.mu.Unlock()
-		return -1, errors.New("vmmarena: cannot export dmabuf with no live allocations")
+		return -1, fmt.Errorf("vmmarena: free in progress: %w", cuda.ErrInUse)
 	}
-	baseRec, baseMapped := a.allocs[a.base]
-	if !baseMapped || baseRec.freeing {
+	// Alloc appends disjoint, adjacent mappings. Free never reuses an
+	// address. Thus any hole, including a freed tail, makes the mapped
+	// byte count strictly smaller than the high-water mark.
+	if a.uncertain || a.mappedBytes != a.usedBytes {
 		a.mu.Unlock()
-		return -1, errors.New("vmmarena: cannot export dmabuf with unmapped hole at arena base")
+		return -1, errors.New("vmmarena: cannot verify fully mapped dmabuf range")
 	}
+	live := a.mappedAllocs
 	if live > 1 && !allowMultiHandle {
 		a.mu.Unlock()
 		return -1, fmt.Errorf("vmmarena: refuse single-handle export with %d live allocations (set allowMultiHandle for dmabuf/IB)", live)
 	}
 	base := a.base
 	used := a.usedBytes
-	a.inFlight++
+	a.exporting++
 	a.mu.Unlock()
 
 	fd, err := a.backend.ExportDMABuf(base, used)
 
 	a.mu.Lock()
-	a.inFlight--
+	a.exporting--
 	a.cond.Broadcast()
 	a.mu.Unlock()
 
@@ -269,44 +332,62 @@ func (a *Arena) ExportDMABuf(allowMultiHandle bool) (int, error) {
 	return fd, nil
 }
 
-// Close deallocates all remaining live allocations and releases the virtual
-// address reservation. Close is nil-safe and idempotent.
+// Close stops new operations, waits for ongoing frees and exports, then
+// releases the allocations, reservation and backend in order. After an error,
+// calling Close again retries unfinished work. Close is nil-safe and idempotent.
 func (a *Arena) Close() error {
 	if a == nil {
 		return nil
 	}
 	a.mu.Lock()
-	if a.closed {
-		a.mu.Unlock()
-		return nil
-	}
+	defer a.mu.Unlock()
 	a.closed = true
-	for a.inFlight > 0 {
+	for a.closing || a.freeing > 0 || a.exporting > 0 {
 		a.cond.Wait()
 	}
-	drained := make([]liveAlloc, 0, len(a.allocs))
-	for _, rec := range a.allocs {
-		drained = append(drained, rec)
+	if a.backend == nil {
+		return nil
 	}
-	a.allocs = nil
-	a.mappedBytes = 0
-	a.mu.Unlock()
+	a.closing = true
+	defer func() {
+		a.closing = false
+		a.cond.Broadcast()
+	}()
 
 	var errs []error
-	for _, rec := range drained {
-		if err := a.backend.Deallocate(rec.va, rec.size, rec.handle); err != nil {
-			errs = append(errs, fmt.Errorf("vmmarena: close deallocate 0x%x: %w", uint64(rec.va), err))
+	for _, rec := range a.allocs {
+		if err := a.deallocateLocked(rec); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	if err := a.backend.ReleaseReserve(a.base, a.totalBytes); err != nil {
-		errs = append(errs, fmt.Errorf("vmmarena: close release reserve 0x%x: %w", uint64(a.base), err))
+	if len(errs) != 0 {
+		return errors.Join(errs...)
+	}
+
+	a.mu.Unlock()
+	err := a.closeBackend()
+	a.mu.Lock()
+	if err == nil {
+		a.backend = nil
+	}
+	return err
+}
+
+// Only the closing goroutine may release the reservation and backend.
+func (a *Arena) closeBackend() error {
+	if !a.reserveReleased {
+		err := a.backend.ReleaseReserve(a.base, a.totalBytes)
+		a.reserveReleased, _ = cleanupProgress(err)
+		if err != nil {
+			return fmt.Errorf("vmmarena: close release reserve 0x%x: %w", uint64(a.base), err)
+		}
 	}
 	if c, ok := a.backend.(interface{ Close() error }); ok {
 		if err := c.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("vmmarena: close backend: %w", err))
+			return fmt.Errorf("vmmarena: close backend: %w", err)
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 func roundUpPow2(n, align uint64) (uint64, error) {
