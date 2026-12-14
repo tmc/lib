@@ -12,8 +12,8 @@ import (
 // projection, a [width][layers×width] row-major matrix, and RMS-normalizes
 // the result with weight norm and epsilon eps.
 //
-// The arithmetic matches ds4-min's DSpark stage-zero input exactly: float32
-// products accumulated in input order, and a float64 sum of squares.
+// As in ds4-min's recorded DSpark reference, the projection uses fused
+// float32 multiply-adds in input order and the sum of squares uses float64.
 func DenseEncode(features, projection, norm []float32, eps float32) ([]float32, error) {
 	width := len(norm)
 	if width < 1 || len(features) == 0 || len(projection) != width*len(features) || !(eps > 0) || math.IsInf(float64(eps), 0) {
@@ -26,10 +26,36 @@ func DenseEncode(features, projection, norm []float32, eps float32) ([]float32, 
 	cols := len(features)
 	for row := range width {
 		for col := range cols {
-			x[row] += projection[row*cols+col] * features[col]
+			x[row] = fma32(projection[row*cols+col], features[col], x[row])
 		}
 	}
 	return RMSNorm(x, norm, eps)
+}
+
+// fma32 rounds a*b+c once, as in the arm64 DSpark reference. Go permits
+// the compiler to fuse a*b+c but does not require it.
+func fma32(a, b, c float32) float32 {
+	p, q := float64(a)*float64(b), float64(c)
+	s := p + q
+	// The product is exact. Rounding the sum to float64 can change the
+	// final rounding only at a float32 midpoint, which has at most 25
+	// significant bits.
+	const low = 1<<(53-25) - 1
+	if math.Float64bits(s)&low != 0 {
+		return float32(s)
+	}
+	// Recover the rounding error with FastTwoSum. If the sum was
+	// inexact, step one float64 ulp toward the exact sum to break ties.
+	if math.Abs(p) < math.Abs(q) {
+		p, q = q, p
+	}
+	err := q - (s - p)
+	if err > 0 {
+		s = math.Nextafter(s, math.Inf(1))
+	} else if err < 0 {
+		s = math.Nextafter(s, math.Inf(-1))
+	}
+	return float32(s)
 }
 
 // RMSNorm returns x scaled by 1/sqrt(mean(x²)+eps) and by weight.

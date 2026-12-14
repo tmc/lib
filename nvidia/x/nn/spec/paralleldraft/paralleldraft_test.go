@@ -94,6 +94,48 @@ func TestDS4MinParity(t *testing.T) {
 	}
 }
 
+func TestDSparkFusedDotProducts(t *testing.T) {
+	// (1+d)*(1-d)-1 is -d² with a fused multiply-add, zero if the
+	// product is rounded first. Scale by 1/d² for the confidence probe.
+	const d, scale = 0x1p-23, 0x1p46
+	h := MarkovHead{
+		Vocab: 2, Rank: 2, Width: 1,
+		W1:         []float32{1, 1 - d, 0, 0},
+		W2:         []float32{-1, 1 + d, 0, 0},
+		Confidence: []float32{-scale, 0, scale * (1 + d)},
+	}
+	p, q, err := h.Rollout([]float32{0, 0}, []float32{1}, 1, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Rounding the bias product first would give token 0 the tie.
+	if !slices.Equal(p, []int{1}) {
+		t.Errorf("proposal = %v, want [1]", p)
+	}
+	if want := []float32{1 / (1 + math.E)}; !bitsEqual(q, want) {
+		t.Errorf("probabilities = %v, want %v", q, want)
+	}
+}
+
+func TestFMA32Midpoint(t *testing.T) {
+	// A float64 sum rounds to the same midpoint on either side of a
+	// tie. The exact sum must decide the direction of rounding.
+	const d = 0x1p-23
+	for _, tt := range []struct {
+		a, b, c, want float32
+	}{
+		{1 + d, 1.5, 0, 1.5 + 2*d},
+		{1 + d, 1.5, -0x1p-60, 1.5 + d},
+		{-1 - d, 1.5, 0x1p-60, -1.5 - d},
+		{1 + d, (1 - d) * 0x1p-24, 1 + d, 1 + d},
+		{0x1p-100, 0x1p-50, 0x1p-149, 0x1p-148},
+	} {
+		if got := fma32(tt.a, tt.b, tt.c); math.Float32bits(got) != math.Float32bits(tt.want) {
+			t.Errorf("fma32(%g, %g, %g) = %g, want %g", tt.a, tt.b, tt.c, got, tt.want)
+		}
+	}
+}
+
 func bitsEqual(a, b []float32) bool {
 	if len(a) != len(b) {
 		return false

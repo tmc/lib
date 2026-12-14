@@ -35,7 +35,8 @@ func (m *MarkovHead) valid() bool {
 // of every row it examined, so len(probabilities) can exceed
 // len(proposal) by one.
 //
-// The arithmetic matches ds4-min's DSpark head reference exactly.
+// The bias and confidence dot products use fused float32 multiply-adds
+// in input order, as in ds4-min's recorded DSpark head reference.
 func (m *MarkovHead) Rollout(logits, hidden []float32, rows, previous int, threshold float32) (proposal []int, probabilities []float32, err error) {
 	if !m.valid() || rows < 1 || previous < 0 || previous >= m.Vocab || math.IsNaN(float64(threshold)) || threshold < 0 || threshold > 1 {
 		return nil, nil, fmt.Errorf("markov rollout: %w", errShape)
@@ -55,7 +56,7 @@ func (m *MarkovHead) Rollout(logits, hidden []float32, rows, previous int, thres
 		for token := 0; token < vocab; token++ {
 			bias := float32(0)
 			for k := 0; k < rank; k++ {
-				bias += m.W2[token*rank+k] * state[k]
+				bias = fma32(m.W2[token*rank+k], state[k], bias)
 			}
 			value := logits[row*vocab+token] + bias
 			if math.IsInf(float64(value), 0) || math.IsNaN(float64(value)) {
@@ -67,10 +68,10 @@ func (m *MarkovHead) Rollout(logits, hidden []float32, rows, previous int, thres
 		}
 		z := float32(0)
 		for k := 0; k < width; k++ {
-			z += m.Confidence[k] * hidden[row*width+k]
+			z = fma32(m.Confidence[k], hidden[row*width+k], z)
 		}
 		for k := 0; k < rank; k++ {
-			z += m.Confidence[width+k] * state[k]
+			z = fma32(m.Confidence[width+k], state[k], z)
 		}
 		if math.IsNaN(float64(z)) || math.IsInf(float64(z), 0) {
 			return nil, nil, fmt.Errorf("markov rollout: nonfinite confidence")
