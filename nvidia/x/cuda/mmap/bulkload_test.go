@@ -37,7 +37,8 @@ type fakeDevice struct {
 	delay   time.Duration
 	flip    int64 // device offset whose byte is corrupted on arrival, or -1
 	started chan struct{}
-	afterN  int // close started after this many writes
+	afterN  int                    // close started after this many writes
+	landed  func(off int64, n int) // called under mu when a copy lands
 }
 
 func newFake(size int) *fakeDevice {
@@ -105,6 +106,9 @@ func (p *fakePending) Wait() error {
 		p.d.mem[f] ^= 0x40
 	}
 	p.d.flying--
+	if p.d.landed != nil {
+		p.d.landed(p.off, p.n)
+	}
 	return nil
 }
 
@@ -304,23 +308,9 @@ func TestLoadRefuses(t *testing.T) {
 	}
 }
 
-// slowFile delays reads that start at or after an offset.
-type slowFile struct {
-	file
-	from, to int64
-}
-
-func (f slowFile) ReadAt(p []byte, off int64) (int, error) {
-	if off >= f.from && off < f.to {
-		time.Sleep(30 * time.Millisecond)
-	}
-	return f.file.ReadAt(p, off)
-}
-
 // TestProgressOrder checks that ranges are reported in the order given,
-// each only when it and all before it are in the device, though the
-// readers finish them in another order: the last read of the first range
-// is slow, so every later range lands before the first does.
+// each only when it and all before it are in the device, even when the
+// second range lands before the first.
 func TestProgressOrder(t *testing.T) {
 	data := pattern(4, 1<<20)
 	f := writeTemp(t, "f", data)
@@ -332,11 +322,35 @@ func TestProgressOrder(t *testing.T) {
 		off += n
 	}
 	dev := newFake(len(data))
-	var got, landed []int
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// Hold the last piece of the first range until every piece of the
+	// second has landed. The other readers can keep making progress.
+	second := make(chan struct{})
+	left := ranges[1].Len
+	dev.landed = func(off int64, n int) {
+		r := ranges[1]
+		if off >= r.Dst && off < r.Dst+r.Len {
+			left -= int64(n)
+			if left == 0 {
+				close(second)
+			}
+		}
+	}
+	var got []int
 	opt := Options{Backend: Direct, Chunk: 4096, Readers: 8, Buffers: 16, Verify: VerifyNone}
 	opt.open = func(name string, direct bool) (file, error) {
-		f, err := openOS(name, false)
-		return slowFile{f, ranges[0].Len - 4096, ranges[0].Len}, err
+		return openOS(name, false)
+	}
+	opt.Inspect = func(r Range, off int64, b []byte) error {
+		if r == ranges[0] && off+int64(len(b)) == r.Len {
+			select {
+			case <-second:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
 	}
 	opt.Progress = func(i int, r Range) {
 		if r != ranges[i] {
@@ -345,11 +359,9 @@ func TestProgressOrder(t *testing.T) {
 		dev.mu.Lock()
 		ok := bytes.Equal(dev.mem[:r.Dst+r.Len], data[:r.Dst+r.Len])
 		if i == 0 {
-			// Which later ranges are already whole in the device?
-			for j, r := range ranges[1:] {
-				if bytes.Equal(dev.mem[r.Dst:r.Dst+r.Len], data[r.Dst:r.Dst+r.Len]) {
-					landed = append(landed, j+1)
-				}
+			r := ranges[1]
+			if !bytes.Equal(dev.mem[r.Dst:r.Dst+r.Len], data[r.Dst:r.Dst+r.Len]) {
+				t.Error("the second range did not land before the first")
 			}
 		}
 		dev.mu.Unlock()
@@ -358,7 +370,7 @@ func TestProgressOrder(t *testing.T) {
 		}
 		got = append(got, i)
 	}
-	if _, err := Load(context.Background(), dev, ranges, opt); err != nil {
+	if _, err := Load(ctx, dev, ranges, opt); err != nil {
 		t.Fatal(err)
 	}
 	want := make([]int, len(ranges))
@@ -367,9 +379,6 @@ func TestProgressOrder(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("Progress order = %v, want %v", got, want)
-	}
-	if len(landed) == 0 {
-		t.Error("no later range landed before the first: the test did not reorder completions")
 	}
 }
 
