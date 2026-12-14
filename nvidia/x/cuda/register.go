@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -20,11 +21,14 @@ const (
 // view of it from cuMemHostGetDevicePointer. flags must include
 // [HostRegisterDeviceMap].
 //
-// The returned slice owns the registration, not the memory: Free through any
-// alias unregisters the range and leaves host mapped. No device memory is
-// allocated, so no [Tracker] is charged. host must not be Go heap memory (it
-// is typically a file mapping from syscall.Mmap), and it must stay mapped
-// until Free returns.
+// Close on any alias of the returned slice unregisters the range and leaves
+// host mapped. No device memory is allocated, so no [Tracker] is charged.
+// host must be outside the Go heap, typically a file mapping from syscall.Mmap.
+//
+// If registration fails and the driver still has the range registered, the
+// error contains an [io.Closer] obtainable with [errors.As]. Call its Close
+// to retry unregistering the range. In either case, keep dev open and host
+// mapped until Close succeeds.
 func RegisterHost(dev *Device, host []byte, flags uint32) (Slice[byte], error) {
 	if dev == nil {
 		return Slice[byte]{}, errors.New("cudamem: nil registration device")
@@ -47,30 +51,68 @@ func registerHost(dev *Device, host []byte, flags uint32,
 	}
 	p := uintptr(unsafe.Pointer(unsafe.SliceData(host)))
 	n := len(host)
+	var retained []byte
+	release := func() error {
+		err := unregister(p)
+		runtime.KeepAlive(retained)
+		if err != nil {
+			return fmt.Errorf("cuMemHostUnregister: %w", err)
+		}
+		// Commit the release before run can report a restore error.
+		retained = nil
+		return nil
+	}
 	var ptr driver.DevicePtr
 	err := run(func() error {
 		if err := register(p, uint(n), flags); err != nil {
 			return fmt.Errorf("cuMemHostRegister(%d bytes, flags 0x%x): %w", n, flags, err)
 		}
-		var err error
-		if ptr, err = devicePointer(p, 0); err != nil {
-			return errors.Join(fmt.Errorf("cuMemHostGetDevicePointer: %w", err), unregister(p))
+		retained = host
+		dp, err := devicePointer(p, 0)
+		if err == nil && dp == 0 {
+			err = errors.New("null device pointer")
 		}
+		if err != nil {
+			return errors.Join(fmt.Errorf("cuMemHostGetDevicePointer: %w", err), release())
+		}
+		ptr = dp
 		return nil
 	})
 	runtime.KeepAlive(host)
 	if err != nil {
-		return Slice[byte]{}, fmt.Errorf("cudamem: register host: %w", err)
+		if ptr != 0 {
+			// Lookup succeeded but restoring the caller's context failed.
+			// Reenter the registration context to undo the registration.
+			err = errors.Join(err, run(release))
+		}
+		err = fmt.Errorf("cudamem: register host: %w", err)
+		if retained != nil {
+			err = &registrationError{err: err, cleanup: func() error {
+				if retained == nil {
+					return nil
+				}
+				return run(release)
+			}}
+		}
+		return Slice[byte]{}, err
 	}
-	retained := host
 	return Slice[byte]{ptr: ptr, len: n, cap: n, elemSize: 1,
 		alloc: &allocation{ptr: ptr, bytes: uint64(n), device: dev,
-			release: func(driver.DevicePtr) error {
-				err := unregister(p)
-				runtime.KeepAlive(retained)
-				if err == nil {
-					retained = nil
-				}
-				return err
-			}}}, nil
+			release: func(driver.DevicePtr) error { return release() }}}, nil
+}
+
+// registrationError owns a registration that could not be rolled back.
+// It can exist even when the driver never returned a device pointer.
+type registrationError struct {
+	err     error
+	mu      sync.Mutex
+	cleanup func() error
+}
+
+func (e *registrationError) Error() string { return e.err.Error() }
+func (e *registrationError) Unwrap() error { return e.err }
+func (e *registrationError) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cleanup()
 }

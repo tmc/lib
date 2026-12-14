@@ -2,7 +2,9 @@ package cuda
 
 import (
 	"errors"
+	"io"
 	"runtime"
+	"sync"
 	"testing"
 	"unsafe"
 	"weak"
@@ -21,6 +23,7 @@ func TestRegisterHost(t *testing.T) {
 		flags         uint32
 		registerErr   error
 		pointerErr    error
+		nullPointer   bool
 		wantErr       bool
 		wantRegister  int
 		wantUnregistr int
@@ -30,6 +33,7 @@ func TestRegisterHost(t *testing.T) {
 		{name: "empty", host: nil, flags: HostRegisterDeviceMap, wantErr: true},
 		{name: "register fails", host: host, flags: HostRegisterDeviceMap, registerErr: failure, wantErr: true, wantRegister: 1},
 		{name: "pointer fails", host: host, flags: HostRegisterDeviceMap, pointerErr: failure, wantErr: true, wantRegister: 1, wantUnregistr: 1},
+		{name: "null pointer", host: host, flags: HostRegisterDeviceMap, nullPointer: true, wantErr: true, wantRegister: 1, wantUnregistr: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var registered, unregistered int
@@ -42,7 +46,7 @@ func TestRegisterHost(t *testing.T) {
 					return tt.registerErr
 				},
 				func(p uintptr, flags uint32) (driver.DevicePtr, error) {
-					if tt.pointerErr != nil {
+					if tt.pointerErr != nil || tt.nullPointer {
 						return 0, tt.pointerErr
 					}
 					return 0x7000_0000, nil
@@ -69,7 +73,7 @@ func TestRegisterHost(t *testing.T) {
 			if s.Ptr() != 0x7000_0000 || s.Len() != len(host) {
 				t.Fatalf("slice = %v/%d, want 0x70000000/%d", s.Ptr(), s.Len(), len(host))
 			}
-			// Free must unregister the host range, never cuMemFree the
+			// Close must unregister the host range, never cuMemFree the
 			// device alias of memory cudamem did not allocate.
 			if err := s.alloc.free(direct, s.alloc.releaseFunc()); err != nil {
 				t.Fatal(err)
@@ -81,6 +85,135 @@ func TestRegisterHost(t *testing.T) {
 				t.Fatal("freed registration still reports a pointer")
 			}
 		})
+	}
+}
+
+func TestRegisterHostRollback(t *testing.T) {
+	lookupErr := errors.New("lookup failed")
+	restoreErr := errors.New("restore failed")
+	rollbackErr := errors.New("unregister failed")
+	for _, tt := range []struct {
+		name     string
+		lookup   error
+		restore  error
+		rollback error
+		wantRuns int
+	}{
+		{"lookup", lookupErr, nil, nil, 1},
+		{"lookup and rollback", lookupErr, nil, rollbackErr, 1},
+		{"lookup and rollback and restore", lookupErr, restoreErr, rollbackErr, 1},
+		{"restore", nil, restoreErr, nil, 2},
+		{"restore and rollback", nil, restoreErr, rollbackErr, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var runs, attempts, releases int
+			var inContext bool
+			restore, rollback := tt.restore, tt.rollback
+			run := func(fn func() error) error {
+				runs++
+				inContext = true
+				err := fn()
+				inContext = false
+				return errors.Join(err, restore)
+			}
+			host := make([]byte, 4096)
+			w := weak.Make(&host[0])
+			p := uintptr(unsafe.Pointer(&host[0]))
+			s, err := registerHost(&Device{}, host, HostRegisterDeviceMap, run,
+				func(uintptr, uint, uint32) error { return nil },
+				func(uintptr, uint32) (driver.DevicePtr, error) { return 0x7000_0000, tt.lookup },
+				func(got uintptr) error {
+					if !inContext || got != p {
+						t.Fatalf("unregister(%#x) in context %t, want %#x in context", got, inContext, p)
+					}
+					attempts++
+					if rollback == nil {
+						releases++
+					}
+					return rollback
+				})
+			if s.alloc != nil || err == nil || runs != tt.wantRuns || attempts != 1 {
+				t.Fatalf("registerHost = %v, %v with %d context calls and %d unregister attempts", s, err, runs, attempts)
+			}
+			for _, want := range []error{tt.lookup, tt.restore, tt.rollback} {
+				if want != nil && !errors.Is(err, want) {
+					t.Fatalf("error %v does not wrap %v", err, want)
+				}
+			}
+			var cleanup io.Closer
+			if errors.As(err, &cleanup) != (tt.rollback != nil) {
+				t.Fatalf("cleanup owner = %v after rollback error %v", cleanup, tt.rollback)
+			}
+			if cleanup != nil {
+				restore = nil
+				if err := cleanup.Close(); !errors.Is(err, rollbackErr) {
+					t.Fatalf("failed retry = %v, want %v", err, rollbackErr)
+				}
+				runtime.GC()
+				if w.Value() == nil {
+					t.Fatal("failed cleanup dropped the registered host range")
+				}
+				// The driver releases the range even though run reports
+				// another context restoration failure.
+				rollback, restore = nil, restoreErr
+				if err := cleanup.Close(); !errors.Is(err, restoreErr) {
+					t.Fatalf("retry = %v, want %v", err, restoreErr)
+				}
+				if err := cleanup.Close(); err != nil {
+					t.Fatalf("Close after successful unregister: %v", err)
+				}
+				if attempts != 3 {
+					t.Fatalf("unregister attempts = %d, want 3", attempts)
+				}
+				runtime.GC()
+				runtime.GC()
+				if w.Value() != nil {
+					t.Fatal("cleanup owner retained host after unregister")
+				}
+				runtime.KeepAlive(cleanup)
+			}
+			if releases != 1 {
+				t.Fatalf("successful unregisters = %d, want 1", releases)
+			}
+		})
+	}
+}
+
+func TestRegisterHostRetryContext(t *testing.T) {
+	restoreErr := errors.New("restore failed")
+	bindErr := errors.New("bind failed")
+	var runs, releases int
+	run := func(fn func() error) error {
+		runs++
+		switch runs {
+		case 1:
+			return errors.Join(fn(), restoreErr)
+		case 2:
+			return bindErr // cannot reenter the registration context
+		}
+		return fn()
+	}
+	_, err := registerHost(&Device{}, make([]byte, 4096), HostRegisterDeviceMap, run,
+		func(uintptr, uint, uint32) error { return nil },
+		func(uintptr, uint32) (driver.DevicePtr, error) { return 0x7000_0000, nil },
+		func(uintptr) error { releases++; return nil },
+	)
+	var cleanup io.Closer
+	if !errors.Is(err, restoreErr) || !errors.Is(err, bindErr) || !errors.As(err, &cleanup) || releases != 0 {
+		t.Fatalf("registerHost error = %v, releases = %d, want both errors and pending cleanup", err, releases)
+	}
+	// Both the error recipient and the mapping owner may retry Close.
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if err := cleanup.Close(); err != nil {
+				t.Errorf("retry Close: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if runs != 3 || releases != 1 {
+		t.Fatalf("context calls = %d, releases = %d, want 3 and 1", runs, releases)
 	}
 }
 

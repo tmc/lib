@@ -116,14 +116,13 @@ type MappedFile struct {
 	data          []byte // fm.Bytes()
 	layout        *LayoutReport
 	byName        map[string]TensorSpan
-	deviceBound   bool
-	baseDevicePtr uint64
-	regFlags      uint32
-	// reg is the live cuMemHostRegister registration made by Register;
-	// it is zero after BindDevice alone.
+	baseDevicePtr uint64 // external registration supplied by BindDevice
+	// Register owns reg. Any slice alias can close it, so always query
+	// reg.Ptr instead of caching its device address.
 	reg    cuda.Slice[byte]
 	closed bool
-	// unregister, if set, replaces reg.Close; tests use it to inject failure.
+	// unregister is the pending cleanup after Register or Close failed.
+	// Only Close may use the mapping while cleanup is pending.
 	unregister func() error
 }
 
@@ -173,6 +172,17 @@ func (m *MappedFile) Layout() *LayoutReport {
 	return &cp
 }
 
+// checkOpen requires m.mu.
+func (m *MappedFile) checkOpen() error {
+	if m.closed || m.data == nil {
+		return errors.New("cudammap: mapped file is closed")
+	}
+	if m.unregister != nil {
+		return errors.New("cudammap: unregister pending, call Close")
+	}
+	return nil
+}
+
 // TensorBytes returns a zero-copy slice of the mapped file backing the named
 // tensor along with its TensorSpan. Callers must not mutate the returned slice
 // or access it after Close is called.
@@ -183,8 +193,8 @@ func (m *MappedFile) TensorBytes(name string) ([]byte, TensorSpan, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.closed || m.data == nil {
-		return nil, TensorSpan{}, errors.New("cudammap: mapped file is closed")
+	if err := m.checkOpen(); err != nil {
+		return nil, TensorSpan{}, err
 	}
 	span, ok := m.byName[name]
 	if !ok {
@@ -208,8 +218,11 @@ func (m *MappedFile) BindDevice(baseDevicePtr uint64, flags uint32) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.closed {
-		return errors.New("cudammap: mapped file is closed")
+	if err := m.checkOpen(); err != nil {
+		return err
+	}
+	if m.reg.Ptr() != 0 {
+		return errors.New("cudammap: mapped file is already registered")
 	}
 	const required = MemHostRegisterDeviceMap | MemHostRegisterReadOnly
 	const allowed = MemHostRegisterPortable | MemHostRegisterDeviceMap | MemHostRegisterIoMemory | MemHostRegisterReadOnly
@@ -224,15 +237,13 @@ func (m *MappedFile) BindDevice(baseDevicePtr uint64, flags uint32) error {
 		return fmt.Errorf("cudammap: base device pointer 0x%x is not aligned to page size %d: %w",
 			baseDevicePtr, m.layout.PageSize, cuda.ErrUnsupported)
 	}
-	m.deviceBound = true
 	m.baseDevicePtr = baseDevicePtr
-	m.regFlags = flags
 	return nil
 }
 
 // DevicePtr returns the zero-copy CUDA device address for the named tensor.
-// When no CUDA device has been bound via BindDevice, DevicePtr wraps
-// cudaerrors.ErrHardwarePending.
+// Without a live registration or a binding from [MappedFile.BindDevice],
+// DevicePtr wraps [cuda.ErrHardwarePending].
 func (m *MappedFile) DevicePtr(name string) (uint64, error) {
 	if m == nil {
 		return 0, errors.New("cudammap: nil MappedFile")
@@ -240,23 +251,25 @@ func (m *MappedFile) DevicePtr(name string) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.closed {
-		return 0, errors.New("cudammap: mapped file is closed")
+	if err := m.checkOpen(); err != nil {
+		return 0, err
+	}
+	base := m.baseDevicePtr
+	if base == 0 {
+		base = uint64(m.reg.Ptr())
+	}
+	if base == 0 {
+		return 0, fmt.Errorf("cudammap: resolve device pointer for %s: %w", name, cuda.ErrHardwarePending)
 	}
 	span, ok := m.byName[name]
 	if !ok {
-		if !m.deviceBound {
-			return 0, fmt.Errorf("cudammap: resolve device pointer for %s: %w", name, cuda.ErrHardwarePending)
-		}
 		return 0, fmt.Errorf("cudammap: tensor %q not found", name)
 	}
-	if !m.deviceBound {
-		return 0, fmt.Errorf("cudammap: resolve device pointer for %s: %w", name, cuda.ErrHardwarePending)
-	}
-	return m.baseDevicePtr + uint64(span.FileOffset), nil
+	return base + uint64(span.FileOffset), nil
 }
 
-// Close unmaps the file from the process's address space. Close is idempotent.
+// Close unregisters and unmaps the file. If unregistering fails, Close
+// keeps the file mapped for another call to Close. Close is idempotent.
 func (m *MappedFile) Close() error {
 	if m == nil {
 		return nil
@@ -268,20 +281,17 @@ func (m *MappedFile) Close() error {
 		return nil
 	}
 	var errs []error
-	if m.reg.Ptr() != 0 || m.unregister != nil {
-		// The device mapping must go before the host mapping it aliases. If
-		// unregistering fails the device may still read the host range, so
-		// keep the mapping and let the caller retry Close.
-		unregister := m.reg.Close
-		if m.unregister != nil {
-			unregister = m.unregister
-		}
-		if err := unregister(); err != nil {
+	if m.unregister == nil && m.reg.Ptr() != 0 {
+		m.unregister = m.reg.Close
+	}
+	if m.unregister != nil {
+		// The device mapping must go before the host mapping it aliases.
+		if err := m.unregister(); err != nil {
 			return fmt.Errorf("cudammap: unregister: %w", err)
 		}
+		m.unregister = nil
 	}
 	m.closed = true
-	m.deviceBound = false
 	m.baseDevicePtr = 0
 	m.reg = cuda.Slice[byte]{}
 	m.data = nil
@@ -298,6 +308,8 @@ func (m *MappedFile) Close() error {
 // cuMemHostRegister and binds the result as BindDevice does, so [DevicePtr]
 // and [MappedFile.DeviceSlice] resolve tensors with no device allocation and
 // no copy. [MappedFile.Close] unregisters the range before unmapping it.
+// Call Close even if Register fails. If rollback is incomplete, the mapping
+// cannot be used again and Close retries the cleanup.
 //
 // Register refuses, wrapping [cudaerrors.ErrUnsupported], a device that would
 // read the mapping across a non-coherent bus: one that is neither integrated
@@ -311,40 +323,46 @@ func (m *MappedFile) Register(dev *cuda.Device) error {
 	if dev == nil {
 		return errors.New("cudammap: register with nil device")
 	}
-	flags, err := registrationFlags(dev.Attribute)
+	return m.register(dev, dev.Attribute, cuda.RegisterHost)
+}
+
+func (m *MappedFile) register(dev *cuda.Device, attr func(driver.DeviceAttribute) (int, error),
+	registerHost func(*cuda.Device, []byte, uint32) (cuda.Slice[byte], error)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOpen(); err != nil {
+		return err
+	}
+	if m.baseDevicePtr != 0 || m.reg.Ptr() != 0 {
+		return errors.New("cudammap: mapped file is already bound to a device")
+	}
+	flags, err := registrationFlags(attr)
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed || m.data == nil {
-		return errors.New("cudammap: mapped file is closed")
-	}
-	if m.deviceBound {
-		return errors.New("cudammap: mapped file is already bound to a device")
-	}
-	reg, err := cuda.RegisterHost(dev, m.data, flags)
+	reg, err := registerHost(dev, m.data, flags)
 	if err != nil {
+		var cleanup io.Closer
+		if errors.As(err, &cleanup) {
+			m.unregister = cleanup.Close
+		}
 		return fmt.Errorf("cudammap: %w", err)
 	}
 	m.reg = reg
-	m.deviceBound = true
-	m.baseDevicePtr = uint64(reg.Ptr())
-	m.regFlags = flags
 	return nil
 }
 
 // DeviceSlice returns the registered device view of the named tensor's bytes.
 // It wraps [cudaerrors.ErrHardwarePending] until Register succeeds. The slice
-// is valid until Close; freeing it unregisters the whole file.
+// is valid until Close. Closing the slice unregisters the whole file.
 func (m *MappedFile) DeviceSlice(name string) (cuda.Slice[byte], error) {
 	if m == nil {
 		return cuda.Slice[byte]{}, errors.New("cudammap: nil MappedFile")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed {
-		return cuda.Slice[byte]{}, errors.New("cudammap: mapped file is closed")
+	if err := m.checkOpen(); err != nil {
+		return cuda.Slice[byte]{}, err
 	}
 	if m.reg.Ptr() == 0 {
 		return cuda.Slice[byte]{}, fmt.Errorf("cudammap: device slice for %s: %w", name, cuda.ErrHardwarePending)

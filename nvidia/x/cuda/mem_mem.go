@@ -205,9 +205,10 @@ func Reinterpret[To, From any](s Slice[From]) (Slice[To], error) {
 	}, nil
 }
 
-// Free deallocates the device memory. Repeated calls through copies or subslices
-// of s are safe. Free returns ErrInUse while an owned asynchronous transfer is
-// pending; synchronize or destroy its stream before retrying.
+// Close releases the device allocation or host registration. Repeated calls
+// through copies or subslices of s are safe. Close returns [ErrInUse] while an
+// asynchronous transfer is pending. Synchronize or destroy its stream before
+// retrying.
 func (s Slice[T]) Close() error {
 	if s.ptr == 0 {
 		return nil
@@ -438,7 +439,7 @@ func (s Slice[T]) MemsetAsync(value byte, stream *Stream) error {
 
 // CopyDeviceToDeviceAsync asynchronously enqueues a device-to-device copy onto the specified stream.
 // Both allocations are retained until successful stream synchronization or
-// destruction. Free returns ErrInUse until then.
+// destruction. Close returns [ErrInUse] until then.
 func (s Slice[T]) CopyDeviceToDeviceAsync(src Slice[T], stream *Stream) error {
 	if src.len == 0 {
 		return nil
@@ -548,8 +549,8 @@ func (ha HostAllocation[T]) Len() int {
 }
 
 // Slice returns the accessible Go slice view of the pinned memory. The view is
-// valid only until Free is called through any copy of ha. Callers must
-// serialize all access to the returned slice with Free.
+// valid only until Close is called through any copy of ha. Callers must
+// serialize all access to the returned slice with Close.
 func (ha HostAllocation[T]) Slice() []T {
 	if ha.alloc != nil {
 		ha.alloc.mu.Lock()
@@ -561,8 +562,8 @@ func (ha HostAllocation[T]) Slice() []T {
 	return ha.slice
 }
 
-// Free deallocates the page-locked host memory. Repeated calls through copies of
-// ha are safe. Free returns ErrInUse while a pinned transfer retains ha.
+// Close deallocates the page-locked host memory. Repeated calls through copies of
+// ha are safe. Close returns [ErrInUse] while a pinned transfer retains ha.
 func (ha HostAllocation[T]) Close() error {
 	if ha.ptr == 0 {
 		return nil
