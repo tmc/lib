@@ -89,7 +89,9 @@ type preparedModule struct {
 	compiled    Source
 	digest      string
 	signatures  []cuda.Signature
+	contracts   []Contract
 	compilation *Compilation
+	cubinVet    *CubinVetReceipt
 }
 
 // Push compiles source as one unit and replaces every entry of the module
@@ -172,15 +174,30 @@ func (m *Module) prepare(ctx context.Context, source ModuleSource, result *PushR
 		}
 		return nil, err
 	}
+	contracts := make([]Contract, len(m.entries))
 	for i := range signatures {
 		if err := CheckABI(sel.gen.signatures[i], signatures[i]); err != nil {
 			return nil, fmt.Errorf("push module entry %q: %w", m.entries[i], err)
 		}
+		contract, err := DeriveContract(c.PTX, m.entries[i])
+		if err != nil {
+			return nil, fmt.Errorf("push module entry %q: %w", m.entries[i], err)
+		}
+		contracts[i] = contract
 	}
 	if err := admitLoadEntries(c, m.entries); err != nil {
 		return nil, err
 	}
-	return &preparedModule{sel: sel, config: config, source: source, compiled: compiled, digest: digest, signatures: signatures, compilation: c}, nil
+	vetReceipt, err := s.vetCompilation(ctx, c)
+	if err != nil {
+		var vetErr *CubinVetError
+		if errors.As(err, &vetErr) && vetErr.Receipt != nil {
+			result.Report.CubinVet = cloneCubinVetReceipt(vetErr.Receipt)
+		}
+		return nil, err
+	}
+	result.Report.CubinVet = cloneCubinVetReceipt(vetReceipt)
+	return &preparedModule{sel: sel, config: config, source: source, compiled: compiled, digest: digest, signatures: signatures, contracts: contracts, compilation: c, cubinVet: vetReceipt}, nil
 }
 
 func (m *Module) pushGPU(ctx context.Context, p *preparedModule, label string, result *PushResult) (app bool, err error) {
