@@ -35,7 +35,7 @@ struct block_q8_1 {
 };
 static_assert(sizeof(block_q8_1) == 36, "Q8_1 activation layout");
 
-static inline float rsqrtf(float x) {
+static inline float rms_quant_rsqrtf(float x) {
     return 1.0f / sqrtf(x);
 }
 
@@ -150,7 +150,10 @@ func compileEmittedRMSQuantRunner(t *testing.T, kernelSrc string) string {
 	srcPath := filepath.Join(dir, "rms_quant_q8_1_host.cpp")
 	binPath := filepath.Join(dir, "rms_quant_q8_1_host")
 
-	fullSrc := rmsQuantHostShimHeader + "\n" + kernelSrc + "\n" + rmsQuantHostDriverMain
+	// Some versions of math.h declare rsqrtf. Bind the host shim only
+	// while compiling the emitted kernel.
+	fullSrc := rmsQuantHostShimHeader + "\n#define rsqrtf rms_quant_rsqrtf\n" +
+		kernelSrc + "\n#undef rsqrtf\n" + rmsQuantHostDriverMain
 	if err := os.WriteFile(srcPath, []byte(fullSrc), 0o600); err != nil {
 		t.Fatalf("write host source: %v", err)
 	}
