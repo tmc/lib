@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/fuzztape"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
@@ -89,8 +90,7 @@ func TestFamily1HostAndPlants(t *testing.T) {
 	}
 	requireHostCompiler(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	corpus := BuildFamily1Corpus(0x20261120)
 	detPath, hasDet := DetschedPath()
@@ -218,8 +218,7 @@ func TestFamily2HostAndPlants(t *testing.T) {
 	}
 	requireHostCompiler(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	detPath, hasDet := DetschedPath()
 	dir := t.TempDir()
@@ -349,8 +348,7 @@ func TestFamily3HostAndPlants(t *testing.T) {
 	}
 	requireHostCompiler(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	suite := BuildFamily3Suite(0x20261120)
 	detPath, hasDet := DetschedPath()
@@ -584,8 +582,7 @@ func TestAssembleConformanceV1(t *testing.T) {
 		t.Skip("set EMUCONF_ASSEMBLE_DIR to assemble unified conformance_v1 table from saved GB10 outputs")
 	}
 	requireHostCompiler(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	loadTable := func(name string) *Table {
 		t.Helper()
