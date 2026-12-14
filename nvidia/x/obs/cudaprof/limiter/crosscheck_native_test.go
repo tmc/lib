@@ -10,7 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 )
 
@@ -36,9 +36,7 @@ func TestNativeCrossCheckPositiveControl(t *testing.T) {
 	if os.Getenv(crosscheckNativeEnv) != "1" {
 		t.Skipf("native qualification pending: %s=1 required", crosscheckNativeEnv)
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
+	cudatest.EnsureLock(t)
 
 	dev, err := cuda.NewDevice(0)
 	if err != nil {

@@ -43,7 +43,7 @@ type Input struct {
 	Kernel string
 
 	// Arch names the target SM (such as "sm_121a", "sm_90a", "sm_80").
-	// When empty, it falls back to PTXAS.Arch, SASS.Arch, or "sm_121a".
+	// When empty, it falls back to PTXAS.Arch and then SASS.Arch.
 	Arch string
 
 	// PTXAS holds parsed "ptxas --verbose" resource statistics, if available.

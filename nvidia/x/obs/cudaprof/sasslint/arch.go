@@ -1,6 +1,11 @@
 package sasslint
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+)
 
 // ArchProfile describes hardware limits and ISA capabilities for an NVIDIA SM
 // target so lint rules and fix hints stay accurate for the target GPU.
@@ -28,94 +33,41 @@ type ArchProfile struct {
 	SupportsQMMASF  bool `json:"supports_qmma_sf"`
 }
 
-var (
-	profileSM80 = ArchProfile{
-		Arch:                "sm_80",
-		MaxRegsPerSM:        65536,
-		MaxRegsPerThread:    255,
-		SubPartitionsPerSM:  4,
-		RegAllocGranularity: 8,
-		MaxWarpsPerSM:       64,
-		MaxBlocksPerSM:      32,
-		WarpSize:            32,
-		SupportsLDSM:        true,
-		SupportsSTSM:        false,
-		SupportsLDGSTS:      true,
-		SupportsREDGVec:     false,
-		SupportsTMA:         false,
-		SupportsWGMMA:       false,
-		SupportsTCGen05:     false,
-		SupportsQMMASF:      false,
-	}
-
-	profileSM90a = ArchProfile{
-		Arch:                "sm_90a",
-		MaxRegsPerSM:        65536,
-		MaxRegsPerThread:    255,
-		SubPartitionsPerSM:  4,
-		RegAllocGranularity: 8,
-		MaxWarpsPerSM:       64,
-		MaxBlocksPerSM:      32,
-		WarpSize:            32,
-		SupportsLDSM:        true,
-		SupportsSTSM:        true,
-		SupportsLDGSTS:      true,
-		SupportsREDGVec:     true,
-		SupportsTMA:         true,
-		SupportsWGMMA:       true,
-		SupportsTCGen05:     false,
-		SupportsQMMASF:      false,
-	}
-
-	profileSM121a = ArchProfile{
-		Arch:                "sm_121a",
-		MaxRegsPerSM:        65536,
-		MaxRegsPerThread:    255,
-		SubPartitionsPerSM:  4,
-		RegAllocGranularity: 8,
-		MaxWarpsPerSM:       48,
-		MaxBlocksPerSM:      24,
-		WarpSize:            32,
-		SupportsLDSM:        true,
-		SupportsSTSM:        true,
-		SupportsLDGSTS:      true,
-		SupportsREDGVec:     true,
-		SupportsTMA:         true,
-		SupportsWGMMA:       false,
-		SupportsTCGen05:     false,
-		SupportsQMMASF:      true,
-	}
-)
-
-// ProfileForArch returns the capability profile for arch (such as "sm_80",
-// "sm_90a", or "sm_121a"). Unknown or empty architectures default to sm_121a
-// with Arch set to the normalized input when non-empty.
+// ProfileForArch returns the exact target's capabilities. Missing limits
+// stay zero, disabling occupancy estimates for unmeasured architectures.
 func ProfileForArch(arch string) ArchProfile {
-	norm := normalizeArch(arch)
-	switch {
-	case strings.HasPrefix(norm, "sm_80"),
-		strings.HasPrefix(norm, "sm_86"),
-		strings.HasPrefix(norm, "sm_87"),
-		strings.HasPrefix(norm, "sm_89"):
-		p := profileSM80
-		p.Arch = norm
-		return p
-	case strings.HasPrefix(norm, "sm_90"):
-		p := profileSM90a
-		p.Arch = norm
-		return p
-	case strings.HasPrefix(norm, "sm_120"),
-		strings.HasPrefix(norm, "sm_121"):
-		p := profileSM121a
-		p.Arch = norm
-		return p
-	case norm == "":
-		return profileSM121a
-	default:
-		p := profileSM121a
-		p.Arch = norm
+	p := ArchProfile{Arch: normalizeArch(arch)}
+	target, ok := devicetable.LookupTarget(p.Arch)
+	if !ok {
 		return p
 	}
+	p.SupportsSTSM, _ = target.Supports("stmatrix")
+	p.SupportsWGMMA, _ = target.Supports("wgmma")
+	p.SupportsTCGen05, _ = target.Supports("tcgen05")
+	p.SupportsTMA, _ = target.Supports("tma")
+	p.SupportsQMMASF, _ = target.Supports("mmasyncmxf4")
+	// The probe set lacks dedicated ldmatrix, cp.async and vector REDG tests.
+	cc, _ := strconv.Atoi(strings.TrimPrefix(devicetable.Normalize(p.Arch), "sm_"))
+	p.SupportsLDSM = cc >= 75
+	p.SupportsLDGSTS = cc >= 80
+	p.SupportsREDGVec = cc >= 90
+
+	a, ok := devicetable.Lookup(p.Arch)
+	if !ok {
+		return p
+	}
+	attr := func(name string) int { return int(a.Attributes[name].Value) }
+	p.WarpSize = attr("warpSize")
+	p.MaxRegsPerSM = attr("maxRegistersPerMultiprocessor")
+	p.MaxBlocksPerSM = attr("maxBlocksPerMultiprocessor")
+	if p.WarpSize > 0 {
+		p.MaxWarpsPerSM = attr("maxThreadsPerMultiprocessor") / p.WarpSize
+		p.RegAllocGranularity = attr("regAllocationUnit") / p.WarpSize
+	}
+	// The register model assumes four schedulers and 8-bit register indices.
+	p.SubPartitionsPerSM = 4
+	p.MaxRegsPerThread = 255
+	return p
 }
 
 func normalizeArch(arch string) string {
@@ -136,23 +88,11 @@ func (p ArchProfile) ResidentBlocks(regsPerThread, blockThreads int) int {
 	if blockThreads <= 0 {
 		blockThreads = 256
 	}
-	warpSize := p.WarpSize
-	if warpSize <= 0 {
-		warpSize = 32
-	}
-	warpsPerBlock := (blockThreads + warpSize - 1) / warpSize
-	if warpsPerBlock <= 0 {
+	warpSize, maxWarps, maxBlocks := p.WarpSize, p.MaxWarpsPerSM, p.MaxBlocksPerSM
+	if warpSize <= 0 || maxWarps <= 0 || maxBlocks <= 0 {
 		return 0
 	}
-	maxWarps := p.MaxWarpsPerSM
-	if maxWarps <= 0 {
-		maxWarps = 48
-	}
-	maxBlocks := p.MaxBlocksPerSM
-	if maxBlocks <= 0 {
-		maxBlocks = 24
-	}
-
+	warpsPerBlock := 1 + (blockThreads-1)/warpSize
 	blocksByWarps := maxWarps / warpsPerBlock
 	if blocksByWarps > maxBlocks {
 		blocksByWarps = maxBlocks
@@ -161,20 +101,11 @@ func (p ArchProfile) ResidentBlocks(regsPerThread, blockThreads int) int {
 		return blocksByWarps
 	}
 
-	gran := p.RegAllocGranularity
-	if gran <= 0 {
-		gran = 8
+	gran, subParts, maxRegsPerSM := p.RegAllocGranularity, p.SubPartitionsPerSM, p.MaxRegsPerSM
+	if gran <= 0 || subParts <= 0 || maxRegsPerSM <= 0 {
+		return 0
 	}
 	aligned := ((regsPerThread + gran - 1) / gran) * gran
-	subParts := p.SubPartitionsPerSM
-	if subParts <= 0 {
-		subParts = 4
-	}
-	maxRegsPerSM := p.MaxRegsPerSM
-	if maxRegsPerSM <= 0 {
-		maxRegsPerSM = 65536
-	}
-
 	regsPerSubPart := maxRegsPerSM / subParts
 	warpsPerSubPart := regsPerSubPart / (aligned * warpSize)
 	warpsByRegs := warpsPerSubPart * subParts

@@ -4,17 +4,27 @@ package obsmodel
 
 import (
 	"bytes"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"math"
 	"strings"
 	"testing"
 )
+
+func gb10Device(t *testing.T) string {
+	t.Helper()
+	a, ok := devicetable.Lookup("sm_121")
+	if !ok || a.Probe == nil {
+		t.Fatal("missing GB10 probe")
+	}
+	return a.Probe.Device
+}
 
 func testGB10Model(t *testing.T) *Model {
 	t.Helper()
 	rec := DeviceCeilingRecord{
 		Version:       DeviceCeilingRecordVersion,
 		Host:          "dgx",
-		Device:        "NVIDIA GB10",
+		Device:        gb10Device(t),
 		Architecture:  "sm_121a",
 		SMCount:       48,
 		Commit:        "testcommit",

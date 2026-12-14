@@ -9,7 +9,7 @@ import (
 )
 
 func ExampleEvaluatePhase() {
-	c, err := obsmodel.LookupDeviceCeiling("NVIDIA GB10", obsmodel.DeviceResident)
+	c, err := obsmodel.LookupDeviceCeiling("NVIDIA L4", obsmodel.DeviceResident)
 	if err != nil {
 		panic(err)
 	}

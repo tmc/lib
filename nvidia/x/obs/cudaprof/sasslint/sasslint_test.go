@@ -9,6 +9,7 @@ import (
 )
 
 func TestParsePTXAS(t *testing.T) {
+	const wantArch = "sm_121a"
 	input := `
 ptxas info    : 0 bytes gmem
 ptxas info    : Compiling entry function 'fa2_fwd_bf16' for 'sm_121a'
@@ -26,7 +27,7 @@ ptxas info    : Used 129 registers, 32768 bytes smem, 412 bytes cmem[0]
 	}
 
 	k0 := got[0]
-	if k0.Kernel != "fa2_fwd_bf16" || k0.Arch != "sm_121a" || k0.Registers != 128 || k0.SmemBytes != 49152 || k0.HasSpills() {
+	if k0.Kernel != "fa2_fwd_bf16" || k0.Arch != wantArch || k0.Registers != 128 || k0.SmemBytes != 49152 || k0.HasSpills() {
 		t.Errorf("k0 = %+v, unexpected fields", k0)
 	}
 	if k0.CmemBytes[0] != 380 || k0.CmemBytes[2] != 16 {
@@ -70,8 +71,9 @@ func TestParseSASS(t *testing.T) {
 	if s.Kernel != "synth_kernel" {
 		t.Errorf("Kernel = %q, want synth_kernel", s.Kernel)
 	}
-	if s.Arch != "sm_121" {
-		t.Errorf("Arch = %q, want sm_121", s.Arch)
+	const wantArch = "sm_121"
+	if s.Arch != wantArch {
+		t.Errorf("Arch = %q, want %s", s.Arch, wantArch)
 	}
 	if s.Instructions != 17 || s.NOPs != 1 {
 		t.Errorf("Instructions=%d NOPs=%d, want 17, 1", s.Instructions, s.NOPs)
@@ -101,6 +103,15 @@ func TestParseSASS(t *testing.T) {
 	for _, tc := range checks {
 		if tc.got != tc.want {
 			t.Errorf("%s = %d, want %d", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+func TestMissingArchitecture(t *testing.T) {
+	for _, arch := range []string{"", "sm_999", "sm_121bogus"} {
+		p := sasslint.Lint(sasslint.Input{Arch: arch}).Profile
+		if p.Arch != arch || p.SupportsSTSM || p.ResidentBlocks(128, 256) != 0 {
+			t.Errorf("arch %q: unexpected profile %+v", arch, p)
 		}
 	}
 }

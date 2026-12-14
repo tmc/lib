@@ -16,7 +16,7 @@ func testGB10ModelWithSecondaryRoofs(t *testing.T) *Model {
 	rec := DeviceCeilingRecord{
 		Version:       DeviceCeilingRecordVersion,
 		Host:          "spark-31db",
-		Device:        "NVIDIA GB10",
+		Device:        gb10Device(t),
 		Architecture:  "sm_121a",
 		SMCount:       48,
 		Commit:        "testcommit",
@@ -184,8 +184,8 @@ func TestRenderStepRooflineSecondarySlopesOmittedWhenZero(t *testing.T) {
 	c := Ceiling{
 		Architecture:      "sm_121",
 		Residency:         DeviceResident,
-		Device:            "NVIDIA GB10",
-		DeviceName:        "NVIDIA GB10",
+		Device:            gb10Device(t),
+		DeviceName:        gb10Device(t),
 		MaxSMClockMHz:     3003,
 		PeakTFLOPS:        40.0,
 		PeakMemoryGBps:    239.6,

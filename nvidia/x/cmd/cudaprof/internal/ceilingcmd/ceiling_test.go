@@ -5,6 +5,7 @@ package ceilingcmd
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,15 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/obs/diag/obsmodel"
 )
+
+func gb10Device(t *testing.T) string {
+	t.Helper()
+	a, ok := devicetable.Lookup("sm_121")
+	if !ok || a.Probe == nil {
+		t.Fatal("missing GB10 probe")
+	}
+	return a.Probe.Device
+}
 
 func TestRunRooflineTableSVGAndHTML(t *testing.T) {
 	dir := t.TempDir()
@@ -60,7 +70,7 @@ func TestRunRooflineTableSVGAndHTML(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runRoofline(inPath, "", "NVIDIA GB10", obsmodel.BF16Tensor, svgPath, htmlPath, false, &out); err != nil {
+	if err := runRoofline(inPath, "", gb10Device(t), obsmodel.BF16Tensor, svgPath, htmlPath, false, &out); err != nil {
 		t.Fatalf("runRoofline: %v", err)
 	}
 	table := out.String()

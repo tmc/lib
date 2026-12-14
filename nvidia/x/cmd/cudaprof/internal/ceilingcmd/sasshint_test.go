@@ -254,7 +254,7 @@ func TestRunRooflineWithCorrelatedSASSHints(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runRoofline(inPath, "", "NVIDIA GB10", obsmodel.BF16Tensor, svgPath, htmlPath, false, &out); err != nil {
+	if err := runRoofline(inPath, "", gb10Device(t), obsmodel.BF16Tensor, svgPath, htmlPath, false, &out); err != nil {
 		t.Fatalf("runRoofline: %v", err)
 	}
 	table := out.String()

@@ -40,7 +40,7 @@ func RunRoofline(args []string) int {
 	fs := flag.NewFlagSet("roofline", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	ceilPath := fs.String("ceiling", "", "path to DeviceCeilingRecord JSON (from `cudaprof ceiling`)")
-	device := fs.String("device", "NVIDIA GB10", "device name in obsmodel table when -ceiling is omitted")
+	device := fs.String("device", "", "device name in obsmodel table when -ceiling is omitted")
 	prec := fs.String("precision", string(obsmodel.BF16Tensor), "precision for rendered roofline curve (bf16_tensor, fp32, ...)")
 	svgOut := fs.String("svg", "", "optional path to write rendered SVG roofline")
 	htmlOut := fs.String("html", "", "optional path to write standalone HTML roofline + SOL report")
@@ -79,6 +79,9 @@ func runRoofline(inputPath, ceilPath, device string, prec obsmodel.Precision, sv
 			return err
 		}
 	} else {
+		if device == "" {
+			return fmt.Errorf("specify -device or -ceiling")
+		}
 		c, err = obsmodel.LookupDeviceCeiling(device, obsmodel.DeviceResident)
 		if err != nil {
 			return err

@@ -6,6 +6,7 @@
 package ceilingcmd
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -142,9 +143,11 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 	if commit == "" {
 		commit = "unknown"
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
-		return fmt.Errorf("gpu-lock required (%w)", err)
+	lease, err := lock.Ensure(context.Background(), lock.WithHostExclusive(), lock.WithLabel("cudaprof-ceiling"))
+	if err != nil {
+		return fmt.Errorf("acquire gpu lock: %w", err)
 	}
+	defer lease.Close()
 	if runs < 3 {
 		runs = 3
 	}
