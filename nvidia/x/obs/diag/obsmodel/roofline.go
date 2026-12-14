@@ -123,8 +123,11 @@ type Ceiling struct {
 	MaxSMClockMHz uint32 `json:"max_sm_clock_mhz,omitempty"`
 
 	PeakTFLOPS      float64 // Peak FP32 non-tensor compute throughput in TFLOPS
-	PeakMemoryGBps  float64 // Peak DRAM bandwidth in GB/s for this residency
+	PeakMemoryGBps  float64 // Peak DRAM read bandwidth in GB/s for this residency
+	DRAMWriteGBps   float64 // Peak DRAM write bandwidth in GB/s; zero if unmeasured
+	DRAMCopyGBps    float64 // Peak DRAM copy bandwidth in GB/s; zero if unmeasured
 	L2BandwidthGBps float64 // Peak L2 cache bandwidth in GB/s; zero if unknown
+	LaunchLatencyUs float64 // Median kernel launch latency in microseconds; zero if unmeasured
 
 	// ComputeProvenance describes PeakTFLOPS. MemoryProvenance describes
 	// PeakMemoryGBps and, when it is nonzero, L2BandwidthGBps.
@@ -140,6 +143,10 @@ type Ceiling struct {
 	// PeakMemoryGBps came from (see [Ceiling.WithBandwidthRecord]). When it
 	// is nil the memory limit is nominal.
 	MemoryRecord *BandwidthRecord `json:"memory_record,omitempty"`
+
+	// DeviceRecord, when set, is the full versioned hardware ceiling receipt
+	// from `cudaprof ceiling`.
+	DeviceRecord *DeviceCeilingRecord `json:"device_record,omitempty"`
 }
 
 // provenanceFor returns the provenance of the limit on the given axis. A
@@ -222,6 +229,8 @@ var knownCeilings = map[ceilingKey]Ceiling{
 	{"sm_121", DeviceResident}: {
 		Architecture: "sm_121", Residency: DeviceResident,
 		PeakTFLOPS: 40.0, PeakMemoryGBps: 239.6,
+		DRAMWriteGBps: 196.04, DRAMCopyGBps: 214.45,
+		L2BandwidthGBps: 1944.51, LaunchLatencyUs: 2.07,
 		ComputeProvenance: Unverified, MemoryProvenance: Measured,
 	},
 	{"sm_121", HostPageTableResident}: {
@@ -232,6 +241,8 @@ var knownCeilings = map[ceilingKey]Ceiling{
 	{"sm_121a", DeviceResident}: {
 		Architecture: "sm_121a", Residency: DeviceResident,
 		PeakTFLOPS: 40.0, PeakMemoryGBps: 239.6,
+		DRAMWriteGBps: 196.04, DRAMCopyGBps: 214.45,
+		L2BandwidthGBps: 1944.51, LaunchLatencyUs: 2.07,
 		ComputeProvenance: Unverified, MemoryProvenance: Measured,
 	},
 	{"sm_121a", HostPageTableResident}: {
@@ -458,12 +469,14 @@ var knownDeviceCeilings = map[deviceKey]Ceiling{
 		Architecture: "sm_121", Residency: DeviceResident, Device: "NVIDIA GB10",
 		DeviceName: "NVIDIA GB10", MaxSMClockMHz: 3003,
 		PeakTFLOPS: 40.0, PeakMemoryGBps: 239.6,
+		DRAMWriteGBps: 196.04, DRAMCopyGBps: 214.45,
+		L2BandwidthGBps: 1944.51, LaunchLatencyUs: 2.07,
 		ComputeProvenance: Unverified, MemoryProvenance: Measured,
 		PrecisionPeaks: map[Precision]PrecisionPeak{
 			BF16Tensor: {
 				PeakTFLOPS: 88.46,
 				Provenance: Measured,
-				Citation:   "sustained cublasGemmEx 4096x4096x4096 BF16->FP32 CUBLAS_COMPUTE_32F on NVIDIA GB10: 1824 iters in 2.83s after 3.55s warmup, clocks.sm 2528->2528 MHz, power.draw 73.17->73.23 W, clocks_event_reasons.active=0x0 under gpu-lock, 2026-11-06",
+				Citation:   "sustained cublasGemmEx 4096x4096x4096 BF16->FP32 CUBLAS_COMPUTE_32F on NVIDIA GB10: 1824 iters in 2.83s after 3.55s warmup, clocks.sm 2528->2528 MHz, power.draw 73.17->73.23 W, clocks_event_reasons.active=0x0 under gpu-lock, 2026-11-06; reconciled 2026-12-08 via cudaprof ceiling: 8192^3 sustained 88.48 TFLOP/s (4096^3 82.67 TFLOP/s) at 2418 MHz, burst up to 99.00 TFLOP/s at higher boost clocks",
 			},
 		},
 	},

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/ceilingcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/cuptibenchimportcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/cuptimetricscmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/diagdemocmd"
@@ -44,6 +45,8 @@ func foldedCommands() []command {
 		{name: "tracecheck", usage: "Usage: cudaprof tracecheck [flags] [spans.jsonl]", run: wrapExitCode(tracecheckcmd.Run)},
 		{name: "tracesummary", usage: "Usage: cudaprof tracesummary [flags] [spans.jsonl]", run: wrapExitCode(tracesummarycmd.Run)},
 		{name: "pairedtiming", usage: "Usage: cudaprof pairedtiming [flags] [file]", run: wrapExitCode(pairedtimingcmd.Run)},
+		{name: "ceiling", usage: "Usage: cudaprof ceiling [-o file.json] [-commit rev] [-gpu 0] [-runs 10]", run: wrapExitCode(ceilingcmd.RunCeiling)},
+		{name: "roofline", usage: "Usage: cudaprof roofline [-ceiling file.json] [-device NAME] [-precision P] [-svg out.svg] [-html out.html] [-json] phases.json", run: wrapExitCode(ceilingcmd.RunRoofline)},
 		{name: "streamceiling", usage: "Usage: cudaprof streamceiling [flags]", run: wrapExitCode(streamceilingcmd.Run)},
 		{name: "modelceiling", usage: "Usage: cudaprof modelceiling -shape FILE -checkpoint DIR|FILE [flags]", run: wrapExitCode(modelceilingcmd.Run)},
 		{name: "loadprofile", usage: "Usage: cudaprof loadprofile [flags]", run: wrapExitCode(loadprofilecmd.Run)},

@@ -1,3 +1,6 @@
+  field ArmSeries.Color string
+  field ArmSeries.Name string
+  field ArmSeries.Phases []PhaseSOL
   field BandwidthPoint.BytesInFlightPerSM int
   field BandwidthPoint.MaxGBps float64
   field BandwidthPoint.MedianGBps float64
@@ -20,9 +23,13 @@
   field BandwidthRecord.Version int
   field Ceiling.Architecture string
   field Ceiling.ComputeProvenance Provenance
+  field Ceiling.DRAMCopyGBps float64
+  field Ceiling.DRAMWriteGBps float64
   field Ceiling.Device string
   field Ceiling.DeviceName string
+  field Ceiling.DeviceRecord *DeviceCeilingRecord
   field Ceiling.L2BandwidthGBps float64
+  field Ceiling.LaunchLatencyUs float64
   field Ceiling.MaxSMClockMHz uint32
   field Ceiling.MemoryProvenance Provenance
   field Ceiling.MemoryRecord *BandwidthRecord
@@ -30,6 +37,11 @@
   field Ceiling.PeakTFLOPS float64
   field Ceiling.PrecisionPeaks map[Precision]PrecisionPeak
   field Ceiling.Residency Residency
+  field CeilingMeasurement.Method string
+  field CeilingMeasurement.Notes string
+  field CeilingMeasurement.Provenance Provenance
+  field CeilingMeasurement.Unit string
+  field CeilingMeasurement.Value float64
   field ColdCheckInput.BytesPerIter int64
   field ColdCheckInput.DistinctBuffers int
   field ColdCheckInput.DurationPerIterNs float64
@@ -55,6 +67,27 @@
   field CompoundDataMovement.TensorTransfers map[string]uint64
   field CompoundDataMovement.TotalBytes uint64
   field CompoundDataMovement.WriteBytes uint64
+  field DeviceCeilingRecord.Architecture string
+  field DeviceCeilingRecord.BF16Tensor CeilingMeasurement
+  field DeviceCeilingRecord.CUDAVersion string
+  field DeviceCeilingRecord.ClocksSMMHz uint32
+  field DeviceCeilingRecord.Commit string
+  field DeviceCeilingRecord.DRAMCopy CeilingMeasurement
+  field DeviceCeilingRecord.DRAMRead CeilingMeasurement
+  field DeviceCeilingRecord.DRAMTriad CeilingMeasurement
+  field DeviceCeilingRecord.DRAMWrite CeilingMeasurement
+  field DeviceCeilingRecord.Date string
+  field DeviceCeilingRecord.Device string
+  field DeviceCeilingRecord.Driver string
+  field DeviceCeilingRecord.FP32FMA CeilingMeasurement
+  field DeviceCeilingRecord.Host string
+  field DeviceCeilingRecord.L2Read CeilingMeasurement
+  field DeviceCeilingRecord.LaunchLatency CeilingMeasurement
+  field DeviceCeilingRecord.MaxSMClockMHz uint32
+  field DeviceCeilingRecord.PowerW float64
+  field DeviceCeilingRecord.Residency Residency
+  field DeviceCeilingRecord.SMCount int
+  field DeviceCeilingRecord.Version int
   field DeviceRecord.Architecture string
   field DeviceRecord.ComputeProvenance string
   field DeviceRecord.MemoryProvenance string
@@ -116,6 +149,46 @@
   field Operation.FLOPs uint64
   field Operation.Name string
   field Operation.Precision Precision
+  field PhaseHint.Kernel string
+  field PhaseHint.RuleID string
+  field PhaseHint.Severity string
+  field PhaseHint.StallPct float64
+  field PhaseHint.StallReason string
+  field PhaseHint.Suggestion string
+  field PhaseHint.Summary string
+  field PhaseSOL.AboveCeiling bool
+  field PhaseSOL.AchievedAlgGBps float64
+  field PhaseSOL.AchievedMinGBps float64
+  field PhaseSOL.AchievedTFLOPS float64
+  field PhaseSOL.AlgBytes float64
+  field PhaseSOL.AlgIntensity float64
+  field PhaseSOL.AlgMemorySOLMs float64
+  field PhaseSOL.AlgSOLMs float64
+  field PhaseSOL.Arm string
+  field PhaseSOL.ComputeSOLMs float64
+  field PhaseSOL.FLOPs float64
+  field PhaseSOL.Limiter LimitingAxis
+  field PhaseSOL.MeasuredMs float64
+  field PhaseSOL.MeasuredOverSOL float64
+  field PhaseSOL.MemorySOLMs float64
+  field PhaseSOL.MinBytes float64
+  field PhaseSOL.MinIntensity float64
+  field PhaseSOL.Name string
+  field PhaseSOL.PeakMemoryGBps float64
+  field PhaseSOL.PeakTFLOPS float64
+  field PhaseSOL.Precision Precision
+  field PhaseSOL.RecoverableMs float64
+  field PhaseSOL.RefMs float64
+  field PhaseSOL.SOLMs float64
+  field PhaseSOL.TrafficInflation float64
+  field PhaseSpec.AlgBytes float64
+  field PhaseSpec.Arm string
+  field PhaseSpec.FLOPs float64
+  field PhaseSpec.MeasuredMs float64
+  field PhaseSpec.MinBytes float64
+  field PhaseSpec.Name string
+  field PhaseSpec.Precision Precision
+  field PhaseSpec.RefMs float64
   field PrecisionPeak.Citation string
   field PrecisionPeak.PeakTFLOPS float64
   field PrecisionPeak.Provenance Provenance
@@ -135,6 +208,15 @@
   field SpatialTensorMovement.MaxResidentUnionBytes uint64
   field SpatialTensorMovement.ParentFanout uint64
   field SpatialTensorMovement.PerInstance TensorMovement
+  field StepSOLReport.Architecture string
+  field StepSOLReport.Device string
+  field StepSOLReport.Phases []PhaseSOL
+  field StepSOLReport.Ranked []PhaseSOL
+  field StepSOLReport.ResidualMs float64
+  field StepSOLReport.StepMeasuredOverSOL float64
+  field StepSOLReport.StepSOLMs float64
+  field StepSOLReport.SumMeasuredMs float64
+  field StepSOLReport.WallMs float64
   field TensorMovement.ReadBytes uint64
   field TensorMovement.ResidentBytes uint64
   field TensorMovement.WriteBytes uint64
@@ -160,6 +242,7 @@ const ClassMemoryBound
 const ClassUnconstrained
 const ComputeLimited
 const DefaultMinWorkingSetBytes
+const DeviceCeilingRecordVersion
 const DeviceResident
 const FP16
 const FP16Tensor
@@ -204,6 +287,9 @@ func (BandwidthRecord) SaturatingSMs(frac float64) (int, bool)
 func (BandwidthRecord) Validate() error
 func (Ceiling) MemoryBasis() CeilingBasis
 func (Ceiling) WithBandwidthRecord(r BandwidthRecord) (Ceiling, error)
+func (DeviceCeilingRecord) Encode() ([]byte, error)
+func (DeviceCeilingRecord) ToCeiling() (Ceiling, error)
+func (DeviceCeilingRecord) Validate() error
 func (Precision) IsFloatingPoint() bool
 func (Precision) IsValid() bool
 func (Record) Encode(w io.Writer) error
@@ -215,8 +301,11 @@ func AnalyticalGEMMSplitK(mapping layout.MapSpace, dtypes map[layout.TensorRole]
 func BandwidthRecordDir() (string, error)
 func ColdRingPlan(elemBytes, minWorkingSetBytes int64) (slots int, totalBytes int64, err error)
 func DecodeBandwidthRecord(data []byte) (BandwidthRecord, error)
+func DecodeDeviceCeilingRecord(data []byte) (DeviceCeilingRecord, error)
 func DecodeRecord(rd io.Reader) (Record, error)
 func Devices() []string
+func EvaluatePhase(m *Model, spec PhaseSpec) (PhaseSOL, error)
+func EvaluateStep(m *Model, wallMs float64, phases []PhaseSpec) (*StepSOLReport, error)
 func FactsBandwidthRecords(f devicetable.Facts) ([]BandwidthRecord, error)
 func KernelPoints(pts []IKETRegionPoint) []KernelPoint
 func LookupCeiling(arch string, residency Residency) (Ceiling, error)
@@ -227,16 +316,22 @@ func NewModelWithCeiling(c Ceiling) *Model
 func NewRecord(m *Model, judgments []Judgment) Record
 func PeakTFLOPSFor(arch string, p Precision) (float64, Provenance, error)
 func ReadBandwidthRecords(dir string) ([]BandwidthRecord, error)
+func RenderStepRooflineHTML(w io.Writer, title string, m *Model, p Precision, rep *StepSOLReport, arms []ArmSeries) error
+func RenderStepRooflineHTMLWithHints(w io.Writer, title string, m *Model, p Precision, rep *StepSOLReport, arms []ArmSeries, hints map[string][]PhaseHint) error
+func RenderStepRooflineSVG(w io.Writer, title string, m *Model, p Precision, arms []ArmSeries) error
 func SelectBandwidthRecord(records []BandwidthRecord, host, device string, residency Residency) (BandwidthRecord, bool)
 func ValidateCeiling(c Ceiling) error
 func VerifyHardwareExecution(target string, probe HardwareProbe) (HardwareCalibration, error)
+type ArmSeries struct
 type BandwidthPoint struct
 type BandwidthRecord struct
 type Ceiling struct
 type CeilingBasis string
+type CeilingMeasurement struct
 type ColdCheckInput struct
 type ColdCheckResult struct
 type CompoundDataMovement struct
+type DeviceCeilingRecord struct
 type DeviceRecord struct
 type FloorBasis string
 type GEMMReductionRound struct
@@ -254,6 +349,9 @@ type LimitingAxis string
 type Model struct
 type Operation struct
 type OperationalPoint KernelPoint
+type PhaseHint struct
+type PhaseSOL struct
+type PhaseSpec struct
 type Precision string
 type PrecisionPeak struct
 type Provenance string
@@ -263,6 +361,7 @@ type Residency string
 type SpatialHierarchyLevel struct
 type SpatialHierarchyMovement struct
 type SpatialTensorMovement struct
+type StepSOLReport struct
 type TensorMovement struct
 type Triple struct
 type Verdict string

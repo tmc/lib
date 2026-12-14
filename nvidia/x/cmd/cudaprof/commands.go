@@ -295,6 +295,8 @@ Additional profiling, tracing, benchmark, and qualification commands:
   cudaprof tracecheck [flags] [spans.jsonl]
   cudaprof tracesummary [flags] [spans.jsonl]
   cudaprof pairedtiming [flags] [file]
+  cudaprof ceiling [-o file.json] [-commit rev] [-gpu 0] [-runs 10]
+  cudaprof roofline [-ceiling file.json] [-device NAME] [-precision P] [-svg out.svg] [-html out.html] [-json] phases.json
   cudaprof streamceiling [flags]
   cudaprof modelceiling -shape FILE -checkpoint DIR|FILE [flags]
   cudaprof loadprofile [flags]
