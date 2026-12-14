@@ -483,27 +483,37 @@ func (t *TCPExchange) acceptLoop() {
 			t.setRecvErr(fmt.Errorf("ep: accept on rank %d: %w", t.rank, err))
 			return
 		}
-		t.mu.Lock()
-		if t.closed {
-			t.mu.Unlock()
-			_ = conn.Close()
+		if !t.trackConn(conn) {
 			return
 		}
-		t.conns[conn] = struct{}{}
-		t.wg.Add(1)
-		t.mu.Unlock()
 		go t.handleConn(conn)
 	}
 }
 
-func (t *TCPExchange) handleConn(conn net.Conn) {
-	defer func() {
-		t.mu.Lock()
-		delete(t.conns, conn)
-		t.mu.Unlock()
+// Track both accepted connections and outstanding sends so Close can
+// interrupt an ACK read even after the receive side has failed.
+func (t *TCPExchange) trackConn(conn net.Conn) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
 		_ = conn.Close()
-		t.wg.Done()
-	}()
+		return false
+	}
+	t.conns[conn] = struct{}{}
+	t.wg.Add(1)
+	return true
+}
+
+func (t *TCPExchange) closeConn(conn net.Conn) {
+	t.mu.Lock()
+	delete(t.conns, conn)
+	t.mu.Unlock()
+	_ = conn.Close()
+	t.wg.Done()
+}
+
+func (t *TCPExchange) handleConn(conn net.Conn) {
+	defer t.closeConn(conn)
 
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 
@@ -608,6 +618,9 @@ func readWireFrame(r io.Reader, maxFrameBytes int) (op uint8, src, dst int, roun
 	payload = make([]byte, n)
 	if n > 0 {
 		if _, err := io.ReadFull(r, payload); err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF // the frame header was already read
+			}
 			return 0, 0, 0, 0, nil, fmt.Errorf("ep: read wire payload: %w", err)
 		}
 	}
@@ -649,7 +662,7 @@ func (t *TCPExchange) dialPeer(ctx context.Context, addr string) (net.Conn, erro
 	}
 }
 
-func (t *TCPExchange) sendFrame(ctx context.Context, op uint8, dst int, round uint64, payload []byte) error {
+func (t *TCPExchange) sendFrame(ctx, dialCtx context.Context, op uint8, dst int, round uint64, payload []byte) error {
 	t.mu.Lock()
 	maxFrame := t.maxFrameBytes
 	t.mu.Unlock()
@@ -658,11 +671,14 @@ func (t *TCPExchange) sendFrame(ctx context.Context, op uint8, dst int, round ui
 	}
 
 	frame := encodeWireFrame(op, t.rank, dst, round, payload)
-	conn, err := t.dialPeer(ctx, t.peerAddrs[dst])
+	conn, err := t.dialPeer(dialCtx, t.peerAddrs[dst])
 	if err != nil {
 		return fmt.Errorf("ep: dial rank %d (%s): %w", dst, t.peerAddrs[dst], err)
 	}
-	defer conn.Close()
+	if !t.trackConn(conn) {
+		return ErrExchangeClosed
+	}
+	defer t.closeConn(conn)
 
 	stopCancel := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
@@ -679,6 +695,9 @@ func (t *TCPExchange) sendFrame(ctx context.Context, op uint8, dst int, round ui
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
+		if t.isClosed() {
+			return ErrExchangeClosed
+		}
 		return fmt.Errorf("ep: write frame to rank %d: %w", dst, err)
 	}
 
@@ -686,6 +705,9 @@ func (t *TCPExchange) sendFrame(ctx context.Context, op uint8, dst int, round ui
 	if _, err := io.ReadFull(conn, ack[:]); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
+		}
+		if t.isClosed() {
+			return ErrExchangeClosed
 		}
 		return fmt.Errorf("ep: read ack from rank %d: %w", dst, err)
 	}
@@ -724,6 +746,10 @@ func (t *TCPExchange) waitFrames(ctx context.Context, op uint8, round uint64, sr
 			t.mu.Unlock()
 			return nil, ErrExchangeClosed
 		}
+		if err := ctx.Err(); err != nil {
+			t.mu.Unlock()
+			return nil, err
+		}
 		allReady := true
 		for _, src := range srcs {
 			if _, ok := t.inbox[tcpFrameKey{op: op, round: round, src: src}]; !ok {
@@ -747,9 +773,52 @@ func (t *TCPExchange) waitFrames(ctx context.Context, op uint8, round uint64, sr
 		select {
 		case <-ch:
 		case <-ctx.Done():
-			return nil, ctx.Err()
 		}
 	}
+}
+
+func (t *TCPExchange) exchange(ctx context.Context, op uint8, round uint64, peers []int, outbound func(int) []byte) (map[int][]byte, error) {
+	sendCtx, cancelSends := context.WithCancel(ctx)
+	defer cancelSends()
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	defer cancelWait()
+
+	var wg sync.WaitGroup
+	var once sync.Once
+	var sendErr error
+	for _, dst := range peers {
+		wg.Go(func() {
+			err := t.sendFrame(sendCtx, waitCtx, op, dst, round, outbound(dst))
+			if err == nil || errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				// A canceled dial must not cancel another peer's ACK read.
+				return
+			}
+			once.Do(func() {
+				sendErr = err
+				cancelSends()
+				cancelWait()
+			})
+		})
+	}
+
+	frames, waitErr := t.waitFrames(waitCtx, op, round, peers)
+	if waitErr != nil {
+		// Stop retrying dials. A peer rejecting our frame may close
+		// its reverse connection before we read the rejection ACK.
+		// On EOF leave connected sends under the caller's deadline.
+		cancelWait()
+		if !errors.Is(waitErr, io.EOF) {
+			cancelSends()
+		}
+	}
+	wg.Wait()
+	if sendErr == nil {
+		return frames, waitErr
+	}
+	if waitErr == nil || errors.Is(waitErr, context.Canceled) || errors.Is(sendErr, waitErr) {
+		return nil, sendErr
+	}
+	return nil, errors.Join(sendErr, waitErr)
 }
 
 // AllToAll exchanges framed payloads with every peer over localhost TCP.
@@ -792,44 +861,11 @@ func (t *TCPExchange) AllToAll(ctx context.Context, rank int, outbound [][]byte)
 		}
 	}
 
-	sendCtx, cancelSends := context.WithCancel(ctx)
-	defer cancelSends()
-	waitCtx, cancelWait := context.WithCancel(ctx)
-	defer cancelWait()
-
-	sendDone := make(chan error, 1)
-	go func() {
-		var wg sync.WaitGroup
-		errCh := make(chan error, len(remotePeers))
-		for _, dst := range remotePeers {
-			wg.Add(1)
-			go func(dst int, payload []byte) {
-				defer wg.Done()
-				if err := t.sendFrame(sendCtx, opAllToAll, dst, round, payload); err != nil {
-					errCh <- err
-					cancelSends()
-					cancelWait()
-				}
-			}(dst, outbound[dst])
-		}
-		wg.Wait()
-		close(errCh)
-		sendDone <- <-errCh
-	}()
-
-	frames, waitErr := t.waitFrames(waitCtx, opAllToAll, round, remotePeers)
-	if waitErr != nil {
-		cancelSends()
-	}
-	sendErr := <-sendDone
-	if waitErr != nil && !errors.Is(waitErr, context.Canceled) {
-		return nil, waitErr
-	}
-	if sendErr != nil {
-		return nil, sendErr
-	}
-	if waitErr != nil {
-		return nil, waitErr
+	frames, err := t.exchange(ctx, opAllToAll, round, remotePeers, func(dst int) []byte {
+		return outbound[dst]
+	})
+	if err != nil {
+		return nil, err
 	}
 	for _, src := range remotePeers {
 		inbound[src] = frames[src]
@@ -864,33 +900,11 @@ func (t *TCPExchange) P2PExchange(ctx context.Context, rank, peer int, send []by
 	t.p2pRound[peer] = round + 1
 	t.mu.Unlock()
 
-	sendCtx, cancelSend := context.WithCancel(ctx)
-	defer cancelSend()
-	waitCtx, cancelWait := context.WithCancel(ctx)
-	defer cancelWait()
-
-	sendDone := make(chan error, 1)
-	go func() {
-		err := t.sendFrame(sendCtx, opP2P, peer, round, send)
-		if err != nil {
-			cancelWait()
-		}
-		sendDone <- err
-	}()
-
-	frames, waitErr := t.waitFrames(waitCtx, opP2P, round, []int{peer})
-	if waitErr != nil {
-		cancelSend()
-	}
-	sendErr := <-sendDone
-	if waitErr != nil && !errors.Is(waitErr, context.Canceled) {
-		return nil, waitErr
-	}
-	if sendErr != nil {
-		return nil, sendErr
-	}
-	if waitErr != nil {
-		return nil, waitErr
+	frames, err := t.exchange(ctx, opP2P, round, []int{peer}, func(int) []byte {
+		return send
+	})
+	if err != nil {
+		return nil, err
 	}
 	return frames[peer], nil
 }

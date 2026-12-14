@@ -3,6 +3,7 @@
 package ep
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -730,6 +731,121 @@ func startBitFlipTCPProxy(t *testing.T, targetAddr string, flipByteOffset int) (
 	return ln.Addr().String(), func() {
 		_ = ln.Close()
 		wg.Wait()
+	}
+}
+
+func TestReadWireFrameEOF(t *testing.T) {
+	frame := encodeWireFrame(opP2P, 1, 0, 0, []byte("ok"))
+	for _, test := range []struct {
+		name string
+		n    int
+		want error
+	}{
+		{"empty_connection", 0, io.EOF},
+		{"partial_header", 1, io.ErrUnexpectedEOF},
+		{"missing_payload", wireHeaderSize, io.ErrUnexpectedEOF},
+		{"partial_payload", wireHeaderSize + 1, io.ErrUnexpectedEOF},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, _, _, _, err := readWireFrame(bytes.NewReader(frame[:test.n]), DefaultMaxFrameBytes)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("readWireFrame error = %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
+func TestTCPExchangeReverseEOFFirst(t *testing.T) {
+	for _, test := range []struct {
+		name                  string
+		op                    uint8
+		ack                   byte
+		cancel, closeExchange bool
+		want                  error
+	}{
+		{name: "p2p", op: opP2P, ack: ackTooLarge, want: ErrFrameTooLarge},
+		{name: "all_to_all", op: opAllToAll, ack: ackBadCRC, want: ErrChecksumMismatch},
+		{name: "no_rejection", op: opP2P, ack: ackOK, want: io.EOF},
+		{name: "caller_canceled", op: opP2P, cancel: true, want: context.Canceled},
+		{name: "exchange_closed", op: opP2P, closeExchange: true, want: ErrExchangeClosed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			peer, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			addrs := []string{"127.0.0.1:0", peer.Addr().String()}
+			if test.op == opAllToAll {
+				// A third, unreachable peer must stop dialing on EOF
+				// without interrupting the second peer's rejection.
+				addrs = append(addrs, "127.0.0.1:0")
+			}
+			ex, err := NewTCPExchange(0, addrs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ex.Close()
+			deadline := time.Now().Add(5 * time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				if test.op == opP2P {
+					_, err = ex.P2PExchange(ctx, 0, 1, []byte("payload"))
+				} else {
+					_, err = ex.AllToAll(ctx, 0, [][]byte{nil, []byte("payload"), nil})
+				}
+				done <- err
+			}()
+
+			peer.(*net.TCPListener).SetDeadline(deadline)
+			conn, err := peer.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(deadline)
+			if _, _, _, _, _, err := readWireFrame(conn, DefaultMaxFrameBytes); err != nil {
+				t.Fatal(err)
+			}
+
+			// A peer rejecting our frame can cancel its own send before
+			// writing a header. Wait for the receiver to process that EOF
+			// before delivering the rejection on the original connection.
+			reverse, err := net.DialTimeout("tcp", ex.Addr(), time.Until(deadline))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reverse.Close()
+			reverse.SetDeadline(deadline)
+			if err := reverse.(*net.TCPConn).CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.Copy(io.Discard, reverse); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case test.cancel:
+				cancel()
+			case test.closeExchange:
+				if err := ex.Close(); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if _, err := conn.Write([]byte{test.ack}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = <-done
+			if !errors.Is(err, test.want) || !errors.Is(err, io.EOF) {
+				t.Fatalf("exchange error = %v, want %v and reverse EOF", err, test.want)
+			}
+			if test.want == io.EOF && (errors.Is(err, ErrFrameTooLarge) || errors.Is(err, ErrChecksumMismatch)) {
+				t.Fatalf("unexpected rejection after ackOK: %v", err)
+			}
+		})
 	}
 }
 
