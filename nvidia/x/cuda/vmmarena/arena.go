@@ -3,6 +3,7 @@ package vmmarena
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"sync"
 
@@ -15,8 +16,9 @@ const DefaultReserveBytes uint64 = 16 << 40
 
 // Backend abstracts CUDA VMM driver calls so [Arena] can be tested on hosts
 // without a GPU. Custom backends must support retries after a failed
-// Deallocate, ReleaseReserve or optional Close. Wrappers must preserve
-// errors from these operations so the arena can recover cleanup progress.
+// Deallocate, ReleaseReserve or optional Close. Wrappers must forward
+// [io.Closer] when present and preserve errors from these operations so
+// the arena can recover cleanup progress.
 type Backend interface {
 	Granularity() (uint64, error)
 	Reserve(totalBytes uint64) (driver.DevicePtr, error)
@@ -30,6 +32,10 @@ type Backend interface {
 // gpuDirectRDMACapable enabled and opportunistic CU_MEM_HANDLE_TYPE_FABRIC
 // probing. It returns an error wrapping [cuda.ErrUnsupported] on non-Linux
 // hosts or devices that do not support CUDA VMM.
+//
+// Every non-nil backend implements [io.Closer]. Close it unless ownership
+// passes to an arena in [New]. If DefaultBackend returns both a backend
+// and an error, only Close is valid, to retry releasing the device.
 func DefaultBackend(device int) (Backend, error) {
 	return defaultBackend(device)
 }
@@ -78,9 +84,10 @@ type Arena struct {
 }
 
 // New reserves a virtual address range of at least totalBytes (rounded up to
-// backend.Granularity()) and returns a new [Arena]. If cleanup of a failed
-// reservation is incomplete, New returns an arena and an error. Call
-// [Arena.Close] on every non-nil arena.
+// backend.Granularity()) and returns a new [Arena]. A non-nil arena takes
+// ownership of backend. If cleanup of a failed reservation is incomplete,
+// New returns an arena and an error. Call [Arena.Close] on every non-nil
+// arena. If the arena is nil, the caller still owns backend.
 func New(totalBytes uint64, backend Backend) (*Arena, error) {
 	if totalBytes == 0 {
 		return nil, errors.New("vmmarena: totalBytes must be > 0")
@@ -119,7 +126,8 @@ func New(totalBytes uint64, backend Backend) (*Arena, error) {
 	a.cond = sync.NewCond(&a.mu)
 	if err == nil && uint64(base) > math.MaxUint64-rounded {
 		err = fmt.Errorf("vmmarena: reservation [0x%x, +%d) overflows uint64", uint64(base), rounded)
-		if closeErr := a.Close(); closeErr != nil {
+		a.closed = true
+		if closeErr := a.releaseReserve(); closeErr != nil {
 			return a, errors.Join(err, closeErr)
 		}
 		return nil, err
@@ -373,8 +381,8 @@ func (a *Arena) Close() error {
 	return err
 }
 
-// Only the closing goroutine may release the reservation and backend.
-func (a *Arena) closeBackend() error {
+// releaseReserve can run during construction or exclusive teardown.
+func (a *Arena) releaseReserve() error {
 	if !a.reserveReleased {
 		err := a.backend.ReleaseReserve(a.base, a.totalBytes)
 		a.reserveReleased, _ = cleanupProgress(err)
@@ -382,7 +390,14 @@ func (a *Arena) closeBackend() error {
 			return fmt.Errorf("vmmarena: close release reserve 0x%x: %w", uint64(a.base), err)
 		}
 	}
-	if c, ok := a.backend.(interface{ Close() error }); ok {
+	return nil
+}
+
+func (a *Arena) closeBackend() error {
+	if err := a.releaseReserve(); err != nil {
+		return err
+	}
+	if c, ok := a.backend.(io.Closer); ok {
 		if err := c.Close(); err != nil {
 			return fmt.Errorf("vmmarena: close backend: %w", err)
 		}

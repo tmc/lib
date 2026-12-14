@@ -2,11 +2,13 @@ package vmmarena_test
 
 import (
 	"errors"
+	"io"
 	"os"
 	"syscall"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/vmmarena"
 )
@@ -23,6 +25,15 @@ func TestVMMArenaDMABufNative(t *testing.T) {
 	requireNativeVMMGate(t)
 
 	backend, err := vmmarena.DefaultBackend(0)
+	if backend == nil {
+		t.Fatalf("DefaultBackend(0): %v", err)
+	}
+	owner := backend.(io.Closer)
+	t.Cleanup(func() {
+		if err := owner.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
 	if err != nil {
 		t.Fatalf("DefaultBackend(0): %v", err)
 	}
@@ -31,14 +42,12 @@ func TestVMMArenaDMABufNative(t *testing.T) {
 		t.Fatalf("Granularity: %v", err)
 	}
 	arena, err := vmmarena.New(4*gran, backend)
-	if err != nil {
-		t.Fatalf("New: %v", errors.Join(err, arena.Close()))
+	if arena != nil {
+		owner = arena
 	}
-	defer func() {
-		if err := arena.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	}()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 
 	p1, err := arena.Alloc(gran)
 	if err != nil {
@@ -48,7 +57,9 @@ func TestVMMArenaDMABufNative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportDMABuf(single): %v", err)
 	}
-	_ = syscall.Close(fd)
+	if err := syscall.Close(fd); err != nil {
+		t.Errorf("close dma-buf: %v", err)
+	}
 
 	if err := arena.Free(p1); err != nil {
 		t.Fatalf("Free(p1): %v", err)
@@ -58,29 +69,37 @@ func TestVMMArenaDMABufNative(t *testing.T) {
 func TestDiscoverAllocationsNative(t *testing.T) {
 	requireNativeVMMGate(t)
 
-	if _, err := vmmarena.DefaultBackend(0); err != nil {
-		t.Fatalf("DefaultBackend(0): %v", err)
-	}
-	ptr1, err := driver.MemAllocBytes(4096)
+	dev, err := cuda.NewDevice(0)
 	if err != nil {
-		t.Fatalf("MemAllocBytes 1: %v", err)
+		t.Fatal(err)
 	}
-	defer func() { _ = ptr1.Free() }()
+	t.Cleanup(func() {
+		if err := dev.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	err = dev.WithContext(func() (err error) {
+		ptr1, err := driver.MemAllocBytes(4096)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, ptr1.Free()) }()
+		ptr2, err := driver.MemAllocBytes(4096)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, ptr2.Free()) }()
 
-	ptr2, err := driver.MemAllocBytes(4096)
-	if err != nil {
-		t.Fatalf("MemAllocBytes 2: %v", err)
-	}
-	defer func() { _ = ptr2.Free() }()
-
-	allocs, err := vmmarena.DiscoverAllocations(vmmarena.DefaultAddressRangeProber(), []vmmarena.Range{
-		{Name: "a", Base: ptr1, Size: 4096},
-		{Name: "b", Base: ptr2, Size: 4096},
+		allocs, err := vmmarena.DiscoverAllocations(vmmarena.DefaultAddressRangeProber(), []vmmarena.Range{
+			{Name: "a", Base: ptr1, Size: 4096},
+			{Name: "b", Base: ptr2, Size: 4096},
+		})
+		if err == nil && len(allocs) != 2 {
+			t.Errorf("len(allocs) = %d, want 2", len(allocs))
+		}
+		return err
 	})
 	if err != nil {
-		t.Fatalf("DiscoverAllocations: %v", err)
-	}
-	if len(allocs) != 2 {
-		t.Fatalf("len(allocs) = %d, want 2", len(allocs))
+		t.Fatal(err)
 	}
 }

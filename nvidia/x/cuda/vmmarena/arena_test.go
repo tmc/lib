@@ -54,6 +54,33 @@ func TestRejectWrappingReservation(t *testing.T) {
 	}
 }
 
+func TestNewLeavesBackendWithCaller(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		fail         func(*fakeBackend)
+		wantReleases int
+	}{
+		{"granularity", func(b *fakeBackend) { b.granErr = errors.New("query") }, 0},
+		{"reserve", func(b *fakeBackend) { b.reserveErr = errors.New("reserve") }, 0},
+		{"overflow", func(b *fakeBackend) { b.reserveBase = math.MaxUint64 - 4095 }, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b := newFakeBackend(4096)
+			tt.fail(b)
+			a, err := New(8192, b)
+			if a != nil || err == nil {
+				t.Fatalf("New = %v, %v, want nil arena and error", a, err)
+			}
+			if len(b.released) != tt.wantReleases || b.closeCalls != 0 {
+				t.Fatalf("releases = %v, backend closes = %d", b.released, b.closeCalls)
+			}
+			if err := b.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestExportRequiresFullMapping(t *testing.T) {
 	for _, tt := range []struct {
 		name string

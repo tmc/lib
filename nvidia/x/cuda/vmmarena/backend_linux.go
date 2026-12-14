@@ -37,16 +37,20 @@ func defaultBackend(device int) (Backend, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vmmarena: open cuda device %d: %w", device, err)
 	}
+	fail := func(err error) (Backend, error) {
+		if closeErr := cdev.Close(); closeErr != nil {
+			return &cudaBackend{dev: cdev}, errors.Join(err, fmt.Errorf("vmmarena: close device: %w", closeErr))
+		}
+		return nil, err
+	}
 	raw := cdev.Raw()
 
 	vmmSupp, err := raw.Attribute(driver.DevAttrVirtualMemoryManagementSupported)
 	if err != nil {
-		_ = cdev.Close()
-		return nil, fmt.Errorf("vmmarena: query VMM attribute on device %d: %w", device, err)
+		return fail(fmt.Errorf("vmmarena: query VMM attribute on device %d: %w", device, err))
 	}
 	if vmmSupp == 0 {
-		_ = cdev.Close()
-		return nil, fmt.Errorf("vmmarena: device %d VMM: %w", device, cuda.ErrUnsupported)
+		return fail(fmt.Errorf("vmmarena: device %d VMM: %w", device, cuda.ErrUnsupported))
 	}
 
 	b := &cudaBackend{
@@ -73,12 +77,10 @@ func defaultBackend(device int) (Backend, error) {
 		return err
 	})
 	if err != nil {
-		_ = cdev.Close()
-		return nil, fmt.Errorf("vmmarena: cuMemGetAllocationGranularity: %w", err)
+		return fail(fmt.Errorf("vmmarena: cuMemGetAllocationGranularity: %w", err))
 	}
 	if gran == 0 {
-		_ = cdev.Close()
-		return nil, errors.New("vmmarena: cuMemGetAllocationGranularity returned 0")
+		return fail(errors.New("vmmarena: cuMemGetAllocationGranularity returned 0"))
 	}
 	b.granularity = uint64(gran)
 	return b, nil

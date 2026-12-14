@@ -22,21 +22,26 @@
 //
 // Basic usage:
 //
-//	backend, err := vmmarena.DefaultBackend(0)
-//	if err != nil {
-//		log.Fatal(err)
+//	func useArena() (err error) {
+//		backend, err := vmmarena.DefaultBackend(0)
+//		if backend == nil {
+//			return err
+//		}
+//		owner := backend.(io.Closer)
+//		defer func() { err = errors.Join(err, owner.Close()) }()
+//		if err != nil {
+//			return err
+//		}
+//		arena, err := vmmarena.New(1<<30, backend)
+//		if arena != nil {
+//			owner = arena
+//		}
+//		if err != nil {
+//			return err
+//		}
+//		_, err = arena.Alloc(4 << 20)
+//		return err
 //	}
-//	arena, err := vmmarena.New(1<<30, backend)
-//	if err != nil {
-//		log.Fatal(errors.Join(err, arena.Close()))
-//	}
-//	defer arena.Close()
-//
-//	ptr, err := arena.Alloc(4 << 20)
-//	if err != nil {
-//		log.Fatal(err)
-//	}
-//	_ = ptr
 //
 // This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
 // Its API may change or be removed in patch releases.
