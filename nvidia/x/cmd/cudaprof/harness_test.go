@@ -60,8 +60,28 @@ func TestCampaignPreflightRefuses(t *testing.T) {
 			o.harness.agentRevision = func(string) (string, error) { return "", nil }
 		}, `agent revision ""`},
 		{"undefined symbol", func(t *testing.T, o *campaignOptions) {
+			// Preflight resolves symlinks. The host's true may resolve to
+			// a multicall binary, so give the target its own executable.
+			target := filepath.Join(t.TempDir(), "target")
+			if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			target, err := filepath.EvalSymlinks(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.commands[1][0] = target
+			o.harness = testHarness(t, o.agent, o.self, o.commands[0][0], target)
+			o.manifest = o.harness.manifest
+			calls := 0
+			t.Cleanup(func() {
+				if calls != 1 {
+					t.Errorf("ldd checks for target = %d, want 1", calls)
+				}
+			})
 			o.harness.ldd = func(path string, _ []string) ([]string, bool, error) {
-				if filepath.Base(path) == "true" {
+				if path == target {
+					calls++
 					return []string{"undefined symbol: cuGraphNodeGetToolsId\t(" + path + ")"}, false, nil
 				}
 				return nil, false, nil
