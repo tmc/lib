@@ -19,7 +19,8 @@ type ReadHandle interface {
 }
 
 // Registration represents a local memory registration returned by
-// [Engine.Register]. Calling Unregister releases the underlying registration.
+// [Engine.Register]. The runner calls Unregister once for each non-nil
+// registration, including a partial registration returned with an error.
 type Registration interface {
 	Unregister() error
 }

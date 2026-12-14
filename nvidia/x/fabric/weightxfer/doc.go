@@ -14,8 +14,8 @@
 // after all batches complete and before returning success or verifying
 // [weightipc.PositionChecksum] digests. Data-plane health is non-latching: a
 // transient failure marks [Runner.Healthy] false, an empty batch does not
-// clear it, and a subsequent non-empty completed and synchronized batch
-// restores [Runner.Healthy] to true.
+// clear it, and a subsequent successful non-empty Await or Transfer restores
+// health after all verification and cleanup.
 //
 // Concrete hardware fabric backends ("nvlshm", "ncclx-gin", "nvshmem") are not
 // yet measured on target GPUs; [DefaultEngine] returns an error wrapping

@@ -103,12 +103,14 @@ type fakeEngine struct {
 	events         []string
 	regCalls       []regCall
 
-	registerFn   func(call int, regions []vmmarena.Range, memType weightipc.MemType, device int) error
-	postReadFn   func(call int, peer string, ranges []weightipc.TransferRange) ([]pollStep, error)
-	syncErr      error
-	disconnectFn func() error
-	postCalls    int
-	regCallCount int
+	registerFn     func(call int, regions []vmmarena.Range, memType weightipc.MemType, device int) error
+	postReadFn     func(call int, peer string, ranges []weightipc.TransferRange) ([]pollStep, error)
+	unregisterErrs map[int]error
+	releaseErrs    map[int]error
+	syncErr        error
+	disconnectFn   func() error
+	postCalls      int
+	regCallCount   int
 }
 
 func (e *fakeEngine) recordEvent(ev string) {
@@ -139,7 +141,7 @@ func (e *fakeEngine) Register(regions []vmmarena.Range, memType weightipc.MemTyp
 	e.activeRegs++
 	e.events = append(e.events, fmt.Sprintf("register:%d", id))
 	e.mu.Unlock()
-	return &fakeReg{id: id, engine: e}, nil
+	return &fakeReg{id: id, engine: e, err: e.unregisterErrs[call]}, nil
 }
 
 func (e *fakeEngine) PostRead(_ context.Context, remotePeer string, ranges []weightipc.TransferRange) (weightxfer.ReadHandle, error) {
@@ -167,7 +169,7 @@ func (e *fakeEngine) PostRead(_ context.Context, remotePeer string, ranges []wei
 	e.activeHandles++
 	e.events = append(e.events, fmt.Sprintf("post:%d", id))
 	e.mu.Unlock()
-	return &fakeHandle{id: id, engine: e, steps: steps}, nil
+	return &fakeHandle{id: id, engine: e, steps: steps, releaseErr: e.releaseErrs[call]}, nil
 }
 
 func (e *fakeEngine) SyncDevice(device int) error {

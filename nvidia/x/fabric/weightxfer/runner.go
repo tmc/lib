@@ -67,8 +67,9 @@ type TransferOptions struct {
 	Blocks []vmmarena.SegmentBlock
 
 	// ExpectedChecksums optionally maps tensor names to expected
-	// [weightipc.PositionChecksum] values. Verification runs only after all
-	// batches complete and the post-RDMA device sync succeeds.
+	// [weightipc.PositionChecksum] values. Each key must be non-empty and
+	// name exactly one positive-size range. A subset is allowed.
+	// Verification runs after all batches complete and device sync succeeds.
 	ExpectedChecksums map[string]uint32
 
 	// Reader opens local destination bytes for [weightipc.PositionChecksum]
@@ -83,7 +84,7 @@ type TransferResult struct {
 	NumBatches         int
 	Coalesced          bool
 	RetriedUncoalesced bool
-	VerifiedTensors    int
+	VerifiedTensors    int // Number of checksums requested and verified.
 	Duration           time.Duration
 }
 
@@ -136,8 +137,8 @@ func NewRunner(engine Engine, device int, opts ...RunnerOption) (*Runner, error)
 }
 
 // Healthy reports whether the runner is initialized and has no unrecovered
-// data-plane error. Health is non-latching: a subsequent non-empty completed
-// and synchronized batch clears any earlier failure.
+// data-plane error. A successful non-empty Await or Transfer clears any
+// earlier failure after verification and cleanup are complete.
 func (r *Runner) Healthy() bool {
 	if r == nil || r.engine == nil {
 		return false
@@ -192,26 +193,28 @@ func (r *Runner) RegisterRegions(regions []vmmarena.Range, memType weightipc.Mem
 }
 
 func (r *Runner) registerOne(orig []vmmarena.Range, memType weightipc.MemType, device int, blocks []vmmarena.SegmentBlock) (reg Registration, coalesced bool, retried bool, err error) {
+	regions := orig
 	if len(blocks) > 0 && memType == weightipc.MemTypeVRAM {
-		merged, didCoalesce := vmmarena.CoalesceRegions(orig, blocks)
-		reg, err = r.engine.Register(merged, memType, device)
-		if err == nil {
-			return reg, didCoalesce, false, nil
-		}
-		if didCoalesce {
-			reg, retryErr := r.engine.Register(orig, memType, device)
-			if retryErr == nil {
-				return reg, false, true, nil
-			}
-			return nil, false, false, fmt.Errorf("weightxfer: register coalesced failed (%w) and uncoalesced retry failed: %w", err, retryErr)
-		}
-		return nil, false, false, fmt.Errorf("weightxfer: register regions: %w", err)
+		regions, coalesced = vmmarena.CoalesceRegions(orig, blocks)
 	}
-	reg, err = r.engine.Register(orig, memType, device)
-	if err != nil {
-		return nil, false, false, fmt.Errorf("weightxfer: register regions: %w", err)
+	reg, err = r.engine.Register(regions, memType, device)
+	if err == nil {
+		return reg, coalesced, false, nil
 	}
-	return reg, false, false, nil
+	err = fmt.Errorf("weightxfer: register regions: %w", err)
+	// Release a partial registration before attempting the same regions again.
+	if cleanupErr := unregisterReverse([]Registration{reg}); cleanupErr != nil {
+		return nil, false, false, errors.Join(err, cleanupErr)
+	}
+	if !coalesced {
+		return nil, false, false, err
+	}
+	reg, retryErr := r.engine.Register(orig, memType, device)
+	if retryErr != nil {
+		retryErr = fmt.Errorf("weightxfer: uncoalesced retry failed: %w", retryErr)
+		return nil, false, false, errors.Join(err, retryErr, unregisterReverse([]Registration{reg}))
+	}
+	return reg, false, true, nil
 }
 
 // Post initiates one batched one-sided READ from remotePeer without waiting
@@ -227,6 +230,16 @@ func (r *Runner) Post(ctx context.Context, remotePeer string, ranges []weightipc
 	if remotePeer == "" {
 		return nil, errors.New("weightxfer: remote peer must not be empty")
 	}
+	p, err := r.post(ctx, remotePeer, ranges)
+	if err != nil {
+		r.setLastError(err)
+	}
+	return p, err
+}
+
+// Transfer uses post and await directly so it can publish health once,
+// after unregistering its local regions.
+func (r *Runner) post(ctx context.Context, remotePeer string, ranges []weightipc.TransferRange) (*PostedRead, error) {
 	active := make([]weightipc.TransferRange, 0, len(ranges))
 	var totalBytes int64
 	for _, tr := range ranges {
@@ -240,23 +253,22 @@ func (r *Runner) Post(ctx context.Context, remotePeer string, ranges []weightipc
 		return nil, nil
 	}
 	if err := ctx.Err(); err != nil {
-		r.setLastError(err)
 		return nil, fmt.Errorf("weightxfer: post read to %q: %w", remotePeer, err)
 	}
 
 	postedAt := time.Now()
 	handle, err := r.engine.PostRead(ctx, remotePeer, active)
 	if err != nil {
+		err = fmt.Errorf("weightxfer: post read to %q: %w", remotePeer, err)
 		if handle != nil {
-			_ = handle.Release()
+			if releaseErr := handle.Release(); releaseErr != nil {
+				err = errors.Join(err, fmt.Errorf("weightxfer: release read from %q: %w", remotePeer, releaseErr))
+			}
 		}
-		r.setLastError(err)
-		return nil, fmt.Errorf("weightxfer: post read to %q: %w", remotePeer, err)
+		return nil, err
 	}
 	if handle == nil {
-		err := fmt.Errorf("weightxfer: engine returned nil handle for peer %q", remotePeer)
-		r.setLastError(err)
-		return nil, err
+		return nil, fmt.Errorf("weightxfer: engine returned nil handle for peer %q", remotePeer)
 	}
 	return &PostedRead{
 		RemotePeer: remotePeer,
@@ -271,7 +283,7 @@ func (r *Runner) Post(ctx context.Context, remotePeer string, ranges []weightipc
 // fails, or ctx is canceled. Every handle is released before Await returns,
 // regardless of outcome.
 //
-// When at least one batch completes and the engine implements [DeviceSyncer],
+// When all batches complete and the engine implements [DeviceSyncer],
 // Await synchronizes the runner's device once before clearing any prior
 // data-plane error and returning. Passing no non-nil batches is a no-op that
 // does not clear a prior data-plane error.
@@ -288,54 +300,22 @@ func (r *Runner) Await(ctx context.Context, posted []*PostedRead) (totalBytes in
 	if len(batches) == 0 {
 		return 0, 0, 0, nil
 	}
+	totalBytes, numRanges, dur, err = r.await(ctx, batches)
+	r.setLastError(err)
+	return totalBytes, numRanges, dur, err
+}
 
-	defer releaseAll(batches)
-
-	pending := slices.Clone(batches)
-	for len(pending) > 0 {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			r.setLastError(ctxErr)
-			return 0, 0, 0, fmt.Errorf("weightxfer: await read batches: %w", ctxErr)
-		}
-		stillPending := pending[:0]
-		for _, b := range pending {
-			done, pollErr := b.poll()
-			if pollErr != nil {
-				r.setLastError(pollErr)
-				return 0, 0, 0, fmt.Errorf("weightxfer: poll read from %q: %w", b.RemotePeer, pollErr)
-			}
-			if !done {
-				stillPending = append(stillPending, b)
-			}
-		}
-		if len(stillPending) == len(pending) {
-			timer := time.NewTimer(r.pollInterval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				ctxErr := ctx.Err()
-				r.setLastError(ctxErr)
-				return 0, 0, 0, fmt.Errorf("weightxfer: await read batches: %w", ctxErr)
-			case <-timer.C:
-			}
-		}
-		pending = stillPending
-	}
-
-	relErr := releaseAll(batches)
-
-	if syncer, ok := r.engine.(DeviceSyncer); ok {
+func (r *Runner) await(ctx context.Context, batches []*PostedRead) (totalBytes int64, numRanges int, dur time.Duration, err error) {
+	complete, err := r.poll(ctx, batches)
+	// Completed reads require synchronization even if a release failed.
+	if syncer, ok := r.engine.(DeviceSyncer); ok && complete {
 		if syncErr := syncer.SyncDevice(r.device); syncErr != nil {
-			r.setLastError(syncErr)
-			return 0, 0, 0, fmt.Errorf("weightxfer: sync device %d: %w", r.device, syncErr)
+			err = errors.Join(err, fmt.Errorf("weightxfer: sync device %d: %w", r.device, syncErr))
 		}
 	}
-	if relErr != nil {
-		r.setLastError(relErr)
-		return 0, 0, 0, fmt.Errorf("weightxfer: release read handle: %w", relErr)
+	if err != nil {
+		return 0, 0, 0, err
 	}
-
-	r.setLastError(nil)
 
 	earliest := batches[0].PostedAt
 	for _, b := range batches {
@@ -349,6 +329,43 @@ func (r *Runner) Await(ctx context.Context, posted []*PostedRead) (totalBytes in
 	return totalBytes, numRanges, dur, nil
 }
 
+func (r *Runner) poll(ctx context.Context, batches []*PostedRead) (complete bool, err error) {
+	defer func() {
+		if releaseErr := releaseAll(batches); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
+	}()
+
+	pending := slices.Clone(batches)
+	for len(pending) > 0 {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, fmt.Errorf("weightxfer: await read batches: %w", ctxErr)
+		}
+		stillPending := pending[:0]
+		for _, b := range pending {
+			done, pollErr := b.poll()
+			if pollErr != nil {
+				return false, fmt.Errorf("weightxfer: poll read from %q: %w", b.RemotePeer, pollErr)
+			}
+			if !done {
+				stillPending = append(stillPending, b)
+			}
+		}
+		if len(stillPending) == len(pending) {
+			timer := time.NewTimer(r.pollInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return false, fmt.Errorf("weightxfer: await read batches: %w", ctx.Err())
+			case <-timer.C:
+			}
+		}
+		pending = stillPending
+	}
+
+	return true, nil
+}
+
 // Transfer executes all positive-size groups in plan from remotePeer.
 //
 // Local destination regions are grouped by (LocalMemType, LocalDev), optionally
@@ -356,9 +373,10 @@ func (r *Runner) Await(ctx context.Context, posted []*PostedRead) (totalBytes in
 // retry on registration error), registered for the duration of the transfer,
 // and unregistered in reverse order before Transfer returns. If posting a
 // later group fails, all previously posted handles are released before
-// returning. When opts.ExpectedChecksums is non-empty, each named tensor is
-// verified with [weightipc.PositionChecksum] after the post-RDMA device sync.
-func (r *Runner) Transfer(ctx context.Context, remotePeer string, plan *weightipc.TransferPlan, opts TransferOptions) (*TransferResult, error) {
+// returning. Transfer validates checksum names before registration and
+// verifies the requested tensors after the post-RDMA device sync.
+// Cleanup errors are joined with any transfer error.
+func (r *Runner) Transfer(ctx context.Context, remotePeer string, plan *weightipc.TransferPlan, opts TransferOptions) (result *TransferResult, err error) {
 	if r == nil || r.engine == nil {
 		return nil, errors.New("weightxfer: runner is not initialized")
 	}
@@ -419,6 +437,10 @@ func (r *Runner) Transfer(ctx context.Context, remotePeer string, plan *weightip
 		}
 	}
 
+	checks, err := checksumRanges(batches, opts.ExpectedChecksums)
+	if err != nil {
+		return nil, err
+	}
 	if len(batches) == 0 {
 		return &TransferResult{}, nil
 	}
@@ -432,7 +454,11 @@ func (r *Runner) Transfer(ctx context.Context, remotePeer string, plan *weightip
 
 	regs := make([]Registration, 0, len(localKeys))
 	defer func() {
-		_ = unregisterReverse(regs)
+		if cleanupErr := unregisterReverse(regs); cleanupErr != nil {
+			result = nil
+			err = errors.Join(err, cleanupErr)
+		}
+		r.setLastError(err)
 	}()
 
 	var anyCoalesced bool
@@ -441,7 +467,6 @@ func (r *Runner) Transfer(ctx context.Context, remotePeer string, plan *weightip
 		orig := dedupeRanges(localByKey[lk])
 		reg, coalesced, retried, err := r.registerOne(orig, lk.memType, lk.dev, opts.Blocks)
 		if err != nil {
-			r.setLastError(err)
 			return nil, err
 		}
 		if reg != nil {
@@ -457,58 +482,23 @@ func (r *Runner) Transfer(ctx context.Context, remotePeer string, plan *weightip
 
 	posted := make([]*PostedRead, 0, len(batches))
 	for _, batch := range batches {
-		p, err := r.Post(ctx, remotePeer, batch)
+		p, err := r.post(ctx, remotePeer, batch)
 		if err != nil {
-			_ = releaseAll(posted)
-			return nil, err
+			return nil, errors.Join(err, releaseAll(posted))
 		}
 		if p != nil {
 			posted = append(posted, p)
 		}
 	}
 
-	totalBytes, numRanges, dur, err := r.Await(ctx, posted)
+	totalBytes, numRanges, dur, err := r.await(ctx, posted)
 	if err != nil {
 		return nil, err
 	}
 
-	verified := 0
-	if len(opts.ExpectedChecksums) > 0 {
-		for _, batch := range batches {
-			for _, tr := range batch {
-				expected, ok := opts.ExpectedChecksums[tr.Name]
-				if !ok {
-					continue
-				}
-				rc, openErr := opts.Reader(tr)
-				if openErr != nil {
-					err := fmt.Errorf("weightxfer: open checksum reader for %q: %w", tr.Name, openErr)
-					r.setLastError(err)
-					return nil, err
-				}
-				got, sumErr := weightipc.PositionChecksum(rc)
-				closeErr := rc.Close()
-				if sumErr != nil {
-					err := fmt.Errorf("weightxfer: checksum %q: %w", tr.Name, sumErr)
-					r.setLastError(err)
-					return nil, err
-				}
-				if closeErr != nil {
-					err := fmt.Errorf("weightxfer: close checksum reader for %q: %w", tr.Name, closeErr)
-					r.setLastError(err)
-					return nil, err
-				}
-				if got != expected {
-					cmErr := &ChecksumMismatchError{
-						TensorName: tr.Name,
-						Expected:   expected,
-						Got:        got,
-					}
-					r.setLastError(cmErr)
-					return nil, cmErr
-				}
-				verified++
-			}
+	for _, tr := range checks {
+		if err := verifyChecksum(tr, opts.ExpectedChecksums[tr.Name], opts.Reader); err != nil {
+			return nil, err
 		}
 	}
 
@@ -518,9 +508,68 @@ func (r *Runner) Transfer(ctx context.Context, remotePeer string, plan *weightip
 		NumBatches:         len(posted),
 		Coalesced:          anyCoalesced,
 		RetriedUncoalesced: anyRetried,
-		VerifiedTensors:    verified,
+		VerifiedTensors:    len(checks),
 		Duration:           dur,
 	}, nil
+}
+
+func checksumRanges(batches [][]weightipc.TransferRange, expected map[string]uint32) ([]weightipc.TransferRange, error) {
+	if len(expected) == 0 {
+		return nil, nil
+	}
+	if _, ok := expected[""]; ok {
+		return nil, errors.New("weightxfer: checksum tensor name must not be empty")
+	}
+	seen := make(map[string]bool)
+	var checks []weightipc.TransferRange
+	for _, batch := range batches {
+		for _, tr := range batch {
+			if _, ok := expected[tr.Name]; !ok {
+				continue
+			}
+			if seen[tr.Name] {
+				return nil, fmt.Errorf("weightxfer: multiple active ranges for checksum tensor %q", tr.Name)
+			}
+			seen[tr.Name] = true
+			checks = append(checks, tr)
+		}
+	}
+	if len(checks) != len(expected) {
+		var missing []string
+		for name := range expected {
+			if !seen[name] {
+				missing = append(missing, name)
+			}
+		}
+		slices.Sort(missing)
+		return nil, fmt.Errorf("weightxfer: no active range for checksum tensors %q", missing)
+	}
+	return checks, nil
+}
+
+func verifyChecksum(tr weightipc.TransferRange, expected uint32, reader RangeReader) (err error) {
+	rc, err := reader(tr)
+	if rc != nil {
+		defer func() {
+			if closeErr := rc.Close(); closeErr != nil {
+				err = errors.Join(err, fmt.Errorf("weightxfer: close checksum reader for %q: %w", tr.Name, closeErr))
+			}
+		}()
+	}
+	if err != nil {
+		return fmt.Errorf("weightxfer: open checksum reader for %q: %w", tr.Name, err)
+	}
+	if rc == nil {
+		return fmt.Errorf("weightxfer: nil checksum reader for %q", tr.Name)
+	}
+	got, err := weightipc.PositionChecksum(rc)
+	if err != nil {
+		return fmt.Errorf("weightxfer: checksum %q: %w", tr.Name, err)
+	}
+	if got != expected {
+		return &ChecksumMismatchError{TensorName: tr.Name, Expected: expected, Got: got}
+	}
+	return nil
 }
 
 // Close disconnects remote peers (when the engine implements
@@ -548,13 +597,13 @@ func (r *Runner) Close() error {
 }
 
 func releaseAll(batches []*PostedRead) error {
-	var firstErr error
+	var errs []error
 	for _, b := range batches {
-		if err := b.Release(); err != nil && firstErr == nil {
-			firstErr = err
+		if err := b.Release(); err != nil {
+			errs = append(errs, fmt.Errorf("weightxfer: release read from %q: %w", b.RemotePeer, err))
 		}
 	}
-	return firstErr
+	return errors.Join(errs...)
 }
 
 func unregisterReverse(regs []Registration) error {
