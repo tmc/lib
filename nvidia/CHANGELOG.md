@@ -4,6 +4,59 @@ All notable changes to `github.com/tmc/lib/nvidia` are documented in this file.
 Versioning and compatibility rules are defined in [VERSIONING.md](VERSIONING.md)
 and [doc.go](doc.go).
 
+## v0.1.4
+
+Host-verified correctness, locking, CI hardening, and new profiling/hotswap/training
+capabilities for `github.com/tmc/lib/nvidia` (zero public API changes across the
+36 generated binding packages; `gdrcopy` regenerated for 0 alloc/op copies).
+
+### Correctness, locking & memory safety
+
+- Hardened `x/obs/diag` (`cmp_cudacmp`) and `x/host/timing` (`trial`) to require
+  non-empty equal output digests across all measured and control rounds in exact
+  mode, run custom validators on controls, and keep drift-floor checks distinct
+  from statistical validity.
+- Coordinated host-exclusive and per-device leases in `x/cuda/lock` via a shared
+  host-scope lock so `WithHostExclusive()` and `WithDevices`/`CUDA_VISIBLE_DEVICES`
+  mutually exclude across processes, and updated `x/cuda/cudatest.CheckDeviceIdle`
+  to resolve devices by CUDA UUID or validated PCI bus ID (returning
+  `IdleUnverified` on lookup failure).
+- Fixed `x/cuda` `registerHost` and `x/cuda/mmap.MappedFile` to retain cleanup
+  ownership (exposing a retryable `io.Closer` via `errors.As`) when post-register
+  context restoration or rollback fails, and invalidated closed slice aliases.
+- Hardened `x/cuda/vmmarena` DMA-BUF exports to validate full contiguous mapped
+  coverage, exclude concurrent `Free`, and track per-stage teardown for safe
+  retries.
+- Updated `x/fabric/weightxfer` to validate requested checksum tensor names
+  before posting and join unregister/cleanup errors into `Transfer`.
+
+### Profiling, hotswap, fuzztape & training stack
+
+- Added `x/obs/cudaprof/sasslint` (static PTX/SASS linter + 0-spill gate),
+  `x/obs/cudaprof/limiter` (`l2_miss_proxy` cross-check and occupancy/grid
+  facts), `x/obs/diag/obsmodel` ceilings/8-phase SOL/BW roofline + SVG compare,
+  and `x/cmd/cudaprof` `ceiling`/`roofline` commands.
+- Added `x/compile/hotswap` `PushPTX`, `PushCubin`, fail-closed `VetCubinForSwap`,
+  and `DeriveContract` + `SASSLintTextAdmission` in `Module.Push`.
+- Added experimental `x/swepretrain` Go CUDA training stack (`qwen3`, `ptxlib`,
+  `score`, `data`, `ckpt`, `harness`, `tokenizer`, `cmd/{swepretrain,swescore,optloop}`).
+- Added `x/cmd/internal/kernelfuzz` `fuzztape` harnesses for `x/isa/devicetable`
+  and `x/isa/sass` (`DEVICETABLE_PTXAS_ORACLE=1`, `SASS_NVDISASM_ORACLE=1`).
+
+### Bindings, CI & packaging
+
+- Regenerated `gdrcopy` via `libgen` so both copy directions achieve 0 alloc/op
+  on Linux `amd64` and `arm64` (all 14 provenance hashes verified).
+- Fixed Linux CI setup and test failures across `.github/workflows/nvidia.yml`
+  (full tag history for `tag-immutability`, independent e-graph job), `hostgate`
+  (cgo-off cross-vet, worktree git-common-dir banlist resolution, expanded
+  `race/nvidia` set including `handoff`/`vmmarena`/`nvtx`, per-shard deadlines),
+  `hotswap`, `nn/{moe/ep,quant,spec/paralleldraft}`, `obs/internal/obsprofcore`,
+  `fabric/nvl72`, `cmd/cudaprof`, and `cmd/internal/emuconf`.
+- Updated `nvidia/x/cmd/go.mod` to require `github.com/tmc/lib/nvidia v0.1.3`
+  with Go-generated checksums for standalone `GOWORK=off -mod=readonly` builds
+  and pinned `nvidia/v0.1.3` in `scripts/tags.txt`.
+
 ## v0.1.3
 
 Host-verified portability, GPU locking, and concurrency/FFI release for
