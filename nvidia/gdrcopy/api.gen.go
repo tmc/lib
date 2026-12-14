@@ -518,15 +518,15 @@ func RuntimeGetVersion() (major, minor int32, err error) {
 //
 // [GPUDirect RDMA sync behavior]: https://docs.nvidia.com/cuda/gpudirect-rdma/index.html#sync-behavior
 func (mh MemHandle) CopyToMapping(mapDPtr MappedPtr, src []byte) error {
-	unlock, err := mh.checkCopy("gdr_copy_to_mapping", uintptr(mapDPtr), len(src))
-	if err != nil {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	if err := mh.checkCopyLocked("gdr_copy_to_mapping", uintptr(mapDPtr), len(src)); err != nil {
 		return err
 	}
-	defer unlock()
 	if len(src) == 0 {
 		return nil
 	}
-	err = toError("gdr_copy_to_mapping", fnCopyToMapping(mh, uintptr(mapDPtr), unsafe.Pointer(&src[0]), uint(len(src))))
+	err := toError("gdr_copy_to_mapping", fnCopyToMapping(mh, uintptr(mapDPtr), unsafe.Pointer(&src[0]), uint(len(src))))
 	runtime.KeepAlive(src)
 	return err
 }
@@ -535,52 +535,34 @@ func (mh MemHandle) CopyToMapping(mapDPtr MappedPtr, src []byte) error {
 // which must lie inside the mapping Map returned for mh. The same ordering
 // caveats as CopyToMapping apply.
 func (mh MemHandle) CopyFromMapping(dst []byte, mapDPtr MappedPtr) error {
-	unlock, err := mh.checkCopy("gdr_copy_from_mapping", uintptr(mapDPtr), len(dst))
-	if err != nil {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	if err := mh.checkCopyLocked("gdr_copy_from_mapping", uintptr(mapDPtr), len(dst)); err != nil {
 		return err
 	}
-	defer unlock()
 	if len(dst) == 0 {
 		return nil
 	}
-	err = toError("gdr_copy_from_mapping", fnCopyFromMapping(mh, unsafe.Pointer(&dst[0]), uintptr(mapDPtr), uint(len(dst))))
+	err := toError("gdr_copy_from_mapping", fnCopyFromMapping(mh, unsafe.Pointer(&dst[0]), uintptr(mapDPtr), uint(len(dst))))
 	runtime.KeepAlive(dst)
 	return err
 }
 
-// checkCopy rejects a copy the library would answer with a null dereference or
-// a write outside the mapping. gdr_copy_to_mapping and gdr_copy_from_mapping
-// take no gdr_t and check only that the handle is mapped; the range is the
-// caller's responsibility, and getting it wrong writes over whatever the
-// aperture is next to.
-//
-// On success it returns with stateMu read-locked and the returned func
-// releases it; the caller holds it across the copy so Unmap cannot run
-// concurrently. On error the lock is not held.
-func (mh MemHandle) checkCopy(symbol string, mapDPtr uintptr, n int) (func(), error) {
+// checkCopyLocked checks the range that libgdrapi leaves to the caller.
+// The caller holds stateMu for reading through the copy to exclude Unmap.
+func (mh MemHandle) checkCopyLocked(symbol string, mapDPtr uintptr, n int) error {
 	if mh == 0 {
-		return nil, ErrMemHandle
+		return ErrMemHandle
 	}
-	stateMu.RLock()
 	p := pins[mh]
-	var mapped bool
-	var va, size uintptr
-	if p != nil {
-		mapped, va, size = p.mapped, p.va, p.size
+	if p == nil || !p.mapped {
+		return ErrNotMapped
 	}
-	if !mapped {
-		stateMu.RUnlock()
-		return nil, ErrNotMapped
+	off := mapDPtr - p.va
+	if mapDPtr < p.va || off > p.size || uintptr(n) > p.size-off {
+		return ErrCopyRange
 	}
-	if mapDPtr < va || mapDPtr > va+size || uintptr(n) > va+size-mapDPtr {
-		stateMu.RUnlock()
-		return nil, ErrCopyRange
-	}
-	if err := checkLibSym(symbol); err != nil {
-		stateMu.RUnlock()
-		return nil, err
-	}
-	return stateMu.RUnlock, nil
+	return checkLibSym(symbol)
 }
 
 // MappingTypeString returns libgdrapi's own name for t. The library answers

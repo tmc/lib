@@ -11378,7 +11378,7 @@
     },
     "gdrcopy": {
       "documentation": {
-        "note": "This generator takes no documentation directory and reads no header outside the recorded codegen commit; its documentation text is embedded in codegen."
+        "note": "The generator embeds the documentation and uses the vendored gdrapi.h. GDRCopy provenance.json records the observed SDK inputs."
       },
       "generation": {
         "argv": [
@@ -11386,8 +11386,7 @@
           "run",
           "./cmd/gen-gdrcopy",
           "-output",
-          "${OUTPUT_DIR}",
-          "-allow-api-removal"
+          "${OUTPUT_DIR}"
         ],
         "cwd": "${CODEGEN_REPO}",
         "environment": {
@@ -11402,7 +11401,7 @@
           },
           {
             "path": "nvidia/gdrcopy/api.gen.go",
-            "sha256": "a03f7c46b446ed2a163aad73424649ce4d6f9b2ed879731ab04256de2fe6e63a"
+            "sha256": "0322ffa1a17ed620df69a84f3c0a0a4f6eb06c5bcb92e3ce425ab8629a47579b"
           },
           {
             "path": "nvidia/gdrcopy/api.gen.txt",
@@ -11442,22 +11441,60 @@
           },
           {
             "path": "nvidia/gdrcopy/provenance.gen.go",
-            "sha256": "a6124379894b95d979ef83a885cc094824150bd434504e59fd3c83900c2db282"
+            "sha256": "3f63090a2ab44b8780504246e7eac95f9e61f1158923f6a611e360dc313f593d"
           },
           {
             "path": "nvidia/gdrcopy/provenance.json",
-            "sha256": "0894a2e478fccc38de2bbe6d1c0eb58518c3f83d06150114128b0b59dea6165c"
+            "sha256": "d5b31f507bab2713cde9a4e8a721e79a9f76b2334fdcf41b97c88e4c88c6a507"
           },
           {
             "path": "nvidia/gdrcopy/symbols.gen_test.go",
             "sha256": "7f4c81125259d0bca5218cf77e979ba9cccc41a1203c558b526e3ba30dfcf17e"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at ba416f3d47e2398e2a4a1b2924bf27a0a2209a21.",
+        "source_state": "Regenerated from clean local libgen commit 52b3dbc5841d388b4090b0d959ae75397fa28d73. The vendored gdrapi.h is unchanged.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate."
+        "comparison": "Regenerated with nvgen on 2026-12-13 on darwin/arm64. The exported API is unchanged on linux/amd64, linux/arm64 and darwin/arm64. Reproduction of the parser input hash requires matching SDK headers. GPU qualification is separate.",
+        "supplemental_runs": [
+          {
+            "argv": [
+              "go",
+              "run",
+              "./cmd/export-api",
+              "-dir",
+              "${LIB_REPO}/nvidia",
+              "-package",
+              "github.com/tmc/lib/nvidia/gdrcopy",
+              "-name",
+              "gdrcopy",
+              "-goos",
+              "linux",
+              "-goarch",
+              "amd64",
+              "-receipt",
+              "${SCRATCH_DIR}/api.json"
+            ],
+            "cwd": "${CODEGEN_REPO}",
+            "environment": {
+              "GOWORK": "off",
+              "TMPDIR": "${SCRATCH_DIR}",
+              "GOTOOLCHAIN": "go1.27.0",
+              "CGO_ENABLED": "0",
+              "GOCACHE": "${SCRATCH_DIR}/gocache",
+              "GOFLAGS": "-mod=readonly"
+            },
+            "stdout": "${OUTPUT_DIR}/api.gen.txt",
+            "note": "Replay the API export of the installed package. nvgen separately checks agreement on all three targets.",
+            "outputs": [
+              {
+                "path": "nvidia/gdrcopy/api.gen.txt",
+                "sha256": "85bcb87562ace4184122a298341cbac16d6e7331b3a874a6ede5794f423629ea"
+              }
+            ]
+          }
+        ]
       },
       "header": {
         "path": "cmd/gen-gdrcopy/headers/gdrapi.h",
@@ -11468,13 +11505,13 @@
       "package": "github.com/tmc/lib/nvidia/gdrcopy",
       "repositories": {
         "codegen": {
-          "commit": "ba416f3d47e2398e2a4a1b2924bf27a0a2209a21",
-          "tree": "7f8a7369608f56141224d51668d1d3a48b5e1b13",
+          "commit": "52b3dbc5841d388b4090b0d959ae75397fa28d73",
+          "tree": "e7708fced4f6bac920b398fc4281a351681453b7",
           "url": "https://github.com/tmc/libgen.git"
         },
         "lib": {
-          "commit": "c30b2935e8073f0b02cd5f10edf751d5c7ea7eca",
-          "tree": "f5566422d5906a899658a3b36113069fb211431b",
+          "commit": "8f6ffd7b7aaa145b3d74f1a5df98a6ed8af145f5",
+          "tree": "172202bc9a6e4e9176bf5a38ff8995fe1bda0953",
           "url": "https://github.com/tmc/lib.git"
         },
         "headers": {
