@@ -16,16 +16,22 @@ on:
 permissions:
   contents: read
 
+env:
+  EGCOMPILE_CHECK_KNOWN_DRIFT: "1"
+
 jobs:
   hostgate:
     name: Host CI Gate (nvidia)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The offline tag ledger checks both the refs and their commits.
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: nvidia/go.mod
-          cache-dependency-path: nvidia/go.sum
+          cache-dependency-path: nvidia/**/go.sum
       - name: Initialize workspace
         run: |
           go work init ./ebpfhost ./egraphcore ./gguf ./treesitter ./nvidia ./nvidia/x/cmd ./nvidia/x/cmd/cudaeval ./nvidia/x/cmd/cudahotswapmcp ./nvidia/x/cmd/cudalspmcp
@@ -34,17 +40,28 @@ jobs:
           go vet ./treesitter/...
           (cd nvidia/x/cmd/cudaeval && go vet ./...)
           (cd nvidia/x/cmd/cudalspmcp && go vet ./...)
-      - name: Standalone CGO_ENABLED=0 build
+      - name: Standalone CGO_ENABLED=0 builds
         working-directory: nvidia
         env:
           GOWORK: "off"
           CGO_ENABLED: "0"
-        run: go build ./...
+        run: |
+          go build -mod=readonly -o /dev/null ./...
+          (cd x/cmd && go build -mod=readonly -o /dev/null ./...)
       - name: Run host CI gate
         working-directory: nvidia
-        env:
-          EGCOMPILE_CHECK_KNOWN_DRIFT: "1"
         run: go run ./internal/cmd/hostgate
+
+  egcompilecmd:
+    name: E-graph artifact drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: nvidia/go.mod
+          cache-dependency-path: nvidia/**/go.sum
+      - run: bash scripts/gowork.sh --out go.work nvidia/x/cmd
       - name: Check deterministic e-graph AOT artifacts
         working-directory: nvidia/x/cmd
-        run: go test ./eg/internal/egcompilecmd -run '^Test(Deployment|ResidualNorm)Golden$'
+        run: go test -count=1 -run '^Test(OutputDigests|(Deployment|ResidualNorm)Golden)$' ./eg/internal/egcompilecmd
