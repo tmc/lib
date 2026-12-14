@@ -27,13 +27,20 @@ type publicGoRunBinding struct {
 	Files    map[string]string
 }
 
-func publicGoRunHash(path string) (string, error) {
+// The Go tool and the race-instrumented test binary can each exceed
+// the per-file source limit.
+const (
+	goRunSourceLimit    = 16 << 20
+	executableHashLimit = 128 << 20
+)
+
+func publicGoRunHash(path string, limit int64) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 16<<20 {
-		return "", errors.New("go run binding: nonregular or oversized file")
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return "", fmt.Errorf("go run binding: %s: mode %v, size %d, want regular file of at most %d bytes", path, info.Mode(), info.Size(), limit)
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -45,8 +52,11 @@ func publicGoRunHash(path string) (string, error) {
 		return "", errors.New("go run binding: file changed before open")
 	}
 	hash := sha256.New()
-	count, err := io.Copy(hash, io.LimitReader(file, (16<<20)+1))
-	if err != nil || count != info.Size() {
+	count, err := io.Copy(hash, io.LimitReader(file, info.Size()+1))
+	if err != nil {
+		return "", fmt.Errorf("go run binding: hash %s: %w", path, err)
+	}
+	if count != info.Size() {
 		return "", errors.New("go run binding: file size changed")
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
@@ -84,7 +94,7 @@ func (binding publicGoRunBinding) check() error {
 	if !filepath.IsAbs(binding.GoBinary) || !filepath.IsAbs(binding.Workdir) || len(binding.GoSHA256) != 64 {
 		return errors.New("go run binding: absolute tool, module and tool digest required")
 	}
-	got, err := publicGoRunHash(binding.GoBinary)
+	got, err := publicGoRunHash(binding.GoBinary, executableHashLimit)
 	if err != nil || got != binding.GoSHA256 {
 		return fmt.Errorf("go run binding: tool digest differs: %v", err)
 	}
@@ -100,7 +110,7 @@ func (binding publicGoRunBinding) check() error {
 		if !ok || len(expected) != 64 {
 			return errors.New("go run binding: missing source identity")
 		}
-		got, err := publicGoRunHash(filepath.Join(binding.Workdir, filepath.FromSlash(name)))
+		got, err := publicGoRunHash(filepath.Join(binding.Workdir, filepath.FromSlash(name)), goRunSourceLimit)
 		if err != nil || got != expected {
 			return fmt.Errorf("go run binding: source %s differs: %v", name, err)
 		}

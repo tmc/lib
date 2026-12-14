@@ -52,19 +52,53 @@ func main(){cwd,_:=os.Getwd();json.NewEncoder(os.Stdout).Encode(struct{PID,Paren
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest, err := publicGoRunHash(tool)
+	digest, err := publicGoRunHash(tool, executableHashLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	binding := publicGoRunBinding{GoBinary: tool, GoSHA256: digest, Workdir: root, Files: map[string]string{}}
 	for name := range files {
-		digest, err := publicGoRunHash(filepath.Join(root, name))
+		digest, err := publicGoRunHash(filepath.Join(root, name), goRunSourceLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
 		binding.Files[name] = digest
 	}
 	return binding
+}
+
+func TestPublicGoRunHashLimits(t *testing.T) {
+	binding := publicGoRunCPUFixture(t)
+	tool := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(tool, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(tool, goRunSourceLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := publicGoRunHash(tool, executableHashLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding.GoBinary, binding.GoSHA256 = tool, digest
+	if err := binding.check(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same bytes and digest must still be refused as source.
+	if err := os.Link(tool, filepath.Join(binding.Workdir, "large.go")); err != nil {
+		t.Fatal(err)
+	}
+	binding.Files["large.go"] = digest
+	if err := binding.check(); err == nil {
+		t.Fatal("accepted oversized source")
+	}
+	if err := os.Truncate(tool, executableHashLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publicGoRunHash(tool, executableHashLimit); err == nil {
+		t.Fatal("accepted oversized executable")
+	}
 }
 
 func TestPublicActualGoRunCPU(t *testing.T) {

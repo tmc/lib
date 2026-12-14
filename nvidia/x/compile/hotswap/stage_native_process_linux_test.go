@@ -14,8 +14,6 @@ import (
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
 )
 
-const stageNativeExecutableLimit = 16 << 20
-
 // stageNativeObservedProcess records this running process's executable body.
 // /proc/self/exe is the kernel-owned link to the actual executing image, not
 // an expected filename supplied by the operation controller.
@@ -33,11 +31,11 @@ func stageNativeObservedProcess() (nativereceipt.Process, error) {
 	if err != nil {
 		return nativereceipt.Process{}, fmt.Errorf("stat actual executable: %w", err)
 	}
-	if !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > stageNativeExecutableLimit {
-		return nativereceipt.Process{}, fmt.Errorf("actual executable exceeds size/type limit")
+	if !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > executableHashLimit {
+		return nativereceipt.Process{}, fmt.Errorf("actual executable: mode %v, size %d, want regular file of 1 to %d bytes", before.Mode(), before.Size(), executableHashLimit)
 	}
 	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(f, stageNativeExecutableLimit+1))
+	n, err := io.Copy(hash, io.LimitReader(f, before.Size()+1))
 	if err != nil {
 		return nativereceipt.Process{}, fmt.Errorf("hash actual executable: %w", err)
 	}
@@ -47,7 +45,7 @@ func stageNativeObservedProcess() (nativereceipt.Process, error) {
 	}
 	a, ok := before.Sys().(*syscall.Stat_t)
 	b, other := after.Sys().(*syscall.Stat_t)
-	if !ok || !other || !os.SameFile(before, after) || before.Size() != after.Size() || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) || a.Ctim != b.Ctim || n != before.Size() || n > stageNativeExecutableLimit {
+	if !ok || !other || !os.SameFile(before, after) || before.Size() != after.Size() || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) || a.Ctim != b.Ctim || n != before.Size() {
 		return nativereceipt.Process{}, fmt.Errorf("actual executable changed during hashing")
 	}
 	if err := f.Close(); err != nil {
@@ -73,12 +71,11 @@ func TestStageNativeObservedExecutableCPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(identity.Executable)
+	want, err := publicGoRunHash(identity.Executable, executableHashLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := sha256.Sum256(raw)
-	if process.ExecutableSHA256 != hex.EncodeToString(want[:]) {
+	if process.ExecutableSHA256 != want {
 		t.Fatal("producer does not record actual executing body digest")
 	}
 	process.ExecutableSHA256 = ""
