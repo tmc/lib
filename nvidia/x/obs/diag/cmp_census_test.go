@@ -134,8 +134,11 @@ func TestComparePhases(t *testing.T) {
 	if diff := r0.Speedup - 1.2; diff < -1e-6 || diff > 1e-6 {
 		t.Errorf("Speedup = %f, want 1.2", r0.Speedup)
 	}
-	if !r0.ExceedsDrift || !r0.StatisticallyValid {
+	if !r0.ExceedsDrift {
 		t.Errorf("ExceedsDrift = false, want true (|Delta| = 2ms > 0.5ms drift)")
+	}
+	if r0.StatisticallyValid {
+		t.Error("reported statistical validity without a statistical test")
 	}
 
 	// Check drift floor rejecting noise

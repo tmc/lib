@@ -34,19 +34,18 @@ func ExampleFamilyClassifier_Classify() {
 func ExampleRender() {
 	reports := []diag.DifferentialReport{
 		{
-			Phase:              diag.PhasePrefill,
-			Family:             diag.FamilyExperts,
-			Availability:       diag.AvailableBoth,
-			Available:          true,
-			CObserved:          true,
-			GoObserved:         true,
-			CDurationNs:        12_000_000,
-			GoDurationNs:       10_000_000,
-			DeltaNs:            -2_000_000,
-			Speedup:            1.20,
-			NullDriftNs:        50_000,
-			ExceedsDrift:       true,
-			StatisticallyValid: true,
+			Phase:        diag.PhasePrefill,
+			Family:       diag.FamilyExperts,
+			Availability: diag.AvailableBoth,
+			Available:    true,
+			CObserved:    true,
+			GoObserved:   true,
+			CDurationNs:  12_000_000,
+			GoDurationNs: 10_000_000,
+			DeltaNs:      -2_000_000,
+			Speedup:      1.20,
+			NullDriftNs:  50_000,
+			ExceedsDrift: true,
 		},
 	}
 

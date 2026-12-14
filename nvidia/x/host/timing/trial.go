@@ -434,24 +434,22 @@ func ByArm(receipts []Receipt) map[string][]Receipt {
 	return out
 }
 
-// SameArmExact verifies that every completed receipt for each arm produced
-// an identical output digest across all rounds, and that every arm has at least
-// one completed run.
-//
-// If any arm produced divergent digests, or if an arm has no completed runs,
-// SameArmExact returns false and an explanatory description.
+// SameArmExact checks that each arm has at least one completed run and
+// that its completed runs all have the same nonempty output digest.
+// On failure it returns false and an explanation.
 func SameArmExact(receipts []Receipt) (bool, string) {
 	if len(receipts) == 0 {
 		return false, "cudatrial: no receipts provided"
 	}
 	digests := make(map[string]string)
-	completeCounts := make(map[string]int)
 
 	for _, r := range receipts {
 		if !r.Complete {
 			continue
 		}
-		completeCounts[r.Name]++
+		if strings.TrimSpace(r.Digest) == "" {
+			return false, fmt.Sprintf("arm %q round %d missing output digest", r.Name, r.Round)
+		}
 		prev, ok := digests[r.Name]
 		if !ok {
 			digests[r.Name] = r.Digest
@@ -462,10 +460,9 @@ func SameArmExact(receipts []Receipt) (bool, string) {
 		}
 	}
 
-	byArm := ByArm(receipts)
-	for name := range byArm {
-		if completeCounts[name] == 0 {
-			return false, fmt.Sprintf("arm %q has no completed runs", name)
+	for _, r := range receipts {
+		if _, ok := digests[r.Name]; !ok {
+			return false, fmt.Sprintf("arm %q has no completed runs", r.Name)
 		}
 	}
 	return true, ""

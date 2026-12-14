@@ -218,6 +218,29 @@ func TestSameArmExact(t *testing.T) {
 			wantExact: true,
 		},
 		{
+			name: "missing digest",
+			receipts: []Receipt{
+				{Name: "a", Round: 1, Complete: true},
+				{Name: "a", Round: 2, Complete: true},
+			},
+			wantExact: false,
+		},
+		{
+			name: "blank digest",
+			receipts: []Receipt{
+				{Name: "a", Round: 1, Complete: true, Digest: " \t"},
+			},
+			wantExact: false,
+		},
+		{
+			name: "incomplete round ignored",
+			receipts: []Receipt{
+				{Name: "a", Round: 1, Complete: false},
+				{Name: "a", Round: 2, Complete: true, Digest: "d1"},
+			},
+			wantExact: true,
+		},
+		{
 			name: "divergent single arm",
 			receipts: []Receipt{
 				{Name: "a", Round: 1, Complete: true, Digest: "d1"},

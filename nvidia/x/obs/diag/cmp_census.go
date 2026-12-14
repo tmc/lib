@@ -274,15 +274,13 @@ func ComparePhases(cPhase, goPhase PhaseCensus, nullDriftNs int64, model *obsmod
 			if absDelta < 0 {
 				absDelta = -absDelta
 			}
-			exceeds := absDelta > nullDriftNs
 
 			rpt.CDurationNs = cDur
 			rpt.GoDurationNs = goDur
 			rpt.DeltaNs = deltaNs
 			rpt.Speedup = speedup
 			rpt.LaunchDeltaNs = int64(goKm.Timing.HostLaunchNs) - int64(cKm.Timing.HostLaunchNs)
-			rpt.ExceedsDrift = exceeds
-			rpt.StatisticallyValid = exceeds
+			rpt.ExceedsDrift = absDelta > nullDriftNs
 
 			if model != nil {
 				if cKm.Launches > 0 && cDur > 0 && cKm.Residency == model.Ceiling.Residency {

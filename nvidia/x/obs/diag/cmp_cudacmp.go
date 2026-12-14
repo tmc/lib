@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -138,7 +139,7 @@ type DifferentialReport struct {
 	LaunchDeltaNs      int64        // Host launch overhead difference (only computed when Available is true)
 	NullDriftNs        int64        // Noise floor from null control basket
 	ExceedsDrift       bool         // true if |DeltaNs| > NullDriftNs (only computed when Available is true)
-	StatisticallyValid bool         // true if ExceedsDrift is true; exceeding drift threshold alone does not establish statistical validity
+	StatisticallyValid bool         // false for drift comparisons, which perform no statistical test
 	RooflineGo         *obsmodel.KernelPoint
 	RooflineC          *obsmodel.KernelPoint
 }
@@ -190,8 +191,8 @@ type TrialConfig struct {
 	// If nil, BaselineArm is reused for the null control basket.
 	BaselineControlArm ArmRunner
 
-	// ValidateOutput verifies that the output digest produced by an arm is correct.
-	// When nil, exact digest equality between baseline and candidate is required.
+	// ValidateOutput checks each control and measured output digest.
+	// If nil, all such digests in a phase must be nonempty and identical.
 	ValidateOutput func(phase CmpPhase, digest string) error
 
 	COraclePath string
@@ -306,6 +307,36 @@ func (t *Trial) RunTrial(ctx context.Context) (*TrialResult, error) {
 		}
 	}
 
+	// Keep the reference digest across the control and measured runs of
+	// each phase. Prefill and decode may produce different outputs.
+	digests := make(map[CmpPhase]string)
+	run := func(phase CmpPhase, arms []timing.Arm) ([]timing.Receipt, error) {
+		receipts, err := timing.Interleave(ctx, arms, t.cfg.InterleavedRuns)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range receipts {
+			if !r.Complete {
+				return nil, fmt.Errorf("arm %q round %d incomplete", r.Name, r.Round)
+			}
+			if t.cfg.ValidateOutput != nil {
+				if err := t.cfg.ValidateOutput(phase, r.Digest); err != nil {
+					return nil, fmt.Errorf("arm %q round %d output validation failed: %w", r.Name, r.Round, err)
+				}
+				continue
+			}
+			if strings.TrimSpace(r.Digest) == "" {
+				return nil, fmt.Errorf("arm %q round %d missing output digest", r.Name, r.Round)
+			}
+			if want, ok := digests[phase]; !ok {
+				digests[phase] = r.Digest
+			} else if r.Digest != want {
+				return nil, fmt.Errorf("arm %q round %d output digest mismatch: got %q, want %q", r.Name, r.Round, r.Digest, want)
+			}
+		}
+		return receipts, nil
+	}
+
 	// 2. Baseline-vs-baseline null control to establish repeatable noise floor
 	controlArm := t.cfg.BaselineControlArm
 	if controlArm == nil {
@@ -319,17 +350,11 @@ func (t *Trial) RunTrial(ctx context.Context) (*TrialResult, error) {
 			{Name: "baseline_a", Run: func(ctx context.Context) (timing.Receipt, error) { return baselineArm(ctx, phase) }},
 			{Name: "baseline_b", Run: func(ctx context.Context) (timing.Receipt, error) { return controlArm(ctx, phase) }},
 		}
-		nullReceipts, err := timing.InterleaveWithOptions(ctx, nullArms, t.cfg.InterleavedRuns, timing.Options{ContinueOnError: false})
+		nullReceipts, err := run(phase, nullArms)
 		if err != nil {
 			return nil, fmt.Errorf("cudacmp: null control failed for phase %s: %w", phase, err)
 		}
 		result.NullControlReceipts = append(result.NullControlReceipts, nullReceipts...)
-
-		for _, r := range nullReceipts {
-			if !r.Complete {
-				return nil, fmt.Errorf("cudacmp: null control arm %q round %d incomplete", r.Name, r.Round)
-			}
-		}
 
 		byArm := timing.ByArm(nullReceipts)
 		armA := byArm["baseline_a"]
@@ -361,7 +386,7 @@ func (t *Trial) RunTrial(ctx context.Context) (*TrialResult, error) {
 			{Name: "baseline", Run: func(ctx context.Context) (timing.Receipt, error) { return baselineArm(ctx, phase) }},
 			{Name: "candidate", Run: func(ctx context.Context) (timing.Receipt, error) { return t.cfg.CandidateArm(ctx, phase) }},
 		}
-		receipts, err := timing.InterleaveWithOptions(ctx, trialArms, t.cfg.InterleavedRuns, timing.Options{ContinueOnError: false})
+		receipts, err := run(phase, trialArms)
 		if err != nil {
 			return nil, fmt.Errorf("cudacmp: trial failed for phase %s: %w", phase, err)
 		}
@@ -369,32 +394,6 @@ func (t *Trial) RunTrial(ctx context.Context) (*TrialResult, error) {
 		byArm := timing.ByArm(receipts)
 		result.BaselineReceipts = append(result.BaselineReceipts, byArm["baseline"]...)
 		result.CandidateReceipts = append(result.CandidateReceipts, byArm["candidate"]...)
-
-		// Verify completions
-		for _, r := range receipts {
-			if !r.Complete {
-				return nil, fmt.Errorf("cudacmp: arm %q round %d incomplete: cannot yield accepted speedup", r.Name, r.Round)
-			}
-		}
-
-		// Verify correctness
-		if t.cfg.ValidateOutput != nil {
-			for _, r := range receipts {
-				if err := t.cfg.ValidateOutput(phase, r.Digest); err != nil {
-					return nil, fmt.Errorf("cudacmp: output validation failed for arm %q round %d: %w", r.Name, r.Round, err)
-				}
-			}
-		} else {
-			exact, msg := timing.SameArmExact(receipts)
-			if !exact {
-				return nil, fmt.Errorf("cudacmp: candidate execution divergence: %s", msg)
-			}
-			baseDigests := timing.DistinctDigests(byArm["baseline"])
-			candDigests := timing.DistinctDigests(byArm["candidate"])
-			if len(baseDigests) == 1 && len(candDigests) == 1 && baseDigests[0] != candDigests[0] {
-				return nil, fmt.Errorf("cudacmp: output digest mismatch between baseline (%q) and candidate (%q)", baseDigests[0], candDigests[0])
-			}
-		}
 
 		// Compute metrics for the phase
 		var baseDurs, candDurs []time.Duration
@@ -429,22 +428,20 @@ func (t *Trial) RunTrial(ctx context.Context) (*TrialResult, error) {
 		if absDelta < 0 {
 			absDelta = -absDelta
 		}
-		exceedsDrift := absDelta > maxDrift
 
 		result.Reports = append(result.Reports, DifferentialReport{
-			Phase:              phase,
-			Family:             "aggregate",
-			Availability:       AvailableBoth,
-			Available:          true,
-			CObserved:          true,
-			GoObserved:         true,
-			CDurationNs:        int64(baseMed),
-			GoDurationNs:       int64(candMed),
-			DeltaNs:            int64(delta),
-			Speedup:            speedup,
-			NullDriftNs:        int64(maxDrift),
-			ExceedsDrift:       exceedsDrift,
-			StatisticallyValid: exceedsDrift,
+			Phase:        phase,
+			Family:       "aggregate",
+			Availability: AvailableBoth,
+			Available:    true,
+			CObserved:    true,
+			GoObserved:   true,
+			CDurationNs:  int64(baseMed),
+			GoDurationNs: int64(candMed),
+			DeltaNs:      int64(delta),
+			Speedup:      speedup,
+			NullDriftNs:  int64(maxDrift),
+			ExceedsDrift: absDelta > maxDrift,
 		})
 	}
 
