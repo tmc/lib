@@ -1,14 +1,15 @@
 // Command hostgate runs the host CI gate for the nvidia module (and optionally
 // the examples module with -include-examples).
 //
-// It checks formatting (gofmt -l), cross-platform vet (darwin/arm64,
-// linux/amd64, linux/arm64), a CGO_ENABLED=0 build for linux/amd64 and
-// linux/arm64 (linux vet also runs without cgo), vet of the files that build
+// It checks formatting (gofmt -l), cross-platform vet (darwin and linux,
+// amd64 and arm64), a CGO_ENABLED=0 build for linux/amd64 and linux/arm64
+// (only native Darwin vet enables cgo), vet of the files that build
 // only with a custom tag (each file's smallest tag set, read from the
 // //go:build lines, on every one of those targets a //hostgate:refuse file
 // does not rule out), x/README.md inventory parity (xinventory -check),
 // root-package upstream provenance (TestUpstreamOutputs), and go test ./...
-// for each gated module. Each check is reported individually with explicit
+// for each gated module. Compiler-heavy packages and the largest telemetry
+// fixture run separately with longer deadlines. Each check is reported with
 // pass, skip, and fail counts so that skipped tests never read as passes.
 // Each check records the host's load when it started, and the summary says
 // whether the host was busy.
@@ -34,6 +35,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -198,7 +200,10 @@ func hasGoMod(dir string) bool {
 
 var raceNvidiaCandidates = []string{
 	"./x/cuda",
+	"./x/cuda/handoff",
 	"./x/cuda/lock",
+	"./x/cuda/nvtx",
+	"./x/cuda/vmmarena",
 	"./x/compile/hotswap",
 	"./x/obs/telemetry",
 	"./x/obs/internal/obsprofcore",
@@ -234,6 +239,7 @@ func buildChecks(root, pkgOverride, testRun string, includeExamples, raceAll boo
 	}
 
 	targets := []target{
+		{"darwin", "amd64"},
 		{"darwin", "arm64"},
 		{"linux", "amd64"},
 		{"linux", "arm64"},
@@ -318,7 +324,7 @@ func buildChecks(root, pkgOverride, testRun string, includeExamples, raceAll boo
 			name := fmt.Sprintf("vet/%s/%s-%s", mod.name, target.goos, target.goarch)
 			checks = append(checks, namedCheck{
 				name: name,
-				fn:   func() checkResult { return runGoVet(mod.dir, target.goos, target.goarch, mod.vetPkgs...) },
+				fn:   func() checkResult { return runGoVet(mod.dir, target, mod.vetPkgs...) },
 			})
 			if target.goos == "linux" {
 				checks = append(checks, namedCheck{
@@ -574,20 +580,34 @@ func relativeReplaces(raw string) []string {
 	return hits
 }
 
-func runGoVet(dir, goos, goarch string, pkgs ...string) checkResult {
+// Linux binaries ship without cgo. Cross-vet must also avoid invoking
+// the host compiler with flags for another OS or architecture.
+func (t target) cgo() string {
+	native := target{runtime.GOOS, runtime.GOARCH}
+	if t.goos == "darwin" && t == native {
+		return "1"
+	}
+	return "0"
+}
+
+func (t target) vetEnv(gowork string) []string {
+	return withEnv(os.Environ(), "GOWORK="+gowork, "GOOS="+t.goos, "GOARCH="+t.goarch, "CGO_ENABLED="+t.cgo())
+}
+
+func runGoVet(dir string, t target, pkgs ...string) checkResult {
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
 	cmd := exec.Command("go", append([]string{"vet"}, pkgs...)...)
 	cmd.Dir = dir
-	cmd.Env = withEnv(os.Environ(), "GOWORK="+goWorkForModule(dir), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED="+cgoFor(goos))
+	cmd.Env = t.vetEnv(goWorkForModule(dir))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return checkResult{
 			OK:     false,
 			Status: "FAIL",
 			Failed: 1,
-			Detail: fmt.Sprintf("GOOS=%s GOARCH=%s go vet failed", goos, goarch),
+			Detail: fmt.Sprintf("CGO_ENABLED=%s GOOS=%s GOARCH=%s go vet failed", t.cgo(), t.goos, t.goarch),
 			Output: string(out),
 		}
 	}
@@ -595,18 +615,8 @@ func runGoVet(dir, goos, goarch string, pkgs ...string) checkResult {
 		OK:     true,
 		Status: "PASS",
 		Passed: 1,
-		Detail: fmt.Sprintf("GOOS=%s GOARCH=%s go vet clean", goos, goarch),
+		Detail: fmt.Sprintf("CGO_ENABLED=%s GOOS=%s GOARCH=%s go vet clean", t.cgo(), t.goos, t.goarch),
 	}
-}
-
-// cgoFor returns the CGO_ENABLED setting the gate uses for goos. Linux
-// binaries are cross-built without cgo, so a native linux/amd64 runner must
-// not let cgo-only files satisfy the build.
-func cgoFor(goos string) string {
-	if goos == "linux" {
-		return "0"
-	}
-	return "1"
 }
 
 // runGoBuild builds pkgs in dir for goos/goarch without cgo, as a binary
@@ -665,47 +675,33 @@ func runXInventory(nvidiaDir string) checkResult {
 // It reruns the go command rather than passing -count, because go test runs
 // examples once whatever -count says.
 func runGoTest(dir, runRegex string, count, parallel int, race bool, env []string, pkgPatterns ...string) checkResult {
-	args := []string{"test", "-json", "-count=1"}
-	if race {
-		args = append(args, "-race")
-	}
-	if runRegex != "" {
-		args = append(args, "-run", runRegex)
-	}
-	args = append(args, pkgPatterns...)
-
-	parallel = max(parallel, 1)
-	outs := make([]bytes.Buffer, parallel)
-	errs := make([]bytes.Buffer, parallel)
-	runErrs := make([]error, parallel)
-	var wg sync.WaitGroup
-	for i := range parallel {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range max(count, 1) {
-				cmd := exec.Command("go", args...)
-				cmd.Dir = dir
-				cmd.Env = withEnv(os.Environ(), append([]string{"GOWORK=" + goWorkForModule(dir)}, env...)...)
-				cmd.Stdout = &outs[i]
-				cmd.Stderr = &errs[i]
-				if err := cmd.Run(); err != nil && runErrs[i] == nil {
-					runErrs[i] = err
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	var stdout, stderr bytes.Buffer
-	for i := range parallel {
-		stdout.Write(outs[i].Bytes())
-		stderr.Write(errs[i].Bytes())
-	}
-	runErr := errors.Join(runErrs...)
-
-	rep, err := gotest.Count(&stdout, runErr)
+	env = withEnv(os.Environ(), append([]string{"GOWORK=" + goWorkForModule(dir)}, env...)...)
+	shards, err := testShards(dir, env, race, runRegex, pkgPatterns)
 	if err != nil {
 		return checkResult{Status: "FAIL", Failed: 1, Detail: err.Error()}
+	}
+	var stderr bytes.Buffer
+	rep := new(gotest.Report)
+	for i, shard := range shards {
+		var stdout bytes.Buffer
+		runErr := runTestShard(dir, env, shard, count, parallel, &stdout, &stderr)
+		r, err := gotest.Count(&stdout, runErr)
+		if err != nil {
+			rep.Failed++
+			rep.Problems = append(rep.Problems, fmt.Sprintf("test shard %d of %d: %v", i+1, len(shards), err))
+			continue
+		}
+		// A passing shard must not hide a shard with no executed tests.
+		if len(shards) > 1 && r.Passed == 0 && r.Failed == 0 {
+			r.Failed++
+			r.Problems = append(r.Problems, fmt.Sprintf("test shard %d of %d: no test passed (%d skipped)", i+1, len(shards), r.Skipped))
+		}
+		rep.Tests = append(rep.Tests, r.Tests...)
+		rep.Packages = append(rep.Packages, r.Packages...)
+		rep.Problems = append(rep.Problems, r.Problems...)
+		rep.Passed += r.Passed
+		rep.Skipped += r.Skipped
+		rep.Failed += r.Failed
 	}
 	var failLog strings.Builder
 	for _, t := range rep.With(gotest.Fail) {
@@ -743,7 +739,7 @@ func runGoTest(dir, runRegex string, count, parallel int, race bool, env []strin
 			pkgFailed++
 		}
 	}
-	detail := fmt.Sprintf("tests: %d passed, %d skipped (not pass), %d failed; packages: %d passed, %d no-test/skipped, %d failed",
+	detail := fmt.Sprintf("tests: %d passed, %d skipped (not pass), %d failed; package runs: %d passed, %d no-test/skipped, %d failed",
 		rep.Passed, rep.Skipped, rep.Failed, pkgPassed, pkgSkipped, pkgFailed)
 	if rep.Passed == 0 && rep.Failed == 0 {
 		detail += " (0 tests executed)"
@@ -776,6 +772,35 @@ func runGoTest(dir, runRegex string, count, parallel int, race bool, env []strin
 		Output:  strings.TrimRight(failLog.String(), "\n"),
 		report:  rep,
 	}
+}
+
+// runTestShard keeps concurrent go test streams separate so test2json
+// events from different runs of the same test cannot interleave.
+func runTestShard(dir string, env, args []string, count, parallel int, stdout, stderr io.Writer) error {
+	parallel = max(parallel, 1)
+	outs := make([]bytes.Buffer, parallel)
+	errs := make([]bytes.Buffer, parallel)
+	runErrs := make([]error, parallel)
+	var wg sync.WaitGroup
+	for i := range parallel {
+		wg.Go(func() {
+			for range max(count, 1) {
+				cmd := exec.Command("go", args...)
+				cmd.Dir, cmd.Env = dir, env
+				cmd.Stdout = &outs[i]
+				cmd.Stderr = &errs[i]
+				if err := cmd.Run(); err != nil && runErrs[i] == nil {
+					runErrs[i] = err
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for i := range parallel {
+		stdout.Write(outs[i].Bytes())
+		stderr.Write(errs[i].Bytes())
+	}
+	return errors.Join(runErrs...)
 }
 
 func withEnv(base []string, kv ...string) []string {

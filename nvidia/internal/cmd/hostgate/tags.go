@@ -148,7 +148,7 @@ func scanTagsSubdir(dir, walkDir string, targets []target, known func(string) bo
 
 // selectTags returns the smallest subset of custom, and the first target,
 // under which expr holds. A nil subset with ok true means expr holds with
-// no custom tag. Cgo is taken as off, as it is when cross-compiling.
+// no custom tag. Cgo follows the target's vet environment.
 func selectTags(expr constraint.Expr, custom []string, targets []target) (tags []string, tgt target, ok bool) {
 	for size := 0; size <= len(custom); size++ {
 		for mask := 0; mask < 1<<len(custom); mask++ {
@@ -177,6 +177,8 @@ func (t target) satisfies(tag string) bool {
 	switch tag {
 	case t.goos, t.goarch, "gc":
 		return true
+	case "cgo":
+		return t.cgo() == "1"
 	case "unix":
 		return t.goos != "windows" && t.goos != "plan9" && t.goos != "js" && t.goos != "wasip1"
 	}
@@ -251,10 +253,10 @@ func runVetTagsSubdir(dir, walkDir string, targets []target) checkResult {
 	empty := 0
 	gowork := goWorkForModule(dir)
 	for _, b := range scan.builds {
-		env := withEnv(os.Environ(), "GOWORK="+gowork, "GOOS="+b.goos, "GOARCH="+b.goarch)
+		env := b.vetEnv(gowork)
 		tags := "-tags=" + strings.Join(b.tags, ",")
 		// A package with no file for this target cannot be vetted there.
-		list := exec.Command("go", append([]string{"list", "-e", tags, "-f", "{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}"}, b.dirs...)...)
+		list := exec.Command("go", append([]string{"list", "-e", tags, "-f", "{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}"}, b.dirs...)...)
 		list.Dir, list.Env = dir, env
 		o, err := list.Output()
 		if err != nil {
