@@ -27,7 +27,8 @@ M=-1 P=-1 G=-1 Sync Time=190 N=2 Trace=200 Mono=210 Wall=now
 
 func TestGoTraceDebug(t *testing.T) {
 	identity := StackRecord{Process: "p", PID: 1, Generation: 2, Session: "s"}
-	got, err := ReadGoTraceDebug(strings.NewReader(goDebugFixture), identity, StackLimits{})
+	const size = int64(len(goDebugFixture))
+	got, err := ReadGoTraceDebug(strings.NewReader(goDebugFixture), identity, StackLimits{Bytes: size})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +48,7 @@ func TestGoTraceDebug(t *testing.T) {
 		{"missing frame", strings.Replace(goDebugFixture, "\t\t/main.go:2", "", 1), StackLimits{}},
 		{"bad line", strings.Replace(goDebugFixture, "work.go:7", "work.go:x", 1), StackLimits{}},
 		{"bytes", goDebugFixture, StackLimits{Bytes: 20}},
+		{"one byte over", goDebugFixture, StackLimits{Bytes: size - 1}},
 		{"frames", goDebugFixture, StackLimits{Frames: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -317,15 +319,31 @@ func TestReadGoTraceDebugSpans(t *testing.T) {
 }
 
 // TestGoTraceDecoderGo127Live verifies end-to-end decoding of a real runtime
-// trace with the local Go 1.27 cmd/trace binary for a linux/arm64 go1.27.4
-// producer, including span extraction and QualifyGoMonotonic.
+// trace with the local Go 1.27 cmd/trace binary and an asserted linux/arm64
+// go1.27.4 producer, including span extraction and QualifyGoMonotonic.
 func TestGoTraceDecoderGo127Live(t *testing.T) {
 	if !isSupportedGo127Version(runtime.Version()) {
 		t.Skipf("requires go1.27.x toolchain, have %s", runtime.Version())
 	}
-	tool := filepath.Join(t.TempDir(), "trace")
-	if out, err := exec.Command("go", "build", "-o", tool, "cmd/trace").CombinedOutput(); err != nil {
-		t.Skipf("build cmd/trace: %v: %s", err, out)
+	// Trace a fresh process with one P and synchronous sweeping. While
+	// waiting for a concurrent sweeper, runtime.GC can call Gosched in a
+	// loop. Each yield expands to a stack in cmd/trace -d=parsed and can
+	// exhaust the decoder's stdout budget on a busy host.
+	const toolEnv = "CUDAPROF_TEST_GO_TRACE_TOOL"
+	tool := os.Getenv(toolEnv)
+	if tool == "" {
+		tool = filepath.Join(t.TempDir(), "trace")
+		if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", tool, "cmd/trace").CombinedOutput(); err != nil {
+			t.Skipf("build cmd/trace: %v: %s", err, out)
+		}
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+		cmd.Env = append(os.Environ(), toolEnv+"="+tool, "GOMAXPROCS=1", "GODEBUG=gcstoptheworld=2")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("live trace: %v\n%s", err, out)
+		}
+		t.Logf("%s", out)
+		return
 	}
 
 	var buf bytes.Buffer
@@ -346,13 +364,15 @@ func TestGoTraceDecoderGo127Live(t *testing.T) {
 	}
 	dec := &GoTraceDecoder{Tool: tool, Scratch: scratch}
 	producer := GoProducer{GoVersion: "go1.27.4", GOOS: "linux", GOARCH: "arm64"}
-	got, err := dec.Analyze(context.Background(), buf.Bytes(), producer, StackRecord{Process: "ds4-min", PID: 99, Generation: 1, Session: "s"}, StackLimits{})
+	t.Logf("live trace: %d bytes, GOMAXPROCS=%d, %d goroutines", buf.Len(), runtime.GOMAXPROCS(0), runtime.NumGoroutine())
+	got, err := dec.Analyze(t.Context(), buf.Bytes(), producer, StackRecord{Process: "ds4-min", PID: 99, Generation: 1, Session: "s"}, StackLimits{})
 	if err != nil {
 		t.Fatalf("Analyze: %v", err)
 	}
 	if got.Decoder == nil || got.Decoder.Header != 26 || got.Decoder.Producer != producer {
 		t.Fatalf("unexpected decoder receipt: %+v", got.Decoder)
 	}
+	t.Logf("decoder stdout: %d bytes", got.Decoder.OutputBytes)
 	if got.ClockStatus != "unavailable" {
 		t.Fatalf("clock status before qualification = %q, want unavailable", got.ClockStatus)
 	}
