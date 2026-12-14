@@ -2,6 +2,7 @@ package kernelfuzz
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"debug/elf"
 	"encoding/binary"
@@ -10,33 +11,30 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmc/fuzztape"
 	"github.com/tmc/lib/nvidia/internal/nvdisasmoracle"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/host/sys"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
-// SASSFuzzTargets lists the SM targets spanning sm_75 through sm_121a
-// exercised by the SASS fuzztape harness, aligned with [nvdisasmoracle.EFlags].
-var SASSFuzzTargets = []sass.Arch{
-	"sm_75",
-	"sm_80",
-	"sm_86",
-	"sm_89",
-	"sm_90",
-	"sm_90a",
-	"sm_100",
-	"sm_100a",
-	"sm_103",
-	sass.SM103a,
-	"sm_120",
-	"sm_120a",
-	"sm_121",
-	sass.SM121a,
-}
+// SASSFuzzTargets lists the targets [nvdisasmoracle.WrapCUBIN] can wrap,
+// ordered by e_flags so a seed selects the same target on every run.
+var SASSFuzzTargets = func() []sass.Arch {
+	var targets []sass.Arch
+	for sm := range nvdisasmoracle.EFlags {
+		targets = append(targets, sass.Arch(sm))
+	}
+	slices.SortFunc(targets, func(a, b sass.Arch) int {
+		flags := nvdisasmoracle.EFlags
+		return cmp.Or(cmp.Compare(flags[string(a)], flags[string(b)]), cmp.Compare(a, b))
+	})
+	return targets
+}()
 
 // sassControlBitMask covers the sm_121a scheduling control bits in Encoding.Hi:
 // stall [108:105], yield [109], write barrier [112:110], read barrier [115:113],
@@ -298,10 +296,11 @@ func CheckSASSFuzzCase(tc SASSFuzzCase) error {
 	if err != nil {
 		return fmt.Errorf("WrapCUBIN(%s): %w", tc.Arch, err)
 	}
-	ef, err := elf.NewFile(bytes.NewReader(cubin))
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return fmt.Errorf("parse wrapped cubin ELF(%s): %w", tc.Arch, err)
 	}
+	defer ef.Close()
 	if ef.Machine != elf.EM_CUDA {
 		return fmt.Errorf("wrapped cubin machine = %v, want EM_CUDA", ef.Machine)
 	}
@@ -333,14 +332,10 @@ func CheckSASSFuzzCase(tc SASSFuzzCase) error {
 
 	// Native single-word decode must never panic.
 	di, decErr := sass.Decode(string(tc.Arch), word)
-	if decErr != nil {
-		if errors.Is(decErr, sass.ErrNoISATables) && !errors.Is(decErr, cuda.ErrUnsupported) {
-			return fmt.Errorf("Decode(%s) ErrNoISATables does not wrap cuda.ErrUnsupported: %v", tc.Arch, decErr)
-		}
-		if isUnsupportedNativeDecodeArch(tc.Arch) && !errors.Is(decErr, cuda.ErrUnsupported) {
-			return fmt.Errorf("Decode(%s) error %v does not wrap cuda.ErrUnsupported", tc.Arch, decErr)
-		}
-	} else {
+	if err := checkSASSDecodeArch(tc.Arch, decErr); err != nil {
+		return err
+	}
+	if decErr == nil {
 		_ = di.Instruction(0, tc.Encoding)
 		_, _ = di.DefsUses()
 		if di.HasControl && tc.Arch == sass.SM121a && tc.Encoding.Present() {
@@ -446,13 +441,19 @@ func CheckSASSFuzzCase(tc SASSFuzzCase) error {
 	return nil
 }
 
-func isUnsupportedNativeDecodeArch(arch sass.Arch) bool {
-	switch arch {
-	case "sm_75", "sm_80", "sm_86", "sm_89":
-		return true
-	default:
-		return false
+// DecodeFunction checks the decoder table before reading any instructions.
+// Use an empty function to isolate target support from invalid word errors.
+// ErrNoISATables wraps ErrUnsupported but identifies a recognized target.
+func checkSASSDecodeArch(arch sass.Arch, decErr error) error {
+	_, tableErr := sass.DecodeFunction(string(arch), &sass.Function{})
+	if tableErr != nil && !errors.Is(tableErr, cuda.ErrUnsupported) {
+		return fmt.Errorf("DecodeFunction(%s): %w", arch, tableErr)
 	}
+	if errors.Is(decErr, cuda.ErrUnsupported) != errors.Is(tableErr, cuda.ErrUnsupported) ||
+		errors.Is(decErr, sass.ErrNoISATables) != errors.Is(tableErr, sass.ErrNoISATables) {
+		return fmt.Errorf("Decode(%s) error = %v, decoder table lookup = %v", arch, decErr, tableErr)
+	}
+	return nil
 }
 
 // CheckSASSFailClosed verifies that empty, unknown, and uncalibrated arches
@@ -469,8 +470,16 @@ func CheckSASSFailClosed(word [16]byte) error {
 		ReadBarrier:  sass.NoBarrier,
 	}
 
-	uncalibrated := []sass.Arch{"", "sm_50", "sm_75", "sm_80", "sm_90", "sm_100a", "sm_120", "sm_121", "sm_999"}
-	for _, arch := range uncalibrated {
+	unknown := []sass.Arch{"", "sm_50", "sm_999", "bogus"}
+	for _, arch := range unknown {
+		if _, err := sass.Decode(string(arch), word); !errors.Is(err, cuda.ErrUnsupported) || errors.Is(err, sass.ErrNoISATables) {
+			return fmt.Errorf("Decode(%q): err=%v, want unsupported target", arch, err)
+		}
+	}
+	for _, arch := range append(unknown, SASSFuzzTargets...) {
+		if arch == sass.SM121a {
+			continue
+		}
 		if _, err := sass.DecodeControl(enc, arch); !errors.Is(err, cuda.ErrUnsupported) {
 			return fmt.Errorf("DecodeControl(%q): err=%v, want cuda.ErrUnsupported", arch, err)
 		}
@@ -479,12 +488,6 @@ func CheckSASSFailClosed(word [16]byte) error {
 		}
 	}
 
-	unsupportedDecode := []string{"", "sm_50", "sm_75", "sm_80", "sm_86", "sm_89", "sm_999", "bogus"}
-	for _, sm := range unsupportedDecode {
-		if _, err := sass.Decode(sm, word); !errors.Is(err, cuda.ErrUnsupported) {
-			return fmt.Errorf("Decode(%q): err=%v, want cuda.ErrUnsupported", sm, err)
-		}
-	}
 	return nil
 }
 

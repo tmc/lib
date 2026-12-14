@@ -2,14 +2,54 @@ package kernelfuzz
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmc/fuzztape"
+	"github.com/tmc/lib/nvidia/internal/nvdisasmoracle"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
+
+func TestSASSFuzzTargets(t *testing.T) {
+	if len(SASSFuzzTargets) != len(nvdisasmoracle.EFlags) {
+		t.Fatalf("got %d targets, want %d", len(SASSFuzzTargets), len(nvdisasmoracle.EFlags))
+	}
+	var prev uint32
+	for i, arch := range SASSFuzzTargets {
+		flags, ok := nvdisasmoracle.EFlagsFor(string(arch))
+		if !ok || i > 0 && flags <= prev {
+			t.Fatalf("target[%d] = %q with e_flags %#x, want increasing e_flags", i, arch, flags)
+		}
+		prev = flags
+	}
+}
+
+func TestSASSDecodeArch(t *testing.T) {
+	for _, arch := range SASSFuzzTargets {
+		// A zero word reaches the invalid instruction check only with a
+		// usable decoder. Exercise the other outcomes even on release builds.
+		_, err := sass.Decode(string(arch), [16]byte{})
+		missing := errors.Is(err, sass.ErrNoISATables)
+		unsupported := errors.Is(err, cuda.ErrUnsupported)
+		for _, tc := range []struct {
+			err error
+			ok  bool
+		}{
+			{nil, !unsupported},
+			{errors.New("invalid instruction"), !unsupported},
+			{cuda.ErrUnsupported, unsupported && !missing},
+			{sass.ErrNoISATables, missing},
+		} {
+			if got := checkSASSDecodeArch(arch, tc.err); (got == nil) != tc.ok {
+				t.Errorf("arch %s, decode error %v: got %v, want accepted=%t", arch, tc.err, got, tc.ok)
+			}
+		}
+	}
+}
 
 func TestSASSFuzztapeHostProperties(t *testing.T) {
 	t.Run("SeededCorpus", func(t *testing.T) {
