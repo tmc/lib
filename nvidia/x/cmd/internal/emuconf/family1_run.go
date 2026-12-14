@@ -1073,6 +1073,20 @@ func firstErrorLine(s string) string {
 	return line
 }
 
+// flippedContraction checks (1+2^-12)^2 - (1+2^-11). Only a fused
+// multiply-add keeps the low bit through cancellation.
+func flippedContraction(c *Family1Corpus, base, planted []uint32) bool {
+	x := math.Float32bits(1 + 0x1p-12)
+	y := math.Float32bits(-(1 + 0x1p-11))
+	fused := math.Float32bits(0x1p-24)
+	for i := range min(len(base), len(planted), len(c.F32TriA), len(c.F32TriB), len(c.F32TriC)) {
+		if c.F32TriA[i] == x && c.F32TriB[i] == x && c.F32TriC[i] == y {
+			return base[i] == 0 && planted[i] == fused || base[i] == fused && planted[i] == 0
+		}
+	}
+	return false
+}
+
 // RunFamily1Plants compiles and executes every Family 1 plant in PlantCatalog
 // against scratch copies of the headers, returning DetectionPower keyed by
 // "rowID|runtime".
@@ -1135,9 +1149,8 @@ func RunFamily1Plants(ctx context.Context, dir, detschedPath string, corpus *Fam
 						results[rid+"|"+rt] = DetectionPower{
 							PlantID:       pl.ID,
 							PlantCompiled: true,
-							PlantCaught:   true,
-							PlantResult:   LabelMeasured,
-							Status:        DetectionPowerCaught,
+							PlantCaught:   false,
+							Status:        DetectionPowerNone,
 							KillDetail:    "planted binary failed at runtime: " + firstErrorLine(err.Error()),
 						}
 					}
@@ -1160,7 +1173,10 @@ func RunFamily1Plants(ctx context.Context, dir, detschedPath string, corpus *Fam
 						PlantResult:   LabelMeasured,
 						Status:        DetectionPowerNone,
 					}
-					if caught {
+					if rid == "F1-FP-PLAIN" && !flippedContraction(corpus, base.PlainMad, got.PlainMad) {
+						dp.PlantCaught = false
+						dp.KillDetail = "MISSED: cancellation witness did not switch between zero and 2^-24"
+					} else if caught {
 						dp.Status = DetectionPowerCaught
 						dp.KillDetail = fmt.Sprintf("caught (%s): %s", r.Verdict, r.Notes)
 					} else {
@@ -1343,7 +1359,11 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < n_tri; ++i) {
         float a = u2f(f32_ta[i]), b = u2f(f32_tb[i]), c = u2f(f32_tc[i]);
         fmaf_out[i] = f2u(fmaf(a, b, c));
+#ifdef EMUCONF_FLIP_CONTRACTION
+        plain_mad[i] = f2u(eg_plant_plain_mad(a, b, c));
+#else
         plain_mad[i] = f2u(a * b + c);
+#endif
         fadd_fmul_rn[i] = f2u(__fadd_rn(__fmul_rn(a, b), c));
     }
     for (size_t i = 0; i < n_bin; ++i) {

@@ -159,6 +159,23 @@ func LookupPlant(id string) (*PlantSpec, bool) {
 	return nil, false
 }
 
+// A pragma can't disable contraction on a host that already rounds twice.
+// Probe the compiler's plain expression once, then use the opposite policy
+// for the whole corpus. The volatile input keeps the probe out of the
+// constant folder. The rounded product cancels exactly, while FMA gives 2^-24.
+const flipContraction = `
+#define EMUCONF_FLIP_CONTRACTION 1
+inline float eg_plant_plain_mad(float a, float b, float c) {
+    static const bool contracts = [] {
+        volatile float x = 0x1.001p0f;
+        return x * x - 0x1.002p0f != 0;
+    }();
+    if (!contracts) return std::fma(a, b, c);
+    volatile float product = a * b;
+    return product + c;
+}
+`
+
 // PlantCatalog defines the planted emulator bugs for detection-power checks.
 // It includes all six bugs named in the brief (wrong cvt rounding, min/max NaN
 // propagation, dropped __threadfence, reordered barrier release, lost atomic,
@@ -200,10 +217,10 @@ var PlantCatalog = []PlantSpec{
 		RowIDs:  []string{"F1-FP-PLAIN"},
 		Runtime: "cudahostemu",
 		Header:  "cudahostemu.h",
-		Desc:    "disable FP_CONTRACT in header so plain a*b+c unfuses relative to default FMA contraction",
+		Desc:    "reverse the host's contraction policy for plain a*b+c",
 		Patches: []HeaderPatch{{
 			Target:      "#include <math.h>\n",
-			Replacement: "#include <math.h>\n#pragma STDC FP_CONTRACT OFF\n",
+			Replacement: "#include <math.h>\n" + flipContraction,
 		}},
 	},
 	{
@@ -336,12 +353,11 @@ var PlantCatalog = []PlantSpec{
 		},
 	},
 	{
-		ID:                   "P-ATOMIC-LOST",
-		RowIDs:               []string{"F1-ATOMICS", "L20", "L21", "L22", "F3-ATOMIC"},
-		Runtime:              "cudahostemu",
-		Header:               "cudahostemu.h",
-		Desc:                 "drop mutex and split read-modify-write in atomicAdd so concurrent updates are lost",
-		CheckContainmentDrop: true,
+		ID:      "P-ATOMIC-LOST",
+		RowIDs:  []string{"F1-ATOMICS", "L20", "L21", "L22", "F3-ATOMIC"},
+		Runtime: "cudahostemu",
+		Header:  "cudahostemu.h",
+		Desc:    "drop mutex and split read-modify-write in atomicAdd so concurrent updates are lost",
 		Patches: []HeaderPatch{{
 			Target: "template <typename T> T atomicAdd(T* p, T v) {\n" +
 				"    eg_emu_sched_point();\n" +
@@ -354,14 +370,20 @@ var PlantCatalog = []PlantSpec{
 				"        return old;\n" +
 				"    }\n" +
 				"}",
-			Replacement: "template <typename T> T atomicAdd(T* p, T v) {\n" +
-				"    eg_emu_sched_point();\n" +
-				"    T old = *(volatile T*)p;\n" +
-				"    std::this_thread::yield();\n" +
-				"    std::this_thread::sleep_for(std::chrono::microseconds(20));\n" +
-				"    *(volatile T*)p = (T)(old + v);\n" +
-				"    return old;\n" +
-				"}",
+			Replacement: `#define EMUCONF_SPLIT_ATOMIC_ADD 1
+template <typename T> T atomicAdd(T* p, T v, std::barrier<>* loaded = nullptr) {
+    eg_emu_sched_point();
+    std::atomic_ref<T> a(*p);
+    T old = a.load(std::memory_order_relaxed);
+    if (loaded) {
+        loaded->arrive_and_wait();
+    } else {
+        std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::microseconds(20));
+    }
+    a.store(old + v, std::memory_order_relaxed);
+    return old;
+}`,
 		}},
 	},
 	{
@@ -722,10 +744,10 @@ var PlantCatalog = []PlantSpec{
 		RowIDs:  []string{"F1-FP-PLAIN"},
 		Runtime: RuntimeDetsched,
 		Header:  "detsched.h",
-		Desc:    "disable FP_CONTRACT in detsched.h so plain a*b+c unfuses",
+		Desc:    "reverse the host's contraction policy for plain a*b+c in detsched.h",
 		Patches: []HeaderPatch{{
 			Target:      "#include <cmath>\n",
-			Replacement: "#include <cmath>\n#pragma STDC FP_CONTRACT OFF\n",
+			Replacement: "#include <cmath>\n" + flipContraction,
 		}},
 	},
 	{

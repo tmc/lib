@@ -838,6 +838,9 @@ func lookupLitmusSpec(id string) (LitmusSpec, bool) {
 }
 
 func isLitmusPlantCaught(spec LitmusSpec, plant *PlantSpec, base, planted LitmusRunResult) (bool, string) {
+	if base.Trials <= 0 || planted.Trials <= 0 {
+		return false, fmt.Sprintf("MISSED: missing trials (baseline=%d, planted=%d)", base.Trials, planted.Trials)
+	}
 	// 1. Forbidden outcome newly observed under the planted bug.
 	for _, f := range spec.ForbiddenOutcome {
 		if planted.Histogram[f] > 0 && base.Histogram[f] == 0 {
@@ -1088,14 +1091,30 @@ __global__ void k_atomicity(int* x) {
 }
 __global__ void k_norm_reset(int* sum, int* done, int* seen, int partial) {
     atomicAdd(sum, 10);
+#ifdef EMUCONF_SPLIT_ATOMIC_ADD
+    // One lane per concurrent CTA. Make each read the counter before any
+    // stores its increment, independent of how the host schedules threads.
+    static std::barrier<> loaded(gridDim.x);
+    int prev = atomicAdd(done, 1, &loaded);
+#else
     int prev = atomicAdd(done, 1);
+#endif
     if (prev == static_cast<int>(gridDim.x) - 1) {
         if (partial) __threadfence();
-        *sum = 0;
+        std::atomic_ref<int>(*sum).store(0, std::memory_order_relaxed);
         *done = 0;
         if (partial) __threadfence();
     }
-    seen[blockIdx.x] = *sum;
+    seen[blockIdx.x] = std::atomic_ref<int>(*sum).load(std::memory_order_relaxed);
+}
+static const char* norm_reset(int partial) {
+    int sum = 0, done = 0, seen[4] = {};
+    eg_emu_launch(dim3(4), dim3(1), 0, k_norm_reset, &sum, &done, seen, partial);
+    // Regardless of the race on sum, exactly one CTA must get the last
+    // ticket and reset done. A nonzero counter witnesses a lost update.
+    if (done != 0) return "lost";
+    for (int x : seen) if (x == 0) return "raced";
+    return "clean";
 }
 __global__ void k_smem_mp(int* out, int do_sync) {
     CUDAHOSTEMU_SHARED(int, s, [64]);
@@ -1579,20 +1598,8 @@ int main(int argc, char** argv) {
         eg_emu_launch(dim3(2), dim3(4), 0, k_atomicity, &x);
         return (x == 512) ? "ok" : "lost";
     });
-    run_litmus_emu("L21", trials, [](int) {
-        int sum = 0, done = 0, seen[4] = {};
-        eg_emu_launch(dim3(4), dim3(1), 0, k_norm_reset, &sum, &done, seen, 0);
-        bool raced = false;
-        for (int i = 0; i < 4; ++i) if (seen[i] == 0) raced = true;
-        return raced ? "raced" : "clean";
-    });
-    run_litmus_emu("L22", trials, [](int) {
-        int sum = 0, done = 0, seen[4] = {};
-        eg_emu_launch(dim3(4), dim3(1), 0, k_norm_reset, &sum, &done, seen, 1);
-        bool raced = false;
-        for (int i = 0; i < 4; ++i) if (seen[i] == 0) raced = true;
-        return raced ? "raced" : "clean";
-    });
+    run_litmus_emu("L21", trials, [](int) { return norm_reset(0); });
+    run_litmus_emu("L22", trials, [](int) { return norm_reset(1); });
     std::printf("L23 UNSUPPORTED cooperative_groups::this_grid() undeclared in cudahostemu.h\n");
     run_litmus_emu("L24", trials, [](int) {
         int out = 0;

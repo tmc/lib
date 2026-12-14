@@ -59,6 +59,30 @@ func TestPlantCatalogApplies(t *testing.T) {
 	}
 }
 
+func TestFlippedContraction(t *testing.T) {
+	c := BuildFamily1Corpus(0x20261120)
+	// The first twelve triples use (1+2^-k)^2 - (1+2^-(k-1)).
+	const witness = 11
+	const fused = 0x33800000 // 2^-24
+	for _, tt := range []struct {
+		name          string
+		base, planted uint32
+		want          bool
+	}{
+		{"fuse", 0, fused, true},
+		{"split", fused, 0, true},
+		{"unchanged", 0, 0, false},
+		{"other difference", 0, fused + 1, false},
+	} {
+		base, planted := make([]uint32, witness+1), make([]uint32, witness+1)
+		base[witness], planted[witness] = tt.base, tt.planted
+		planted[0] = 1 // An unrelated mismatch must not count.
+		if got := flippedContraction(c, base, planted); got != tt.want {
+			t.Errorf("%s: flippedContraction = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestFamily1HostAndPlants(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping C++20 host emulator and plant suite in -short mode")
@@ -139,6 +163,14 @@ func TestFamily1HostAndPlants(t *testing.T) {
 	if len(kills) == 0 {
 		t.Fatalf("expected non-empty Family 1 plant results")
 	}
+	for _, rt := range []string{RuntimeHostemuThreads, RuntimeHostemuFibers, RuntimeDetsched} {
+		if rt == RuntimeDetsched && !hasDet {
+			continue
+		}
+		if _, ok := kills["F1-FP-PLAIN|"+rt]; !ok {
+			t.Errorf("missing contraction plant for %s", rt)
+		}
+	}
 	for key, dp := range kills {
 		t.Logf("plant %-34s compiled=%-5v caught=%-5v status=%-6s %s", key, dp.PlantCompiled, dp.PlantCaught, dp.Status, dp.KillDetail)
 		if !dp.PlantCompiled {
@@ -146,6 +178,36 @@ func TestFamily1HostAndPlants(t *testing.T) {
 		}
 		if !dp.PlantCaught {
 			t.Errorf("plant %s (%s) was NOT caught: %s", key, dp.PlantID, dp.KillDetail)
+		}
+	}
+}
+
+func TestNormResetLostUpdate(t *testing.T) {
+	plant, ok := LookupPlant("P-ATOMIC-LOST")
+	if !ok {
+		t.Fatal("missing atomicAdd plant")
+	}
+	for _, id := range []string{"L21", "L22"} {
+		spec, ok := lookupLitmusSpec(id)
+		if !ok {
+			t.Fatalf("missing litmus %s", id)
+		}
+		base := LitmusRunResult{Trials: 64, Histogram: map[string]int64{"raced": 64}}
+		for _, tt := range []struct {
+			outcome string
+			want    bool
+		}{
+			{"raced", false},
+			{"clean", false},
+			{"lost", true},
+		} {
+			planted := LitmusRunResult{Trials: 64, Histogram: map[string]int64{tt.outcome: 64}}
+			if got, detail := isLitmusPlantCaught(spec, plant, base, planted); got != tt.want {
+				t.Errorf("%s %s: caught = %v, want %v (%s)", id, tt.outcome, got, tt.want, detail)
+			}
+			if got, _ := isLitmusPlantCaught(spec, plant, LitmusRunResult{}, planted); got {
+				t.Errorf("%s %s: caught without a baseline", id, tt.outcome)
+			}
 		}
 	}
 }
