@@ -23,6 +23,10 @@ type namespaceGuard struct {
 }
 
 func openNamespace(dir string) (*namespaceGuard, error) {
+	return openPermanent(dir, ".guard")
+}
+
+func openPermanent(dir, suffix string) (*namespaceGuard, error) {
 	if dir == "" || filepath.Clean(dir) == "." {
 		return nil, errors.New("cudalock: lock path must name a directory leaf")
 	}
@@ -45,7 +49,7 @@ func openNamespace(dir string) (*namespaceGuard, error) {
 		return nil, errors.New("cudalock: lock parent is not a directory")
 	}
 	dir = filepath.Join(parent, filepath.Base(abs))
-	path := dir + ".guard"
+	path := dir + suffix
 	if info, err := os.Lstat(path); err == nil && (!info.Mode().IsRegular() || !guardSingleLink(info)) {
 		return nil, errors.New("cudalock: guard is not a single-link regular file")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {

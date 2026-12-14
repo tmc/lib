@@ -37,6 +37,10 @@ func TestGuardChild(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	if mode == "scope" || mode == "scope-probe" {
+		testScopeChild(t, ctx, in, mode == "scope-probe")
+		return
+	}
 	if mode == "guard" {
 		g, err := openNamespace(dir)
 		if err != nil {
@@ -114,7 +118,7 @@ type guardChild struct {
 	done  bool
 }
 
-func startGuardChild(t *testing.T, dir, mode string) *guardChild {
+func startGuardChild(t *testing.T, dir, mode string, env ...string) *guardChild {
 	t.Helper()
 	ctx, cancel := context.WithCancel(testdeadline.Context(t))
 	c := &guardChild{ctx: ctx, cmd: exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGuardChild$", "-test.v"), lines: make(chan string, 32)}
@@ -124,6 +128,7 @@ func startGuardChild(t *testing.T, dir, mode string) *guardChild {
 		}
 	}
 	c.cmd.Env = append(c.cmd.Env, "GPU_LOCKDIR="+dir, "GPU_LOCK_HELD=", "CUDALOCK_GUARD_TEST_DIR="+dir, "CUDALOCK_GUARD_TEST_MODE="+mode)
+	c.cmd.Env = append(c.cmd.Env, env...)
 	var err error
 	c.in, err = c.cmd.StdinPipe()
 	if err != nil {

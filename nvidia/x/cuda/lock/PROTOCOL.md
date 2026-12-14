@@ -27,6 +27,41 @@ protocol: an identity check cannot make arbitrary concurrent unlink/replacement
 atomic with the next operation. Detected old descriptors or changed parents
 are refused rather than reopened onto a second lock domain.
 
+## Host and device scopes in Go
+
+All clients for a host must resolve the same physical host lock path, normally
+`GPU_LOCKDIR`. The default XDG runtime directory and the temporary fallback
+are per user. Separate user or mount namespaces do not automatically coordinate.
+Clients need access to the same files, consistent UID mappings and a filesystem
+that supports local flock. PID-based inheritance also requires matching PID
+and host identities.
+
+Go takes an exclusive flock on the permanent sibling `<host-lock>.scope` for a
+host root, including `WithHostExclusive`. A device request takes a shared flock
+on that same file before acquiring its sorted device directories. It keeps
+the shared lease through rollback and releases it after the last device lease,
+including when a nested local handle outlives the original group. Process exit
+drops the flock. A verified ancestor's host lock covers its child's device
+requests without taking a conflicting shared lease. Process-local nesting
+rechecks the retained host owner even if `GPU_LOCK_HELD` has changed.
+
+When a multi-device admission fails, Go retries retirement in reverse order
+without waiting on a busy namespace guard. If any retirement fails, the
+returned error exposes one `io.Closer` through `errors.As` for all pending
+devices. Retrying it preserves completed retirements and keeps the shared
+lease until the last remaining device lease is gone.
+
+`WithDir` selects its own lock path and scope, independent of the default path
+unless they resolve to the same location. Device directories use the sanitized
+tokens from `WithDevices` or `CUDA_VISIBLE_DEVICES`. An ordinal and a UUID
+for the same GPU are distinct tokens and can run concurrently. All clients
+must use consistent identifiers. The host lease covers every token.
+
+The short-lived namespace transaction below still uses `.guard`. The
+per-directory `.lease` marks the lifetime of a published Go root and can be
+removed during release or stale-owner recovery. Never remove the permanent
+`.scope` file while any participant is running.
+
 ## Namespace transaction
 
 1. Open the guard without following a final symlink (Go), recording descriptor
@@ -95,16 +130,17 @@ Its acquisition deadline is checked before an immediate successful guard, after
 guard admission, at queue-head attempts and immediately before publication.
 Retirement uses no acquisition deadline after work has been stopped.
 
-Do not hold the advisory guard during GPU work. Existing owner liveness and
-inherited references cover that interval. No changes to owner schema, public
-API, process-group shutdown policy or device admission are supplied here.
+Do not hold the namespace guard during GPU work. Go retains the scope and
+directory leases while the owner and any local references are active.
 
 ## Qualification and mixed versions
 
 Owner-line compatibility does not establish protocol compatibility. A legacy
 client can rename a live owner's directory without taking the guard. New
-clients cannot prevent that with an advisory lock. Mixing old Go, old installed
-scripts, gpulease, or any other uncoordinated client remains unsafe.
+clients cannot prevent that with an advisory lock. Earlier Go clients and the
+repository reference script do not take the scope flock. Their host locks
+cannot exclude device work reliably. Mixing these versions, installed scripts,
+gpulease, or other uncoordinated clients remains unsafe.
 
 Before native admission, identify every actual participant, coordinate the
 same protocol and guard inode, qualify the actual installed reference script,

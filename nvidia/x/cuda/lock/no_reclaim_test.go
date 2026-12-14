@@ -123,3 +123,34 @@ func TestNoReclaimConcurrentCreators(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// A legacy owner has no .lease. A failed WithNoReclaim attempt must not
+// leave an unlocked .lease that tells the next acquirer the owner died.
+func TestNoReclaimPreservesLiveLegacyOwner(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lock")
+	t.Setenv("GPU_LOCKDIR", dir)
+	t.Setenv("GPU_LOCK_HELD", "")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	owner := Owner{PID: os.Getpid(), Host: shortHostname(), Label: "legacy", At: time.Now()}
+	if err := os.WriteFile(filepath.Join(dir, "owner"), []byte(owner.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	g, err := openNamespace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.file.Close()
+	if err := g.tryLock(); err != nil {
+		t.Fatal(err)
+	}
+	for _, noReclaim := range []bool{true, false} {
+		h, err := acquireGuarded(t.Context(), config{dir: g.dir, noReclaim: noReclaim}, g)
+		if h != nil || err != nil {
+			guardUnlock(g.file)
+			h.Close()
+			t.Fatalf("noReclaim=%v: live legacy lock displaced: %v, %v", noReclaim, h, err)
+		}
+	}
+}

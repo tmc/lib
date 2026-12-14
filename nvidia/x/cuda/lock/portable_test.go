@@ -481,18 +481,17 @@ func TestHostWideLockAuthorizesChildUnderCUDAVisibleDevices(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		h, err := Ensure(ctx, WithPollInterval(10*time.Millisecond))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "child Ensure under CVD failed: %v\n", err)
-			os.Exit(22)
-		}
-		if !h.IsNested() {
-			fmt.Fprintf(os.Stderr, "child Ensure under CVD was not nested\n")
-			os.Exit(23)
-		}
-		if err := h.Close(); err != nil {
-			fmt.Fprintf(os.Stderr, "child Close failed: %v\n", err)
-			os.Exit(24)
+		for _, opts := range [][]Option{nil, {WithDevices("1", "0")}} {
+			h, err := Ensure(ctx, append(opts, WithPollInterval(10*time.Millisecond))...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !h.IsNested() || h.Dir() != canonicalLockDir(DefaultDir()) {
+				t.Fatalf("child got %v, want nested host lock", h)
+			}
+			if err := h.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}
 		os.Exit(0)
 	}

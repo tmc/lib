@@ -53,6 +53,7 @@ type dirHold struct {
 	// lifetime of a root hold so contenders can distinguish live Go holders
 	// from SIGKILL'd holders immediately without PID-reuse or 15s grace hazards.
 	leaseFile *os.File
+	scope     *scopeLease
 }
 
 var (
@@ -133,6 +134,20 @@ func ensureTempBaseDir(base string) error {
 	}
 	if !dirOwnedByCurrentUser(fi) {
 		return fmt.Errorf("cudalock: temp base %s is not owned by uid %d", base, os.Getuid())
+	}
+	return nil
+}
+
+func prepareParent(dir string) error {
+	perm := os.FileMode(0755)
+	if isTempFallbackPath(dir, os.Getenv) {
+		perm = 0700
+		if err := ensureTempBaseDir(tempBaseDir(os.Getenv)); err != nil {
+			return fmt.Errorf("%w: %v", ErrParentUnwritable, err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), perm); err != nil {
+		return fmt.Errorf("%w: %v", ErrParentUnwritable, err)
 	}
 	return nil
 }
@@ -263,6 +278,7 @@ type config struct {
 	pollInterval  time.Duration
 	maxHold       time.Duration
 	noReclaim     bool
+	deviceScope   *scopeLease
 }
 
 // WithDir sets the target lock directory verbatim, taking precedence over
@@ -276,7 +292,8 @@ func WithDir(dir string) Option {
 // WithDevices scopes acquisition to the named GPU identifiers (for example
 // UUIDs or CUDA_VISIBLE_DEVICES tokens). Multiple devices are sorted,
 // deduplicated, and acquired in canonical order to prevent deadlocks, and
-// released in reverse order.
+// released in reverse order. Use consistent identifiers across clients.
+// An ordinal and a UUID for the same device are distinct lock names.
 func WithDevices(ids ...string) Option {
 	return func(c *config) {
 		c.devices = normalizeDevices(ids)
@@ -285,7 +302,8 @@ func WithDevices(ids ...string) Option {
 
 // WithHostExclusive acquires the host-wide exclusive lock (for full-host
 // benchmarks, power/thermal/NVLink sweeps, or regression runners), taking
-// precedence over [WithDevices] and CUDA_VISIBLE_DEVICES.
+// precedence over [WithDevices] and CUDA_VISIBLE_DEVICES. This excludes all
+// device-scoped leases using the same physical [DefaultDir] and scope protocol.
 func WithHostExclusive() Option {
 	return func(c *config) {
 		c.hostExclusive = true
@@ -346,6 +364,10 @@ type Handle struct {
 	noop     bool
 	hold     *dirHold
 	children []*Handle
+	// A nested device handle may reuse a directory acquired through
+	// WithDir or inherited from another process. Neither supplies a
+	// local shared lease for this request.
+	nestedScope *scopeLease
 	// poll is the Acquire poll interval. Release waits for the guard at the
 	// shorter of poll and DefaultPollInterval, so that contenders polling
 	// faster than the default cannot starve it.
@@ -418,6 +440,7 @@ func (h *Handle) Release() (retErr error) {
 	if h.released {
 		return nil
 	}
+	defer h.releaseNestedScope()
 	if h.noop {
 		h.released = true
 		return nil
@@ -513,34 +536,42 @@ func (h *Handle) releaseRoot(g *namespaceGuard, hold *dirHold, removeDir func(st
 	if err := removeRetired(hold, removeDir); err != nil {
 		primary := fmt.Errorf("cudalock: remove retired lock: %w", err)
 		if restoreErr := restoreRetired(g, hold); restoreErr != nil {
-			if hold.leaseFile != nil {
-				_ = os.Remove(leasePath(h.dir))
-				_ = closeLeaseFile(hold.leaseFile)
-				hold.leaseFile = nil
-			}
+			hold.dropLeases(h.dir)
 			return errors.Join(primary, fmt.Errorf("cudalock: no canonical ownership; cleanup pending at %s: %w", hold.retired, restoreErr))
 		}
 		return primary
 	}
-	if hold.leaseFile != nil {
-		_ = os.Remove(leasePath(h.dir))
-		_ = closeLeaseFile(hold.leaseFile)
-		hold.leaseFile = nil
-	}
+	hold.dropLeases(h.dir)
 	delete(processHolds, h.dir)
 	hold.count = 0
 	h.released = true
 	// A canceled admission never exported authority. Its cleanup must leave
 	// any preexisting or subsequently changed environment value intact.
 	// A released root restores the value its acquisition replaced.
-	if !hold.cleanupOnly && isDefaultDir(h.dir) && os.Getenv("GPU_LOCK_HELD") == strconv.Itoa(h.owner.PID) {
-		if hold.priorHeld != "" {
-			_ = os.Setenv("GPU_LOCK_HELD", hold.priorHeld)
-		} else {
-			_ = os.Unsetenv("GPU_LOCK_HELD")
-		}
+	if !hold.cleanupOnly {
+		restoreAdmissionAuthority(h)
 	}
 	return nil
+}
+
+// releaseNestedScope runs under h.mu after release or admission rollback.
+func (h *Handle) releaseNestedScope() {
+	if h.released && h.nestedScope != nil {
+		h.nestedScope.release()
+		h.nestedScope = nil
+	}
+}
+
+func (hold *dirHold) dropLeases(dir string) {
+	if hold.leaseFile != nil {
+		_ = os.Remove(leasePath(dir))
+		_ = closeLeaseFile(hold.leaseFile)
+		hold.leaseFile = nil
+	}
+	if hold.scope != nil {
+		hold.scope.release()
+		hold.scope = nil
+	}
 }
 
 // Preserve owner until all other contents have been removed, so an ordinary
@@ -629,22 +660,12 @@ type acquireGuardOps struct {
 func acquireMulti(ctx context.Context, ops acquireGuardOps, cfg config, dirs []string) (*Handle, error) {
 	acquired := make([]*Handle, 0, len(dirs))
 	for _, dir := range dirs {
-		subOpts := []Option{
-			WithDir(dir),
-			WithLabel(cfg.label),
-			WithPollInterval(cfg.pollInterval),
-			WithMaxHold(cfg.maxHold),
-		}
-		if cfg.noReclaim {
-			subOpts = append(subOpts, WithNoReclaim())
-		}
-		h, err := acquire(ctx, ops, subOpts...)
+		h, err := acquire(ctx, ops, func(c *config) {
+			*c = cfg
+			c.dir = dir
+		})
 		if err != nil {
-			var rollbackErr error
-			for i := len(acquired) - 1; i >= 0; i-- {
-				rollbackErr = errors.Join(rollbackErr, acquired[i].Release())
-			}
-			return nil, errors.Join(err, rollbackErr)
+			return nil, rollbackDevices(acquired, ops, err)
 		}
 		acquired = append(acquired, h)
 	}
@@ -664,6 +685,55 @@ func acquireMulti(ctx context.Context, ops acquireGuardOps, cfg config, dirs []s
 	}, nil
 }
 
+// Roll back in reverse order using the same bounded, exact-generation cleanup
+// as a canceled admission. An earlier device may fail to retire independently
+// of the device that failed to acquire. Return one owner for all pending work.
+func rollbackDevices(acquired []*Handle, ops acquireGuardOps, cause error) error {
+	var rollback deviceCleanupError
+	var failed *acquireCleanupError
+	if errors.As(cause, &failed) {
+		rollback.pending = append(rollback.pending, failed)
+	}
+	for i := len(acquired) - 1; i >= 0; i-- {
+		h := acquired[i]
+		// These admissions succeeded and may have exported authority.
+		cleanup := &acquireCleanupError{handle: h, ops: ops, clearAuthority: true}
+		if err := cleanup.Close(); err != nil {
+			// A busy or displaced guard may have prevented Close from
+			// reaching the ownership check. Refuse new work in that case.
+			processMu.Lock()
+			if hold := processHolds[h.dir]; hold == h.hold && hold.count == 1 && !hold.inherited {
+				hold.cleanupOnly = true
+			}
+			processMu.Unlock()
+			cleanup.err = err
+			rollback.err = errors.Join(rollback.err, err)
+			rollback.pending = append(rollback.pending, cleanup)
+		}
+	}
+	if rollback.err == nil {
+		return cause
+	}
+	rollback.err = errors.Join(cause, rollback.err)
+	return &rollback
+}
+
+type deviceCleanupError struct {
+	err     error
+	pending []*acquireCleanupError
+}
+
+func (e *deviceCleanupError) Error() string { return e.err.Error() }
+func (e *deviceCleanupError) Unwrap() error { return e.err }
+
+func (e *deviceCleanupError) Close() error {
+	var err error
+	for _, cleanup := range e.pending {
+		err = errors.Join(err, cleanup.Close())
+	}
+	return err
+}
+
 func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *Handle, retErr error) {
 	cfg := config{
 		label:        os.Getenv("GPU_LOCK_LABEL"),
@@ -681,35 +751,30 @@ func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *
 	}
 
 	dirs := resolveDirs(cfg, os.Getenv)
-	// When inheriting a host-wide lock from an ancestor (GPU_LOCK_HELD) under
-	// CUDA_VISIBLE_DEVICES, authorize directly against the host-wide lock
-	// instead of creating per-device locks or deadlocking.
-	if cfg.dir == "" && !cfg.hostExclusive && len(cfg.devices) == 0 {
-		if held := strings.TrimSpace(os.Getenv("GPU_LOCK_HELD")); held != "" {
-			if pid, err := strconv.Atoi(held); err == nil && pid > 0 {
-				hostDir := defaultDir(os.Getenv)
-				if len(dirs) != 1 || dirs[0] != hostDir {
-					if _, err := inheritedDir(hostDir, pid); err == nil {
-						dirs = []string{hostDir}
-					}
-				}
-			}
+	hostDir := defaultDir(os.Getenv)
+	if cfg.dir == "" && (len(dirs) != 1 || dirs[0] != hostDir) {
+		if err := prepareParent(hostDir); err != nil {
+			return nil, err
+		}
+		scope, err := acquireDeviceScope(ctx, hostDir, cfg.pollInterval)
+		if err != nil {
+			return nil, err
+		}
+		if scope == nil {
+			// A verified host owner covers all requested devices. The
+			// normal guarded admission revalidates it before nesting.
+			dirs = []string{hostDir}
+		} else {
+			defer scope.release()
+			cfg.deviceScope = scope
 		}
 	}
 	if len(dirs) > 1 {
 		return acquireMulti(ctx, ops, cfg, dirs)
 	}
 	cfg.dir = dirs[0]
-
-	perm := os.FileMode(0755)
-	if isTempFallbackPath(cfg.dir, os.Getenv) {
-		perm = 0700
-		if err := ensureTempBaseDir(tempBaseDir(os.Getenv)); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrParentUnwritable, err)
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(cfg.dir), perm); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrParentUnwritable, err)
+	if err := prepareParent(cfg.dir); err != nil {
+		return nil, err
 	}
 	g, err := openNamespace(cfg.dir)
 	if err != nil {
@@ -739,6 +804,9 @@ func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *
 				retErr = &acquireCleanupError{err: retErr, handle: owned, ops: ops, clearAuthority: clearAuthority}
 			}
 			handle = nil
+		}
+		if handle != nil && handle.isNested && cfg.deviceScope != nil {
+			handle.nestedScope = cfg.deviceScope.retain()
 		}
 		// Environment authority must not escape before BOTH guard operations
 		// succeed. A failed root admission retains only cleanup custody.
@@ -847,6 +915,18 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 		}
 	}
 	processMu.Unlock()
+
+	scope := cfg.deviceScope
+	if scope == nil {
+		// Never wait for devices under the host namespace guard. A
+		// busy scope retries after the guard is dropped.
+		var err error
+		scope, err = tryScope(cfg.dir, guardLock)
+		if err != nil || scope == nil {
+			return nil, err
+		}
+		defer scope.release()
+	}
 	myHost := shortHostname()
 	myPID := os.Getpid()
 
@@ -858,6 +938,13 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 			return nil, err
 		}
 		if cfg.noReclaim {
+			// An unlocked .lease means a Go owner died. Never create
+			// that evidence next to a live legacy owner's directory.
+			if _, err := os.Lstat(cfg.dir); err == nil {
+				return nil, nil
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("cudalock: inspect lock: %w", err)
+			}
 			if err := ctx.Err(); err != nil {
 				return nil, fmt.Errorf("cudalock: %w", err)
 			}
@@ -883,7 +970,11 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 					return nil, fmt.Errorf("cudalock: owner publication failed, directory retained: %w", err)
 				}
 				processMu.Lock()
-				hold := &dirHold{count: 1, holderPID: myPID, owner: owner, namespace: &g.namespace, ownerData: owner.String(), leaseFile: leaseFile}
+				hold := &dirHold{
+					count: 1, holderPID: myPID, owner: owner,
+					namespace: &g.namespace, ownerData: owner.String(),
+					leaseFile: leaseFile, scope: scope.retain(),
+				}
 				processHolds[cleanDir] = hold
 				processMu.Unlock()
 				return &Handle{dir: cfg.dir, owner: owner, hold: hold}, nil
@@ -934,6 +1025,7 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 								namespace: &g.namespace,
 								ownerData: owner.String(),
 								leaseFile: leaseFile,
+								scope:     scope.retain(),
 							}
 							processHolds[cleanDir] = hold
 							processMu.Unlock()
@@ -1077,7 +1169,7 @@ func cancelAdmission(h *Handle, g *namespaceGuard, cause error, removeDir func(s
 		return &acquireCleanupError{err: errors.Join(primary, err), handle: h, ops: acquireGuardOps{guardUnlock, (*os.File).Close}, clearAuthority: clearAuthority}
 	}
 	if clearAuthority {
-		clearAdmissionAuthority(h)
+		restoreAdmissionAuthority(h)
 	}
 	return primary
 }
@@ -1126,6 +1218,7 @@ func (e *acquireCleanupError) Close() (retErr error) {
 	if h.released {
 		return nil
 	}
+	defer h.releaseNestedScope()
 	processMu.Lock()
 	defer processMu.Unlock()
 	hold := processHolds[h.dir]
@@ -1147,7 +1240,7 @@ func (e *acquireCleanupError) Close() (retErr error) {
 		return err
 	}
 	if e.clearAuthority {
-		clearAdmissionAuthority(h)
+		restoreAdmissionAuthority(h)
 		// Consume this obligation even if the current environment differs.
 		// A later guard-only retry must not clear a successor's authority.
 		e.clearAuthority = false
@@ -1155,9 +1248,13 @@ func (e *acquireCleanupError) Close() (retErr error) {
 	return nil
 }
 
-func clearAdmissionAuthority(h *Handle) {
+func restoreAdmissionAuthority(h *Handle) {
 	if h.released && isDefaultDir(h.dir) && os.Getenv("GPU_LOCK_HELD") == strconv.Itoa(h.owner.PID) {
-		_ = os.Unsetenv("GPU_LOCK_HELD")
+		if h.hold.priorHeld != "" {
+			_ = os.Setenv("GPU_LOCK_HELD", h.hold.priorHeld)
+		} else {
+			_ = os.Unsetenv("GPU_LOCK_HELD")
+		}
 	}
 }
 
