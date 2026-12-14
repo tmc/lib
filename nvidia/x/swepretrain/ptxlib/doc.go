@@ -1,6 +1,7 @@
 // Package ptxlib provides tested, zero-header CUDA C++ / inline PTX building
-// blocks and explicit NVRTC compiler presets for NVIDIA Blackwell GB10
-// (sm_121a).
+// blocks and explicit NVRTC compiler presets for NVIDIA Blackwell GPUs.
+//
+// This package is experimental and outside the compatibility promise.
 //
 // Each [Snippet] targets a specific SASS anti-pattern observed during
 // sm_121a kernel forensics:

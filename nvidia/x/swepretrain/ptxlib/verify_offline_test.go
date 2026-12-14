@@ -12,7 +12,7 @@ import (
 )
 
 // TestOfflineSM121SASSVerification compiles [ptxlib.VerificationHarnessSource]
-// with nvcc -ptx -> ptxas -arch=sm_121a -> nvdisasm (CPU-only, no GPU or
+// with nvcc -ptx -> ptxas -arch=<target> -> nvdisasm (CPU-only, no GPU or
 // gpu-lock needed) and verifies every snippet emits its expected sm_121a SASS
 // opcode with zero CALL.REL.NOINC slowpaths.
 //

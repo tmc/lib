@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/sasslint"
+	"github.com/tmc/lib/nvidia/x/swepretrain/ptxlib"
 )
 
 // trackedSASSFindings lists known, pre-existing sm_121a findings on qwen3
@@ -185,7 +186,7 @@ func TestSASSLintGatePolicy(t *testing.T) {
 }
 
 // TestOfflineQwen3SASSLintGate compiles qwen3's BF16 CUDA sources offline for
-// sm_121a (nvcc -ptx -> ptxas -arch=sm_121a -v -> nvdisasm, CPU-only under
+// target SM (nvcc -ptx -> ptxas -arch=<target> -v -> nvdisasm, CPU-only under
 // MemoryMax=48G, no gpu-lock) and runs sasslint.LintText across every kernel.
 //
 // Enable locally on a CUDA 13.4 host:
@@ -248,10 +249,14 @@ func compileQwen3SM121Local(t *testing.T, src string) (ptxasOut, sassOut string,
 		return "", "", err
 	}
 
-	if out, err := exec.Command(nvcc, "-ptx", "-arch=sm_121a", "-o", ptxPath, cuPath).CombinedOutput(); err != nil {
+	arch := os.Getenv("QWEN3_SASSLINT_ARCH")
+	if arch == "" {
+		arch = ptxlib.DefaultArch
+	}
+	if out, err := exec.Command(nvcc, "-ptx", "-arch="+arch, "-o", ptxPath, cuPath).CombinedOutput(); err != nil {
 		return "", "", fmt.Errorf("nvcc: %w\n%s", err, string(out))
 	}
-	pOut, err := exec.Command(ptxas, "-arch=sm_121a", "-v", "-o", cubinPath, ptxPath).CombinedOutput()
+	pOut, err := exec.Command(ptxas, "-arch="+arch, "-v", "-o", cubinPath, ptxPath).CombinedOutput()
 	if err != nil {
 		return "", "", fmt.Errorf("ptxas: %w\n%s", err, string(pOut))
 	}
@@ -264,6 +269,10 @@ func compileQwen3SM121Local(t *testing.T, src string) (ptxasOut, sassOut string,
 
 func compileQwen3SM121SSH(t *testing.T, host, src string) (ptxasOut, sassOut string, err error) {
 	t.Helper()
+	arch := os.Getenv("QWEN3_SASSLINT_ARCH")
+	if arch == "" {
+		arch = ptxlib.DefaultArch
+	}
 	remoteScript := `set -euo pipefail
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -275,11 +284,11 @@ run_scoped() {
     "$@"
   fi
 }
-run_scoped /usr/local/cuda/bin/nvcc -ptx -arch=sm_121a -o "$d/qwen3_bf16.ptx" "$d/qwen3_bf16.cu"
-run_scoped /usr/local/cuda/bin/ptxas -arch=sm_121a -v -o "$d/qwen3_bf16.cubin" "$d/qwen3_bf16.ptx" >&2
+run_scoped /usr/local/cuda/bin/nvcc -ptx -arch="$1" -o "$d/qwen3_bf16.ptx" "$d/qwen3_bf16.cu"
+run_scoped /usr/local/cuda/bin/ptxas -arch="$1" -v -o "$d/qwen3_bf16.cubin" "$d/qwen3_bf16.ptx" >&2
 run_scoped /usr/local/cuda/bin/nvdisasm "$d/qwen3_bf16.cubin"
 `
-	cmd := exec.Command("ssh", host, "bash", "-c", remoteScript)
+	cmd := exec.Command("ssh", host, "bash", "-c", remoteScript, "_", arch)
 	cmd.Stdin = strings.NewReader(src)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -15,4 +15,6 @@
 //  3. Tier 2 + RED-mutation gate specification ([DefaultTier2Gate]): constructs
 //     the exact GB10 MemoryMax=48G + gpu-lock commands for the production-shape
 //     10-step loss-match and mandatory 2-mutation RED verification.
+//
+// This package is experimental and outside the compatibility promise.
 package harness

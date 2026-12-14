@@ -5,4 +5,6 @@
 // tables (offsets.npy), and evaluation sessions (sessions.jsonl.gz), and
 // provides a deterministic sliding-window batch loader matching Python's
 // coprime linear permutation.
+//
+// This package is experimental and outside the compatibility promise.
 package data

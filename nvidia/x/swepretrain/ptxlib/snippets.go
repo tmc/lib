@@ -331,7 +331,7 @@ func Prelude() string {
 
 // VerificationHarnessSource returns a zero-header CUDA C++ translation unit
 // containing [Prelude] plus one minimal __global__ probe kernel per snippet so
-// offline nvcc + ptxas -arch=sm_121a + nvdisasm can verify every emitted SASS
+// offline nvcc + ptxas -arch=<target> + nvdisasm can verify every emitted SASS
 // opcode without touching a GPU.
 func VerificationHarnessSource() string {
 	return fmt.Sprintf(`%s

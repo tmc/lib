@@ -76,7 +76,7 @@ func TestPresets(t *testing.T) {
 			name:   "fast_math_default_arch",
 			preset: ptxlib.FastMathPreset(""),
 			wantFlags: []string{
-				"--gpu-architecture=sm_121a",
+				"--gpu-architecture=sm_80",
 				"--use_fast_math",
 				"--ftz=true",
 				"--prec-div=false",
@@ -84,7 +84,7 @@ func TestPresets(t *testing.T) {
 				"--fmad=true",
 			},
 			wantNVCC: []string{
-				"-arch=sm_121a",
+				"-arch=sm_80",
 				"--use_fast_math",
 				"-ftz=true",
 				"-prec-div=false",
@@ -94,9 +94,9 @@ func TestPresets(t *testing.T) {
 		},
 		{
 			name:   "fast_math_maxregs_128",
-			preset: ptxlib.FastMathPreset("sm_121a").WithMaxRegs(128).WithExtraFlags("-lineinfo"),
+			preset: ptxlib.FastMathPreset("sm_90a").WithMaxRegs(128).WithExtraFlags("-lineinfo"),
 			wantFlags: []string{
-				"--gpu-architecture=sm_121a",
+				"--gpu-architecture=sm_90a",
 				"--use_fast_math",
 				"--ftz=true",
 				"--prec-div=false",
@@ -106,7 +106,7 @@ func TestPresets(t *testing.T) {
 				"-lineinfo",
 			},
 			wantNVCC: []string{
-				"-arch=sm_121a",
+				"-arch=sm_90a",
 				"--use_fast_math",
 				"-ftz=true",
 				"-prec-div=false",
@@ -120,14 +120,14 @@ func TestPresets(t *testing.T) {
 			name:   "fast_div_only_default_arch",
 			preset: ptxlib.FastDivOnlyPreset(""),
 			wantFlags: []string{
-				"--gpu-architecture=sm_121a",
+				"--gpu-architecture=sm_80",
 				"--ftz=true",
 				"--prec-div=false",
 				"--prec-sqrt=true",
 				"--fmad=true",
 			},
 			wantNVCC: []string{
-				"-arch=sm_121a",
+				"-arch=sm_80",
 				"-ftz=true",
 				"-prec-div=false",
 				"-prec-sqrt=true",
@@ -138,14 +138,14 @@ func TestPresets(t *testing.T) {
 			name:   "ieee_exact_default_arch",
 			preset: ptxlib.IEEEExactPreset(""),
 			wantFlags: []string{
-				"--gpu-architecture=sm_121a",
+				"--gpu-architecture=sm_80",
 				"--ftz=false",
 				"--prec-div=true",
 				"--prec-sqrt=true",
 				"--fmad=false",
 			},
 			wantNVCC: []string{
-				"-arch=sm_121a",
+				"-arch=sm_80",
 				"-ftz=false",
 				"-prec-div=true",
 				"-prec-sqrt=true",

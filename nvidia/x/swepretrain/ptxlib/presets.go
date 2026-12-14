@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// DefaultArch is the Blackwell GB10 physical architecture target.
-const DefaultArch = "sm_121a"
+// DefaultArch is the portable baseline physical architecture target.
+const DefaultArch = "sm_80"
 
 // Preset defines an explicit NVRTC compiler flag configuration.
 // Zero value is not usable; construct with [FastMathPreset] or
@@ -29,7 +29,7 @@ type Preset struct {
 // --prec-div=false, --prec-sqrt=false, and --fmad=true so kernels never
 // silently inherit software IEEE-754 division slowpaths (CALL.REL.NOINC).
 //
-// If arch is empty, [DefaultArch] ("sm_121a") is used.
+// If arch is empty, [DefaultArch] ("sm_80") is used.
 func FastMathPreset(arch string) Preset {
 	if arch == "" {
 		arch = DefaultArch
@@ -50,7 +50,7 @@ func FastMathPreset(arch string) Preset {
 // slowpaths (--prec-div=false --ftz=true) while preserving IEEE-exact square
 // roots (--prec-sqrt=true) for modules mixing activations with RMSNorm rsqrtf.
 //
-// If arch is empty, [DefaultArch] ("sm_121a") is used.
+// If arch is empty, [DefaultArch] ("sm_80") is used.
 func FastDivOnlyPreset(arch string) Preset {
 	if arch == "" {
 		arch = DefaultArch
@@ -71,7 +71,7 @@ func FastDivOnlyPreset(arch string) Preset {
 // reference, parity-check, and optimizer kernels where flush-to-zero or
 // approximate division must be disabled.
 //
-// If arch is empty, [DefaultArch] ("sm_121a") is used.
+// If arch is empty, [DefaultArch] ("sm_80") is used.
 func IEEEExactPreset(arch string) Preset {
 	if arch == "" {
 		arch = DefaultArch

@@ -18,19 +18,20 @@ import (
 	"strings"
 )
 
-// allowedTopDirs is the frozen 10-entry target allowlist for direct
-// subdirectories of nvidia/x/ (D1, D7).
+// allowedTopDirs is the target allowlist for direct subdirectories of
+// nvidia/x/ (D1, D7).
 var allowedTopDirs = map[string]bool{
-	"cmd":     true,
-	"compile": true,
-	"cuda":    true,
-	"fabric":  true,
-	"host":    true,
-	"ir":      true,
-	"isa":     true,
-	"nn":      true,
-	"obs":     true,
-	"tile":    true,
+	"cmd":         true,
+	"compile":     true,
+	"cuda":        true,
+	"fabric":      true,
+	"host":        true,
+	"ir":          true,
+	"isa":         true,
+	"nn":          true,
+	"obs":         true,
+	"swepretrain": true,
+	"tile":        true,
 }
 
 // allowedDirectRequires is the frozen direct-dependency allowlist for root
@@ -312,7 +313,8 @@ func checkXCompatibilityExemption(xDir string) error {
 }
 
 // checkXTopDirs enforces invariant (a): direct subdirectories of nvidia/x/ must
-// belong to the 10-entry target allowlist.
+// checkXTopDirs verifies that every direct subdirectory of nvidia/x/ belongs
+// to the target allowlist.
 func checkXTopDirs(xDir string, allowed map[string]bool) error {
 	entries, err := os.ReadDir(xDir)
 	if err != nil {
@@ -324,7 +326,7 @@ func checkXTopDirs(xDir string, allowed map[string]bool) error {
 		}
 		name := e.Name()
 		if !allowed[name] {
-			return fmt.Errorf("nvidia/x/%s: directory outside 10-entry allowlist", name)
+			return fmt.Errorf("nvidia/x/%s: directory outside %d-entry allowlist", name, len(allowed))
 		}
 	}
 	return nil
@@ -389,12 +391,16 @@ func checkDuplicateBasenames(nvidiaDir string) error {
 // *.gen.go root binding (github.com/tmc/lib/nvidia/<lib>) and one domain
 // wrapper package under github.com/tmc/lib/nvidia/x/<domain>/...
 
-// isAllowedSpecCrossDomainPair reports whether got is the intentional
-// Spec Section 4 cross-domain pair [nvidia/x/cuda/graph, nvidia/x/ir/graph].
+// isAllowedSpecCrossDomainPair reports whether got is an intentional
+// cross-domain pair ([nvidia/x/cuda/graph, nvidia/x/ir/graph] or
+// [nvidia/x/nn/ckpt, nvidia/x/swepretrain/ckpt]).
 func isAllowedSpecCrossDomainPair(got []string) bool {
 	return slices.Equal(got, []string{
 		"github.com/tmc/lib/nvidia/x/cuda/graph",
 		"github.com/tmc/lib/nvidia/x/ir/graph",
+	}) || slices.Equal(got, []string{
+		"github.com/tmc/lib/nvidia/x/nn/ckpt",
+		"github.com/tmc/lib/nvidia/x/swepretrain/ckpt",
 	})
 }
 

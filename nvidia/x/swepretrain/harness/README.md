@@ -34,7 +34,7 @@ ssh dgx 'systemd-run --user --scope -p MemoryMax=48G ~/ml-explore/bin/gpu-lock -
 `BuildRoofline8Phase` turns a `cmd/swepretrain --profile` JSONL log into the 7-device-phase + explicit host-gap residual (`< 20 ms`) JSON consumed by `cudaprof roofline`:
 
 ```sh
-cudaprof roofline -in phases_full8.json -gpu "NVIDIA GB10" \
+cudaprof roofline -in phases_full8.json -gpu "<device>" \
   -json roofline_full8.json -svg roofline_full8.svg -html roofline_full8.html
 ```
 

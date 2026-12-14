@@ -14,4 +14,6 @@
 // Models implement the minimal [Model] interface. GPU or chunked-softmax
 // models may additionally implement [OffsetTokenizer], [BitsScorer], and
 // [CausalChecker] to avoid materializing full [T, V] logit tensors on the host.
+//
+// This package is experimental and outside the compatibility promise.
 package score

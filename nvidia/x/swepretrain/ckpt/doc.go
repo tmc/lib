@@ -7,4 +7,6 @@
 // Checkpoints carry a SHA-256 digest of the binary payload and support
 // float32 and bfloat16 tensors so Go and PyTorch can exchange identical
 // initial weights and trained checkpoints for loss-matching and cross-scoring.
+//
+// This package is experimental and outside the compatibility promise.
 package ckpt
