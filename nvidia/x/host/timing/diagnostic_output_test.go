@@ -22,6 +22,17 @@ func diagnosticPadding(n int) string {
 	return s
 }
 
+// Each child has its own five-second cap. Let the campaign use the test
+// deadline because scanning a full buffer under -race can take much longer
+// than writing it. The next phase tests the loss latch, not scan speed.
+func diagnosticRunner(t *testing.T) *Runner {
+	budget := time.Hour
+	if end, ok := t.Deadline(); ok {
+		budget = time.Until(end)
+	}
+	return NewRunner(budget)
+}
+
 func diagnosticReceiptTruncated(t *testing.T, res CampaignResult) bool {
 	t.Helper()
 	data, err := json.Marshal(res)
@@ -54,7 +65,7 @@ func TestRunTruncatedDiagnosticsStopsGPU(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			log, marker := filepath.Join(dir, "full.log"), filepath.Join(dir, "later-gpu")
-			r := NewRunner(20 * time.Second)
+			r := diagnosticRunner(t)
 			healthCalls := 0
 			r.Health = func(context.Context) error { healthCalls++; return nil }
 			got := r.Run(context.Background(), Phase{Name: "diagnostic", Argv: []string{"/bin/sh", "-c", tt.script}, Cap: 5 * time.Second, GPU: true, Log: log})
@@ -113,7 +124,7 @@ func TestRunDiagnosticOutputBoundaries(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRunner(20 * time.Second)
+			r := diagnosticRunner(t)
 			r.Health = func(context.Context) error { return nil }
 			got := r.Run(context.Background(), Phase{Name: tt.name, Argv: []string{"/bin/sh", "-c", tt.script}, Cap: 5 * time.Second, GPU: tt.gpu})
 			if got.Status != tt.status || got.ExitCode != tt.exit || got.TimedOut || diagnosticReceiptTruncated(t, got) != tt.truncated || got.TerminalError != "" {
@@ -128,7 +139,7 @@ func TestRunDiagnosticOutputBoundaries(t *testing.T) {
 				want = NotRun
 			}
 			if next.Status != want {
-				t.Errorf("next GPU-marked CPU child = %s, want %s", next.Status, want)
+				t.Errorf("next GPU-marked CPU child = %s (%s), want %s", next.Status, next.Reason, want)
 			}
 		})
 	}
