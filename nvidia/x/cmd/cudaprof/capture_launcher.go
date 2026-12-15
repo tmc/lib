@@ -314,6 +314,10 @@ type captureOptions struct {
 	// capture, and the capture fails when the gate does.
 	Iterations *iterationsOptions
 
+	// Preset records the named capture preset selected via --preset (e.g. "parity").
+	Preset                 string
+	presetObserveIsolation bool
+
 	Trace     bool
 	Stacks    bool
 	stacksSet bool
@@ -983,6 +987,22 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			cfg.applyToCaptureOptions(&o)
 		}
 	}
+	for j := 0; j < len(args); j++ {
+		if args[j] == "--" {
+			break
+		}
+		name, value, hasValue := strings.Cut(args[j], "=")
+		if name == "--preset" || name == "-preset" {
+			preset, next, err := captureValue(args, j, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			j = next
+			if err := applyCapturePreset(&o, preset); err != nil {
+				return o, err
+			}
+		}
+	}
 	var i int
 	for i < len(args) {
 		arg := args[i]
@@ -1004,6 +1024,13 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			}
 			i = next
 			o.ConfigFile = v
+		case "--preset", "-preset":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			o.Preset = v
 		case "--trace":
 			o.Trace = true
 		case "--stacks":
@@ -1221,6 +1248,7 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			o.WitnessCompletion = true
 		case "--observe-isolation":
 			o.ObserveIsolation = true
+			o.presetObserveIsolation = false
 		case "--require-isolation":
 			o.RequireIsolation = true
 		case "--isolation-receipt":
@@ -1230,6 +1258,10 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			}
 			i = next
 			o.IsolationReceipt = v
+			if o.presetObserveIsolation {
+				o.ObserveIsolation = false
+				o.presetObserveIsolation = false
+			}
 		case "--require-complete":
 			o.RequireComplete = true
 		case "--allow-partial":
@@ -1747,6 +1779,34 @@ func unknownCaptureOption(name string) error {
 		return fmt.Errorf("unknown capture option %q: %s", name, note)
 	}
 	return fmt.Errorf("unknown capture option %q", name)
+}
+
+const (
+	capturePresetParity       = "parity"
+	parityPresetHostSampleHz  = 20
+)
+
+func applyCapturePreset(o *captureOptions, name string) error {
+	switch name {
+	case capturePresetParity:
+		o.Preset = capturePresetParity
+		o.Trace = true
+		o.APIActivity = true
+		o.GEMMs = true
+		o.Markers = "on"
+		o.UnifiedMemory = true
+		o.MemoryTimeline = true
+		o.GraphLifecycle = true
+		o.CaptureActiveModules = true
+		o.StampDevice = true
+		o.ObserveIsolation = true
+		o.presetObserveIsolation = true
+		o.HostSampleHz = parityPresetHostSampleHz
+		o.hostSampleSet = true
+		return nil
+	default:
+		return fmt.Errorf("unknown capture preset %q (supported: %s)", name, capturePresetParity)
+	}
 }
 
 // captureBool parses a boolean option. Like the flag package, a boolean takes
