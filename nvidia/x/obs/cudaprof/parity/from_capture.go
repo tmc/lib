@@ -339,7 +339,9 @@ func mergeMemory(dst *diff.MemoryInput, src diff.MemoryInput) {
 func populateMemory(m *diff.MemoryInput, cap *cudaprof.Capture, recs *timeline.Records, hasJournal bool) {
 	// Check structured capture observations first (if any).
 	for _, obs := range cap.Observations {
-		if obs.Availability != "measured" && obs.Availability != "available" {
+		switch strings.ToLower(obs.Availability) {
+		case "collected", "measured", "available":
+		default:
 			continue
 		}
 		id := strings.ToLower(obs.DescriptorID)

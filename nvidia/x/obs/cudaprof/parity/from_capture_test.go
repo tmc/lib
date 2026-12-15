@@ -344,3 +344,36 @@ func TestSnapshotFromCaptureProfileFallback(t *testing.T) {
 		t.Fatalf("profile-only capture should leave Telemetry unmeasured, got %q", snap.Telemetry.Status)
 	}
 }
+
+func TestSnapshotFromCaptureCollectedObservationsTriggerMemFloor(t *testing.T) {
+	cap := &cudaprof.Capture{
+		SystemInfo: &cudaprof.SystemInfo{GPUName: "NVIDIA GB10", SMArch: "sm_121a"},
+		Observations: []cudaprof.Observation{
+			{DescriptorID: "host.min_mem_avail_gib", Value: json.RawMessage(`7.7058`), Availability: "collected"},
+			{DescriptorID: "host.rss_file_delta_gib", Value: json.RawMessage(`1.25`), Availability: "collected"},
+			{DescriptorID: "host.maj_flt", Value: json.RawMessage(`12`), Availability: "collected"},
+		},
+	}
+	snap := SnapshotFromCapture(cap, SnapshotOptions{
+		CaptureSHA256: "c1", BinarySHA256: "b1", PromptSHA256: "p1",
+		ParityReceipt: &Receipt{
+			ParityInput: diff.ParityInput{
+				CaptureSHA256: "c1", BinarySHA256: "b1", PromptSHA256: "p1",
+				Passed: true, TokenAgree: 128, TokenTotal: 128, FirstDiffPos: -1,
+			},
+		},
+	})
+	if snap.Memory.MinMemAvailStatus != diff.StatusMeasured || math.Abs(snap.Memory.MinMemAvailGiB-7.7058) > 1e-6 {
+		t.Fatalf("MinMemAvail = (%s, %v), want (measured, 7.7058)", snap.Memory.MinMemAvailStatus, snap.Memory.MinMemAvailGiB)
+	}
+	if snap.Memory.RssFileStatus != diff.StatusMeasured || math.Abs(snap.Memory.RssFileDeltaGiB-1.25) > 1e-6 {
+		t.Fatalf("RssFileDelta = (%s, %v), want (measured, 1.25)", snap.Memory.RssFileStatus, snap.Memory.RssFileDeltaGiB)
+	}
+	if snap.Memory.MajFltStatus != diff.StatusMeasured || snap.Memory.MajFlt != 12 {
+		t.Fatalf("MajFlt = (%s, %d), want (measured, 12)", snap.Memory.MajFltStatus, snap.Memory.MajFlt)
+	}
+	d := diff.Compare(nil, nil, snap)
+	if d.ExitCode != diff.ExitBlocked || d.BlockedBy != "mem_floor" {
+		t.Fatalf("expected mem_floor breach (7.7058 < 8.0), got exit=%d blocked_by=%q", d.ExitCode, d.BlockedBy)
+	}
+}
