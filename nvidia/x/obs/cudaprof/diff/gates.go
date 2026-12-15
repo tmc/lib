@@ -85,7 +85,7 @@ func effectiveMemFloorGiB(cand *Snapshot) float64 {
 
 func evalMemFloorGate(cand *Snapshot) Gate {
 	g := Gate{Name: "mem_floor", Status: GateUnmeasured, ValueStatus: StatusUnmeasured, Reason: "mem_avail_unmeasured",
-		HowToMeasure: "sample /proc/meminfo MemAvailable (--preset=cleanroom)"}
+		HowToMeasure: "sample /proc/meminfo MemAvailable (--preset=parity)"}
 	if cand == nil {
 		return g
 	}
@@ -107,7 +107,7 @@ func evalMemFloorGate(cand *Snapshot) Gate {
 
 func evalTelemetryGate(base, cand *Snapshot, maxPhaseDeltaPct float64) Gate {
 	g := Gate{Name: "telemetry", Status: GateUnmeasured, ValueStatus: StatusUnmeasured, Reason: "telemetry_unmeasured",
-		HowToMeasure: "capture with --preset=cleanroom and verify collector Finalize()"}
+		HowToMeasure: "capture with --preset=parity and verify collector Finalize()"}
 	if cand == nil {
 		return g
 	}

@@ -1,6 +1,6 @@
 package diff
 
-// Exit codes for the 4-code cleanroom CLI contract.
+// Exit codes for the 4-code parity CLI contract.
 const (
 	ExitOK      = 0 // all fail-closed gates passed (or single-capture unblocked)
 	ExitError   = 1 // runtime, I/O, or internal error
