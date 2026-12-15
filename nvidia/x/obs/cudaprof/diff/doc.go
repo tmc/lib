@@ -12,4 +12,7 @@
 // Every telemetry stream and gate carries an explicit [Status]
 // ([StatusMeasured], [StatusUnmeasured], or [StatusUnsupported]) so missing
 // telemetry is never silently treated as zero or pass.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package diff

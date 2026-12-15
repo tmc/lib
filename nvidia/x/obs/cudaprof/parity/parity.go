@@ -1,6 +1,9 @@
 // Package parity provides a hermetic Go test harness, hash-bound receipt
 // validation, Linux /proc memory sampling, and an ergonomics-hardened agent
 // renderer over [github.com/tmc/lib/nvidia/x/obs/cudaprof/diff].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package parity
 
 import (
