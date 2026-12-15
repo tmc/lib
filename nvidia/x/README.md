@@ -122,9 +122,11 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/cudaprof](obs/cudaprof/) | Package cudaprof captures, correlates, analyzes, and exports CUDA profiles, traces, OTLP spans, and profile history. |
 | [obs/cudaprof/advise](obs/cudaprof/advise/) | Package advise evaluates CUDA profiles, hardware counters, and timelines against diagnostic performance rules. |
 | [obs/cudaprof/advise/advisecheck](obs/cudaprof/advise/advisecheck/) | Package advisecheck validates advise rule citations, emission sites, and corpus scorecards. |
+| [obs/cudaprof/diff](obs/cudaprof/diff/) | Package diff implements a pure, stateless 1-, 2-, or 3-way factual diff over CUDA profile snapshots. |
 | [obs/cudaprof/iteration](obs/cudaprof/iteration/) | Package iteration segments CUDA timeline streams into deterministic training and serving step iterations. |
 | [obs/cudaprof/limiter](obs/cudaprof/limiter/) | Package limiter says why a kernel launch is slow and what to change. |
 | [obs/cudaprof/overview](obs/cudaprof/overview/) | Package overview summarizes and compares GPU kernel pprof profiles against regex op-classification rules and renders self-contained, zero-CDN HTML overview reports with inline SVG breakdowns, per-op delta bars, staging memcpy callouts, top kernel tables, and SHA-256 provenance footers. |
+| [obs/cudaprof/parity](obs/cudaprof/parity/) | Package parity provides a hermetic Go test harness, hash-bound receipt validation, Linux /proc memory sampling, and an ergonomics-hardened agent renderer over [github.com/tmc/lib/nvidia/x/obs/cudaprof/diff]. |
 | [obs/cudaprof/sasslint](obs/cudaprof/sasslint/) | Package sasslint performs static analysis on CUDA ptxas resource reports and nvdisasm SASS disassembly to detect performance pathologies and emit architecture-aware compiler and PTX hints. |
 | [obs/cudaprof/stallmap](obs/cudaprof/stallmap/) | Package stallmap attributes a kernel's PC sampling stalls to its SASS instructions and source lines. |
 | [obs/cudaprof/timeline](obs/cudaprof/timeline/) | Package timeline reconstructs ordered host and device execution timelines from CUDA capture journals. |

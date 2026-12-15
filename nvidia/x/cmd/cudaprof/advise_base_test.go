@@ -2,8 +2,10 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -704,5 +706,49 @@ func TestAdviseBaselineLaunchShape(t *testing.T) {
 	}
 	if _, _, ok := b.OpDelta("absent"); ok {
 		t.Fatal("kernel absent from the comparison window received a gap bound")
+	}
+}
+
+func TestAdviseAgainstBaseBuiltinOps(t *testing.T) {
+	dir := t.TempDir()
+	baseCap := compareCapture([]rec{
+		{subtype: "kernel", name: "rmsnorm_kernel", start: 1000, end: 1100},
+	}, phaseStatus(1000, 2000))
+	candCap := compareCapture([]rec{
+		{subtype: "kernel", name: "rmsnorm_kernel", start: 1000, end: 1300},
+	}, phaseStatus(1000, 2000))
+	basePath := filepath.Join(dir, "base.pprof")
+	candPath := filepath.Join(dir, "cand.pprof")
+	writeCap := func(path string, cap *cudaprof.Capture) {
+		t.Helper()
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("create %s: %v", path, err)
+		}
+		if err := cudaprof.Write(f, cap); err != nil {
+			f.Close()
+			t.Fatalf("write %s: %v", path, err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatalf("close %s: %v", path, err)
+		}
+	}
+	writeCap(basePath, baseCap)
+	writeCap(candPath, candCap)
+	for _, opsName := range []string{ds4Ops, defaultOps} {
+		t.Run(opsName, func(t *testing.T) {
+			report := &advise.Report{}
+			err := adviseAgainstBase(report, candCap, candPath, adviseOptions{
+				base:  basePath,
+				ops:   opsName,
+				phase: -1,
+			}, cudaprof.Limits{})
+			if err != nil {
+				t.Fatalf("adviseAgainstBase(-ops %s): %v", opsName, err)
+			}
+		})
+	}
+	if _, err := readAdviseOpRules(filepath.Join(dir, "missing.ops")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("readAdviseOpRules(missing) = %v, want os.ErrNotExist", err)
 	}
 }

@@ -13,17 +13,28 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/diff"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 )
 
 func runAdviseCommand(rawArgs []string) error {
+	agentMode := hasAgentFormatArg(rawArgs)
 	args, limits, err := parseReadLimits(rawArgs)
 	if err != nil {
+		if agentMode {
+			return &exitCodeError{Code: diff.ExitUsage, Err: err}
+		}
 		return err
 	}
 	opts, err := parseAdviseArgs(args)
 	if err != nil {
+		if agentMode || opts.format == "agent" || opts.format == "facts" {
+			return &exitCodeError{Code: diff.ExitUsage, Err: err}
+		}
 		return err
+	}
+	if opts.format == "agent" || opts.format == "facts" {
+		return runAdviseAgent(opts, limits, os.Stdout)
 	}
 	opts.familyMap, err = advise.ReadFamilyMap(advise.ResolveFamilyMapPath(opts.familyMapPath))
 	if err != nil {
@@ -266,7 +277,7 @@ func printAdvice(report *advise.Report, opts adviseOptions) error {
 	return nil
 }
 
-const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-device PRODUCT] [-target sm_103a|gb300] [-family-map families.tsv] [-calibration-ledger FILE] [-no-calibration] [-base|-baseline base.pprof [-ops default|ds4|ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] [-ep-distribution FILE] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] [-ep-distribution FILE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-device PRODUCT] [-calibration-ledger FILE] [-no-calibration] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
+const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown|agent|facts] [-code-size-bytes N] [-device PRODUCT] [-target sm_103a|gb300] [-family-map families.tsv] [-calibration-ledger FILE] [-no-calibration] [-base|-baseline base.pprof [-prev prev.pprof] [-ops default|ds4|ops.txt] [-phase i]] [--parity-receipt FILE] [--mem-floor-gib N] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] [-ep-distribution FILE] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] [-ep-distribution FILE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-device PRODUCT] [-calibration-ledger FILE] [-no-calibration] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
 
 type adviseOptions struct {
 	codeSizeBytes uint64
@@ -292,9 +303,11 @@ type adviseOptions struct {
 	target string
 	device string
 
-	// base, ops and phase select a comparison against a base capture, as
-	// compare's arguments of the same names do.
+	// base, prev, ops and phase select a comparison against a base capture.
 	base              string
+	prev              string
+	parityReceipt     string
+	memFloorGiB       *float64
 	ops               string
 	familyMapPath     string
 	familyMap         *advise.FamilyMap
@@ -357,14 +370,44 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 		switch {
 		case !hasVal && (name == "json" || name == "markdown"):
 			opts.format = name
-		case hasVal && name == "format" && (val == "json" || val == "markdown"):
-			opts.format = val
+		case name == "format":
+			var v string
+			v, err = value()
+			if err == nil {
+				switch v {
+				case "json", "markdown", "agent", "facts":
+					opts.format = v
+				default:
+					err = fmt.Errorf("invalid -format %q: want json, markdown, agent, or facts", v)
+				}
+			}
 		case !hasVal && (name == "e" || name == "all"):
 			opts.limit = 0
 		case name == "limit" || name == "n":
 			opts.limit, err = intValue()
 		case name == "base" || name == "baseline":
 			opts.base, err = value()
+		case name == "prev":
+			opts.prev, err = value()
+			if err == nil && strings.TrimSpace(opts.prev) == "" {
+				err = errors.New("empty -prev path")
+			}
+		case name == "parity-receipt":
+			opts.parityReceipt, err = value()
+			if err == nil && strings.TrimSpace(opts.parityReceipt) == "" {
+				err = errors.New("empty -parity-receipt path")
+			}
+		case name == "mem-floor-gib":
+			var v string
+			v, err = value()
+			if err == nil {
+				n, e := strconv.ParseFloat(v, 64)
+				if e != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
+					err = fmt.Errorf("invalid -mem-floor-gib %q", v)
+				} else {
+					opts.memFloorGiB = &n
+				}
+			}
 		case name == "ops":
 			opts.ops, err = value()
 		case name == "family-map":
@@ -518,7 +561,34 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if opts.base == "" && opts.ops != "" {
 		return opts, errors.New("-ops selects a comparison and needs -base")
 	}
+	isAgentFmt := opts.format == "agent" || opts.format == "facts"
+	if !isAgentFmt && (opts.prev != "" || opts.parityReceipt != "" || opts.memFloorGiB != nil) {
+		return opts, errors.New("-prev, -parity-receipt and -mem-floor-gib require --format=agent or --format=facts")
+	}
+	if isAgentFmt && (len(opts.ranks) > 0 || opts.perProcess || isCodeFile(opts.capture) || opts.iterationMarker != "" || opts.selectsWindow() || opts.target != "") {
+		return opts, errors.New("--format=agent and --format=facts support capture comparisons without ranks, -per-process, code files, -iteration-marker, window selection or -target")
+	}
 	return opts, nil
+}
+
+func hasAgentFormatArg(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		name, val, hasVal := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		if name != "format" {
+			continue
+		}
+		if !hasVal && i+1 < len(args) {
+			val = args[i+1]
+		}
+		if val == "agent" || val == "facts" {
+			return true
+		}
+	}
+	return false
 }
 
 // adviseIterations adds the per-iteration findings of a complete capture
