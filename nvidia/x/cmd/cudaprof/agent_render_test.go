@@ -125,6 +125,16 @@ func writeTestAgentCapture(t *testing.T, path string, kernelName string, startNS
 	if unifiedMem {
 		cap.SystemInfo.GPUName = "NVIDIA GB10"
 		cap.SystemInfo.SMArch = "sm_121a"
+		cap.Descriptors = append(cap.Descriptors, cudaprof.MetricDescriptor{
+			ID:   "min_mem_avail_gib",
+			Name: "min_mem_avail_gib",
+			Unit: "GiB",
+		})
+		cap.Observations = append(cap.Observations, cudaprof.Observation{
+			DescriptorID: "min_mem_avail_gib",
+			Availability: "collected",
+			Value:        json.RawMessage("7.71"),
+		})
 	}
 	f, err := os.Create(path)
 	if err != nil {
@@ -251,7 +261,7 @@ func TestRunAdviseCommandAgentAndFactsModes(t *testing.T) {
 		t.Fatalf("expected parity blocker output:\n%s", outFail)
 	}
 
-	// 5. Unified memory with --mem-floor-gib=16 propagates the floor and flags unmeasured MemAvailable as a blind spot.
+	// 5. Unified memory with --mem-floor-gib=8.0 and collected 7.71 GiB -> exit 4 (ExitBlocked).
 	umReceipt := filepath.Join(dir, "um_receipt.json")
 	writeTestParityReceipt(t, umReceipt, parity.Receipt{
 		ParityInput: diff.ParityInput{
@@ -264,14 +274,14 @@ func TestRunAdviseCommandAgentAndFactsModes(t *testing.T) {
 		GitSHA: "deadbeef",
 	})
 	outUM := captureStdout(t, func() error {
-		runErr = runAdviseCommand([]string{"--format=agent", "--parity-receipt", umReceipt, "--mem-floor-gib=16", umCandPath})
+		runErr = runAdviseCommand([]string{"--format=agent", "--parity-receipt", umReceipt, "--mem-floor-gib=8.0", umCandPath})
 		return nil
 	})
-	if runErr != nil {
-		t.Fatalf("UM unmeasured mem_floor: unexpected err=%v\nout:\n%s", runErr, outUM)
+	if !errors.As(runErr, &exitErr) || exitErr.Code != diff.ExitBlocked {
+		t.Fatalf("UM mem floor: want exit %d, got %v\nout:\n%s", diff.ExitBlocked, runErr, outUM)
 	}
-	if !strings.Contains(outUM, "mem_floor=UNMEASURED") || !strings.Contains(outUM, "floor=16.00GiB") {
-		t.Fatalf("expected mem_floor=UNMEASURED with floor=16.00GiB:\n%s", outUM)
+	if !strings.Contains(outUM, "mem_floor=FAIL") || !strings.Contains(outUM, "FIX BLOCKER=mem_floor") {
+		t.Fatalf("expected mem_floor gate block:\n%s", outUM)
 	}
 
 	// 6. Missing capture file -> exit 1 (ExitError).
