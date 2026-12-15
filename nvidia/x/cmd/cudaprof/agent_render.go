@@ -17,28 +17,24 @@ import (
 func runAgentDiffCommand(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("agent-diff", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var basePath, prevPath, candPath, format, nextCmd string
-	var parallelSafe bool
-	fs.StringVar(&basePath, "base", "", "baseline snapshot JSON")
-	fs.StringVar(&prevPath, "prev", "", "previous snapshot JSON")
-	fs.StringVar(&candPath, "cand", "", "candidate snapshot JSON")
-	fs.StringVar(&format, "format", "agent", "agent, facts, or json")
-	fs.StringVar(&nextCmd, "next-cmd", "", "concrete next command")
-	fs.BoolVar(&parallelSafe, "parallel-safe", false, "mark disjoint [2]/[3] PARALLEL_SAFE")
-	if err := fs.Parse(args); err != nil || candPath == "" {
+	basePath := fs.String("base", "", "baseline snapshot JSON")
+	prevPath := fs.String("prev", "", "previous snapshot JSON")
+	candPath := fs.String("cand", "", "candidate snapshot JSON")
+	format := fs.String("format", "agent", "agent, facts, or json")
+	nextCmd := fs.String("next-cmd", "", "concrete next command")
+	parallelSafe := fs.Bool("parallel-safe", false, "mark disjoint [2]/[3] PARALLEL_SAFE")
+	if err := fs.Parse(args); err != nil || *candPath == "" {
 		return &exitCodeError{Code: diff.ExitUsage, Err: fmt.Errorf("agent-diff usage: %v", err)}
 	}
 	var snaps [3]*diff.Snapshot
-	for i, p := range [3]string{basePath, prevPath, candPath} {
+	for i, p := range [3]string{*basePath, *prevPath, *candPath} {
 		if p == "" {
 			continue
 		}
 		b, err := os.ReadFile(p)
 		if err == nil {
-			var s diff.Snapshot
-			if err = json.Unmarshal(b, &s); err == nil {
-				snaps[i] = &s
-			}
+			snaps[i] = new(diff.Snapshot)
+			err = json.Unmarshal(b, snaps[i])
 		}
 		if err != nil {
 			return &exitCodeError{Code: diff.ExitError, Err: err}
@@ -46,15 +42,15 @@ func runAgentDiffCommand(args []string, stdout io.Writer) error {
 	}
 	d := diff.Compare(snaps[0], snaps[1], snaps[2])
 	var err error
-	switch format {
+	switch *format {
 	case "", "agent":
-		_, err = io.WriteString(stdout, parity.RenderAgent(d, parity.RenderOptions{NextCmd: nextCmd, AllowParallelSafe: parallelSafe}))
+		_, err = io.WriteString(stdout, parity.RenderAgent(d, parity.RenderOptions{NextCmd: *nextCmd, AllowParallelSafe: *parallelSafe}))
 	case "facts":
 		_, err = io.WriteString(stdout, parity.RenderFactTable(d))
 	case "json":
 		err = json.NewEncoder(stdout).Encode(d)
 	default:
-		return &exitCodeError{Code: diff.ExitUsage, Err: fmt.Errorf("unknown format %q", format)}
+		return &exitCodeError{Code: diff.ExitUsage, Err: fmt.Errorf("unknown format %q", *format)}
 	}
 	if err != nil {
 		return &exitCodeError{Code: diff.ExitError, Err: err}

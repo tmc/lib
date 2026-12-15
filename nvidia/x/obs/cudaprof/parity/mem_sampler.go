@@ -14,15 +14,13 @@ const kibPerGiB = 1024.0 * 1024.0
 
 // MemSampler samples /proc/meminfo and /proc/<pid>/{status,stat} on Linux.
 type MemSampler struct {
-	pid                int
-	interval           time.Duration
-	stopCh, doneCh     chan struct{}
-	mu                 sync.Mutex
-	started, stopped   bool
-	hasMem, hasRss     bool
-	hasFlt             bool
-	minMem, rss0, rss1 float64
-	flt0, flt1         int64
+	pid                                      int
+	interval                                 time.Duration
+	stopCh, doneCh                           chan struct{}
+	mu                                       sync.Mutex
+	started, stopped, hasMem, hasRss, hasFlt bool
+	minMem, rss0, rss1                       float64
+	flt0, flt1                               int64
 }
 
 // NewMemSampler constructs a sampler for pid (default interval 50ms).
@@ -109,7 +107,7 @@ func (s *MemSampler) sample() {
 }
 
 func parseProcKiB(data, prefix string) (float64, error) {
-	for _, line := range strings.Split(data, "\n") {
+	for line := range strings.SplitSeq(data, "\n") {
 		if rest, ok := strings.CutPrefix(line, prefix); ok {
 			if f := strings.Fields(rest); len(f) > 0 {
 				v, err := strconv.ParseFloat(f[0], 64)

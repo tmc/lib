@@ -12,9 +12,9 @@ const MaxAgentLines = 60
 
 // RenderOptions configures RenderAgent.
 type RenderOptions struct {
-	MaxLines          int    // 0 defaults to MaxAgentLines (60)
-	NextCmd           string // concrete command with real paths; never invent .pprof names
-	AllowParallelSafe bool   // when false (default), [2]/[3] are labeled QUEUE
+	MaxLines          int
+	NextCmd           string
+	AllowParallelSafe bool
 }
 
 // ExitCode returns the deterministic 4-code exit status (0, 1, 2, or 4) for d.
@@ -27,6 +27,11 @@ func ExitCode(d *diff.Diff) int {
 	}
 	if d.GitDirty || len(d.OverrideFlags) > 0 {
 		return diff.ExitBlocked
+	}
+	for _, g := range d.Gates {
+		if g.Name == "parity" && g.Status != diff.GatePass && g.Status != diff.GateUnsupported {
+			return diff.ExitBlocked
+		}
 	}
 	return diff.ExitOK
 }
@@ -59,13 +64,13 @@ func RenderAgent(d *diff.Diff, opts RenderOptions) string {
 	if d == nil {
 		return "CUDAPROF AGENT DIFF | exit=1 (ERROR)\n[1] ACTION: diff is nil; re-run parity.RecordAndDiff\n"
 	}
-	maxLines := opts.MaxLines
-	if maxLines <= 0 || maxLines > MaxAgentLines {
+	maxLines := min(max(opts.MaxLines, 0), MaxAgentLines)
+	if maxLines == 0 {
 		maxLines = MaxAgentLines
 	}
 	code := ExitCode(d)
-	labels := map[int]string{diff.ExitOK: "OK", diff.ExitUsage: "USAGE", diff.ExitBlocked: "BLOCKED"}
-	must := []string{fmt.Sprintf("CUDAPROF AGENT DIFF | mode=%s | exit=%d (%s) | git=%s", d.Mode, code, orDefault(labels[code], "ERROR"), orDefault(d.GitSHA, "unknown"))}
+	lbl := [5]string{"OK", "ERROR", "USAGE", "ERROR", "BLOCKED"}[min(max(code, 0), 4)]
+	must := []string{fmt.Sprintf("CUDAPROF AGENT DIFF | mode=%s | exit=%d (%s) | git=%s", d.Mode, code, lbl, orDefault(d.GitSHA, "unknown"))}
 	if d.GitDirty {
 		must = append(must, "REJECTED [GIT_DIRTY=true]: dirty working tree invalidates parity sign-off; commit or stash first")
 	}
@@ -108,47 +113,66 @@ func RenderAgent(d *diff.Diff, opts RenderOptions) string {
 		must = append(must, fmt.Sprintf("WORK_RELOCATION [WARNING]: window_delta=%.2fms | %s", d.WorkRelocation.WindowDeltaMS, d.WorkRelocation.Detail))
 	}
 	must = append(must, renderActions(d, code, opts)...)
-	detail := renderDetails(d)
-	if len(must) >= maxLines {
-		return strings.Join(must[:maxLines], "\n") + "\n"
+	detail := make([]string, 0, len(d.Phases)+len(d.Ops)*2+len(d.UnmatchedOps)+1)
+	for _, p := range d.Phases {
+		detail = append(detail, fmt.Sprintf("PHASE %s: cand=%.2fms delta=%+.2fms (busy=%+.2f idle=%+.2f memcpy=%+.2f launch=%+.2f) launches=%d(%+d)", p.Phase, p.CandWallMS, p.DeltaWallMS, p.DeltaBusyMS, p.DeltaIdleMS, p.DeltaMemcpyMS, p.DeltaLaunchTaxMS, p.CandLaunches, p.DeltaLaunches))
 	}
-	if rem := maxLines - len(must); len(detail) > rem {
-		keep := max(rem-1, 0)
-		detail = append(detail[:keep], fmt.Sprintf("... (%d detail lines omitted to stay <=%d lines)", len(detail)-keep, maxLines))
+	m := d.Memory
+	detail = append(detail, fmt.Sprintf("MEMORY: min_avail=%s(%.2fGiB/floor=%.2fGiB) rss_delta=%s(%+.2fGiB) maj_flt=%s(%d)", m.MinMemAvailStatus, m.MinMemAvailGiB, m.MemFloorGiB, m.RssFileStatus, m.RssFileDeltaGiB, m.MajFltStatus, m.MajFlt))
+	for _, op := range d.Ops {
+		g := ""
+		if op.GEMMDiff != "" {
+			g = " gemm=" + op.GEMMDiff
+		}
+		detail = append(detail, fmt.Sprintf("OP [%s] %s: cand=%.2fms delta=%+.2fms kernel=%s%s", op.MatchTier, op.Key, op.CandWallMS, op.DeltaWallMS, op.CandKernel, g))
+		if op.Source != "" {
+			detail = append(detail, "  where: source="+op.Source)
+		}
+	}
+	for _, u := range d.UnmatchedOps {
+		detail = append(detail, fmt.Sprintf("UNMATCHED [%s] kernel=%s wall=%.2fms where: source=%s hint=%s", u.Side, u.Kernel, u.WallMS, u.Source, u.NVTXHint))
+	}
+	if rem := maxLines - len(must); rem <= 0 {
+		return strings.Join(must[:maxLines], "\n") + "\n"
+	} else if len(detail) > rem {
+		detail = append(detail[:max(rem-1, 0)], fmt.Sprintf("... (%d detail lines omitted to stay <=%d lines)", len(detail)-max(rem-1, 0), maxLines))
 	}
 	return strings.Join(append(must, detail...), "\n") + "\n"
 }
 
 func renderActions(d *diff.Diff, code int, opts RenderOptions) []string {
 	var out []string
-	if code == diff.ExitBlocked {
+	switch {
+	case code == diff.ExitBlocked:
 		blocker, detail := d.BlockedBy, "resolve failing gate and re-run capture"
+		for _, g := range d.Gates {
+			if g.Name == "parity" && blocker == "" && g.Status != diff.GatePass && g.Status != diff.GateUnsupported {
+				blocker = "parity"
+			}
+			if g.Name == blocker {
+				detail = orDefault(g.Detail, orDefault(g.HowToMeasure, orDefault(g.Reason, "gate failed")))
+			}
+		}
 		if blocker == "" && d.GitDirty {
 			blocker, detail = "git_dirty", "commit or stash dirty changes and re-run capture"
 		} else if blocker == "" && len(d.OverrideFlags) > 0 {
 			blocker, detail = "override_flags", "remove override flags ("+strings.Join(d.OverrideFlags, ",")+") and re-run capture"
-		} else {
-			blocker = orDefault(blocker, "gate")
-			for _, g := range d.Gates {
-				if g.Name == blocker {
-					detail = orDefault(g.Detail, orDefault(g.Reason, "gate failed"))
-				}
-			}
 		}
-		out = append(out, fmt.Sprintf("[1] ACTION (FIX BLOCKER=%s FIRST): %s", blocker, detail))
+		out = append(out, fmt.Sprintf("[1] ACTION (FIX BLOCKER=%s FIRST): %s", orDefault(blocker, "gate"), detail))
 		if d.WithheldCount > 0 {
 			out = append(out, fmt.Sprintf("WITHHELD: %d perf counterfactuals withheld until all gates pass", d.WithheldCount))
 		}
-	} else if len(d.Counterfactuals) == 0 {
+	case len(d.Counterfactuals) == 0 && d.WorkRelocation != nil && d.WorkRelocation.Detected:
+		out = append(out, fmt.Sprintf("[1] ACTION (WORK_RELOCATION): inspect pre-capture/whole-wall relocation (%s)", d.WorkRelocation.Detail))
+	case len(d.Counterfactuals) == 0:
 		out = append(out, "[1] ACTION: NONE (all gates passed; no actionable counterfactuals)")
-	} else {
+	default:
 		for i, cf := range d.Counterfactuals[:min(len(d.Counterfactuals), 3)] {
 			label := "ACTION"
-			if i > 0 {
+			if i > 0 && opts.AllowParallelSafe && cf.Disjoint {
+				label = "PARALLEL_SAFE"
+			} else if i > 0 {
 				label = "QUEUE (do not edit until [1] verified)"
-				if opts.AllowParallelSafe && cf.Disjoint {
-					label = "PARALLEL_SAFE"
-				}
 			}
 			out = append(out, fmt.Sprintf("[%d] %s: %s (ceiling=%.2fms)", i+1, label, cf.Summary, cf.CeilingMS))
 			if cf.Source != "" {
@@ -159,24 +183,8 @@ func renderActions(d *diff.Diff, code int, opts RenderOptions) []string {
 			}
 		}
 	}
-	return append(out, "next_cmd: "+orDefault(strings.TrimSpace(opts.NextCmd), "(none; run your parity.RecordAndDiff go test target)"))
-}
-
-func renderDetails(d *diff.Diff) []string {
-	out := make([]string, 0, len(d.Phases)+len(d.Ops)*2+len(d.UnmatchedOps)+1)
-	for _, p := range d.Phases {
-		out = append(out, fmt.Sprintf("PHASE %s: cand=%.2fms delta=%+.2fms (busy=%+.2f idle=%+.2f memcpy=%+.2f launch=%+.2f) launches=%d(%+d)", p.Phase, p.CandWallMS, p.DeltaWallMS, p.DeltaBusyMS, p.DeltaIdleMS, p.DeltaMemcpyMS, p.DeltaLaunchTaxMS, p.CandLaunches, p.DeltaLaunches))
-	}
-	m := d.Memory
-	out = append(out, fmt.Sprintf("MEMORY: min_avail=%s(%.2fGiB/floor=%.2fGiB) rss_delta=%s(%+.2fGiB) maj_flt=%s(%d) top_allocs=%d", m.MinMemAvailStatus, m.MinMemAvailGiB, m.MemFloorGiB, m.RssFileStatus, m.RssFileDeltaGiB, m.MajFltStatus, m.MajFlt, len(m.TopAllocs)))
-	for _, op := range d.Ops {
-		out = append(out, fmt.Sprintf("OP [%s] %s: cand=%.2fms delta=%+.2fms kernel=%s gemm=%s", op.MatchTier, op.Key, op.CandWallMS, op.DeltaWallMS, op.CandKernel, op.GEMMDiff))
-		if op.Source != "" {
-			out = append(out, "  where: source="+op.Source)
-		}
-	}
-	for _, u := range d.UnmatchedOps {
-		out = append(out, fmt.Sprintf("UNMATCHED [%s] kernel=%s wall=%.2fms where: source=%s hint=%s", u.Side, u.Kernel, u.WallMS, u.Source, u.NVTXHint))
+	if cmd := strings.TrimSpace(opts.NextCmd); cmd != "" {
+		out = append(out, "next_cmd: "+cmd)
 	}
 	return out
 }

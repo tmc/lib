@@ -178,4 +178,19 @@ func TestRenderAgentErgonomicsFixes(t *testing.T) {
 	if !strings.Contains(capped, "where: source="+longSrc) {
 		t.Fatalf("source was truncated or dropped under line cap:\n%s", capped)
 	}
+
+	// Unmeasured parity must fail closed to ExitBlocked (4) and emit FIX BLOCKER=parity FIRST.
+	unm := &diff.Diff{
+		Mode: "single", ExitCode: diff.ExitOK,
+		Gates: []diff.Gate{{Name: "parity", Status: diff.GateUnmeasured, ValueStatus: diff.StatusUnmeasured, HowToMeasure: "attach hash-bound parity.Receipt"}},
+	}
+	if got := ExitCode(unm); got != diff.ExitBlocked {
+		t.Fatalf("ExitCode(unmeasured parity) = %d, want %d", got, diff.ExitBlocked)
+	}
+	outUnm := RenderAgent(unm, RenderOptions{})
+	for _, want := range []string{"exit=4 (BLOCKED)", "UNMEASURED (BLIND_SPOT): gate.parity [NOT A PASS]", "FIX BLOCKER=parity FIRST"} {
+		if !strings.Contains(outUnm, want) {
+			t.Errorf("missing %q in unmeasured parity output:\n%s", want, outUnm)
+		}
+	}
 }

@@ -18,10 +18,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/diff"
 )
 
-// PresetParity is the capture preset name for hermetic parity-gated runs.
 const PresetParity = "parity"
 
-// Receipt is an inline hash-bound correctness proof for a profiled run.
 type Receipt struct {
 	diff.ParityInput
 	GitSHA        string   `json:"git_sha,omitempty"`
@@ -49,11 +47,10 @@ func SHA256File(path string) (string, error) { b, err := os.ReadFile(path); retu
 
 // CaptureArgs returns the deterministic capture flags for cfg.
 func CaptureArgs(cfg Config) []string {
-	args := []string{"--preset=" + orDefault(cfg.Preset, PresetParity)}
 	if cfg.CapturePath != "" {
-		return append(args, "-o", cfg.CapturePath)
+		return []string{"--preset=" + orDefault(cfg.Preset, PresetParity), "-o", cfg.CapturePath}
 	}
-	return args
+	return []string{"--preset=" + orDefault(cfg.Preset, PresetParity)}
 }
 
 // ValidateReceipt converts r into a diff.ParityInput, enforcing hash binding
@@ -151,12 +148,13 @@ func RunAndDiff(base, prev *diff.Snapshot, cfg Config, fn func() (*diff.Snapshot
 	cand.ProcessWallMS = &wall
 	if sampler != nil {
 		m := &cand.Memory
-		if m.MinMemAvailStatus == "" || (m.MinMemAvailStatus == diff.StatusUnmeasured && sampled.MinMemAvailStatus == diff.StatusMeasured) {
-			m.MinMemAvailStatus, m.MinMemAvailGiB = sampled.MinMemAvailStatus, sampled.MinMemAvailGiB
+		upd := func(st *diff.Status, dst *float64, sst diff.Status, sv float64) {
+			if *st == "" || (*st == diff.StatusUnmeasured && sst == diff.StatusMeasured) {
+				*st, *dst = sst, sv
+			}
 		}
-		if m.RssFileStatus == "" || (m.RssFileStatus == diff.StatusUnmeasured && sampled.RssFileStatus == diff.StatusMeasured) {
-			m.RssFileStatus, m.RssFileDeltaGiB = sampled.RssFileStatus, sampled.RssFileDeltaGiB
-		}
+		upd(&m.MinMemAvailStatus, &m.MinMemAvailGiB, sampled.MinMemAvailStatus, sampled.MinMemAvailGiB)
+		upd(&m.RssFileStatus, &m.RssFileDeltaGiB, sampled.RssFileStatus, sampled.RssFileDeltaGiB)
 		if m.MajFltStatus == "" || (m.MajFltStatus == diff.StatusUnmeasured && sampled.MajFltStatus == diff.StatusMeasured) {
 			m.MajFltStatus, m.MajFlt = sampled.MajFltStatus, sampled.MajFlt
 		}
