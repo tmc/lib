@@ -4,11 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,30 +24,26 @@ const guardTSVHeader = "unix_ns\tpid\tmem_avail_kib\trss_kib\trss_file_kib\tmaj_
 
 // GuardConfig configures one guarded child-process execution.
 type GuardConfig struct {
-	Arm     string
-	Command []string
-	Env     []string
-	Dir     string
-	OutDir  string
-
+	Arm             string
+	Command         []string
+	Env             []string
+	Dir             string
+	OutDir          string
 	FloorGiB        float64
 	DisableMemFloor bool
 	Admission       *AdmissionConfig
-
 	MaxDuration     time.Duration
 	SessionDeadline time.Time
-
 	TickInterval    time.Duration
 	GPUPollInterval time.Duration
 	StalenessWindow time.Duration
-
-	Host        HostProvider
-	GPU         GPUProvider
-	SelfPID     int
-	AllowedPIDs []int
-	Stdout      io.Writer
-	Stderr      io.Writer
-	Now         func() time.Time
+	Host            HostProvider
+	GPU             GPUProvider
+	SelfPID         int
+	AllowedPIDs     []int
+	Stdout          io.Writer
+	Stderr          io.Writer
+	Now             func() time.Time
 }
 
 // RunSummary captures all telemetry, memory, exit-status, and gate facts from
@@ -134,62 +128,25 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 	if gpuPollInterval <= 0 {
 		gpuPollInterval = DefaultGPUPollInterval
 	}
-	stalenessWindow := cfg.StalenessWindow
-	if stalenessWindow < DefaultStalenessWindow {
-		stalenessWindow = DefaultStalenessWindow
-	}
-
-	var floorKiB uint64
-	if !cfg.DisableMemFloor {
-		floorGiB := cfg.FloorGiB
-		if floorGiB <= 0 {
-			floorGiB = DefaultABBAFloorGiB
-		}
-		floorKiB = uint64(math.Round(floorGiB * kibPerGiB))
-	}
-
-	sum := &RunSummary{
-		Arm:      cfg.Arm,
-		Command:  slices.Clone(cfg.Command),
-		FloorKiB: floorKiB,
-	}
+	stalenessWindow := max(cfg.StalenessWindow, DefaultStalenessWindow)
+	floorKiB := resolveFloorKiB(cfg.FloorGiB, cfg.DisableMemFloor, DefaultABBAFloorGiB)
+	sum := &RunSummary{Arm: cfg.Arm, Command: slices.Clone(cfg.Command), FloorKiB: floorKiB}
 
 	// 1. Pre-mkdir admission check.
-	if cfg.Admission != nil {
-		adm := *cfg.Admission
-		if adm.OutDir == "" {
-			adm.OutDir = cfg.OutDir
+	if err := checkOptionalAdmission(ctx, cfg.Admission, cfg.OutDir, host, cfg.GPU, selfPID, cfg.AllowedPIDs); err != nil {
+		sum.Status, sum.GuardExitCode = "admission_busy", ExitBusy
+		var admErr *AdmissionError
+		if errors.As(err, &admErr) && admErr.Hold != "" {
+			addHold(&sum.HoldReasons, admErr.Hold)
 		}
-		if adm.Host == nil {
-			adm.Host = host
-		}
-		if adm.GPU == nil {
-			adm.GPU = cfg.GPU
-		}
-		if adm.SelfPID <= 0 {
-			adm.SelfPID = selfPID
-		}
-		if len(adm.AllowedPIDs) == 0 {
-			adm.AllowedPIDs = cfg.AllowedPIDs
-		}
-		if _, err := CheckAdmission(ctx, adm); err != nil {
-			sum.Status = "admission_busy"
-			sum.GuardExitCode = ExitBusy
-			var admErr *AdmissionError
-			if errors.As(err, &admErr) && admErr.Hold != "" {
-				addHold(&sum.HoldReasons, admErr.Hold)
-			}
-			return sum, err
-		}
+		return sum, err
 	}
 
 	// 2. Remaining-session deadline check before child launch.
 	startWall := nowFn()
 	effectiveTimeout, expired := computeEffectiveTimeout(startWall, cfg.MaxDuration, cfg.SessionDeadline)
 	if expired {
-		sum.Status = "timeout"
-		sum.TimedOut = true
-		sum.GuardExitCode = ExitTimeout
+		sum.Status, sum.TimedOut, sum.GuardExitCode = "timeout", true, ExitTimeout
 		addHold(&sum.HoldReasons, HoldIncomplete)
 		return sum, nil
 	}
@@ -197,17 +154,12 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 	// 3. Synchronous tick-0 priming before mkdir and cmd.Start() -> zero MISSING tick-0 rows.
 	host0, host0Err := host.SampleHost(0)
 	if host0Err != nil {
-		sum.Status = "hold"
-		sum.GuardExitCode = ExitBlocked
-		sum.ErrorCount++
+		sum.Status, sum.GuardExitCode, sum.ErrorCount = "hold", ExitBlocked, 1
 		addHold(&sum.HoldReasons, HoldMemFloor)
 		return sum, nil
 	}
 	if floorKiB > 0 && host0.MemAvailStatus == diff.StatusMeasured && host0.MemAvailKiB < floorKiB {
-		sum.Status = "guard_killed"
-		sum.KilledByFloor = true
-		sum.GuardExitCode = ExitMemFloorKilled
-		sum.MinMemAvailKiB = host0.MemAvailKiB
+		sum.Status, sum.KilledByFloor, sum.GuardExitCode, sum.MinMemAvailKiB = "guard_killed", true, ExitMemFloorKilled, host0.MemAvailKiB
 		addHold(&sum.HoldReasons, HoldMemFloor)
 		return sum, nil
 	}
@@ -219,37 +171,23 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		if !gs0.SampledAt.IsZero() && cfg.Now == nil {
 			primedAt = gs0.SampledAt
 		}
-		if gpu0Err != nil {
-			sum.Status = "hold"
-			sum.GuardExitCode = ExitBlocked
-			sum.ErrorCount++
-			sum.InteriorGaps++
-			addHold(&sum.HoldReasons, HoldTelemetryGap)
-			return sum, nil
-		}
 		gs0.GPUUUID = strings.TrimSpace(gs0.GPUUUID)
-		if gs0.GPUUUID == "" {
-			sum.Status = "hold"
-			sum.GuardExitCode = ExitBlocked
-			sum.ErrorCount++
-			sum.InteriorGaps++
-			addHold(&sum.HoldReasons, HoldGPUUUID)
+		if gpu0Err != nil || gs0.GPUUUID == "" {
+			sum.Status, sum.GuardExitCode, sum.ErrorCount, sum.InteriorGaps = "hold", ExitBlocked, 1, 1
+			if gpu0Err == nil {
+				addHold(&sum.HoldReasons, HoldGPUUUID)
+			}
 			addHold(&sum.HoldReasons, HoldTelemetryGap)
 			return sum, nil
 		}
 		procs0, _ := host.ScanProcesses()
 		owned0 := buildOwnedPIDSet(procs0, selfPID, 0, cfg.AllowedPIDs)
 		if foreign0 := foreignComputePIDs(gs0.ComputeProcesses, owned0); len(foreign0) > 0 {
-			sum.Status = "hold"
-			sum.GuardExitCode = ExitBlocked
-			sum.ForeignAppCount = len(foreign0)
-			sum.ForeignPIDs = foreign0
+			sum.Status, sum.GuardExitCode, sum.ForeignAppCount, sum.ForeignPIDs = "hold", ExitBlocked, len(foreign0), foreign0
 			addHold(&sum.HoldReasons, HoldForeignApp)
 			return sum, nil
 		}
-		sum.GPUUUID = gs0.GPUUUID
-		sum.ConsistentGPUUUID = true
-		sum.SwPowerCapStatus = gs0.SwPowerCapStatus
+		sum.GPUUUID, sum.ConsistentGPUUUID, sum.SwPowerCapStatus = gs0.GPUUUID, true, gs0.SwPowerCapStatus
 		gpuSnap.Store(&stampedGPUSample{sample: gs0, sampledAt: primedAt})
 	}
 
@@ -261,8 +199,7 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 			return nil, fmt.Errorf("mkdir %s: %w", cfg.OutDir, err)
 		}
 		var err error
-		tsvFile, err = os.Create(filepath.Join(cfg.OutDir, "guard.tsv"))
-		if err != nil {
+		if tsvFile, err = os.Create(filepath.Join(cfg.OutDir, "guard.tsv")); err != nil {
 			return nil, fmt.Errorf("create guard.tsv: %w", err)
 		}
 		defer tsvFile.Close()
@@ -270,8 +207,7 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		if _, err := tsvBuf.WriteString(guardTSVHeader); err != nil {
 			return nil, fmt.Errorf("write guard.tsv header: %w", err)
 		}
-		logFile, err = os.Create(filepath.Join(cfg.OutDir, "run.log"))
-		if err != nil {
+		if logFile, err = os.Create(filepath.Join(cfg.OutDir, "run.log")); err != nil {
 			return nil, fmt.Errorf("create run.log: %w", err)
 		}
 		defer logFile.Close()
@@ -287,28 +223,9 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 	}
 	setProcessGroup(cmd)
 
-	var outWriters, errWriters []io.Writer
-	if logFile != nil {
-		outWriters = append(outWriters, logFile)
-		errWriters = append(errWriters, logFile)
-	}
-	if cfg.Stdout != nil {
-		outWriters = append(outWriters, cfg.Stdout)
-	}
-	if cfg.Stderr != nil {
-		errWriters = append(errWriters, cfg.Stderr)
-	}
 	var sinkBuf bytes.Buffer
-	if len(outWriters) == 0 {
-		cmd.Stdout = &sinkBuf
-	} else {
-		cmd.Stdout = io.MultiWriter(outWriters...)
-	}
-	if len(errWriters) == 0 {
-		cmd.Stderr = &sinkBuf
-	} else {
-		cmd.Stderr = io.MultiWriter(errWriters...)
-	}
+	cmd.Stdout = multiOrSink(&sinkBuf, logFile, cfg.Stdout)
+	cmd.Stderr = multiOrSink(&sinkBuf, logFile, cfg.Stderr)
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", cfg.Command[0], err)
@@ -316,18 +233,11 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 	childPID := cmd.Process.Pid
 
 	var termOnce sync.Once
-	terminateGroup := func() {
-		termOnce.Do(func() {
-			_ = killProcessGroup(childPID)
-		})
-	}
+	terminateGroup := func() { termOnce.Do(func() { _ = killProcessGroup(childPID) }) }
 
 	waitCh := make(chan error, 1)
-	go func() {
-		waitCh <- cmd.Wait()
-	}()
+	go func() { waitCh <- cmd.Wait() }()
 
-	// Stop background GPU poller cleanly on exit.
 	pollCtx, cancelPoll := context.WithCancel(ctx)
 	var pollWG sync.WaitGroup
 	if cfg.GPU != nil {
@@ -355,32 +265,25 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		}()
 	}
 
-	// Metrics accumulators across ticks.
 	var (
-		hasMem, hasRSSFile, hasFlt bool
-		minMemKiB                  uint64
-		rssFile0, rssFile1         uint64
-		flt0, flt1                 int64
-		hasPower                   bool
-		power0, power1             uint64
-		smClocks                   []uint32
+		hasMem, hasRSSFile, hasFlt, hasPower bool
+		minMemKiB, rssFile0, rssFile1        uint64
+		flt0, flt1                           int64
+		power0, power1                       uint64
+		smClocks                             []uint32
 	)
 
-	recordTick := func(isTick0 bool) (breachedFloor bool) {
+	recordTick := func(isTick0 bool) bool {
 		tickTime := nowFn()
 		hs, hsErr := host.SampleHost(childPID)
 		if isTick0 && hs.MemAvailStatus != diff.StatusMeasured && host0.MemAvailStatus == diff.StatusMeasured {
-			hs.MemAvailStatus = host0.MemAvailStatus
-			hs.MemAvailKiB = host0.MemAvailKiB
+			hs.MemAvailStatus, hs.MemAvailKiB = host0.MemAvailStatus, host0.MemAvailKiB
 		}
 		if hsErr != nil {
 			sum.ErrorCount++
 		}
-		if hs.MemAvailStatus == diff.StatusMeasured {
-			if !hasMem || hs.MemAvailKiB < minMemKiB {
-				minMemKiB = hs.MemAvailKiB
-				hasMem = true
-			}
+		if hs.MemAvailStatus == diff.StatusMeasured && (!hasMem || hs.MemAvailKiB < minMemKiB) {
+			minMemKiB, hasMem = hs.MemAvailKiB, true
 		}
 		if hs.RSSFileStatus == diff.StatusMeasured {
 			if !hasRSSFile {
@@ -399,56 +302,42 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		}
 
 		rec := TickRecord{
-			UnixNS:      tickTime.UnixNano(),
-			PID:         childPID,
-			MemAvailKiB: hs.MemAvailKiB,
-			RSSKiB:      hs.RSSKiB,
-			RSSFileKiB:  hs.RSSFileKiB,
-			MajFlt:      hs.MajFlt,
-			AppsPIDMiB:  "none",
-			NVRTCPath:   hs.NVRTCPath,
+			UnixNS: tickTime.UnixNano(), PID: childPID,
+			MemAvailKiB: hs.MemAvailKiB, RSSKiB: hs.RSSKiB, RSSFileKiB: hs.RSSFileKiB,
+			MajFlt: hs.MajFlt, AppsPIDMiB: "none", NVRTCPath: hs.NVRTCPath,
 		}
-
 		if cfg.GPU != nil {
 			snap := gpuSnap.Load()
 			if snap == nil || snap.err != nil {
 				sum.ErrorCount++
 				sum.InteriorGaps++
 				addHold(&sum.HoldReasons, HoldTelemetryGap)
-				rec.GPUUUID = "ERROR"
-				rec.SampleAgeMS = -1
+				rec.GPUUUID, rec.SampleAgeMS = "ERROR", -1
 			} else {
 				age := max(tickTime.Sub(snap.sampledAt), 0)
-				rec.SampleAgeMS = age.Milliseconds()
 				gs := snap.sample
 				uuid := strings.TrimSpace(gs.GPUUUID)
-				rec.GPUUUID = uuid
-				rec.SMClockMHz = gs.SMClockMHz
-				rec.AppClockMHz = gs.AppClockMHz
-				rec.DefaultClockMHz = gs.DefaultClockMHz
-				rec.SwPowerCapNS = gs.SwPowerCapNS
-				rec.ThrottleBits = gs.ThrottleBits
-				rec.AppsPIDMiB = formatAppsPIDMiB(gs.ComputeProcesses)
+				rec.SampleAgeMS, rec.GPUUUID = age.Milliseconds(), uuid
+				rec.SMClockMHz, rec.AppClockMHz, rec.DefaultClockMHz = gs.SMClockMHz, gs.AppClockMHz, gs.DefaultClockMHz
+				rec.SwPowerCapNS, rec.ThrottleBits, rec.AppsPIDMiB = gs.SwPowerCapNS, gs.ThrottleBits, formatAppsPIDMiB(gs.ComputeProcesses)
 				sum.ThrottleBits |= gs.ThrottleBits
 
-				if uuid == "" {
+				switch {
+				case uuid == "":
 					sum.ErrorCount++
 					sum.InteriorGaps++
 					addHold(&sum.HoldReasons, HoldGPUUUID)
 					addHold(&sum.HoldReasons, HoldTelemetryGap)
-				} else if sum.GPUUUID == "" {
-					sum.GPUUUID = uuid
-					sum.ConsistentGPUUUID = true
-				} else if uuid != sum.GPUUUID {
+				case sum.GPUUUID == "":
+					sum.GPUUUID, sum.ConsistentGPUUUID = uuid, true
+				case uuid != sum.GPUUUID:
 					sum.ConsistentGPUUUID = false
 					addHold(&sum.HoldReasons, HoldGPUUUID)
 				}
-
 				if age > stalenessWindow {
 					sum.InteriorGaps++
 					addHold(&sum.HoldReasons, HoldTelemetryGap)
 				}
-
 				if gs.SMClockMHz > 0 {
 					smClocks = append(smClocks, gs.SMClockMHz)
 					if len(smClocks) == 1 || gs.SMClockMHz < sum.SMClockMinMHz {
@@ -464,7 +353,6 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 					}
 					power1 = gs.SwPowerCapNS
 				}
-
 				if len(gs.ComputeProcesses) > 0 {
 					procs, _ := host.ScanProcesses()
 					owned := buildOwnedPIDSet(procs, selfPID, childPID, cfg.AllowedPIDs)
@@ -491,7 +379,6 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 				rec.GPUUUID, rec.SMClockMHz, rec.AppClockMHz, rec.DefaultClockMHz,
 				rec.SwPowerCapNS, rec.ThrottleBits, rec.AppsPIDMiB, rec.SampleAgeMS, rec.NVRTCPath)
 		}
-
 		if floorKiB > 0 && hs.MemAvailStatus == diff.StatusMeasured && hs.MemAvailKiB < floorKiB {
 			addHold(&sum.HoldReasons, HoldMemFloor)
 			return true
@@ -499,72 +386,56 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		return false
 	}
 
-	// Record synchronous tick-0 immediately after child launch.
-	floorBreached := recordTick(true)
-	if floorBreached {
+	if recordTick(true) {
 		sum.KilledByFloor = true
 		terminateGroup()
 	}
 
 	var timeoutCh <-chan time.Time
-	var timeoutTimer *time.Timer
 	if effectiveTimeout > 0 {
-		timeoutTimer = time.NewTimer(effectiveTimeout)
-		defer timeoutTimer.Stop()
-		timeoutCh = timeoutTimer.C
+		t := time.NewTimer(effectiveTimeout)
+		defer t.Stop()
+		timeoutCh = t.C
 	}
-
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
 
 	var waitErr error
-	childDone := false
-	for !childDone {
+	for done := false; !done; {
 		select {
 		case waitErr = <-waitCh:
-			childDone = true
+			done = true
 		case <-timeoutCh:
 			sum.TimedOut = true
 			addHold(&sum.HoldReasons, HoldIncomplete)
 			terminateGroup()
-			waitErr = <-waitCh
-			childDone = true
+			waitErr, done = <-waitCh, true
 		case <-ctx.Done():
 			sum.TimedOut = true
 			addHold(&sum.HoldReasons, HoldIncomplete)
 			terminateGroup()
-			waitErr = <-waitCh
-			childDone = true
+			waitErr, done = <-waitCh, true
 		case <-ticker.C:
 			if recordTick(false) {
 				sum.KilledByFloor = true
 				terminateGroup()
-				waitErr = <-waitCh
-				childDone = true
+				waitErr, done = <-waitCh, true
 			}
 		}
 	}
 
-	// Ensure no surviving grandchildren remain in the child's process group.
 	terminateGroup()
 	cancelPoll()
 	pollWG.Wait()
 
-	endWall := nowFn()
-	sum.ProcessWallMS = max(float64(endWall.Sub(startWall).Nanoseconds())/1e6, 0)
+	sum.ProcessWallMS = max(float64(nowFn().Sub(startWall).Nanoseconds())/1e6, 0)
 	sum.ChildExitCode = exitStatusFromWait(waitErr)
-
 	if hasMem {
 		sum.MinMemAvailKiB = minMemKiB
 	}
 	if hasPower {
-		sum.SwPowerCapStartNS = power0
-		sum.SwPowerCapEndNS = power1
-		if power1 >= power0 {
-			sum.SwPowerCapDeltaNS = int64(power1 - power0)
-		} else {
-			sum.SwPowerCapDeltaNS = -int64(power0 - power1)
-		}
+		sum.SwPowerCapStartNS, sum.SwPowerCapEndNS = power0, power1
+		sum.SwPowerCapDeltaNS = int64(power1) - int64(power0)
 		if sum.SwPowerCapDeltaNS != 0 {
 			addHold(&sum.HoldReasons, HoldPowerCap)
 		}
@@ -577,27 +448,21 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		slices.Sort(vals)
 		sum.SMClockMedianMHz = medianSorted(vals)
 	}
-
 	sum.Memory = buildDiffMemoryInput(host0, hasMem, minMemKiB, hasRSSFile, rssFile0, rssFile1, hasFlt, flt0, flt1)
 	sum.Telemetry = buildDiffTelemetryInput(cfg.GPU != nil, sum)
 
 	switch {
 	case sum.KilledByFloor:
-		sum.Status = "guard_killed"
-		sum.GuardExitCode = ExitMemFloorKilled
+		sum.Status, sum.GuardExitCode = "guard_killed", ExitMemFloorKilled
 	case sum.TimedOut:
-		sum.Status = "timeout"
-		sum.GuardExitCode = ExitTimeout
+		sum.Status, sum.GuardExitCode = "timeout", ExitTimeout
 	case sum.ChildExitCode != 0:
-		sum.Status = "child_failed"
+		sum.Status, sum.GuardExitCode = "child_failed", sum.ChildExitCode
 		addHold(&sum.HoldReasons, HoldIncomplete)
-		sum.GuardExitCode = sum.ChildExitCode
 	case len(sum.HoldReasons) > 0:
-		sum.Status = "hold"
-		sum.GuardExitCode = ExitBlocked
+		sum.Status, sum.GuardExitCode = "hold", ExitBlocked
 	default:
-		sum.Status = "ok"
-		sum.GuardExitCode = ExitOK
+		sum.Status, sum.GuardExitCode = "ok", ExitOK
 	}
 
 	if tsvBuf != nil {
@@ -610,26 +475,33 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		_ = logFile.Sync()
 	}
 	if strings.TrimSpace(cfg.OutDir) != "" {
-		if data, err := json.MarshalIndent(sum, "", "  "); err == nil {
-			_ = os.WriteFile(filepath.Join(cfg.OutDir, "run-summary.json"), append(data, '\n'), 0o644)
-		}
+		_ = writeJSONFile(filepath.Join(cfg.OutDir, "run-summary.json"), sum)
 	}
 	return sum, nil
 }
 
-func computeEffectiveTimeout(now time.Time, maxDur time.Duration, sessionDeadline time.Time) (time.Duration, bool) {
-	var have bool
-	var eff time.Duration
-	if maxDur > 0 {
-		eff, have = maxDur, true
+func multiOrSink(sink io.Writer, ws ...io.Writer) io.Writer {
+	var out []io.Writer
+	for _, w := range ws {
+		if w != nil {
+			out = append(out, w)
+		}
 	}
+	if len(out) == 0 {
+		return sink
+	}
+	return io.MultiWriter(out...)
+}
+
+func computeEffectiveTimeout(now time.Time, maxDur time.Duration, sessionDeadline time.Time) (time.Duration, bool) {
+	eff, have := maxDur, maxDur > 0
 	if !sessionDeadline.IsZero() {
 		rem := sessionDeadline.Sub(now)
 		if rem <= 0 {
 			return 0, true
 		}
 		if !have || rem < eff {
-			eff, have = rem, true
+			eff = rem
 		}
 	}
 	return eff, false
@@ -652,30 +524,23 @@ func exitStatusFromWait(err error) int {
 func buildDiffMemoryInput(host0 HostSample, hasMem bool, minMemKiB uint64, hasRSS bool, rss0, rss1 uint64, hasFlt bool, flt0, flt1 int64) diff.MemoryInput {
 	if host0.MemAvailStatus == diff.StatusUnsupported {
 		return diff.MemoryInput{
-			MinMemAvailStatus: diff.StatusUnsupported,
-			RssFileStatus:     diff.StatusUnsupported,
-			MajFltStatus:      diff.StatusUnsupported,
-			TopAllocsStatus:   diff.StatusUnmeasured,
-			HowToMeasure:      "run on Linux with /proc/meminfo and /proc/<pid>/{status,stat}",
+			MinMemAvailStatus: diff.StatusUnsupported, RssFileStatus: diff.StatusUnsupported,
+			MajFltStatus: diff.StatusUnsupported, TopAllocsStatus: diff.StatusUnmeasured,
+			HowToMeasure: "run on Linux with /proc/meminfo and /proc/<pid>/{status,stat}",
 		}
 	}
 	out := diff.MemoryInput{
-		MinMemAvailStatus: diff.StatusUnmeasured,
-		RssFileStatus:     diff.StatusUnmeasured,
-		MajFltStatus:      diff.StatusUnmeasured,
-		TopAllocsStatus:   diff.StatusUnmeasured,
+		MinMemAvailStatus: diff.StatusUnmeasured, RssFileStatus: diff.StatusUnmeasured,
+		MajFltStatus: diff.StatusUnmeasured, TopAllocsStatus: diff.StatusUnmeasured,
 	}
 	if hasMem {
-		out.MinMemAvailStatus = diff.StatusMeasured
-		out.MinMemAvailGiB = float64(minMemKiB) / kibPerGiB
+		out.MinMemAvailStatus, out.MinMemAvailGiB = diff.StatusMeasured, float64(minMemKiB)/kibPerGiB
 	}
 	if hasRSS {
-		out.RssFileStatus = diff.StatusMeasured
-		out.RssFileDeltaGiB = (float64(rss1) - float64(rss0)) / kibPerGiB
+		out.RssFileStatus, out.RssFileDeltaGiB = diff.StatusMeasured, (float64(rss1)-float64(rss0))/kibPerGiB
 	}
 	if hasFlt {
-		out.MajFltStatus = diff.StatusMeasured
-		out.MajFlt = flt1 - flt0
+		out.MajFltStatus, out.MajFlt = diff.StatusMeasured, flt1-flt0
 	}
 	if !hasMem || !hasRSS || !hasFlt {
 		out.HowToMeasure = "ensure /proc/meminfo and /proc/<pid>/{status,stat} are readable"
@@ -685,10 +550,7 @@ func buildDiffMemoryInput(host0 HostSample, hasMem bool, minMemKiB uint64, hasRS
 
 func buildDiffTelemetryInput(hasGPU bool, sum *RunSummary) diff.TelemetryInput {
 	if !hasGPU {
-		return diff.TelemetryInput{
-			Status:       diff.StatusUnmeasured,
-			HowToMeasure: "configure expguard GPUProvider (pure-Go NVMLProvider)",
-		}
+		return diff.TelemetryInput{Status: diff.StatusUnmeasured, HowToMeasure: "configure expguard GPUProvider (pure-Go NVMLProvider)"}
 	}
 	var smPtr *float64
 	if sum.SMClockMedianMHz > 0 {
@@ -696,11 +558,7 @@ func buildDiffTelemetryInput(hasGPU bool, sum *RunSummary) diff.TelemetryInput {
 		smPtr = &v
 	}
 	return diff.TelemetryInput{
-		Status:            diff.StatusMeasured,
-		InteriorGaps:      sum.InteriorGaps,
-		SwPowerCapDeltaNS: sum.SwPowerCapDeltaNS,
-		SMClockMHz:        smPtr,
-		ClockTolerancePct: DefaultMaxClockDriftFrac * 100.0,
-		CotenantDetected:  sum.ForeignAppCount > 0,
+		Status: diff.StatusMeasured, InteriorGaps: sum.InteriorGaps, SwPowerCapDeltaNS: sum.SwPowerCapDeltaNS,
+		SMClockMHz: smPtr, ClockTolerancePct: DefaultMaxClockDriftFrac * 100.0, CotenantDetected: sum.ForeignAppCount > 0,
 	}
 }

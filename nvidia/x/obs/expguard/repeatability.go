@@ -39,6 +39,13 @@ type BinomialBound struct {
 	ExitCode    int     `json:"exit_code"`
 }
 
+func clampUnit(v, def float64) float64 {
+	if v <= 0 || v >= 1 {
+		return def
+	}
+	return v
+}
+
 // EvaluateRepeatability computes the exact Clopper-Pearson upper failure bound
 // for failures divergences across runs valid trials at confidence (default 0.95)
 // against maxFailRate (default 0.10).
@@ -46,50 +53,26 @@ type BinomialBound struct {
 // Small clean trial counts such as 0/3 yield UpperBound ≈ 0.6316 and return
 // [VerdictInsufficientN] with [ExitBlocked] (4), never a pass.
 func EvaluateRepeatability(failures, runs int, maxFailRate, confidence float64) BinomialBound {
-	if maxFailRate <= 0 || maxFailRate >= 1 {
-		maxFailRate = DefaultMaxFailRate
-	}
-	if confidence <= 0 || confidence >= 1 {
-		confidence = DefaultConfidence
-	}
+	maxFailRate = clampUnit(maxFailRate, DefaultMaxFailRate)
+	confidence = clampUnit(confidence, DefaultConfidence)
 	needed := MinCleanRuns(maxFailRate, confidence)
 	if runs <= 0 || failures < 0 || failures > runs {
 		return BinomialBound{
-			Runs:        max(runs, 0),
-			Failures:    max(failures, 0),
-			Confidence:  confidence,
-			MaxFailRate: maxFailRate,
-			UpperBound:  1.0,
-			RunsNeeded:  needed,
-			Verdict:     VerdictInsufficientN,
-			ExitCode:    ExitBlocked,
+			Runs: max(runs, 0), Failures: max(failures, 0), Confidence: confidence, MaxFailRate: maxFailRate,
+			UpperBound: 1.0, RunsNeeded: needed, Verdict: VerdictInsufficientN, ExitCode: ExitBlocked,
 		}
 	}
 
 	upper := ClopperPearsonUpper(failures, runs, confidence)
-	rate := float64(failures) / float64(runs)
-
-	verdict := VerdictInsufficientN
-	code := ExitBlocked
-	switch {
-	case failures > 0:
+	verdict, code := VerdictInsufficientN, ExitBlocked
+	if failures > 0 {
 		verdict = VerdictDiverged
-		code = ExitBlocked
-	case upper <= maxFailRate:
-		verdict = VerdictProvenBound
-		code = ExitOK
+	} else if upper <= maxFailRate {
+		verdict, code = VerdictProvenBound, ExitOK
 	}
-
 	return BinomialBound{
-		Runs:        runs,
-		Failures:    failures,
-		Confidence:  confidence,
-		MaxFailRate: maxFailRate,
-		Rate:        rate,
-		UpperBound:  upper,
-		RunsNeeded:  needed,
-		Verdict:     verdict,
-		ExitCode:    code,
+		Runs: runs, Failures: failures, Confidence: confidence, MaxFailRate: maxFailRate,
+		Rate: float64(failures) / float64(runs), UpperBound: upper, RunsNeeded: needed, Verdict: verdict, ExitCode: code,
 	}
 }
 
@@ -97,15 +80,9 @@ func EvaluateRepeatability(failures, runs int, maxFailRate, confidence float64) 
 // number of 0-failure trials needed to prove failure rate <= maxFailRate at the
 // requested confidence.
 func MinCleanRuns(maxFailRate, confidence float64) int {
-	if maxFailRate <= 0 || maxFailRate >= 1 {
-		maxFailRate = DefaultMaxFailRate
-	}
-	if confidence <= 0 || confidence >= 1 {
-		confidence = DefaultConfidence
-	}
-	alpha := 1.0 - confidence
-	n := math.Ceil(math.Log(alpha) / math.Log1p(-maxFailRate))
-	return max(int(n), 1)
+	maxFailRate = clampUnit(maxFailRate, DefaultMaxFailRate)
+	confidence = clampUnit(confidence, DefaultConfidence)
+	return max(int(math.Ceil(math.Log(1.0-confidence)/math.Log1p(-maxFailRate))), 1)
 }
 
 // ClopperPearsonUpper computes the exact one-sided Clopper-Pearson upper
@@ -115,18 +92,11 @@ func ClopperPearsonUpper(failures, runs int, confidence float64) float64 {
 	if runs <= 0 || failures >= runs {
 		return 1.0
 	}
-	if failures < 0 {
-		failures = 0
-	}
-	if confidence <= 0 || confidence >= 1 {
-		confidence = DefaultConfidence
-	}
-	alpha := 1.0 - confidence
+	failures = max(failures, 0)
+	alpha := 1.0 - clampUnit(confidence, DefaultConfidence)
 	if failures == 0 {
 		return -math.Expm1(math.Log(alpha) / float64(runs))
 	}
-	// Invert P(X <= failures | runs, p) = alpha via bisection on (0, 1).
-	// P(X <= k | n, p) is continuous and strictly decreasing in p for 0 <= k < n.
 	lo, hi := 0.0, 1.0
 	for range 80 {
 		mid := 0.5 * (lo + hi)
@@ -149,12 +119,10 @@ func binomialCDF(k, n int, p float64) float64 {
 		}
 		return 0.0
 	}
-	lnP := math.Log(p)
-	ln1mP := math.Log1p(-p)
+	lnP, ln1mP := math.Log(p), math.Log1p(-p)
 	var sum float64
 	for i := 0; i <= k; i++ {
-		term := lnChoose(n, i) + float64(i)*lnP + float64(n-i)*ln1mP
-		sum += math.Exp(term)
+		sum += math.Exp(lnChoose(n, i) + float64(i)*lnP + float64(n-i)*ln1mP)
 	}
 	return min(sum, 1.0)
 }
@@ -166,23 +134,15 @@ func FisherExactP(kA, nA, kB, nB int) float64 {
 	if nA <= 0 || nB <= 0 || kA < 0 || kA > nA || kB < 0 || kB > nB {
 		return 1.0
 	}
-	totalK := kA + kB
-	totalN := nA + nB
+	totalK, totalN := kA+kB, nA+nB
 	if totalK == 0 || totalK == totalN {
 		return 1.0
 	}
 	lnDenom := lnChoose(totalN, totalK)
-	lnObs := lnChoose(nA, kA) + lnChoose(nB, kB) - lnDenom
-	minX := max(0, totalK-nB)
-	maxX := min(nA, totalK)
-
-	// Allow 1e-12 log-space slack so exact symmetric mirror tables are never
-	// dropped due to 1-ULP Lgamma rounding.
-	threshold := lnObs + 1e-12
+	threshold := lnChoose(nA, kA) + lnChoose(nB, kB) - lnDenom + 1e-12
 	var pSum float64
-	for x := minX; x <= maxX; x++ {
-		lnP := lnChoose(nA, x) + lnChoose(nB, totalK-x) - lnDenom
-		if lnP <= threshold {
+	for x := max(0, totalK-nB); x <= min(nA, totalK); x++ {
+		if lnP := lnChoose(nA, x) + lnChoose(nB, totalK-x) - lnDenom; lnP <= threshold {
 			pSum += math.Exp(lnP)
 		}
 	}
@@ -224,7 +184,6 @@ type RepeatabilityConfig struct {
 	Confidence      float64
 	MinMemAvailGiB  float64
 	DisableMemFloor bool
-
 	Command         []string
 	Env             []string
 	Dir             string
@@ -236,21 +195,13 @@ type RepeatabilityConfig struct {
 	StopOnFail      bool
 	MaxRunDuration  time.Duration
 	SessionDeadline time.Time
-
-	CompareArm *ArmFailureCounts
-	Admission  *AdmissionConfig
-	Host       HostProvider
-	GPU        GPUProvider
-	Now        func() time.Time
-
-	// ExecTrial optionally overrides child process execution in unit tests while
-	// exercising the full hash-comparison, void-env, and automatic diff.Compare
-	// pipeline.
-	ExecTrial func(ctx context.Context, trial int, trialDir string) (TrialExecution, error)
-
-	// DiffHook optionally observes or customizes clean-vs-diverged snapshot
-	// comparison; when nil, diff.Compare(cleanSnap, nil, divergedSnap) is used.
-	DiffHook func(cleanSnap, divergedSnap *diff.Snapshot) (*diff.Diff, error)
+	CompareArm      *ArmFailureCounts
+	Admission       *AdmissionConfig
+	Host            HostProvider
+	GPU             GPUProvider
+	Now             func() time.Time
+	ExecTrial       func(ctx context.Context, trial int, trialDir string) (TrialExecution, error)
+	DiffHook        func(cleanSnap, divergedSnap *diff.Snapshot) (*diff.Diff, error)
 }
 
 // RepeatabilityReport summarizes R fresh-process repeatability trials.
@@ -285,24 +236,11 @@ func RunRepeatability(ctx context.Context, cfg RepeatabilityConfig) (*Repeatabil
 	if !cfg.DisableMemFloor && floorGiB <= 0 {
 		floorGiB = DefaultRepeatFloorGiB
 	}
-	floorKiB := uint64(math.Round(floorGiB * kibPerGiB))
+	floorKiB := resolveFloorKiB(floorGiB, cfg.DisableMemFloor, DefaultRepeatFloorGiB)
 
-	if cfg.Admission != nil {
-		adm := *cfg.Admission
-		if adm.OutDir == "" {
-			adm.OutDir = cfg.OutDir
-		}
-		if adm.Host == nil {
-			adm.Host = cfg.Host
-		}
-		if adm.GPU == nil {
-			adm.GPU = cfg.GPU
-		}
-		if _, err := CheckAdmission(ctx, adm); err != nil {
-			return nil, err
-		}
+	if err := checkOptionalAdmission(ctx, cfg.Admission, cfg.OutDir, cfg.Host, cfg.GPU, 0, nil); err != nil {
+		return nil, err
 	}
-
 	if strings.TrimSpace(cfg.OutDir) != "" {
 		if err := os.MkdirAll(cfg.OutDir, 0o755); err != nil {
 			return nil, fmt.Errorf("mkdir %s: %w", cfg.OutDir, err)
@@ -310,12 +248,9 @@ func RunRepeatability(ctx context.Context, cfg RepeatabilityConfig) (*Repeatabil
 	}
 
 	rep := &RepeatabilityReport{}
-	var (
-		baselineHash string
-		baselineSnap *diff.Snapshot
-		seriesUUID   string
-		killedFloor  bool
-	)
+	var baselineHash, seriesUUID string
+	var baselineSnap *diff.Snapshot
+	var killedFloor bool
 
 	diffFn := cfg.DiffHook
 	if diffFn == nil {
@@ -329,62 +264,21 @@ func RunRepeatability(ctx context.Context, cfg RepeatabilityConfig) (*Repeatabil
 		if strings.TrimSpace(cfg.OutDir) != "" {
 			trialDir = filepath.Join(cfg.OutDir, fmt.Sprintf("run-%02d", trial))
 		}
-
 		execOut, err := executeRepeatTrial(ctx, cfg, trial, trialDir, floorGiB)
 		if err != nil {
 			return nil, err
 		}
 
-		tr := TrialResult{
-			Trial:       trial,
-			CapturePath: execOut.CapturePath,
-		}
-		rs := execOut.RunSummary
-		if rs != nil {
-			tr.GuardExitCode = rs.GuardExitCode
-			tr.ChildExitCode = rs.ChildExitCode
-			tr.HoldReasons = rs.HoldReasons
-		}
-
-		// Classify environment / floor / child failures before hash comparison so
-		// guard kills are never counted as clean or silent divergence.
-		if rs != nil && (rs.KilledByFloor || rs.GuardExitCode == ExitMemFloorKilled ||
-			(!cfg.DisableMemFloor && floorKiB > 0 && rs.Memory.MinMemAvailStatus == diff.StatusMeasured && uint64(math.Round(rs.Memory.MinMemAvailGiB*kibPerGiB)) < floorKiB)) {
-			tr.Status = "guard_killed"
-			tr.GuardExitCode = ExitMemFloorKilled
-			addHold(&tr.HoldReasons, HoldMemFloor)
-			rep.VoidRuns++
-			killedFloor = true
-			rep.Trials = append(rep.Trials, tr)
-			break
-		}
-		if rs != nil && (rs.TimedOut || rs.InteriorGaps > 0 || rs.ErrorCount > 0 || rs.ForeignAppCount > 0 || rs.SwPowerCapDeltaNS != 0) {
-			tr.Status = "void_env"
-			if tr.GuardExitCode == ExitOK {
-				tr.GuardExitCode = ExitBlocked
-			}
-			rep.VoidRuns++
-			rep.Trials = append(rep.Trials, tr)
-			break
-		}
-		if rs != nil && strings.TrimSpace(rs.GPUUUID) != "" {
-			u := strings.TrimSpace(rs.GPUUUID)
-			if seriesUUID == "" {
-				seriesUUID = u
-			} else if u != seriesUUID {
-				tr.Status = "void_env"
-				tr.GuardExitCode = ExitBlocked
-				addHold(&tr.HoldReasons, HoldGPUUUID)
+		tr := TrialResult{Trial: trial, CapturePath: execOut.CapturePath}
+		if rs := execOut.RunSummary; rs != nil {
+			tr.GuardExitCode, tr.ChildExitCode, tr.HoldReasons = rs.GuardExitCode, rs.ChildExitCode, rs.HoldReasons
+			if voidStatus, isFloor := classifyVoidTrial(rs, cfg.DisableMemFloor, floorKiB, &seriesUUID, &tr); voidStatus != "" {
+				tr.Status = voidStatus
+				killedFloor = killedFloor || isFloor
 				rep.VoidRuns++
 				rep.Trials = append(rep.Trials, tr)
 				break
 			}
-		}
-		if rs != nil && rs.ChildExitCode != 0 {
-			tr.Status = "child_failed"
-			rep.VoidRuns++
-			rep.Trials = append(rep.Trials, tr)
-			break
 		}
 
 		hash := strings.TrimSpace(execOut.OutputSHA256)
@@ -395,25 +289,21 @@ func RunRepeatability(ctx context.Context, cfg RepeatabilityConfig) (*Repeatabil
 			return nil, fmt.Errorf("expguard: trial %d produced empty output digest", trial)
 		}
 		tr.OutputSHA256 = hash
-
 		snap := resolveTrialSnapshot(trial, execOut, floorGiB)
-
 		rep.ValidRuns++
+
+		receiptFailed := execOut.ParityReceipt != nil && !execOut.ParityReceipt.Passed
 		if baselineHash == "" {
-			baselineHash = hash
-			rep.BaselineSHA256 = hash
-			baselineSnap = snap
-			if execOut.ParityReceipt != nil && !execOut.ParityReceipt.Passed {
-				tr.Status = "diverged"
-				tr.Diverged = true
+			baselineHash, rep.BaselineSHA256, baselineSnap = hash, hash, snap
+			if receiptFailed {
+				tr.Status, tr.Diverged = "diverged", true
 				rep.Failures++
 				rep.FirstDivergedTrial = trial
 			} else {
 				tr.Status = "clean"
 			}
-		} else if hash != baselineHash || (execOut.ParityReceipt != nil && !execOut.ParityReceipt.Passed) {
-			tr.Status = "diverged"
-			tr.Diverged = true
+		} else if hash != baselineHash || receiptFailed {
+			tr.Status, tr.Diverged = "diverged", true
 			rep.Failures++
 			if rep.FirstDivergedTrial == 0 {
 				rep.FirstDivergedTrial = trial
@@ -442,17 +332,13 @@ func RunRepeatability(ctx context.Context, cfg RepeatabilityConfig) (*Repeatabil
 		p := FisherExactP(rep.Failures, rep.ValidRuns, cfg.CompareArm.Failures, cfg.CompareArm.Runs)
 		rep.FisherP = &p
 	}
-
 	if rep.VoidRuns > 0 {
-		rep.Verdict = VerdictVoidEnv
+		rep.Verdict, rep.ExitCode = VerdictVoidEnv, ExitBlocked
 		if killedFloor {
 			rep.ExitCode = ExitMemFloorKilled
-		} else {
-			rep.ExitCode = ExitBlocked
 		}
 	} else {
-		rep.Verdict = rep.Bound.Verdict
-		rep.ExitCode = rep.Bound.ExitCode
+		rep.Verdict, rep.ExitCode = rep.Bound.Verdict, rep.Bound.ExitCode
 	}
 
 	if strings.TrimSpace(cfg.OutDir) != "" {
@@ -469,6 +355,34 @@ func RunRepeatability(ctx context.Context, cfg RepeatabilityConfig) (*Repeatabil
 	return rep, nil
 }
 
+func classifyVoidTrial(rs *RunSummary, disableFloor bool, floorKiB uint64, seriesUUID *string, tr *TrialResult) (status string, killedFloor bool) {
+	if rs.KilledByFloor || rs.GuardExitCode == ExitMemFloorKilled ||
+		(!disableFloor && floorKiB > 0 && rs.Memory.MinMemAvailStatus == diff.StatusMeasured && uint64(math.Round(rs.Memory.MinMemAvailGiB*kibPerGiB)) < floorKiB) {
+		tr.GuardExitCode = ExitMemFloorKilled
+		addHold(&tr.HoldReasons, HoldMemFloor)
+		return "guard_killed", true
+	}
+	if rs.TimedOut || rs.InteriorGaps > 0 || rs.ErrorCount > 0 || rs.ForeignAppCount > 0 || rs.SwPowerCapDeltaNS != 0 {
+		if tr.GuardExitCode == ExitOK {
+			tr.GuardExitCode = ExitBlocked
+		}
+		return "void_env", false
+	}
+	if u := strings.TrimSpace(rs.GPUUUID); u != "" {
+		if *seriesUUID == "" {
+			*seriesUUID = u
+		} else if u != *seriesUUID {
+			tr.GuardExitCode = ExitBlocked
+			addHold(&tr.HoldReasons, HoldGPUUUID)
+			return "void_env", false
+		}
+	}
+	if rs.ChildExitCode != 0 {
+		return "child_failed", false
+	}
+	return "", false
+}
+
 func executeRepeatTrial(ctx context.Context, cfg RepeatabilityConfig, trial int, trialDir string, floorGiB float64) (TrialExecution, error) {
 	if cfg.ExecTrial != nil {
 		return cfg.ExecTrial(ctx, trial, trialDir)
@@ -483,18 +397,9 @@ func executeRepeatTrial(ctx context.Context, cfg RepeatabilityConfig, trial int,
 	env = append(env, fmt.Sprintf("EXPGUARD_TRIAL=%d", trial))
 
 	sum, err := RunGuarded(ctx, GuardConfig{
-		Arm:             fmt.Sprintf("run-%02d", trial),
-		Command:         cfg.Command,
-		Env:             env,
-		Dir:             cfg.Dir,
-		OutDir:          trialDir,
-		FloorGiB:        floorGiB,
-		DisableMemFloor: cfg.DisableMemFloor,
-		MaxDuration:     cfg.MaxRunDuration,
-		SessionDeadline: cfg.SessionDeadline,
-		Host:            cfg.Host,
-		GPU:             cfg.GPU,
-		Now:             cfg.Now,
+		Arm: fmt.Sprintf("run-%02d", trial), Command: cfg.Command, Env: env, Dir: cfg.Dir, OutDir: trialDir,
+		FloorGiB: floorGiB, DisableMemFloor: cfg.DisableMemFloor, MaxDuration: cfg.MaxRunDuration,
+		SessionDeadline: cfg.SessionDeadline, Host: cfg.Host, GPU: cfg.GPU, Now: cfg.Now,
 	})
 	if err != nil {
 		return TrialExecution{}, err
@@ -505,53 +410,50 @@ func executeRepeatTrial(ctx context.Context, cfg RepeatabilityConfig, trial int,
 	}
 
 	resolvePath := func(p string) string {
-		if p == "" {
-			return ""
-		}
-		if !filepath.IsAbs(p) && trialDir != "" {
-			cand := filepath.Join(trialDir, p)
-			if _, statErr := os.Stat(cand); statErr == nil {
+		if p != "" && !filepath.IsAbs(p) && trialDir != "" {
+			if cand := filepath.Join(trialDir, p); fileExists(cand) {
 				return cand
 			}
 		}
 		return p
 	}
-
 	if hp := resolvePath(cfg.HashFile); hp != "" {
-		h, hErr := parity.SHA256File(hp)
-		if hErr != nil {
-			return out, fmt.Errorf("hash trial %d output %s: %w", trial, hp, hErr)
+		h, err := parity.SHA256File(hp)
+		if err != nil {
+			return out, fmt.Errorf("hash trial %d output %s: %w", trial, hp, err)
 		}
 		out.OutputSHA256 = h
 	}
 	if rp := resolvePath(cfg.ReceiptFile); rp != "" {
-		b, rErr := os.ReadFile(rp)
-		if rErr != nil {
-			return out, fmt.Errorf("read trial %d receipt %s: %w", trial, rp, rErr)
+		b, err := os.ReadFile(rp)
+		if err != nil {
+			return out, fmt.Errorf("read trial %d receipt %s: %w", trial, rp, err)
 		}
 		var r parity.Receipt
-		if uErr := unmarshalJSONStrict(b, &r); uErr != nil {
-			return out, fmt.Errorf("parse trial %d receipt %s: %w", trial, rp, uErr)
+		if err := unmarshalJSONStrict(b, &r); err != nil {
+			return out, fmt.Errorf("parse trial %d receipt %s: %w", trial, rp, err)
 		}
 		out.ParityReceipt = &r
-		if out.OutputSHA256 == "" {
-			out.OutputSHA256 = r.CaptureSHA256
-		}
+		out.OutputSHA256 = firstNonEmpty(out.OutputSHA256, r.CaptureSHA256)
 	}
 	if cp := resolvePath(cfg.CaptureFile); cp != "" {
 		out.CapturePath = cp
 	} else if cfg.CaptureDiff && trialDir != "" {
-		cand := filepath.Join(trialDir, "capture.pprof")
-		if _, statErr := os.Stat(cand); statErr == nil {
+		if cand := filepath.Join(trialDir, "capture.pprof"); fileExists(cand) {
 			out.CapturePath = cand
 		}
 	}
 	if out.OutputSHA256 == "" && trialDir != "" {
-		if h, hErr := parity.SHA256File(filepath.Join(trialDir, "run.log")); hErr == nil {
+		if h, err := parity.SHA256File(filepath.Join(trialDir, "run.log")); err == nil {
 			out.OutputSHA256 = h
 		}
 	}
 	return out, nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func resolveTrialSnapshot(trial int, execOut TrialExecution, floorGiB float64) *diff.Snapshot {
@@ -567,41 +469,27 @@ func resolveTrialSnapshot(trial int, execOut TrialExecution, floorGiB float64) *
 				capSHA, _ := parity.SHA256File(execOut.CapturePath)
 				var floorPtr *float64
 				if floorGiB > 0 {
-					v := floorGiB
-					floorPtr = &v
+					floorPtr = &floorGiB
 				}
 				return parity.SnapshotFromCapture(capData, parity.SnapshotOptions{
-					Label:         fmt.Sprintf("run-%02d", trial),
-					CaptureSHA256: capSHA,
-					MemFloorGiB:   floorPtr,
-					ParityReceipt: execOut.ParityReceipt,
+					Label: fmt.Sprintf("run-%02d", trial), CaptureSHA256: capSHA,
+					MemFloorGiB: floorPtr, ParityReceipt: execOut.ParityReceipt,
 				})
 			}
 		}
 	}
-	snap := &diff.Snapshot{
-		Label: fmt.Sprintf("run-%02d", trial),
-	}
+	snap := &diff.Snapshot{Label: fmt.Sprintf("run-%02d", trial)}
 	if floorGiB > 0 {
-		v := floorGiB
-		snap.MemFloorGiB = &v
-		snap.UnifiedMemory = true
+		snap.MemFloorGiB, snap.UnifiedMemory = &floorGiB, true
 	}
 	if rs := execOut.RunSummary; rs != nil {
 		w := rs.ProcessWallMS
-		snap.ProcessWallMS = &w
-		snap.Memory = rs.Memory
-		snap.Telemetry = rs.Telemetry
+		snap.ProcessWallMS, snap.Memory, snap.Telemetry = &w, rs.Memory, rs.Telemetry
 	}
-	allFin := true
-	zero := 0.0
+	allFin, zero := true, 0.0
 	snap.Parity = &diff.ParityInput{
-		Status:       diff.StatusMeasured,
-		Passed:       true,
-		FirstDiffPos: -1,
-		OutsideFrac:  &zero,
-		AllFinite:    &allFin,
-		Detail:       fmt.Sprintf("trial %d sha256=%s", trial, execOut.OutputSHA256),
+		Status: diff.StatusMeasured, Passed: true, FirstDiffPos: -1, OutsideFrac: &zero, AllFinite: &allFin,
+		Detail: fmt.Sprintf("trial %d sha256=%s", trial, execOut.OutputSHA256),
 	}
 	return snap
 }
@@ -610,15 +498,10 @@ func markSnapshotDiverged(snap *diff.Snapshot, gotHash, baseHash string) {
 	if snap == nil {
 		return
 	}
-	allFin := true
-	one := 1.0
+	allFin, one := true, 1.0
 	snap.Parity = &diff.ParityInput{
-		Status:       diff.StatusMeasured,
-		Passed:       false,
-		FirstDiffPos: 0,
-		OutsideFrac:  &one,
-		AllFinite:    &allFin,
-		Detail:       fmt.Sprintf("output sha256=%s diverged from trial 1 (%s)", gotHash, baseHash),
+		Status: diff.StatusMeasured, Passed: false, FirstDiffPos: 0, OutsideFrac: &one, AllFinite: &allFin,
+		Detail: fmt.Sprintf("output sha256=%s diverged from trial 1 (%s)", gotHash, baseHash),
 	}
 }
 

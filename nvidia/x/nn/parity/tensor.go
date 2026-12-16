@@ -30,13 +30,7 @@ type TensorOpts struct {
 
 // DefaultTensorOpts returns standard CLI comparison defaults.
 func DefaultTensorOpts() TensorOpts {
-	return TensorOpts{
-		Atol:         1e-3,
-		Rtol:         1e-3,
-		BOSWarnShare: 0.80,
-		SVDTopK:      5,
-		TopK:         5,
-	}
+	return TensorOpts{Atol: 1e-3, Rtol: 1e-3, BOSWarnShare: 0.80, SVDTopK: 5, TopK: 5}
 }
 
 // RowSummary summarizes per-row relative RMSE and cosine statistics over a row subset.
@@ -161,34 +155,26 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 	if len(ref) != elems || len(cand) != elems {
 		return nil, fmt.Errorf("parity: length mismatch ref=%d cand=%d want=%d (%dx%d)", len(ref), len(cand), elems, rows, cols)
 	}
-	if opts.RoPETailEnd > 0 || opts.RoPETailStart > 0 {
-		if opts.RoPETailStart < 0 || opts.RoPETailEnd <= opts.RoPETailStart || opts.RoPETailEnd > cols || (opts.RoPETailEnd-opts.RoPETailStart)%2 != 0 {
-			return nil, fmt.Errorf("parity: invalid rope tail [%d:%d) for cols=%d", opts.RoPETailStart, opts.RoPETailEnd, cols)
-		}
+	if (opts.RoPETailEnd > 0 || opts.RoPETailStart > 0) &&
+		(opts.RoPETailStart < 0 || opts.RoPETailEnd <= opts.RoPETailStart || opts.RoPETailEnd > cols || (opts.RoPETailEnd-opts.RoPETailStart)%2 != 0) {
+		return nil, fmt.Errorf("parity: invalid rope tail [%d:%d) for cols=%d", opts.RoPETailStart, opts.RoPETailEnd, cols)
 	}
 
 	bosWarn := opts.BOSWarnShare
 	if bosWarn <= 0 {
 		bosWarn = 0.80
 	}
-	svdTop := opts.SVDTopK
+	svdTop, topK := opts.SVDTopK, opts.TopK
 	if svdTop <= 0 {
 		svdTop = 5
 	}
-	topK := opts.TopK
 	if topK <= 0 {
 		topK = 5
 	}
 
-	rep := &TensorReport{
-		Rows:         rows,
-		Cols:         cols,
-		AllFinite:    true,
-		FirstDiffPos: -1,
-	}
-
+	rep := &TensorReport{Rows: rows, Cols: cols, AllFinite: true, FirstDiffPos: -1}
 	firstNonFiniteRow := -1
-	for i := 0; i < elems; i++ {
+	for i := range elems {
 		if !isFinite(ref[i]) || !isFinite(cand[i]) {
 			rep.AllFinite = false
 			rep.NonFiniteCount++
@@ -198,36 +184,27 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 		}
 	}
 	if !rep.AllFinite {
-		rep.Passed = false
 		rep.FirstDiffPos = firstNonFiniteRow
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("NON_FINITE: %d non-finite elements (first in row %d)", rep.NonFiniteCount, firstNonFiniteRow))
 		return rep, nil
 	}
 
-	refRowSq := make([]float64, rows)
-	candRowSq := make([]float64, rows)
-	diffRowSq := make([]float64, rows)
-	rowCos := make([]float64, rows)
-	rowRel := make([]float64, rows)
-	colErrSq := make([]float64, cols)
-	deltas := make([]float64, elems)
-
+	refRowSq, candRowSq, diffRowSq := make([]float64, rows), make([]float64, rows), make([]float64, rows)
+	rowCos, rowRel := make([]float64, rows), make([]float64, rows)
+	colErrSq, deltas := make([]float64, cols), make([]float64, elems)
 	var totalRefSq, totalCandSq, totalDiffSq, totalDot float64
 	zeroNormMismatch := false
 
-	for r := 0; r < rows; r++ {
+	for r := range rows {
 		base := r * cols
 		var rSq, cSq, dSq, dot float64
 		rowOut := false
-		for c := 0; c < cols; c++ {
-			rv := ref[base+c]
-			cv := cand[base+c]
+		for c := range cols {
+			rv, cv := ref[base+c], cand[base+c]
 			d := cv - rv
 			deltas[base+c] = d
 			ad := math.Abs(d)
-			if ad > rep.MaxAbsDiff {
-				rep.MaxAbsDiff = ad
-			}
+			rep.MaxAbsDiff = max(rep.MaxAbsDiff, ad)
 			if ad > opts.Atol+opts.Rtol*math.Abs(rv) {
 				rep.OutsideCount++
 				rowOut = true
@@ -241,27 +218,17 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 		if rowOut && rep.FirstDiffPos < 0 {
 			rep.FirstDiffPos = r
 		}
-		refRowSq[r] = rSq
-		candRowSq[r] = cSq
-		diffRowSq[r] = dSq
-		totalRefSq += rSq
-		totalCandSq += cSq
-		totalDiffSq += dSq
-		totalDot += dot
+		refRowSq[r], candRowSq[r], diffRowSq[r] = rSq, cSq, dSq
+		totalRefSq, totalCandSq, totalDiffSq, totalDot = totalRefSq+rSq, totalCandSq+cSq, totalDiffSq+dSq, totalDot+dot
 
 		if rSq == 0 || cSq == 0 {
 			rep.ZeroNormRows = append(rep.ZeroNormRows, r)
 			if rSq == 0 && cSq == 0 {
-				rowCos[r] = 1.0
-				rowRel[r] = 0.0
+				rowCos[r], rowRel[r] = 1.0, 0.0
 			} else {
 				zeroNormMismatch = true
 				rowCos[r] = 0.0
-				if rSq == 0 {
-					rowRel[r] = math.Inf(1)
-				} else {
-					rowRel[r] = math.Sqrt(dSq / rSq)
-				}
+				rowRel[r] = relRMSE(dSq, rSq)
 				if rep.FirstDiffPos < 0 {
 					rep.FirstDiffPos = r
 				}
@@ -274,47 +241,33 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 
 	rep.RMSE = math.Sqrt(totalDiffSq / float64(elems))
 	rep.OutsideFrac = float64(rep.OutsideCount) / float64(elems)
-	if totalRefSq > 0 {
-		rep.AggregateRelRMSE = math.Sqrt(totalDiffSq / totalRefSq)
-	} else if totalDiffSq > 0 {
-		rep.AggregateRelRMSE = math.Inf(1)
-	}
+	rep.AggregateRelRMSE = relRMSE(totalDiffSq, totalRefSq)
 	if totalRefSq > 0 && totalCandSq > 0 {
 		rep.AggregateCosine = totalDot / (math.Sqrt(totalRefSq) * math.Sqrt(totalCandSq))
 	} else if totalRefSq == 0 && totalCandSq == 0 {
 		rep.AggregateCosine = 1.0
 	}
 
-	// Frobenius row dominance & BOS outlier warning.
 	if totalRefSq > 0 {
 		rep.Row0RefEnergyShare = refRowSq[0] / totalRefSq
-		bestR, bestShare := 0, 0.0
-		for r := 0; r < rows; r++ {
-			sh := refRowSq[r] / totalRefSq
-			if sh > bestShare {
-				bestShare = sh
-				bestR = r
+		for r, v := range refRowSq {
+			sh := v / totalRefSq
+			if sh > rep.DominantRefEnergyShare {
+				rep.DominantRefRow, rep.DominantRefEnergyShare = r, sh
 			}
 			if rows > 1 && sh > bosWarn {
 				rep.OutlierDominated = true
 				rep.Warnings = append(rep.Warnings, fmt.Sprintf("OUTLIER_DOMINATED: row %d carries %.1f%% of ref Frobenius energy", r, sh*100.0))
 			}
 		}
-		rep.DominantRefRow = bestR
-		rep.DominantRefEnergyShare = bestShare
 	}
 	if totalDiffSq > 0 {
 		rep.Row0ErrEnergyShare = diffRowSq[0] / totalDiffSq
-		bestR, bestShare := 0, 0.0
-		for r := 0; r < rows; r++ {
-			sh := diffRowSq[r] / totalDiffSq
-			if sh > bestShare {
-				bestShare = sh
-				bestR = r
+		for r, v := range diffRowSq {
+			if sh := v / totalDiffSq; sh > rep.DominantErrEnergyShare {
+				rep.DominantErrRow, rep.DominantErrEnergyShare = r, sh
 			}
 		}
-		rep.DominantErrRow = bestR
-		rep.DominantErrEnergyShare = bestShare
 	}
 
 	rep.AllRows = summarizeRows(rowRel, rowCos, refRowSq, diffRowSq, 0)
@@ -325,31 +278,16 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 
 	// Per-dim column attribution.
 	kDims := min(svdTop, cols)
-	dimOrder := make([]int, cols)
-	for j := range dimOrder {
-		dimOrder[j] = j
-	}
-	sort.Slice(dimOrder, func(a, b int) bool {
-		ia, ib := dimOrder[a], dimOrder[b]
-		if colErrSq[ia] != colErrSq[ib] {
-			return colErrSq[ia] > colErrSq[ib]
-		}
-		return ia < ib
-	})
+	dimOrder := argsortDesc(cols, func(i int) float64 { return colErrSq[i] })
 	rep.TopDims = make([]DimLoading, 0, kDims)
 	var cumShare float64
-	for idx := 0; idx < kDims; idx++ {
-		j := dimOrder[idx]
+	for _, j := range dimOrder[:kDims] {
 		var sh float64
 		if totalDiffSq > 0 {
 			sh = colErrSq[j] / totalDiffSq
 		}
 		cumShare += sh
-		rep.TopDims = append(rep.TopDims, DimLoading{
-			Dim:         j,
-			EnergyShare: sh,
-			RMSE:        math.Sqrt(colErrSq[j] / float64(rows)),
-		})
+		rep.TopDims = append(rep.TopDims, DimLoading{Dim: j, EnergyShare: sh, RMSE: math.Sqrt(colErrSq[j] / float64(rows))})
 	}
 	rep.TopDimsCumulativeShare = min(1.0, cumShare)
 
@@ -358,48 +296,11 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 		sigma1, uVec, vVec := rank1SVD(deltas, rows, cols, rep.DominantErrRow)
 		rep.Sigma1 = sigma1
 		rep.Sigma1EnergyFrac = min(1.0, (sigma1*sigma1)/totalDiffSq)
-
-		kRows := min(svdTop, rows)
-		rowOrder := make([]int, rows)
-		for i := range rowOrder {
-			rowOrder[i] = i
+		for _, r := range argsortDesc(rows, func(i int) float64 { return math.Abs(uVec[i]) })[:min(svdTop, rows)] {
+			rep.SVDTopRowLoadings = append(rep.SVDTopRowLoadings, RowLoading{Row: r, EnergyShare: diffRowSq[r] / totalDiffSq, Loading: uVec[r]})
 		}
-		sort.Slice(rowOrder, func(a, b int) bool {
-			ia, ib := rowOrder[a], rowOrder[b]
-			ua, ub := math.Abs(uVec[ia]), math.Abs(uVec[ib])
-			if ua != ub {
-				return ua > ub
-			}
-			return ia < ib
-		})
-		for idx := 0; idx < kRows; idx++ {
-			r := rowOrder[idx]
-			rep.SVDTopRowLoadings = append(rep.SVDTopRowLoadings, RowLoading{
-				Row:         r,
-				EnergyShare: diffRowSq[r] / totalDiffSq,
-				Loading:     uVec[r],
-			})
-		}
-
-		vOrder := make([]int, cols)
-		for j := range vOrder {
-			vOrder[j] = j
-		}
-		sort.Slice(vOrder, func(a, b int) bool {
-			ia, ib := vOrder[a], vOrder[b]
-			va, vb := math.Abs(vVec[ia]), math.Abs(vVec[ib])
-			if va != vb {
-				return va > vb
-			}
-			return ia < ib
-		})
-		for idx := 0; idx < kDims; idx++ {
-			j := vOrder[idx]
-			rep.SVDTopDimLoadings = append(rep.SVDTopDimLoadings, DimLoading{
-				Dim:         j,
-				EnergyShare: colErrSq[j] / totalDiffSq,
-				Loading:     vVec[j],
-			})
+		for _, j := range argsortDesc(cols, func(i int) float64 { return math.Abs(vVec[i]) })[:kDims] {
+			rep.SVDTopDimLoadings = append(rep.SVDTopDimLoadings, DimLoading{Dim: j, EnergyShare: colErrSq[j] / totalDiffSq, Loading: vVec[j]})
 		}
 	}
 
@@ -410,84 +311,77 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 		}
 		rep.RoPEPhase = rp
 	}
-
 	if opts.Logits {
 		ls, err := computeLogitSummary(ref, cand, rows, cols, topK, opts.ExcludeIDs)
 		if err != nil {
 			return nil, err
 		}
-		rep.Logits = ls
-		rep.FirstDiffPos = ls.FirstMismatchRow
+		rep.Logits, rep.FirstDiffPos = ls, ls.FirstMismatchRow
 	}
 
-	// Pass evaluation.
 	pass := !zeroNormMismatch
 	hasCustomGate := opts.RelTol > 0 || opts.CosineMin > 0 || opts.MaxAbsMax > 0 || opts.MaxKL > 0
-	if opts.RelTol > 0 {
-		if rep.AggregateRelRMSE > opts.RelTol {
-			pass = false
-		}
-		if rep.NonBOS != nil && rep.NonBOS.MaxRelRMSE > opts.RelTol {
-			pass = false
-		}
-	}
-	if opts.CosineMin > 0 && rep.AllRows.MinCosine < opts.CosineMin {
+	if opts.RelTol > 0 && (rep.AggregateRelRMSE > opts.RelTol || (rep.NonBOS != nil && rep.NonBOS.MaxRelRMSE > opts.RelTol)) {
 		pass = false
 	}
-	if opts.MaxAbsMax > 0 && rep.MaxAbsDiff > opts.MaxAbsMax {
+	if (opts.CosineMin > 0 && rep.AllRows.MinCosine < opts.CosineMin) || (opts.MaxAbsMax > 0 && rep.MaxAbsDiff > opts.MaxAbsMax) {
 		pass = false
 	}
 	if opts.Logits {
-		if rep.Logits.TokenAgree != rep.Logits.TokenTotal {
+		if rep.Logits.TokenAgree != rep.Logits.TokenTotal || (opts.MaxKL > 0 && rep.Logits.MaxKL > opts.MaxKL) {
 			pass = false
 		}
-		if opts.MaxKL > 0 && rep.Logits.MaxKL > opts.MaxKL {
-			pass = false
-		}
-	} else if !hasCustomGate {
-		if rep.OutsideCount > 0 {
-			pass = false
-		}
+	} else if !hasCustomGate && rep.OutsideCount > 0 {
+		pass = false
 	}
 	rep.Passed = pass
 	return rep, nil
 }
 
+func relRMSE(diffSq, refSq float64) float64 {
+	if refSq > 0 {
+		return math.Sqrt(diffSq / refSq)
+	}
+	if diffSq > 0 {
+		return math.Inf(1)
+	}
+	return 0
+}
+
+func argsortDesc(n int, score func(int) float64) []int {
+	ord := make([]int, n)
+	for i := range ord {
+		ord[i] = i
+	}
+	sort.Slice(ord, func(a, b int) bool {
+		sa, sb := score(ord[a]), score(ord[b])
+		if sa != sb {
+			return sa > sb
+		}
+		return ord[a] < ord[b]
+	})
+	return ord
+}
+
 func summarizeRows(rel, cos, refSq, diffSq []float64, rowOffset int) RowSummary {
-	n := len(rel)
 	var sumRef, sumDiff float64
-	maxRel := -1.0
-	maxRelRow := rowOffset
-	minCos := 2.0
-	minCosRow := rowOffset
-	for i := 0; i < n; i++ {
+	maxRel, maxRelRow := -1.0, rowOffset
+	minCos, minCosRow := 2.0, rowOffset
+	for i := range rel {
 		sumRef += refSq[i]
 		sumDiff += diffSq[i]
 		if rel[i] > maxRel {
-			maxRel = rel[i]
-			maxRelRow = i + rowOffset
+			maxRel, maxRelRow = rel[i], i+rowOffset
 		}
 		if cos[i] < minCos {
-			minCos = cos[i]
-			minCosRow = i + rowOffset
+			minCos, minCosRow = cos[i], i+rowOffset
 		}
 	}
-	var aggRel float64
-	if sumRef > 0 {
-		aggRel = math.Sqrt(sumDiff / sumRef)
-	} else if sumDiff > 0 {
-		aggRel = math.Inf(1)
-	}
 	return RowSummary{
-		RowCount:         n,
-		AggregateRelRMSE: aggRel,
-		MedianRelRMSE:    medianFloat64(rel),
-		P99RelRMSE:       quantileFloat64(rel, 0.99),
-		MaxRelRMSE:       maxRel,
-		MaxRelRMSERow:    maxRelRow,
-		MinCosine:        minCos,
-		MinCosineRow:     minCosRow,
-		MedianCosine:     medianFloat64(cos),
+		RowCount: len(rel), AggregateRelRMSE: relRMSE(sumDiff, sumRef),
+		MedianRelRMSE: medianFloat64(rel), P99RelRMSE: quantileFloat64(rel, 0.99),
+		MaxRelRMSE: maxRel, MaxRelRMSERow: maxRelRow,
+		MinCosine: minCos, MinCosineRow: minCosRow, MedianCosine: medianFloat64(cos),
 	}
 }
 
@@ -497,11 +391,10 @@ func medianFloat64(xs []float64) float64 {
 	}
 	cp := slices.Clone(xs)
 	slices.Sort(cp)
-	mid := len(cp) / 2
 	if len(cp)%2 == 1 {
-		return cp[mid]
+		return cp[len(cp)/2]
 	}
-	return 0.5 * (cp[mid-1] + cp[mid])
+	return 0.5 * (cp[len(cp)/2-1] + cp[len(cp)/2])
 }
 
 func quantileFloat64(xs []float64, q float64) float64 {
@@ -517,8 +410,7 @@ func quantileFloat64(xs []float64, q float64) float64 {
 		return cp[len(cp)-1]
 	}
 	pos := q * float64(len(cp)-1)
-	lo := int(math.Floor(pos))
-	hi := int(math.Ceil(pos))
+	lo, hi := int(math.Floor(pos)), int(math.Ceil(pos))
 	if lo == hi {
 		return cp[lo]
 	}
@@ -527,52 +419,46 @@ func quantileFloat64(xs []float64, q float64) float64 {
 }
 
 func rank1SVD(deltas []float64, rows, cols, initRow int) (float64, []float64, []float64) {
-	v := make([]float64, cols)
-	u := make([]float64, rows)
-	vNext := make([]float64, cols)
+	v, u, vNext := make([]float64, cols), make([]float64, rows), make([]float64, cols)
+	matVec := func() float64 {
+		var normSq float64
+		for i := range rows {
+			rBase, sum := i*cols, 0.0
+			for j := range cols {
+				sum += deltas[rBase+j] * v[j]
+			}
+			u[i] = sum
+			normSq += sum * sum
+		}
+		return normSq
+	}
+	scale := func(xs []float64, inv float64) {
+		for i := range xs {
+			xs[i] *= inv
+		}
+	}
 
-	base := initRow * cols
 	var vNormSq float64
-	for j := 0; j < cols; j++ {
-		val := deltas[base+j]
-		v[j] = val
-		vNormSq += val * val
+	for j := range cols {
+		v[j] = deltas[initRow*cols+j]
+		vNormSq += v[j] * v[j]
 	}
 	if vNormSq == 0 {
 		return 0, u, v
 	}
-	invV := 1.0 / math.Sqrt(vNormSq)
-	for j := range v {
-		v[j] *= invV
-	}
+	scale(v, 1.0/math.Sqrt(vNormSq))
 
 	var sigma float64
-	for iter := 0; iter < 64; iter++ {
-		var uNormSq float64
-		for i := 0; i < rows; i++ {
-			rBase := i * cols
-			var sum float64
-			for j := 0; j < cols; j++ {
-				sum += deltas[rBase+j] * v[j]
-			}
-			u[i] = sum
-			uNormSq += sum * sum
-		}
+	for range 64 {
+		uNormSq := matVec()
 		if uNormSq == 0 {
 			break
 		}
-		invU := 1.0 / math.Sqrt(uNormSq)
-		for i := range u {
-			u[i] *= invU
-		}
-
-		for j := range vNext {
-			vNext[j] = 0
-		}
-		for i := 0; i < rows; i++ {
-			rBase := i * cols
-			ui := u[i]
-			for j := 0; j < cols; j++ {
+		scale(u, 1.0/math.Sqrt(uNormSq))
+		clear(vNext)
+		for i := range rows {
+			rBase, ui := i*cols, u[i]
+			for j := range cols {
 				vNext[j] += ui * deltas[rBase+j]
 			}
 		}
@@ -588,8 +474,7 @@ func rank1SVD(deltas []float64, rows, cols, initRow int) (float64, []float64, []
 		var diffSq, sumSq float64
 		for j := range vNext {
 			vNext[j] *= invS
-			d1 := vNext[j] - v[j]
-			d2 := vNext[j] + v[j]
+			d1, d2 := vNext[j]-v[j], vNext[j]+v[j]
 			diffSq += d1 * d1
 			sumSq += d2 * d2
 			v[j] = vNext[j]
@@ -598,40 +483,19 @@ func rank1SVD(deltas []float64, rows, cols, initRow int) (float64, []float64, []
 			break
 		}
 	}
-
-	// Recompute u aligned with final v and canonicalize sign.
-	var uNormSq float64
-	for i := 0; i < rows; i++ {
-		rBase := i * cols
-		var sum float64
-		for j := 0; j < cols; j++ {
-			sum += deltas[rBase+j] * v[j]
-		}
-		u[i] = sum
-		uNormSq += sum * sum
-	}
-	if uNormSq > 0 {
+	if uNormSq := matVec(); uNormSq > 0 {
 		sigma = math.Sqrt(uNormSq)
-		invU := 1.0 / sigma
-		for i := range u {
-			u[i] *= invU
-		}
+		scale(u, 1.0/sigma)
 	}
 	maxJ := 0
-	maxAbs := -1.0
 	for j, x := range v {
-		if ax := math.Abs(x); ax > maxAbs {
-			maxAbs = ax
+		if math.Abs(x) > math.Abs(v[maxJ]) {
 			maxJ = j
 		}
 	}
 	if v[maxJ] < 0 {
-		for j := range v {
-			v[j] = -v[j]
-		}
-		for i := range u {
-			u[i] = -u[i]
-		}
+		scale(v, -1)
+		scale(u, -1)
 	}
 	return sigma, u, v
 }
@@ -645,6 +509,9 @@ func logitBetter(va float64, ia int, vb float64, ib int) bool {
 
 func topKRow(row []float64, k int, excluded map[int]bool) []TokenLogit {
 	best := make([]TokenLogit, 0, k)
+	sortBest := func() {
+		sort.Slice(best, func(i, j int) bool { return logitBetter(best[i].Logit, best[i].ID, best[j].Logit, best[j].ID) })
+	}
 	for id, val := range row {
 		if excluded[id] {
 			continue
@@ -652,12 +519,9 @@ func topKRow(row []float64, k int, excluded map[int]bool) []TokenLogit {
 		if len(best) < k {
 			best = append(best, TokenLogit{ID: id, Logit: val})
 			if len(best) == k {
-				sortTokenLogits(best)
+				sortBest()
 			}
-			continue
-		}
-		last := best[k-1]
-		if logitBetter(val, id, last.Logit, last.ID) {
+		} else if logitBetter(val, id, best[k-1].Logit, best[k-1].ID) {
 			best[k-1] = TokenLogit{ID: id, Logit: val}
 			for m := k - 1; m > 0 && logitBetter(best[m].Logit, best[m].ID, best[m-1].Logit, best[m-1].ID); m-- {
 				best[m], best[m-1] = best[m-1], best[m]
@@ -665,25 +529,15 @@ func topKRow(row []float64, k int, excluded map[int]bool) []TokenLogit {
 		}
 	}
 	if len(best) < k {
-		sortTokenLogits(best)
+		sortBest()
 	}
 	return best
 }
 
-func sortTokenLogits(xs []TokenLogit) {
-	sort.Slice(xs, func(i, j int) bool {
-		return logitBetter(xs[i].Logit, xs[i].ID, xs[j].Logit, xs[j].ID)
-	})
-}
-
 func canonicalRank1Based(row []float64, targetID int, excluded map[int]bool) int {
-	tv := row[targetID]
-	better := 0
+	tv, better := row[targetID], 0
 	for id, v := range row {
-		if id == targetID || excluded[id] {
-			continue
-		}
-		if logitBetter(v, id, tv, targetID) {
+		if id != targetID && !excluded[id] && logitBetter(v, id, tv, targetID) {
 			better++
 		}
 	}
@@ -691,44 +545,31 @@ func canonicalRank1Based(row []float64, targetID int, excluded map[int]bool) int
 }
 
 func rowKL(refRow, candRow []float64, excluded map[int]bool) float64 {
-	maxRef := math.Inf(-1)
-	maxCand := math.Inf(-1)
+	maxRef, maxCand := math.Inf(-1), math.Inf(-1)
 	for id := range refRow {
-		if excluded[id] {
-			continue
-		}
-		if refRow[id] > maxRef {
-			maxRef = refRow[id]
-		}
-		if candRow[id] > maxCand {
-			maxCand = candRow[id]
+		if !excluded[id] {
+			maxRef, maxCand = max(maxRef, refRow[id]), max(maxCand, candRow[id])
 		}
 	}
 	var sumExpRef, sumExpCand float64
 	for id := range refRow {
-		if excluded[id] {
-			continue
+		if !excluded[id] {
+			sumExpRef += math.Exp(refRow[id] - maxRef)
+			sumExpCand += math.Exp(candRow[id] - maxCand)
 		}
-		sumExpRef += math.Exp(refRow[id] - maxRef)
-		sumExpCand += math.Exp(candRow[id] - maxCand)
 	}
-	logZRef := maxRef + math.Log(sumExpRef)
-	logZCand := maxCand + math.Log(sumExpCand)
-
+	logZRef, logZCand := maxRef+math.Log(sumExpRef), maxCand+math.Log(sumExpCand)
 	var kl float64
 	for id := range refRow {
-		if excluded[id] {
-			continue
-		}
-		lpRef := refRow[id] - logZRef
-		lpCand := candRow[id] - logZCand
-		p := math.Exp(lpRef)
-		if p > 0 {
-			kl += p * (lpRef - lpCand)
+		if !excluded[id] {
+			lpRef, lpCand := refRow[id]-logZRef, candRow[id]-logZCand
+			if p := math.Exp(lpRef); p > 0 {
+				kl += p * (lpRef - lpCand)
+			}
 		}
 	}
 	if kl < 0 && kl > -1e-14 {
-		kl = 0
+		return 0
 	}
 	return kl
 }
@@ -748,25 +589,15 @@ func computeLogitSummary(ref, cand []float64, rows, cols, topK int, excludeList 
 		return nil, fmt.Errorf("parity: all %d vocabulary tokens excluded", cols)
 	}
 	effK := min(topK, activeCols)
-
-	ls := &LogitSummary{
-		TopK:             effK,
-		ExcludedIDs:      cleanExcluded,
-		TokenTotal:       rows,
-		FirstMismatchRow: -1,
-	}
+	ls := &LogitSummary{TopK: effK, ExcludedIDs: cleanExcluded, TokenTotal: rows, FirstMismatchRow: -1}
 
 	var sumKL, sumOverlap float64
-	maxKL := -1.0
-	maxKLRow := 0
+	maxKL, maxKLRow := -1.0, 0
 	details := make([]RowLogitDetail, rows)
 
-	for r := 0; r < rows; r++ {
-		rRow := ref[r*cols : (r+1)*cols]
-		cRow := cand[r*cols : (r+1)*cols]
-		rTop := topKRow(rRow, max(effK, 2), excluded)
-		cTop := topKRow(cRow, max(effK, 2), excluded)
-
+	for r := range rows {
+		rRow, cRow := ref[r*cols:(r+1)*cols], cand[r*cols:(r+1)*cols]
+		rTop, cTop := topKRow(rRow, max(effK, 2), excluded), topKRow(cRow, max(effK, 2), excluded)
 		if rTop[0].ID == cTop[0].ID {
 			ls.TokenAgree++
 		} else {
@@ -775,19 +606,16 @@ func computeLogitSummary(ref, cand []float64, rows, cols, topK int, excludeList 
 				ls.FirstMismatchRow = r
 			}
 		}
-
-		rK := rTop[:effK]
-		cK := cTop[:effK]
-		sameOrder := true
-		rSet := make(map[int]bool, effK)
-		for idx := 0; idx < effK; idx++ {
+		rK, cK := rTop[:effK], cTop[:effK]
+		sameOrder, rSet := true, make(map[int]bool, effK)
+		for idx := range effK {
 			if rK[idx].ID != cK[idx].ID {
 				sameOrder = false
 			}
 			rSet[rK[idx].ID] = true
 		}
 		overlap := 0
-		for idx := 0; idx < effK; idx++ {
+		for idx := range effK {
 			if rSet[cK[idx].ID] {
 				overlap++
 			}
@@ -799,7 +627,6 @@ func computeLogitSummary(ref, cand []float64, rows, cols, topK int, excludeList 
 			ls.TopKExactSetRows++
 		}
 		sumOverlap += float64(overlap) / float64(effK)
-
 		var refMargin, candMargin float64
 		if len(rTop) >= 2 {
 			refMargin = rTop[0].Logit - rTop[1].Logit
@@ -810,48 +637,32 @@ func computeLogitSummary(ref, cand []float64, rows, cols, topK int, excludeList 
 		kl := rowKL(rRow, cRow, excluded)
 		sumKL += kl
 		if kl > maxKL {
-			maxKL = kl
-			maxKLRow = r
+			maxKL, maxKLRow = kl, r
 		}
-
 		details[r] = RowLogitDetail{
-			Row:               r,
-			RefTopK:           slices.Clone(rK),
-			CandTopK:          slices.Clone(cK),
-			RefMargin12:       refMargin,
-			CandMargin12:      candMargin,
+			Row: r, RefTopK: slices.Clone(rK), CandTopK: slices.Clone(cK),
+			RefMargin12: refMargin, CandMargin12: candMargin,
 			CandRankOfRefTop1: canonicalRank1Based(cRow, rTop[0].ID, excluded),
 			RefRankOfCandTop1: canonicalRank1Based(rRow, cTop[0].ID, excluded),
 			KL:                kl,
 		}
 	}
-
-	ls.TopKMeanOverlap = sumOverlap / float64(rows)
-	ls.MeanKL = sumKL / float64(rows)
-	ls.MaxKL = maxKL
-	ls.MaxKLRow = maxKLRow
-	ls.LastRowKL = details[rows-1].KL
-	worst := details[maxKLRow]
-	last := details[rows-1]
-	ls.WorstRow = &worst
-	ls.LastRow = &last
+	ls.TopKMeanOverlap, ls.MeanKL, ls.MaxKL, ls.MaxKLRow, ls.LastRowKL = sumOverlap/float64(rows), sumKL/float64(rows), maxKL, maxKLRow, details[rows-1].KL
+	worst, last := details[maxKLRow], details[rows-1]
+	ls.WorstRow, ls.LastRow = &worst, &last
 	return ls, nil
 }
 
 func computeRoPEPhase(ref, cand []float64, rows, cols, start, end int) (*RoPEPhaseSummary, error) {
 	pairs := (end - start) / 2
 	angles := make([]float64, pairs)
-	maxRad := -1.0
-	maxPair := 0
-	for m := 0; m < pairs; m++ {
-		c0 := start + 2*m
-		c1 := c0 + 1
+	maxRad, maxPair := -1.0, 0
+	for m := range pairs {
+		c0, c1 := start+2*m, start+2*m+1
 		var reSum, imSum float64
-		for r := 0; r < rows; r++ {
+		for r := range rows {
 			base := r * cols
-			xr, xi := ref[base+c0], ref[base+c1]
-			yr, yi := cand[base+c0], cand[base+c1]
-			// conj(x) * y = (xr - i*xi)*(yr + i*yi) = (xr*yr + xi*yi) + i*(xr*yi - xi*yr)
+			xr, xi, yr, yi := ref[base+c0], ref[base+c1], cand[base+c0], cand[base+c1]
 			reSum += xr*yr + xi*yi
 			imSum += xr*yi - xi*yr
 		}
@@ -861,18 +672,10 @@ func computeRoPEPhase(ref, cand []float64, rows, cols, start, end int) (*RoPEPha
 		ang := math.Abs(math.Atan2(imSum, reSum))
 		angles[m] = ang
 		if ang > maxRad {
-			maxRad = ang
-			maxPair = m
+			maxRad, maxPair = ang, m
 		}
 	}
-	return &RoPEPhaseSummary{
-		StartCol:       start,
-		EndCol:         end,
-		Pairs:          pairs,
-		MedianPhaseRad: medianFloat64(angles),
-		MaxPhaseRad:    maxRad,
-		MaxPhasePair:   maxPair,
-	}, nil
+	return &RoPEPhaseSummary{StartCol: start, EndCol: end, Pairs: pairs, MedianPhaseRad: medianFloat64(angles), MaxPhaseRad: maxRad, MaxPhasePair: maxPair}, nil
 }
 
 // TapBisectOpts configures directory-level P<pos>.L<layer>.<tap>.<dtype> chain bisection.
@@ -917,10 +720,9 @@ var canonicalTapOrder = map[string]int{
 }
 
 type tapDumpKey struct {
-	pos    int
-	layer  int
-	tap    string
-	forced bool
+	pos, layer int
+	tap        string
+	forced     bool
 }
 
 type tapDumpFile struct {
@@ -942,7 +744,6 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 	if len(refFiles) == 0 || len(candFiles) == 0 {
 		return nil, fmt.Errorf("parity: tap dirs must contain P<pos>.L<layer>.<tap>.<dtype> files (ref=%d, cand=%d)", len(refFiles), len(candFiles))
 	}
-
 	if err := verifyTapChain(refDir, refFiles); err != nil {
 		return nil, err
 	}
@@ -956,18 +757,16 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 	}
 	positionsByLT := make(map[ltKey][]int)
 	for k := range refFiles {
-		if k.forced {
-			continue
-		}
-		if _, ok := candFiles[k]; ok {
-			lk := ltKey{k.layer, k.tap}
-			positionsByLT[lk] = append(positionsByLT[lk], k.pos)
+		if !k.forced {
+			if _, ok := candFiles[k]; ok {
+				lk := ltKey{k.layer, k.tap}
+				positionsByLT[lk] = append(positionsByLT[lk], k.pos)
+			}
 		}
 	}
 	if len(positionsByLT) == 0 {
 		return nil, fmt.Errorf("parity: no matching P<pos>.L<layer>.<tap> dumps between %s and %s", refDir, candDir)
 	}
-
 	keys := make([]ltKey, 0, len(positionsByLT))
 	for k := range positionsByLT {
 		slices.Sort(positionsByLT[k])
@@ -979,34 +778,24 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 		}
 		oi, oki := canonicalTapOrder[keys[i].tap]
 		oj, okj := canonicalTapOrder[keys[j].tap]
-		if oki && okj {
-			return oi < oj
-		}
 		if oki != okj {
 			return oki
+		}
+		if oki {
+			return oi < oj
 		}
 		return keys[i].tap < keys[j].tap
 	})
 
-	rep := &TapBisectReport{
-		Passed:        true,
-		RelTol:        opts.RelTol,
-		ChainVerified: true,
-		FirstBadLayer: -1,
-	}
-
+	rep := &TapBisectReport{Passed: true, RelTol: opts.RelTol, ChainVerified: true, FirstBadLayer: -1}
 	var maxRoPE float64
 	hasRoPE := false
 
 	for _, lk := range keys {
 		posList := positionsByLT[lk]
 		rels := make([]float64, 0, len(posList))
-		var sumRefSq, sumDiffSq, maxAbs float64
-		minCos := 2.0
-		maxRel := -1.0
-		maxPos := posList[0]
-		var forcedRefSq, forcedDiffSq float64
-		hasForced := false
+		var sumRefSq, sumDiffSq, maxAbs, forcedRefSq, forcedDiffSq float64
+		minCos, maxRel, maxPos, hasForced := 2.0, -1.0, posList[0], false
 
 		for _, p := range posList {
 			rk := tapDumpKey{pos: p, layer: lk.layer, tap: lk.tap}
@@ -1021,16 +810,11 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 			if len(rv) != len(cv) {
 				return nil, fmt.Errorf("parity: tap P%04d.L%02d.%s length mismatch (%d vs %d)", p, lk.layer, lk.tap, len(rv), len(cv))
 			}
-			cols := len(rv)
-			rows := 1
+			rows, cols := 1, len(rv)
 			if opts.Cols > 0 && len(rv)%opts.Cols == 0 {
-				cols = opts.Cols
-				rows = len(rv) / opts.Cols
+				rows, cols = len(rv)/opts.Cols, opts.Cols
 			}
-			tr, err := CompareTensors(rv, cv, rows, cols, TensorOpts{
-				RoPETailStart: opts.RoPETailStart,
-				RoPETailEnd:   opts.RoPETailEnd,
-			})
+			tr, err := CompareTensors(rv, cv, rows, cols, TensorOpts{RoPETailStart: opts.RoPETailStart, RoPETailEnd: opts.RoPETailEnd})
 			if err != nil {
 				return nil, err
 			}
@@ -1039,29 +823,18 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 			}
 			rels = append(rels, tr.AggregateRelRMSE)
 			if tr.AggregateRelRMSE > maxRel {
-				maxRel = tr.AggregateRelRMSE
-				maxPos = p
+				maxRel, maxPos = tr.AggregateRelRMSE, p
 			}
-			if tr.AggregateCosine < minCos {
-				minCos = tr.AggregateCosine
-			}
-			if tr.MaxAbsDiff > maxAbs {
-				maxAbs = tr.MaxAbsDiff
-			}
+			minCos, maxAbs = min(minCos, tr.AggregateCosine), max(maxAbs, tr.MaxAbsDiff)
 			for idx := range rv {
 				d := cv[idx] - rv[idx]
 				sumRefSq += rv[idx] * rv[idx]
 				sumDiffSq += d * d
 			}
 			if tr.RoPEPhase != nil {
-				hasRoPE = true
-				if tr.RoPEPhase.MaxPhaseRad > maxRoPE {
-					maxRoPE = tr.RoPEPhase.MaxPhaseRad
-				}
+				hasRoPE, maxRoPE = true, max(maxRoPE, tr.RoPEPhase.MaxPhaseRad)
 			}
-
-			fk := tapDumpKey{pos: p, layer: lk.layer, tap: lk.tap, forced: true}
-			if cf, ok := candFiles[fk]; ok {
+			if cf, ok := candFiles[tapDumpKey{pos: p, layer: lk.layer, tap: lk.tap, forced: true}]; ok {
 				fv, err := loadTapVector(cf)
 				if err != nil {
 					return nil, err
@@ -1077,23 +850,15 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 			}
 		}
 
-		var aggRel float64
-		if sumRefSq > 0 {
-			aggRel = math.Sqrt(sumDiffSq / sumRefSq)
-		} else if sumDiffSq > 0 {
-			aggRel = math.Inf(1)
-		}
-		exceeds := false
+		aggRel := relRMSE(sumDiffSq, sumRefSq)
+		exceeds := maxAbs > 0
 		if opts.RelTol > 0 {
 			exceeds = maxRel > opts.RelTol || aggRel > opts.RelTol
-		} else {
-			exceeds = maxAbs > 0
 		}
 		if exceeds {
 			rep.Passed = false
 			if rep.FirstBadLayer < 0 {
-				rep.FirstBadLayer = lk.layer
-				rep.FirstBadTap = lk.tap
+				rep.FirstBadLayer, rep.FirstBadTap = lk.layer, lk.tap
 			}
 		}
 		var forcedPtr *float64
@@ -1102,17 +867,10 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 			forcedPtr = &fr
 		}
 		rep.Entries = append(rep.Entries, TapBisectEntry{
-			Layer:            lk.layer,
-			Tap:              lk.tap,
-			Positions:        posList,
-			AggregateRelRMSE: aggRel,
-			MedianRelRMSE:    medianFloat64(rels),
-			MaxRelRMSE:       maxRel,
-			MaxRelRMSEPos:    maxPos,
-			MinCosine:        minCos,
-			MaxAbsDiff:       maxAbs,
-			ForcedRelRMSE:    forcedPtr,
-			ExceedsTol:       exceeds,
+			Layer: lk.layer, Tap: lk.tap, Positions: posList,
+			AggregateRelRMSE: aggRel, MedianRelRMSE: medianFloat64(rels),
+			MaxRelRMSE: maxRel, MaxRelRMSEPos: maxPos, MinCosine: minCos, MaxAbsDiff: maxAbs,
+			ForcedRelRMSE: forcedPtr, ExceedsTol: exceeds,
 		})
 	}
 	if hasRoPE {
@@ -1132,10 +890,7 @@ func scanTapDir(dir string) (map[tapDumpKey]tapDumpFile, error) {
 			continue
 		}
 		parts := strings.Split(e.Name(), ".")
-		if len(parts) != 4 && len(parts) != 5 {
-			continue
-		}
-		if !strings.HasPrefix(parts[0], "P") || !strings.HasPrefix(parts[1], "L") {
+		if (len(parts) != 4 && len(parts) != 5) || !strings.HasPrefix(parts[0], "P") || !strings.HasPrefix(parts[1], "L") {
 			continue
 		}
 		pos, err1 := strconv.Atoi(parts[0][1:])
@@ -1143,22 +898,15 @@ func scanTapDir(dir string) (map[tapDumpKey]tapDumpFile, error) {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		forced := false
-		ext := parts[3]
+		forced, ext := false, parts[3]
 		if len(parts) == 5 {
 			if parts[3] != "forced" {
 				continue
 			}
-			forced = true
-			ext = parts[4]
+			forced, ext = true, parts[4]
 		}
-		dt, err := ParseDType(ext)
-		if err != nil {
-			continue
-		}
-		out[tapDumpKey{pos: pos, layer: layer, tap: parts[2], forced: forced}] = tapDumpFile{
-			path:  filepath.Join(dir, e.Name()),
-			dtype: dt,
+		if dt, err := ParseDType(ext); err == nil {
+			out[tapDumpKey{pos: pos, layer: layer, tap: parts[2], forced: forced}] = tapDumpFile{path: filepath.Join(dir, e.Name()), dtype: dt}
 		}
 	}
 	return out, nil
@@ -1169,8 +917,7 @@ func verifyTapChain(dir string, files map[tapDumpKey]tapDumpFile) error {
 		if k.forced || k.tap != "in" || k.layer <= 0 {
 			continue
 		}
-		prevOutKey := tapDumpKey{pos: k.pos, layer: k.layer - 1, tap: "out", forced: false}
-		prevFile, ok := files[prevOutKey]
+		prevFile, ok := files[tapDumpKey{pos: k.pos, layer: k.layer - 1, tap: "out"}]
 		if !ok {
 			continue
 		}
@@ -1199,25 +946,25 @@ func loadTapVector(f tapDumpFile) ([]float64, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("%s: empty %s file", f.path, f.dtype)
+	}
 	var cols int
 	switch f.dtype {
 	case DTypeF32:
-		if len(raw)%4 != 0 || len(raw) == 0 {
+		if len(raw)%4 != 0 {
 			return nil, fmt.Errorf("%s: invalid f32 byte size %d", f.path, len(raw))
 		}
 		cols = len(raw) / 4
 	case DTypeBF16, DTypeF16:
-		if len(raw)%2 != 0 || len(raw) == 0 {
+		if len(raw)%2 != 0 {
 			return nil, fmt.Errorf("%s: invalid %s byte size %d", f.path, f.dtype, len(raw))
 		}
 		cols = len(raw) / 2
 	case DTypeFP8E4M3FN:
-		if len(raw) == 0 {
-			return nil, fmt.Errorf("%s: empty fp8 file", f.path)
-		}
 		cols = len(raw)
 	case DTypeQ8_1:
-		if len(raw)%36 != 0 || len(raw) == 0 {
+		if len(raw)%36 != 0 {
 			return nil, fmt.Errorf("%s: invalid q8_1 byte size %d", f.path, len(raw))
 		}
 		cols = (len(raw) / 36) * 32

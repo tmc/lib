@@ -137,11 +137,7 @@ type ABBAReport struct {
 // ExitCode to [ExitBlocked] (4) and withholds speedup claims.
 func EvaluateABBA(in ABBAInput) *ABBAReport {
 	baseArm, candArm := resolveABBAArms(in)
-	rep := &ABBAReport{
-		BaseArm: baseArm,
-		CandArm: candArm,
-		Metrics: make(map[string]MetricSummary),
-	}
+	rep := &ABBAReport{BaseArm: baseArm, CandArm: candArm, Metrics: make(map[string]MetricSummary)}
 	fail := func(r HoldReason, detail string) {
 		addHold(&rep.HoldReasons, r)
 		rep.HoldDetails = append(rep.HoldDetails, fmt.Sprintf("%s: %s", r, detail))
@@ -156,7 +152,6 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 	if len(in.OverrideFlags) > 0 {
 		fail(HoldParityFail, "override flags present: "+strings.Join(in.OverrideFlags, ","))
 	}
-
 	if len(in.Quartets) == 0 {
 		fail(HoldIncomplete, "zero ABBA quartets supplied")
 	}
@@ -167,29 +162,13 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		fail(HoldIncomplete, fmt.Sprintf("got %d warmups, want >= %d", len(in.Warmups), in.Config.ExpectedWarmups))
 	}
 
-	var floorKiB uint64
-	if !in.Config.DisableMemFloor {
-		floorGiB := in.Config.FloorGiB
-		if floorGiB <= 0 {
-			floorGiB = DefaultABBAFloorGiB
-		}
-		floorKiB = uint64(math.Round(floorGiB * kibPerGiB))
-	}
-	maxDrift := in.Config.MaxClockDriftFrac
-	if maxDrift <= 0 {
-		maxDrift = DefaultMaxClockDriftFrac
-	}
-	maxCV := in.Config.MaxCV
-	if maxCV <= 0 {
-		maxCV = DefaultMaxCV
-	}
-	stalenessMS := in.Config.StalenessWindowMS
-	if stalenessMS < DefaultStalenessWindow.Milliseconds() {
-		stalenessMS = DefaultStalenessWindow.Milliseconds()
-	}
+	floorKiB := resolveFloorKiB(in.Config.FloorGiB, in.Config.DisableMemFloor, DefaultABBAFloorGiB)
+	maxDrift := defaultFloat(in.Config.MaxClockDriftFrac, DefaultMaxClockDriftFrac)
+	maxCV := defaultFloat(in.Config.MaxCV, DefaultMaxCV)
+	stalenessMS := max(in.Config.StalenessWindowMS, DefaultStalenessWindow.Milliseconds())
 
 	var seriesUUID string
-	checkSingleRun := func(label string, r *RunSummary, isQuartetCand bool) {
+	checkRun := func(label string, r *RunSummary, isQuartetCand bool) {
 		for _, hr := range r.HoldReasons {
 			fail(hr, fmt.Sprintf("%s recorded %s", label, hr))
 		}
@@ -200,15 +179,12 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 			fail(HoldMemFloor, fmt.Sprintf("%s killed by memory floor", label))
 		}
 		if floorKiB > 0 {
-			minKiB, ok := effectiveRunMinMemKiB(r)
-			if !ok {
+			if minKiB, ok := effectiveRunMinMemKiB(r); !ok {
 				fail(HoldMemFloor, fmt.Sprintf("%s MemAvailable unmeasured", label))
 			} else if minKiB < floorKiB {
 				fail(HoldMemFloor, fmt.Sprintf("%s min_mem_avail_kib=%d < floor_kib=%d", label, minKiB, floorKiB))
 			}
 		}
-
-		// Telemetry gaps & synchronous tick-0 check.
 		if !r.Tick0Primed || r.TickCount <= 0 {
 			fail(HoldTelemetryGap, fmt.Sprintf("%s missing synchronous tick-0 prime (primed=%v ticks=%d)", label, r.Tick0Primed, r.TickCount))
 		}
@@ -222,15 +198,12 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 				break
 			}
 		}
-
-		// GPU UUID consistency & zero foreign compute apps.
 		uuid := strings.TrimSpace(r.GPUUUID)
 		if uuid == "" {
 			fail(HoldGPUUUID, fmt.Sprintf("%s empty gpu_uuid", label))
 		} else {
 			if seriesUUID == "" {
-				seriesUUID = uuid
-				rep.GPUUUID = uuid
+				seriesUUID, rep.GPUUUID = uuid, uuid
 			} else if uuid != seriesUUID {
 				fail(HoldGPUUUID, fmt.Sprintf("%s gpu_uuid=%q != series %q", label, uuid, seriesUUID))
 			}
@@ -244,8 +217,6 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		if r.ForeignAppCount > 0 || len(r.ForeignPIDs) > 0 {
 			fail(HoldForeignApp, fmt.Sprintf("%s observed foreign compute apps (count=%d pids=%v)", label, r.ForeignAppCount, r.ForeignPIDs))
 		}
-
-		// sw_power_cap flatness within run.
 		if r.SwPowerCapStatus == diff.StatusUnmeasured {
 			fail(HoldPowerCap, fmt.Sprintf("%s sw_power_cap unmeasured", label))
 		}
@@ -261,19 +232,16 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 				}
 			}
 		}
-
 		if isQuartetCand {
-			if wantNVRTC := strings.TrimSpace(in.Config.ExpectedNVRTCSubstring); wantNVRTC != "" {
-				if !strings.Contains(r.LoadedNVRTCPath, wantNVRTC) {
-					fail(HoldToolchain, fmt.Sprintf("%s loaded_nvrtc_path=%q does not contain %q", label, r.LoadedNVRTCPath, wantNVRTC))
-				}
+			if want := strings.TrimSpace(in.Config.ExpectedNVRTCSubstring); want != "" && !strings.Contains(r.LoadedNVRTCPath, want) {
+				fail(HoldToolchain, fmt.Sprintf("%s loaded_nvrtc_path=%q does not contain %q", label, r.LoadedNVRTCPath, want))
 			}
 			validateCandidateParity(label, r, in.Config.RequireTokenTotal, fail)
 		}
 	}
 
 	for i := range in.Warmups {
-		checkSingleRun(fmt.Sprintf("warmup[%d]", i), &in.Warmups[i], false)
+		checkRun(fmt.Sprintf("warmup[%d]", i), &in.Warmups[i], false)
 	}
 
 	wantOrder := [4]string{baseArm, candArm, candArm, baseArm}
@@ -285,12 +253,10 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		}
 		for slot := range 4 {
 			r := &q.Runs[slot]
-			label := fmt.Sprintf("q%d.slot%d(%s)", qNum, slot+1, r.Arm)
 			if r.Arm != wantOrder[slot] {
 				fail(HoldIncomplete, fmt.Sprintf("q%d slot %d has arm=%q, want ABBA arm %q", qNum, slot+1, r.Arm, wantOrder[slot]))
 			}
-			isCand := slot == 1 || slot == 2
-			checkSingleRun(label, r, isCand)
+			checkRun(fmt.Sprintf("q%d.slot%d(%s)", qNum, slot+1, r.Arm), r, slot == 1 || slot == 2)
 		}
 	}
 
@@ -304,12 +270,9 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 
 	// Build adjacent (1A,2B) and (4A,3B) pairs across all K quartets.
 	type rawPair struct {
-		qNum     int
-		pairing  string
-		baseSlot int
-		candSlot int
-		base     *RunSummary
-		cand     *RunSummary
+		qNum, baseSlot, candSlot int
+		pairing                  string
+		base, cand               *RunSummary
 	}
 	var rawPairs []rawPair
 	for qi := range in.Quartets {
@@ -319,60 +282,31 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 			qNum = qi + 1
 		}
 		rawPairs = append(rawPairs,
-			rawPair{
-				qNum:     qNum,
-				pairing:  fmt.Sprintf("1%s-2%s", baseArm, candArm),
-				baseSlot: 1,
-				candSlot: 2,
-				base:     &q.Runs[0],
-				cand:     &q.Runs[1],
-			},
-			rawPair{
-				qNum:     qNum,
-				pairing:  fmt.Sprintf("4%s-3%s", baseArm, candArm),
-				baseSlot: 4,
-				candSlot: 3,
-				base:     &q.Runs[3],
-				cand:     &q.Runs[2],
-			},
+			rawPair{qNum, 1, 2, fmt.Sprintf("1%s-2%s", baseArm, candArm), &q.Runs[0], &q.Runs[1]},
+			rawPair{qNum, 4, 3, fmt.Sprintf("4%s-3%s", baseArm, candArm), &q.Runs[3], &q.Runs[2]},
 		)
 	}
 	rep.NPairs = len(rawPairs)
 
 	for pi, rp := range rawPairs {
 		pairLabel := fmt.Sprintf("q%d(%s)", rp.qNum, rp.pairing)
-		// Cross-pair sw_power_cap flatness.
 		if rp.base.SwPowerCapStartNS != rp.cand.SwPowerCapStartNS || rp.base.SwPowerCapEndNS != rp.cand.SwPowerCapEndNS {
 			fail(HoldPowerCap, fmt.Sprintf("%s sw_power_cap changed across pair (base=%d..%d cand=%d..%d)",
 				pairLabel, rp.base.SwPowerCapStartNS, rp.base.SwPowerCapEndNS, rp.cand.SwPowerCapStartNS, rp.cand.SwPowerCapEndNS))
 		}
-
-		// Paired SM clock drift <= 3% (overall + per-phase).
 		var driftFrac float64
-		if rp.base.SMClockMedianMHz <= 0 || rp.cand.SMClockMedianMHz <= 0 ||
-			math.IsNaN(rp.base.SMClockMedianMHz) || math.IsNaN(rp.cand.SMClockMedianMHz) {
+		if !isPositiveFinite(rp.base.SMClockMedianMHz) || !isPositiveFinite(rp.cand.SMClockMedianMHz) {
 			fail(HoldClockDrift, fmt.Sprintf("%s missing SM clock median (base=%.1f cand=%.1f)", pairLabel, rp.base.SMClockMedianMHz, rp.cand.SMClockMedianMHz))
-		} else {
-			driftFrac = math.Abs(rp.cand.SMClockMedianMHz/rp.base.SMClockMedianMHz - 1.0)
-			if driftFrac > maxDrift {
-				fail(HoldClockDrift, fmt.Sprintf("%s sm_clock drift=%.4f > %.4f (base=%.1f cand=%.1f MHz)",
-					pairLabel, driftFrac, maxDrift, rp.base.SMClockMedianMHz, rp.cand.SMClockMedianMHz))
-			}
+		} else if driftFrac = math.Abs(rp.cand.SMClockMedianMHz/rp.base.SMClockMedianMHz - 1.0); driftFrac > maxDrift {
+			fail(HoldClockDrift, fmt.Sprintf("%s sm_clock drift=%.4f > %.4f (base=%.1f cand=%.1f MHz)",
+				pairLabel, driftFrac, maxDrift, rp.base.SMClockMedianMHz, rp.cand.SMClockMedianMHz))
 		}
 		checkPhaseClockDrift(pairLabel, rp.base.PhaseSMClockMHz, rp.cand.PhaseSMClockMHz, maxDrift, fail)
 
 		row := PairedRow{
-			Quartet:          rp.qNum,
-			PairIndex:        pi + 1,
-			Pairing:          rp.pairing,
-			BaseSlot:         rp.baseSlot,
-			CandSlot:         rp.candSlot,
-			BaseSMClockMHz:   rp.base.SMClockMedianMHz,
-			CandSMClockMHz:   rp.cand.SMClockMedianMHz,
-			SMClockDriftFrac: driftFrac,
-			BaseMetrics:      make(map[string]float64, len(metricSpecs)),
-			CandMetrics:      make(map[string]float64, len(metricSpecs)),
-			Ratios:           make(map[string]float64, len(metricSpecs)),
+			Quartet: rp.qNum, PairIndex: pi + 1, Pairing: rp.pairing, BaseSlot: rp.baseSlot, CandSlot: rp.candSlot,
+			BaseSMClockMHz: rp.base.SMClockMedianMHz, CandSMClockMHz: rp.cand.SMClockMedianMHz, SMClockDriftFrac: driftFrac,
+			BaseMetrics: make(map[string]float64, len(metricSpecs)), CandMetrics: make(map[string]float64, len(metricSpecs)), Ratios: make(map[string]float64, len(metricSpecs)),
 		}
 		for _, ms := range metricSpecs {
 			bv, bok := rp.base.Metrics[ms.Name]
@@ -381,9 +315,7 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 				fail(HoldIncomplete, fmt.Sprintf("%s metric %q invalid or missing (base=%v/%v cand=%v/%v)", pairLabel, ms.Name, bv, bok, cv, cok))
 				continue
 			}
-			row.BaseMetrics[ms.Name] = bv
-			row.CandMetrics[ms.Name] = cv
-			row.Ratios[ms.Name] = cv / bv
+			row.BaseMetrics[ms.Name], row.CandMetrics[ms.Name], row.Ratios[ms.Name] = bv, cv, cv/bv
 		}
 		rep.Pairs = append(rep.Pairs, row)
 	}
@@ -397,67 +329,46 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 			if !bok || !cok {
 				continue
 			}
-			baseVals = append(baseVals, bv)
-			candVals = append(candVals, cv)
-			ratios = append(ratios, cv/bv)
-			switch {
-			case cv > bv:
+			baseVals, candVals, ratios = append(baseVals, bv), append(candVals, cv), append(ratios, cv/bv)
+			if cv > bv {
 				gt++
-			case cv < bv:
+			} else if cv < bv {
 				lt++
-			default:
+			} else {
 				ties++
 			}
 		}
 		if len(ratios) == 0 {
 			continue
 		}
-		baseStats := computeArmStats(baseVals)
-		candStats := computeArmStats(candVals)
+		baseStats, candStats := computeArmStats(baseVals), computeArmStats(candVals)
 		if baseStats.Mean <= 0 || baseStats.CV > maxCV {
 			fail(HoldCV, fmt.Sprintf("metric %s base arm (%s) CV=%.4f > %.4f", ms.Name, baseArm, baseStats.CV, maxCV))
 		}
 		if candStats.Mean <= 0 || candStats.CV > maxCV {
 			fail(HoldCV, fmt.Sprintf("metric %s cand arm (%s) CV=%.4f > %.4f", ms.Name, candArm, candStats.CV, maxCV))
 		}
-
 		candFaster, baseFaster := lt, gt
 		if ms.HigherIsBetter {
 			candFaster, baseFaster = gt, lt
 		}
-		direction := "tie"
-		var fasterArm string
-		switch {
-		case candFaster > baseFaster:
-			direction = "cand_faster"
-			fasterArm = candArm
-		case baseFaster > candFaster:
-			direction = "base_faster"
-			fasterArm = baseArm
+		direction, fasterArm := "tie", ""
+		if candFaster > baseFaster {
+			direction, fasterArm = "cand_faster", candArm
+		} else if baseFaster > candFaster {
+			direction, fasterArm = "base_faster", baseArm
 		}
-
 		rep.Metrics[ms.Name] = MetricSummary{
-			Name:            ms.Name,
-			HigherIsBetter:  ms.HigherIsBetter,
-			NPairs:          len(ratios),
-			Base:            baseStats,
-			Cand:            candStats,
-			PairedRatios:    computeRatioStats(ratios),
-			CandGtBase:      gt,
-			CandLtBase:      lt,
-			Ties:            ties,
-			NonZero:         gt + lt,
-			CandFasterCount: candFaster,
-			BaseFasterCount: baseFaster,
-			Direction:       direction,
-			FasterArm:       fasterArm,
-			SignTestP:       BinomialSignTestTwoSided(gt, lt),
+			Name: ms.Name, HigherIsBetter: ms.HigherIsBetter, NPairs: len(ratios),
+			Base: baseStats, Cand: candStats, PairedRatios: computeRatioStats(ratios),
+			CandGtBase: gt, CandLtBase: lt, Ties: ties, NonZero: gt + lt,
+			CandFasterCount: candFaster, BaseFasterCount: baseFaster,
+			Direction: direction, FasterArm: fasterArm, SignTestP: BinomialSignTestTwoSided(gt, lt),
 		}
 	}
 
 	if len(rep.HoldReasons) > 0 {
-		rep.Verdict = "HOLD"
-		rep.ExitCode = ExitBlocked
+		rep.Verdict, rep.ExitCode = "HOLD", ExitBlocked
 		strs := make([]string, len(rep.HoldReasons))
 		for i, hr := range rep.HoldReasons {
 			strs[i] = string(hr)
@@ -466,16 +377,12 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		return rep
 	}
 
-	rep.Verdict = "PASS"
-	rep.ExitCode = ExitOK
+	rep.Verdict, rep.ExitCode = "PASS", ExitOK
 	var parts []string
 	for _, name := range rep.MetricOrder {
-		m, ok := rep.Metrics[name]
-		if !ok {
-			continue
+		if m, ok := rep.Metrics[name]; ok {
+			parts = append(parts, fmt.Sprintf("%s %s/%s=%.4f (%s p=%.4g)", name, candArm, baseArm, m.PairedRatios.Median, m.Direction, m.SignTestP))
 		}
-		parts = append(parts, fmt.Sprintf("%s %s/%s=%.4f (%s p=%.4g)",
-			name, candArm, baseArm, m.PairedRatios.Median, m.Direction, m.SignTestP))
 	}
 	rep.ClaimSummary = "PASS: " + strings.Join(parts, "; ")
 	return rep
@@ -485,20 +392,13 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 // p-value p = min(1, 2 * sum_{i=0..min(gt,lt)} C(n, i) * 2^-n) for n = gt + lt,
 // returning 1.0 when n == 0.
 func BinomialSignTestTwoSided(gt, lt int) float64 {
-	if gt < 0 || lt < 0 {
-		return 1.0
-	}
 	n := gt + lt
-	if n == 0 {
-		return 1.0
-	}
-	k := min(gt, lt)
-	if 2*k >= n {
+	if gt < 0 || lt < 0 || n == 0 || 2*min(gt, lt) >= n {
 		return 1.0
 	}
 	lnDenom := float64(n) * math.Ln2
 	var tail float64
-	for i := 0; i <= k; i++ {
+	for i := 0; i <= min(gt, lt); i++ {
 		tail += math.Exp(lnChoose(n, i) - lnDenom)
 	}
 	return min(1.0, 2.0*tail)
@@ -507,8 +407,7 @@ func BinomialSignTestTwoSided(gt, lt int) float64 {
 // VerifyFloat64Parity compares ref and cand in float64 against tolerance
 // 0.001 + 0.001*|ref[i]| and constructs a strict hash-bound [parity.Receipt].
 func VerifyFloat64Parity(ref, cand []float64, tokenAgree, tokenTotal int, binarySHA, promptSHA, captureSHA string) *parity.Receipt {
-	allFinite := true
-	firstDiff := -1
+	allFinite, firstDiff := true, -1
 	var maxAbs, dot, normA, normB float64
 	var outside int
 	n := min(len(ref), len(cand))
@@ -516,18 +415,15 @@ func VerifyFloat64Parity(ref, cand []float64, tokenAgree, tokenTotal int, binary
 		r, c := ref[i], cand[i]
 		if math.IsNaN(r) || math.IsInf(r, 0) || math.IsNaN(c) || math.IsInf(c, 0) {
 			allFinite = false
+			outside++
 			if firstDiff < 0 {
 				firstDiff = i
 			}
-			outside++
 			continue
 		}
 		d := math.Abs(c - r)
-		if d > maxAbs {
-			maxAbs = d
-		}
-		tol := 0.001 + 0.001*math.Abs(r)
-		if d > tol {
+		maxAbs = max(maxAbs, d)
+		if d > 0.001+0.001*math.Abs(r) {
 			outside++
 			if firstDiff < 0 {
 				firstDiff = i
@@ -537,13 +433,13 @@ func VerifyFloat64Parity(ref, cand []float64, tokenAgree, tokenTotal int, binary
 		normA += r * r
 		normB += c * c
 	}
+	totalElems := max(len(ref), len(cand))
 	if len(ref) != len(cand) {
-		outside += max(len(ref), len(cand)) - n
+		outside += totalElems - n
 		if firstDiff < 0 {
 			firstDiff = n
 		}
 	}
-	totalElems := max(len(ref), len(cand))
 	var outsideFrac float64
 	if totalElems > 0 {
 		outsideFrac = float64(outside) / float64(totalElems)
@@ -558,25 +454,14 @@ func VerifyFloat64Parity(ref, cand []float64, tokenAgree, tokenTotal int, binary
 	if !tokensOK && firstDiff < 0 {
 		firstDiff = min(max(tokenAgree, 0), max(tokenTotal-1, 0))
 	}
-	passed := allFinite && outside == 0 && len(ref) == len(cand) && tokensOK &&
-		binarySHA != "" && promptSHA != "" && captureSHA != ""
-
+	passed := allFinite && outside == 0 && len(ref) == len(cand) && tokensOK && binarySHA != "" && promptSHA != "" && captureSHA != ""
 	return &parity.Receipt{
 		ParityInput: diff.ParityInput{
-			Status:        diff.StatusMeasured,
-			Passed:        passed,
-			BinarySHA256:  binarySHA,
-			PromptSHA256:  promptSHA,
-			CaptureSHA256: captureSHA,
-			MTimeOnly:     false,
-			TokenAgree:    tokenAgree,
-			TokenTotal:    tokenTotal,
-			FirstDiffPos:  firstDiff,
-			MaxAbsDiff:    &maxAbs,
-			CosineSim:     &cosSim,
-			OutsideFrac:   &outsideFrac,
-			AllFinite:     &allFinite,
-			Detail:        fmt.Sprintf("tokens=%d/%d outside=%d/%d max_abs_diff=%.6g", tokenAgree, tokenTotal, outside, totalElems, maxAbs),
+			Status: diff.StatusMeasured, Passed: passed,
+			BinarySHA256: binarySHA, PromptSHA256: promptSHA, CaptureSHA256: captureSHA,
+			TokenAgree: tokenAgree, TokenTotal: tokenTotal, FirstDiffPos: firstDiff,
+			MaxAbsDiff: &maxAbs, CosineSim: &cosSim, OutsideFrac: &outsideFrac, AllFinite: &allFinite,
+			Detail: fmt.Sprintf("tokens=%d/%d outside=%d/%d max_abs_diff=%.6g", tokenAgree, tokenTotal, outside, totalElems, maxAbs),
 		},
 	}
 }
@@ -585,7 +470,7 @@ func VerifyFloat64Parity(ref, cand []float64, tokenAgree, tokenTotal int, binary
 // [diff.Snapshot] values plus a hash-bound [parity.Receipt] from an evaluated
 // ABBA series, suitable for direct consumption by [diff.Compare] and
 // `cudaprof agent-diff --format=agent`.
-func BuildABBASnapshots(in ABBAInput, rep *ABBAReport) (base *diff.Snapshot, cand *diff.Snapshot, receipt *parity.Receipt) {
+func BuildABBASnapshots(in ABBAInput, rep *ABBAReport) (base, cand *diff.Snapshot, receipt *parity.Receipt) {
 	if rep == nil {
 		rep = EvaluateABBA(in)
 	}
@@ -593,25 +478,20 @@ func BuildABBASnapshots(in ABBAInput, rep *ABBAReport) (base *diff.Snapshot, can
 	if floorGiB <= 0 && !in.Config.DisableMemFloor {
 		floorGiB = DefaultABBAFloorGiB
 	}
-
 	var baseRuns, candRuns []*RunSummary
 	for qi := range in.Quartets {
-		q := &in.Quartets[qi]
 		for slot := range 4 {
-			r := &q.Runs[slot]
-			switch r.Arm {
-			case rep.BaseArm:
+			r := &in.Quartets[qi].Runs[slot]
+			if r.Arm == rep.BaseArm {
 				baseRuns = append(baseRuns, r)
-			case rep.CandArm:
+			} else if r.Arm == rep.CandArm {
 				candRuns = append(candRuns, r)
 			}
 		}
 	}
-
 	base = aggregateArmSnapshot(rep.BaseArm, baseRuns, floorGiB, in.GitSHA, in.GitDirty, in.OverrideFlags)
 	cand = aggregateArmSnapshot(rep.CandArm, candRuns, floorGiB, in.GitSHA, in.GitDirty, in.OverrideFlags)
 
-	// Pick worst-case candidate parity receipt (failing receipt if any failed, else last valid receipt).
 	for _, r := range candRuns {
 		if r.ParityReceipt == nil {
 			receipt = nil
@@ -622,10 +502,7 @@ func BuildABBASnapshots(in ABBAInput, rep *ABBAReport) (base *diff.Snapshot, can
 		cp := *r.ParityReceipt
 		cp.ParityInput = *v
 		receipt = &cp
-		cand.BinarySHA256 = r.BinarySHA256
-		cand.PromptSHA256 = r.PromptSHA256
-		cand.CaptureSHA256 = r.CaptureSHA256
-		cand.Parity = v
+		cand.BinarySHA256, cand.PromptSHA256, cand.CaptureSHA256, cand.Parity = r.BinarySHA256, r.PromptSHA256, r.CaptureSHA256, v
 		if !v.Passed {
 			break
 		}
@@ -646,59 +523,12 @@ func WriteABBAArtifacts(dir string, in ABBAInput, rep *ABBAReport, emitAgentDir 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", dir, err)
 	}
-	sumBytes, err := json.MarshalIndent(rep, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal summary.json: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "summary.json"), append(sumBytes, '\n'), 0o644); err != nil {
+	if err := writeJSONFile(filepath.Join(dir, "summary.json"), rep); err != nil {
 		return fmt.Errorf("write summary.json: %w", err)
 	}
-
-	csvFile, err := os.Create(filepath.Join(dir, "rows.csv"))
-	if err != nil {
-		return fmt.Errorf("create rows.csv: %w", err)
-	}
-	w := csv.NewWriter(csvFile)
-	header := []string{"quartet", "pair_index", "pairing", "base_slot", "cand_slot", "base_sm_clock_mhz", "cand_sm_clock_mhz", "sm_clock_drift_frac"}
-	for _, m := range rep.MetricOrder {
-		header = append(header, "base_"+m, "cand_"+m, "ratio_"+m)
-	}
-	if err := w.Write(header); err != nil {
-		_ = csvFile.Close()
+	if err := writeABBARowsCSV(filepath.Join(dir, "rows.csv"), rep); err != nil {
 		return err
 	}
-	for _, row := range rep.Pairs {
-		rec := []string{
-			strconv.Itoa(row.Quartet),
-			strconv.Itoa(row.PairIndex),
-			row.Pairing,
-			strconv.Itoa(row.BaseSlot),
-			strconv.Itoa(row.CandSlot),
-			strconv.FormatFloat(row.BaseSMClockMHz, 'f', 2, 64),
-			strconv.FormatFloat(row.CandSMClockMHz, 'f', 2, 64),
-			strconv.FormatFloat(row.SMClockDriftFrac, 'f', 6, 64),
-		}
-		for _, m := range rep.MetricOrder {
-			rec = append(rec,
-				strconv.FormatFloat(row.BaseMetrics[m], 'g', -1, 64),
-				strconv.FormatFloat(row.CandMetrics[m], 'g', -1, 64),
-				strconv.FormatFloat(row.Ratios[m], 'g', -1, 64),
-			)
-		}
-		if err := w.Write(rec); err != nil {
-			_ = csvFile.Close()
-			return err
-		}
-	}
-	w.Flush()
-	if err := w.Error(); err != nil {
-		_ = csvFile.Close()
-		return fmt.Errorf("flush rows.csv: %w", err)
-	}
-	if err := csvFile.Close(); err != nil {
-		return err
-	}
-
 	if strings.TrimSpace(emitAgentDir) != "" {
 		if err := os.MkdirAll(emitAgentDir, 0o755); err != nil {
 			return fmt.Errorf("mkdir %s: %w", emitAgentDir, err)
@@ -711,12 +541,52 @@ func WriteABBAArtifacts(dir string, in ABBAInput, rep *ABBAReport, emitAgentDir 
 			return err
 		}
 		if receipt != nil {
-			if err := writeJSONFile(filepath.Join(emitAgentDir, "parity-receipt.json"), receipt); err != nil {
-				return err
-			}
+			return writeJSONFile(filepath.Join(emitAgentDir, "parity-receipt.json"), receipt)
 		}
 	}
 	return nil
+}
+
+func writeABBARowsCSV(path string, rep *ABBAReport) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("create rows.csv: %w", err)
+	}
+	w := csv.NewWriter(f)
+	header := []string{"quartet", "pair_index", "pairing", "base_slot", "cand_slot", "base_sm_clock_mhz", "cand_sm_clock_mhz", "sm_clock_drift_frac"}
+	for _, m := range rep.MetricOrder {
+		header = append(header, "base_"+m, "cand_"+m, "ratio_"+m)
+	}
+	if err := w.Write(header); err != nil {
+		_ = f.Close()
+		return err
+	}
+	for _, row := range rep.Pairs {
+		rec := []string{
+			strconv.Itoa(row.Quartet), strconv.Itoa(row.PairIndex), row.Pairing,
+			strconv.Itoa(row.BaseSlot), strconv.Itoa(row.CandSlot),
+			strconv.FormatFloat(row.BaseSMClockMHz, 'f', 2, 64),
+			strconv.FormatFloat(row.CandSMClockMHz, 'f', 2, 64),
+			strconv.FormatFloat(row.SMClockDriftFrac, 'f', 6, 64),
+		}
+		for _, m := range rep.MetricOrder {
+			rec = append(rec,
+				strconv.FormatFloat(row.BaseMetrics[m], 'g', -1, 64),
+				strconv.FormatFloat(row.CandMetrics[m], 'g', -1, 64),
+				strconv.FormatFloat(row.Ratios[m], 'g', -1, 64),
+			)
+		}
+		if err := w.Write(rec); err != nil {
+			_ = f.Close()
+			return err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("flush rows.csv: %w", err)
+	}
+	return f.Close()
 }
 
 // ABBASeriesArmSpec describes one arm's command and environment in an ABBA series.
@@ -759,61 +629,30 @@ func RunABBASeries(ctx context.Context, spec ABBASeriesSpec) (*ABBAInput, *ABBAR
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	if spec.Admission != nil {
-		adm := *spec.Admission
-		if adm.OutDir == "" {
-			adm.OutDir = spec.OutDir
-		}
-		if adm.Host == nil {
-			adm.Host = spec.Host
-		}
-		if adm.GPU == nil {
-			adm.GPU = spec.GPU
-		}
-		if _, err := CheckAdmission(ctx, adm); err != nil {
-			return nil, nil, err
-		}
+	if err := checkOptionalAdmission(ctx, spec.Admission, spec.OutDir, spec.Host, spec.GPU, 0, nil); err != nil {
+		return nil, nil, err
 	}
 
-	baseArm := spec.Base.Arm
-	if baseArm == "" {
-		baseArm = spec.Config.BaseArm
+	baseArm := firstNonEmpty(spec.Base.Arm, spec.Config.BaseArm, "C")
+	defaultCand := "B"
+	if baseArm == "C" {
+		defaultCand = "G"
 	}
-	if baseArm == "" {
-		baseArm = "C"
-	}
-	candArm := spec.Cand.Arm
-	if candArm == "" {
-		candArm = spec.Config.CandArm
-	}
-	if candArm == "" {
-		if baseArm == "C" {
-			candArm = "G"
-		} else {
-			candArm = "B"
-		}
-	}
-	spec.Base.Arm = baseArm
-	spec.Cand.Arm = candArm
-	spec.Config.BaseArm = baseArm
-	spec.Config.CandArm = candArm
+	candArm := firstNonEmpty(spec.Cand.Arm, spec.Config.CandArm, defaultCand)
+	spec.Base.Arm, spec.Cand.Arm = baseArm, candArm
+	spec.Config.BaseArm, spec.Config.CandArm = baseArm, candArm
 	if spec.Quartets <= 0 {
 		spec.Quartets = max(spec.Config.ExpectedQuartets, 1)
 	}
-	spec.Config.ExpectedQuartets = spec.Quartets
-	spec.Config.ExpectedWarmups = len(spec.WarmupArms)
+	spec.Config.ExpectedQuartets, spec.Config.ExpectedWarmups = spec.Quartets, len(spec.WarmupArms)
 
 	var deadline time.Time
 	if spec.SessionBudget > 0 {
 		deadline = nowFn().Add(spec.SessionBudget)
 	}
+	armByLabel := map[string]ABBASeriesArmSpec{baseArm: spec.Base, candArm: spec.Cand}
 
-	armByLabel := map[string]ABBASeriesArmSpec{
-		baseArm: spec.Base,
-		candArm: spec.Cand,
-	}
-
-	runOne := func(subDir string, armLabel string) (RunSummary, error) {
+	runOne := func(subDir, armLabel string) (RunSummary, error) {
 		armSpec, ok := armByLabel[armLabel]
 		if !ok {
 			return RunSummary{}, fmt.Errorf("unknown arm %q", armLabel)
@@ -823,17 +662,9 @@ func RunABBASeries(ctx context.Context, spec ABBASeriesSpec) (*ABBAInput, *ABBAR
 			runOutDir = filepath.Join(spec.OutDir, subDir)
 		}
 		sum, err := RunGuarded(ctx, GuardConfig{
-			Arm:             armLabel,
-			Command:         armSpec.Command,
-			Env:             armSpec.Env,
-			OutDir:          runOutDir,
-			FloorGiB:        spec.Config.FloorGiB,
-			DisableMemFloor: spec.Config.DisableMemFloor,
-			MaxDuration:     spec.MaxRunDur,
-			SessionDeadline: deadline,
-			Host:            spec.Host,
-			GPU:             spec.GPU,
-			Now:             nowFn,
+			Arm: armLabel, Command: armSpec.Command, Env: armSpec.Env, OutDir: runOutDir,
+			FloorGiB: spec.Config.FloorGiB, DisableMemFloor: spec.Config.DisableMemFloor,
+			MaxDuration: spec.MaxRunDur, SessionDeadline: deadline, Host: spec.Host, GPU: spec.GPU, Now: nowFn,
 		})
 		if err != nil {
 			return RunSummary{}, err
@@ -854,12 +685,7 @@ func RunABBASeries(ctx context.Context, spec ABBASeriesSpec) (*ABBAInput, *ABBAR
 		return *sum, nil
 	}
 
-	in := &ABBAInput{
-		Config:   spec.Config,
-		GitSHA:   spec.GitSHA,
-		GitDirty: spec.GitDirty,
-	}
-
+	in := &ABBAInput{Config: spec.Config, GitSHA: spec.GitSHA, GitDirty: spec.GitDirty}
 	for wi, armLabel := range spec.WarmupArms {
 		rs, err := runOne(fmt.Sprintf("w-%02d-%s", wi+1, armLabel), armLabel)
 		if err != nil {
@@ -867,7 +693,6 @@ func RunABBASeries(ctx context.Context, spec ABBASeriesSpec) (*ABBAInput, *ABBAR
 		}
 		in.Warmups = append(in.Warmups, rs)
 	}
-
 	schedule := [4]string{baseArm, candArm, candArm, baseArm}
 	for q := 1; q <= spec.Quartets; q++ {
 		qt := ABBAQuartet{Index: q}
@@ -894,35 +719,68 @@ func RunABBASeries(ctx context.Context, spec ABBASeriesSpec) (*ABBAInput, *ABBAR
 }
 
 func loadRunOutputs(runOutDir string, armSpec ABBASeriesArmSpec, sum *RunSummary) {
-	metricsRel := armSpec.MetricsFile
-	if metricsRel == "" {
-		metricsRel = "metrics.json"
-	}
-	if b, err := os.ReadFile(filepath.Join(runOutDir, metricsRel)); err == nil {
+	if b, err := os.ReadFile(filepath.Join(runOutDir, firstNonEmpty(armSpec.MetricsFile, "metrics.json"))); err == nil {
 		var m map[string]float64
 		if json.Unmarshal(b, &m) == nil && len(m) > 0 {
 			sum.Metrics = m
 		}
 	}
-	receiptRel := armSpec.ReceiptFile
-	if receiptRel == "" {
-		receiptRel = "parity-receipt.json"
-	}
-	if b, err := os.ReadFile(filepath.Join(runOutDir, receiptRel)); err == nil {
+	if b, err := os.ReadFile(filepath.Join(runOutDir, firstNonEmpty(armSpec.ReceiptFile, "parity-receipt.json"))); err == nil {
 		var r parity.Receipt
 		if json.Unmarshal(b, &r) == nil {
 			sum.ParityReceipt = &r
-			if sum.CaptureSHA256 == "" {
-				sum.CaptureSHA256 = r.CaptureSHA256
-			}
-			if sum.BinarySHA256 == "" {
-				sum.BinarySHA256 = r.BinarySHA256
-			}
-			if sum.PromptSHA256 == "" {
-				sum.PromptSHA256 = r.PromptSHA256
-			}
+			sum.CaptureSHA256 = firstNonEmpty(sum.CaptureSHA256, r.CaptureSHA256)
+			sum.BinarySHA256 = firstNonEmpty(sum.BinarySHA256, r.BinarySHA256)
+			sum.PromptSHA256 = firstNonEmpty(sum.PromptSHA256, r.PromptSHA256)
 		}
 	}
+}
+
+func checkOptionalAdmission(ctx context.Context, cfg *AdmissionConfig, outDir string, host HostProvider, gpu GPUProvider, selfPID int, allowed []int) error {
+	if cfg == nil {
+		return nil
+	}
+	adm := *cfg
+	if adm.OutDir == "" {
+		adm.OutDir = outDir
+	}
+	if adm.Host == nil {
+		adm.Host = host
+	}
+	if adm.GPU == nil {
+		adm.GPU = gpu
+	}
+	if adm.SelfPID <= 0 && selfPID > 0 {
+		adm.SelfPID = selfPID
+	}
+	if len(adm.AllowedPIDs) == 0 && len(allowed) > 0 {
+		adm.AllowedPIDs = allowed
+	}
+	_, err := CheckAdmission(ctx, adm)
+	return err
+}
+
+func firstNonEmpty(xs ...string) string {
+	for _, s := range xs {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func defaultFloat(v, def float64) float64 {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+func resolveFloorKiB(floorGiB float64, disable bool, defGiB float64) uint64 {
+	if disable {
+		return 0
+	}
+	return uint64(math.Round(defaultFloat(floorGiB, defGiB) * kibPerGiB))
 }
 
 func writeJSONFile(path string, v any) error {
@@ -939,12 +797,10 @@ func resolveABBAArms(in ABBAInput) (string, string) {
 		return b, c
 	}
 	if len(in.Quartets) > 0 {
-		a0 := strings.TrimSpace(in.Quartets[0].Runs[0].Arm)
-		a1 := strings.TrimSpace(in.Quartets[0].Runs[1].Arm)
-		if b == "" && a0 != "" {
-			b = a0
+		if b == "" {
+			b = strings.TrimSpace(in.Quartets[0].Runs[0].Arm)
 		}
-		if c == "" && a1 != "" && a1 != b {
+		if a1 := strings.TrimSpace(in.Quartets[0].Runs[1].Arm); c == "" && a1 != "" && a1 != b {
 			c = a1
 		}
 	}
@@ -980,10 +836,7 @@ func resolveMetricSpecs(in ABBAInput) []MetricSpec {
 	slices.Sort(names)
 	specs := make([]MetricSpec, len(names))
 	for i, name := range names {
-		specs[i] = MetricSpec{
-			Name:           name,
-			HigherIsBetter: inferHigherIsBetter(name),
-		}
+		specs[i] = MetricSpec{Name: name, HigherIsBetter: inferHigherIsBetter(name)}
 	}
 	return specs
 }
@@ -999,11 +852,6 @@ func inferHigherIsBetter(metric string) bool {
 }
 
 func effectiveRunMinMemKiB(r *RunSummary) (uint64, bool) {
-	if r.Memory.MinMemAvailStatus == diff.StatusUnmeasured {
-		if r.MinMemAvailKiB == 0 {
-			return 0, false
-		}
-	}
 	if r.MinMemAvailKiB > 0 {
 		return r.MinMemAvailKiB, true
 	}
@@ -1019,23 +867,16 @@ func validateCandidateParity(label string, r *RunSummary, requireTokenTotal int,
 		return
 	}
 	v := parity.ValidateReceipt(r.ParityReceipt, r.BinarySHA256, r.PromptSHA256, r.CaptureSHA256, true)
-	if !v.Passed {
+	switch {
+	case !v.Passed:
 		fail(HoldParityFail, fmt.Sprintf("%s parity receipt rejected: %s", label, v.Detail))
-		return
-	}
-	if v.AllFinite != nil && !*v.AllFinite {
+	case v.AllFinite != nil && !*v.AllFinite:
 		fail(HoldParityFail, fmt.Sprintf("%s non-finite values in candidate output", label))
-		return
-	}
-	if v.OutsideFrac != nil && (*v.OutsideFrac > 0 || math.IsNaN(*v.OutsideFrac)) {
+	case v.OutsideFrac != nil && (*v.OutsideFrac > 0 || math.IsNaN(*v.OutsideFrac)):
 		fail(HoldParityFail, fmt.Sprintf("%s outside_frac=%v > 0", label, *v.OutsideFrac))
-		return
-	}
-	if requireTokenTotal > 0 && (v.TokenTotal != requireTokenTotal || v.TokenAgree != requireTokenTotal) {
+	case requireTokenTotal > 0 && (v.TokenTotal != requireTokenTotal || v.TokenAgree != requireTokenTotal):
 		fail(HoldParityFail, fmt.Sprintf("%s token_agree=%d/%d, required %d/%d", label, v.TokenAgree, v.TokenTotal, requireTokenTotal, requireTokenTotal))
-		return
-	}
-	if v.TokenTotal > 0 && v.TokenAgree < v.TokenTotal {
+	case v.TokenTotal > 0 && v.TokenAgree < v.TokenTotal:
 		fail(HoldParityFail, fmt.Sprintf("%s token_agree=%d/%d first_diff=%d", label, v.TokenAgree, v.TokenTotal, v.FirstDiffPos))
 	}
 }
@@ -1061,10 +902,7 @@ func checkPhaseClockDrift(pairLabel string, basePhases, candPhases map[string]fl
 		cc, cok := candPhases[ph]
 		if !bok || !cok || !isPositiveFinite(bc) || !isPositiveFinite(cc) {
 			fail(HoldClockDrift, fmt.Sprintf("%s phase %q missing SM clock median (base=%v cand=%v)", pairLabel, ph, bc, cc))
-			continue
-		}
-		d := math.Abs(cc/bc - 1.0)
-		if d > maxDrift {
+		} else if d := math.Abs(cc/bc - 1.0); d > maxDrift {
 			fail(HoldClockDrift, fmt.Sprintf("%s phase %q sm_clock drift=%.4f > %.4f (base=%.1f cand=%.1f MHz)", pairLabel, ph, d, maxDrift, bc, cc))
 		}
 	}
@@ -1072,36 +910,27 @@ func checkPhaseClockDrift(pairLabel string, basePhases, candPhases map[string]fl
 
 func aggregateArmSnapshot(label string, runs []*RunSummary, floorGiB float64, gitSHA string, gitDirty bool, overrides []string) *diff.Snapshot {
 	snap := &diff.Snapshot{
-		Label:         label,
-		GitSHA:        gitSHA,
-		GitDirty:      gitDirty,
-		OverrideFlags: slices.Clone(overrides),
-		UnifiedMemory: floorGiB > 0,
+		Label: label, GitSHA: gitSHA, GitDirty: gitDirty,
+		OverrideFlags: slices.Clone(overrides), UnifiedMemory: floorGiB > 0,
+		Memory: diff.MemoryInput{
+			MinMemAvailStatus: diff.StatusUnmeasured, RssFileStatus: diff.StatusUnmeasured,
+			MajFltStatus: diff.StatusUnmeasured, TopAllocsStatus: diff.StatusUnmeasured,
+		},
 	}
 	if floorGiB > 0 {
-		f := floorGiB
-		snap.MemFloorGiB = &f
+		snap.MemFloorGiB = &floorGiB
 	}
 	if len(runs) == 0 {
 		snap.Telemetry = diff.TelemetryInput{Status: diff.StatusUnmeasured}
-		snap.Memory = diff.MemoryInput{
-			MinMemAvailStatus: diff.StatusUnmeasured,
-			RssFileStatus:     diff.StatusUnmeasured,
-			MajFltStatus:      diff.StatusUnmeasured,
-			TopAllocsStatus:   diff.StatusUnmeasured,
-		}
 		return snap
 	}
 
 	var clocks, walls []float64
 	var totalGaps int
-	var maxPowerDelta int64
-	var cotenant bool
-	var minMemGiB float64
+	var maxPowerDelta, totalMajFlt int64
+	var cotenant, hasRSS, hasFlt bool
+	var minMemGiB, maxRSSDelta float64
 	hasMinMem := true
-	var maxRSSDelta float64
-	var totalMajFlt int64
-	hasRSS, hasFlt := false, false
 
 	for _, r := range runs {
 		if r.ProcessWallMS > 0 {
@@ -1118,9 +947,7 @@ func aggregateArmSnapshot(label string, runs []*RunSummary, floorGiB float64, gi
 		if absPower < 0 {
 			absPower = -absPower
 		}
-		if absPower > maxPowerDelta {
-			maxPowerDelta = absPower
-		}
+		maxPowerDelta = max(maxPowerDelta, absPower)
 		if r.ForeignAppCount > 0 || len(r.ForeignPIDs) > 0 {
 			cotenant = true
 		}
@@ -1132,11 +959,8 @@ func aggregateArmSnapshot(label string, runs []*RunSummary, floorGiB float64, gi
 		} else {
 			hasMinMem = false
 		}
-		if r.Memory.RssFileStatus == diff.StatusMeasured {
-			if !hasRSS || math.Abs(r.Memory.RssFileDeltaGiB) > math.Abs(maxRSSDelta) {
-				maxRSSDelta = r.Memory.RssFileDeltaGiB
-				hasRSS = true
-			}
+		if r.Memory.RssFileStatus == diff.StatusMeasured && (!hasRSS || math.Abs(r.Memory.RssFileDeltaGiB) > math.Abs(maxRSSDelta)) {
+			maxRSSDelta, hasRSS = r.Memory.RssFileDeltaGiB, true
 		}
 		if r.Memory.MajFltStatus == diff.StatusMeasured {
 			totalMajFlt += r.Memory.MajFlt
@@ -1146,53 +970,35 @@ func aggregateArmSnapshot(label string, runs []*RunSummary, floorGiB float64, gi
 
 	if len(walls) > 0 {
 		slices.Sort(walls)
-		medWall := medianSorted(walls)
-		snap.ProcessWallMS = &medWall
+		w := medianSorted(walls)
+		snap.ProcessWallMS = &w
 	}
 	var smPtr *float64
 	if len(clocks) > 0 {
 		slices.Sort(clocks)
-		medClock := medianSorted(clocks)
-		smPtr = &medClock
+		c := medianSorted(clocks)
+		smPtr = &c
 	}
 	snap.Telemetry = diff.TelemetryInput{
-		Status:            diff.StatusMeasured,
-		InteriorGaps:      totalGaps,
-		SwPowerCapDeltaNS: maxPowerDelta,
-		SMClockMHz:        smPtr,
-		ClockTolerancePct: DefaultMaxClockDriftFrac * 100.0,
-		CotenantDetected:  cotenant,
-	}
-	snap.Memory = diff.MemoryInput{
-		MinMemAvailStatus: diff.StatusUnmeasured,
-		RssFileStatus:     diff.StatusUnmeasured,
-		MajFltStatus:      diff.StatusUnmeasured,
-		TopAllocsStatus:   diff.StatusUnmeasured,
+		Status: diff.StatusMeasured, InteriorGaps: totalGaps, SwPowerCapDeltaNS: maxPowerDelta,
+		SMClockMHz: smPtr, ClockTolerancePct: DefaultMaxClockDriftFrac * 100.0, CotenantDetected: cotenant,
 	}
 	if hasMinMem {
-		snap.Memory.MinMemAvailStatus = diff.StatusMeasured
-		snap.Memory.MinMemAvailGiB = minMemGiB
+		snap.Memory.MinMemAvailStatus, snap.Memory.MinMemAvailGiB = diff.StatusMeasured, minMemGiB
 	}
 	if hasRSS {
-		snap.Memory.RssFileStatus = diff.StatusMeasured
-		snap.Memory.RssFileDeltaGiB = maxRSSDelta
+		snap.Memory.RssFileStatus, snap.Memory.RssFileDeltaGiB = diff.StatusMeasured, maxRSSDelta
 	}
 	if hasFlt {
-		snap.Memory.MajFltStatus = diff.StatusMeasured
-		snap.Memory.MajFlt = totalMajFlt
+		snap.Memory.MajFltStatus, snap.Memory.MajFlt = diff.StatusMeasured, totalMajFlt
 	}
 	last := runs[len(runs)-1]
-	snap.Phases = slices.Clone(last.Phases)
-	snap.Ops = slices.Clone(last.Ops)
-	snap.BinarySHA256 = last.BinarySHA256
-	snap.PromptSHA256 = last.PromptSHA256
-	snap.CaptureSHA256 = last.CaptureSHA256
+	snap.Phases, snap.Ops = slices.Clone(last.Phases), slices.Clone(last.Ops)
+	snap.BinarySHA256, snap.PromptSHA256, snap.CaptureSHA256 = last.BinarySHA256, last.PromptSHA256, last.CaptureSHA256
 	return snap
 }
 
-func isPositiveFinite(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
-}
+func isPositiveFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 }
 
 func computeArmStats(vals []float64) ArmStats {
 	n := len(vals)
@@ -1201,38 +1007,24 @@ func computeArmStats(vals []float64) ArmStats {
 	}
 	sorted := slices.Clone(vals)
 	slices.Sort(sorted)
-	var sum float64
+	var sum, sq float64
 	for _, v := range sorted {
 		sum += v
 	}
 	mean := sum / float64(n)
-	var stdev float64
+	var stdev, cv float64
 	if n >= 2 {
-		var sq float64
 		for _, v := range sorted {
 			d := v - mean
 			sq += d * d
 		}
 		stdev = math.Sqrt(sq / float64(n-1))
 	}
-	var cv float64
 	if mean > 0 {
 		cv = stdev / mean
 	}
-	q1 := quantileSorted(sorted, 0.25)
-	q3 := quantileSorted(sorted, 0.75)
-	return ArmStats{
-		N:      n,
-		Median: medianSorted(sorted),
-		Q1:     q1,
-		Q3:     q3,
-		IQR:    q3 - q1,
-		Mean:   mean,
-		Stdev:  stdev,
-		CV:     cv,
-		Min:    sorted[0],
-		Max:    sorted[n-1],
-	}
+	q1, q3 := quantileSorted(sorted, 0.25), quantileSorted(sorted, 0.75)
+	return ArmStats{N: n, Median: medianSorted(sorted), Q1: q1, Q3: q3, IQR: q3 - q1, Mean: mean, Stdev: stdev, CV: cv, Min: sorted[0], Max: sorted[n-1]}
 }
 
 func computeRatioStats(ratios []float64) RatioStats {
@@ -1241,17 +1033,8 @@ func computeRatioStats(ratios []float64) RatioStats {
 	}
 	sorted := slices.Clone(ratios)
 	slices.Sort(sorted)
-	q1 := quantileSorted(sorted, 0.25)
-	q3 := quantileSorted(sorted, 0.75)
-	return RatioStats{
-		Values: slices.Clone(ratios),
-		Median: medianSorted(sorted),
-		Q1:     q1,
-		Q3:     q3,
-		IQR:    q3 - q1,
-		Min:    sorted[0],
-		Max:    sorted[len(sorted)-1],
-	}
+	q1, q3 := quantileSorted(sorted, 0.25), quantileSorted(sorted, 0.75)
+	return RatioStats{Values: slices.Clone(ratios), Median: medianSorted(sorted), Q1: q1, Q3: q3, IQR: q3 - q1, Min: sorted[0], Max: sorted[len(sorted)-1]}
 }
 
 func medianSorted(sorted []float64) float64 {
@@ -1259,11 +1042,10 @@ func medianSorted(sorted []float64) float64 {
 	if n == 0 {
 		return 0
 	}
-	mid := n / 2
 	if n%2 == 1 {
-		return sorted[mid]
+		return sorted[n/2]
 	}
-	return 0.5 * (sorted[mid-1] + sorted[mid])
+	return 0.5 * (sorted[n/2-1] + sorted[n/2])
 }
 
 func quantileSorted(sorted []float64, p float64) float64 {
@@ -1278,8 +1060,7 @@ func quantileSorted(sorted []float64, p float64) float64 {
 		return sorted[n-1]
 	}
 	pos := p * float64(n-1)
-	lo := int(math.Floor(pos))
-	hi := int(math.Ceil(pos))
+	lo, hi := int(math.Floor(pos)), int(math.Ceil(pos))
 	if lo == hi {
 		return sorted[lo]
 	}

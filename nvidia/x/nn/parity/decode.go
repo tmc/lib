@@ -59,14 +59,12 @@ func ExpectedBytes(dtype DType, rows, cols int) (int, error) {
 		return 0, fmt.Errorf("parity: shape %dx%d overflows", rows, cols)
 	}
 	switch dt {
-	case DTypeF32:
-		n, ok := checkedMul(elems, 4)
-		if !ok {
-			return 0, fmt.Errorf("parity: f32 byte length overflows for %dx%d", rows, cols)
+	case DTypeF32, DTypeBF16, DTypeF16:
+		elemBytes := 2
+		if dt == DTypeF32 {
+			elemBytes = 4
 		}
-		return n, nil
-	case DTypeBF16, DTypeF16:
-		n, ok := checkedMul(elems, 2)
+		n, ok := checkedMul(elems, elemBytes)
 		if !ok {
 			return 0, fmt.Errorf("parity: %s byte length overflows for %dx%d", dt, rows, cols)
 		}
@@ -77,12 +75,9 @@ func ExpectedBytes(dtype DType, rows, cols int) (int, error) {
 		if cols%32 != 0 {
 			return 0, fmt.Errorf("parity: q8_1 cols %d must be divisible by 32", cols)
 		}
-		blocks, ok := checkedMul(rows, cols/32)
-		if !ok {
-			return 0, fmt.Errorf("parity: q8_1 block count overflows for %dx%d", rows, cols)
-		}
-		n, ok := checkedMul(blocks, 36)
-		if !ok {
+		blocks, ok1 := checkedMul(rows, cols/32)
+		n, ok2 := checkedMul(blocks, 36)
+		if !ok1 || !ok2 {
 			return 0, fmt.Errorf("parity: q8_1 byte length overflows for %dx%d", rows, cols)
 		}
 		return n, nil
@@ -133,9 +128,7 @@ func DecodeTensor(raw []byte, dtype DType, rows, cols int) (*DecodedTensor, erro
 	}
 
 	out := make([]float64, rows*cols)
-	allFinite := true
-	nonFiniteCount := 0
-	firstNonFinite := -1
+	allFinite, nonFiniteCount, firstNonFinite := true, 0, -1
 	noteNonFinite := func(idx int) {
 		allFinite = false
 		nonFiniteCount++
@@ -143,55 +136,38 @@ func DecodeTensor(raw []byte, dtype DType, rows, cols int) (*DecodedTensor, erro
 			firstNonFinite = idx
 		}
 	}
+	set := func(i int, v float64) {
+		out[i] = v
+		if !isFinite(v) {
+			noteNonFinite(i)
+		}
+	}
 
 	switch canon {
 	case DTypeF32:
 		for i := range out {
-			bits := binary.LittleEndian.Uint32(raw[i*4 : i*4+4])
-			v := float64(math.Float32frombits(bits))
-			out[i] = v
-			if !isFinite(v) {
-				noteNonFinite(i)
-			}
+			set(i, float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4:]))))
 		}
 	case DTypeBF16:
 		for i := range out {
-			bits := binary.LittleEndian.Uint16(raw[i*2 : i*2+2])
-			v := float64(bf16FromBits(bits))
-			out[i] = v
-			if !isFinite(v) {
-				noteNonFinite(i)
-			}
+			set(i, float64(bf16FromBits(binary.LittleEndian.Uint16(raw[i*2:]))))
 		}
 	case DTypeF16:
 		for i := range out {
-			bits := binary.LittleEndian.Uint16(raw[i*2 : i*2+2])
-			v := float64(f16FromBits(bits))
-			out[i] = v
-			if !isFinite(v) {
-				noteNonFinite(i)
-			}
+			set(i, float64(f16FromBits(binary.LittleEndian.Uint16(raw[i*2:]))))
 		}
 	case DTypeFP8E4M3FN:
 		for i := range out {
-			v := float64(e4m3FromBits(raw[i]))
-			out[i] = v
-			if !isFinite(v) {
-				noteNonFinite(i)
-			}
+			set(i, float64(e4m3FromBits(raw[i])))
 		}
 	case DTypeQ8_1:
-		blocksPerRow := cols / 32
-		totalBlocks := rows * blocksPerRow
-		for b := 0; b < totalBlocks; b++ {
-			off := b * 36
-			d := float64(f16FromBits(binary.LittleEndian.Uint16(raw[off : off+2])))
-			s := float64(f16FromBits(binary.LittleEndian.Uint16(raw[off+2 : off+4])))
+		for b := range rows * (cols / 32) {
+			off, base := b*36, b*32
+			d := float64(f16FromBits(binary.LittleEndian.Uint16(raw[off:])))
+			s := float64(f16FromBits(binary.LittleEndian.Uint16(raw[off+2:])))
 			headerBad := !isFinite(d) || !isFinite(s)
-			base := b * 32
-			for m := 0; m < 32; m++ {
-				q := int8(raw[off+4+m])
-				v := d * float64(q)
+			for m := range 32 {
+				v := d * float64(int8(raw[off+4+m]))
 				if headerBad || !isFinite(v) {
 					if isFinite(v) {
 						v = math.NaN()
@@ -204,14 +180,9 @@ func DecodeTensor(raw []byte, dtype DType, rows, cols int) (*DecodedTensor, erro
 	}
 
 	return &DecodedTensor{
-		Values:         out,
-		Rows:           rows,
-		Cols:           cols,
-		DType:          canon,
-		AllFinite:      allFinite,
-		NonFiniteCount: nonFiniteCount,
-		FirstNonFinite: firstNonFinite,
-		SHA256:         cudaprofparity.SHA256Bytes(raw),
+		Values: out, Rows: rows, Cols: cols, DType: canon,
+		AllFinite: allFinite, NonFiniteCount: nonFiniteCount, FirstNonFinite: firstNonFinite,
+		SHA256: cudaprofparity.SHA256Bytes(raw),
 	}, nil
 }
 
@@ -232,63 +203,52 @@ func Encode(vals []float64, dtype DType, rows, cols int) ([]byte, error) {
 	switch canon {
 	case DTypeF32:
 		for i, v := range vals {
-			binary.LittleEndian.PutUint32(buf[i*4:i*4+4], math.Float32bits(float32(v)))
+			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(float32(v)))
 		}
 	case DTypeBF16:
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(buf[i*2:i*2+2], bf16Bits(float32(v)))
+			binary.LittleEndian.PutUint16(buf[i*2:], bf16Bits(float32(v)))
 		}
 	case DTypeF16:
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(buf[i*2:i*2+2], f16Bits(float32(v)))
+			binary.LittleEndian.PutUint16(buf[i*2:], f16Bits(float32(v)))
 		}
 	case DTypeFP8E4M3FN:
 		for i, v := range vals {
 			buf[i] = e4m3Bits(float32(v))
 		}
 	case DTypeQ8_1:
-		totalBlocks := (rows * cols) / 32
-		for b := 0; b < totalBlocks; b++ {
-			off := b * 36
-			base := b * 32
+		for b := range (rows * cols) / 32 {
+			off, base := b*36, b*32
 			var amax float32
 			hasNaN := false
-			for m := 0; m < 32; m++ {
+			for m := range 32 {
 				fv := float32(vals[base+m])
-				if math.IsNaN(float64(fv)) || math.IsInf(float64(fv), 0) {
+				if !isFinite(float64(fv)) {
 					hasNaN = true
 					break
 				}
-				if a := float32(math.Abs(float64(fv))); a > amax {
-					amax = a
-				}
+				amax = max(amax, float32(math.Abs(float64(fv))))
 			}
 			if hasNaN {
-				binary.LittleEndian.PutUint16(buf[off:off+2], 0x7e00)
-				binary.LittleEndian.PutUint16(buf[off+2:off+4], 0x7e00)
+				binary.LittleEndian.PutUint16(buf[off:], 0x7e00)
+				binary.LittleEndian.PutUint16(buf[off+2:], 0x7e00)
 				continue
 			}
 			dBits := f16Bits(amax / 127.0)
 			d := f16FromBits(dBits)
-			binary.LittleEndian.PutUint16(buf[off:off+2], dBits)
+			binary.LittleEndian.PutUint16(buf[off:], dBits)
 			if d == 0 {
-				binary.LittleEndian.PutUint16(buf[off+2:off+4], 0)
+				binary.LittleEndian.PutUint16(buf[off+2:], 0)
 				continue
 			}
-			invD := 1.0 / float64(d)
-			sumQ := 0
-			for m := 0; m < 32; m++ {
-				q := int(math.Round(float64(float32(vals[base+m])) * invD))
-				if q > 127 {
-					q = 127
-				} else if q < -127 {
-					q = -127
-				}
+			invD, sumQ := 1.0/float64(d), 0
+			for m := range 32 {
+				q := max(-127, min(127, int(math.Round(float64(float32(vals[base+m]))*invD))))
 				buf[off+4+m] = byte(int8(q))
 				sumQ += q
 			}
-			sBits := f16Bits(d * float32(sumQ))
-			binary.LittleEndian.PutUint16(buf[off+2:off+4], sBits)
+			binary.LittleEndian.PutUint16(buf[off+2:], f16Bits(d*float32(sumQ)))
 		}
 	}
 	return buf, nil
@@ -314,14 +274,9 @@ func LoadTensorFile(path string, dtype DType, rows, cols int) (*DecodedTensor, e
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		return &DecodedTensor{
-			Values:         vals,
-			Rows:           rows,
-			Cols:           cols,
-			DType:          DTypeF32,
-			AllFinite:      allFinite,
-			NonFiniteCount: nonFiniteCount,
-			FirstNonFinite: firstNonFinite,
-			SHA256:         cudaprofparity.SHA256Bytes(raw),
+			Values: vals, Rows: rows, Cols: cols, DType: DTypeF32,
+			AllFinite: allFinite, NonFiniteCount: nonFiniteCount, FirstNonFinite: firstNonFinite,
+			SHA256: cudaprofparity.SHA256Bytes(raw),
 		}, nil
 	}
 	dt, err := DecodeTensor(raw, dtype, rows, cols)
@@ -337,70 +292,55 @@ func decodeJSONTensor(raw []byte, rows, cols, elems int) ([]float64, bool, int, 
 		return nil, false, 0, -1, errors.New("parity: empty JSON tensor")
 	}
 	var payload any
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	if err := dec.Decode(&payload); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(trimmed)).Decode(&payload); err != nil {
 		return nil, false, 0, -1, fmt.Errorf("parity: parse JSON tensor: %w", err)
 	}
 	if m, ok := payload.(map[string]any); ok {
-		if v, exists := m["logits"]; exists {
+		if v, ok := m["logits"]; ok {
 			payload = v
-		} else if v, exists := m["values"]; exists {
+		} else if v, ok := m["values"]; ok {
 			payload = v
 		} else {
 			return nil, false, 0, -1, errors.New("parity: JSON object missing \"logits\" or \"values\" field")
 		}
 	}
-	out := make([]float64, 0, elems)
-	allFinite := true
-	nonFiniteCount := 0
-	firstNonFinite := -1
-	appendVal := func(item any) error {
-		switch x := item.(type) {
-		case float64:
-			if !isFinite(x) {
-				allFinite = false
-				nonFiniteCount++
-				if firstNonFinite < 0 {
-					firstNonFinite = len(out)
-				}
-			}
-			out = append(out, x)
-			return nil
-		case string:
-			switch strings.ToLower(strings.TrimSpace(x)) {
-			case "nan":
-				allFinite = false
-				nonFiniteCount++
-				if firstNonFinite < 0 {
-					firstNonFinite = len(out)
-				}
-				out = append(out, math.NaN())
-				return nil
-			case "inf", "+inf", "infinity", "+infinity":
-				allFinite = false
-				nonFiniteCount++
-				if firstNonFinite < 0 {
-					firstNonFinite = len(out)
-				}
-				out = append(out, math.Inf(1))
-				return nil
-			case "-inf", "-infinity":
-				allFinite = false
-				nonFiniteCount++
-				if firstNonFinite < 0 {
-					firstNonFinite = len(out)
-				}
-				out = append(out, math.Inf(-1))
-				return nil
-			}
-		}
-		return fmt.Errorf("parity: non-numeric JSON element %T", item)
-	}
-
 	arr, ok := payload.([]any)
 	if !ok {
 		return nil, false, 0, -1, fmt.Errorf("parity: expected JSON array, got %T", payload)
 	}
+
+	out := make([]float64, 0, elems)
+	allFinite, nonFiniteCount, firstNonFinite := true, 0, -1
+	appendVal := func(item any) error {
+		var v float64
+		switch x := item.(type) {
+		case float64:
+			v = x
+		case string:
+			switch strings.ToLower(strings.TrimSpace(x)) {
+			case "nan":
+				v = math.NaN()
+			case "inf", "+inf", "infinity", "+infinity":
+				v = math.Inf(1)
+			case "-inf", "-infinity":
+				v = math.Inf(-1)
+			default:
+				return fmt.Errorf("parity: non-numeric JSON element %T", item)
+			}
+		default:
+			return fmt.Errorf("parity: non-numeric JSON element %T", item)
+		}
+		if !isFinite(v) {
+			allFinite = false
+			nonFiniteCount++
+			if firstNonFinite < 0 {
+				firstNonFinite = len(out)
+			}
+		}
+		out = append(out, v)
+		return nil
+	}
+
 	if len(arr) > 0 {
 		if _, is2D := arr[0].([]any); is2D {
 			if len(arr) != rows {
@@ -434,9 +374,7 @@ func decodeJSONTensor(raw []byte, rows, cols, elems int) ([]float64, bool, int, 
 	return out, allFinite, nonFiniteCount, firstNonFinite, nil
 }
 
-func isFinite(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0)
-}
+func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func checkedMul(a, b int) (int, bool) {
 	if a < 0 || b < 0 {
@@ -461,9 +399,7 @@ func bf16Bits(f float32) uint16 {
 	return uint16(u >> 16)
 }
 
-func bf16FromBits(b uint16) float32 {
-	return math.Float32frombits(uint32(b) << 16)
-}
+func bf16FromBits(b uint16) float32 { return math.Float32frombits(uint32(b) << 16) }
 
 // f16Bits matches PTX cvt.rn.f16.f32 (round-to-nearest-even, canonical NaN 0x7e00|sign).
 func f16Bits(f float32) uint16 {
@@ -485,17 +421,15 @@ func f16Bits(f float32) uint16 {
 }
 
 func f16FromBits(h uint16) float32 {
-	s := uint32(h&0x8000) << 16
-	e := uint32(h>>10) & 31
-	m := uint32(h & 0x3ff)
-	switch {
-	case e == 0:
+	s, e, m := uint32(h&0x8000)<<16, uint32(h>>10)&31, uint32(h&0x3ff)
+	switch e {
+	case 0:
 		v := float32(m) / (1 << 24)
 		if s != 0 {
 			return -v
 		}
 		return v
-	case e == 31:
+	case 31:
 		return math.Float32frombits(s | 0x7f800000 | m<<13)
 	}
 	return math.Float32frombits(s | (e+112)<<23 | m<<13)
@@ -504,8 +438,7 @@ func f16FromBits(h uint16) float32 {
 // e4m3Bits matches PTX cvt.rn.satfinite.e4m3x2.f32 (saturating to ±448, NaN -> 0x7f).
 func e4m3Bits(f float32) uint8 {
 	bits := math.Float32bits(f)
-	sign := uint8(bits>>24) & 0x80
-	a := bits & 0x7fffffff
+	sign, a := uint8(bits>>24)&0x80, bits&0x7fffffff
 	if a > 0x7f800000 {
 		return 0x7f
 	}
@@ -513,17 +446,12 @@ func e4m3Bits(f float32) uint8 {
 		return sign | 0x7e
 	}
 	if a < 0x3c800000 {
-		m := uint8(math.RoundToEven(float64(math.Float32frombits(a)) * 512))
-		return sign | m
+		return sign | uint8(math.RoundToEven(float64(math.Float32frombits(a))*512))
 	}
-	e := int(a>>23) - 127 + 7
-	m := (a >> 20) & 7
-	rem := a & 0xfffff
+	e, m, rem := int(a>>23)-127+7, (a>>20)&7, a&0xfffff
 	if rem > 0x80000 || rem == 0x80000 && m&1 == 1 {
-		m++
-		if m == 8 {
-			m = 0
-			e++
+		if m++; m == 8 {
+			m, e = 0, e+1
 		}
 	}
 	return sign | uint8(e<<3) | uint8(m)
@@ -555,6 +483,6 @@ func e4m3Step(x float64) float64 {
 	if ax < 1.0/64.0 {
 		return 1.0 / 512.0
 	}
-	_, exp := math.Frexp(ax) // ax in [2^(exp-1), 2^exp)
+	_, exp := math.Frexp(ax)
 	return math.Ldexp(1.0, exp-4)
 }

@@ -57,9 +57,7 @@ func (opts ReachOptions) Enabled() bool {
 	return strings.TrimSpace(opts.ActiveFrom) != "" || strings.TrimSpace(opts.Callgraph) != ""
 }
 
-type entryListFlag struct {
-	dst *[]string
-}
+type entryListFlag struct{ dst *[]string }
 
 func (f entryListFlag) String() string {
 	if f.dst == nil {
@@ -71,12 +69,10 @@ func (f entryListFlag) String() string {
 func (f entryListFlag) Set(s string) error {
 	var added int
 	for part := range strings.SplitSeq(s, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
+		if part = strings.TrimSpace(part); part != "" {
+			*f.dst = append(*f.dst, part)
+			added++
 		}
-		*f.dst = append(*f.dst, part)
-		added++
 	}
 	if added == 0 {
 		return errors.New("entry cannot be empty")
@@ -176,15 +172,19 @@ func LoadReachIndex(opts ReachOptions) (*ReachIndex, error) {
 	return idx, nil
 }
 
+func openChromeTrace(path string) (*Graph, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ReadChromeTrace(path, f)
+}
+
 func loadActiveSource(path string) (*Graph, error) {
 	lower := strings.ToLower(path)
 	if strings.HasSuffix(lower, ".trace.json") || strings.HasSuffix(lower, ".trace.json.gz") {
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return ReadChromeTrace(path, f)
+		return openChromeTrace(path)
 	}
 	return readProfilePath(path, true)
 }
@@ -193,12 +193,7 @@ func loadCallgraphSource(path string) (*Graph, error) {
 	lower := strings.ToLower(path)
 	switch {
 	case strings.HasSuffix(lower, ".trace.json") || strings.HasSuffix(lower, ".trace.json.gz"):
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return ReadChromeTrace(path, f)
+		return openChromeTrace(path)
 	case strings.HasSuffix(lower, ".json"):
 		f, err := os.Open(path)
 		if err != nil {
@@ -251,11 +246,10 @@ func (idx *ReachIndex) ObserveModule(cubinSHA256 string, symbols []string) {
 		idx.moduleSymbols[sha] = set
 	}
 	for _, sym := range symbols {
-		if sym == "" {
-			continue
+		if sym != "" {
+			set[sym] = true
+			idx.allSymbols[sym] = true
 		}
-		set[sym] = true
-		idx.allSymbols[sym] = true
 	}
 }
 
@@ -267,17 +261,15 @@ func (idx *ReachIndex) addGraph(g *Graph) {
 	}
 	kernelByID := make(map[string]*Kernel, len(g.Kernels))
 	for _, k := range g.Kernels {
-		if k == nil {
-			continue
+		if k != nil {
+			kernelByID[k.ID] = k
+			idx.ObserveModule(cubinSHAFromID(k.ID), []string{k.Name})
 		}
-		kernelByID[k.ID] = k
-		idx.ObserveModule(kernelCubinSHA(k), []string{k.Name})
 	}
 
 	adj := make(map[string][]string)
 	for _, e := range g.Edges {
-		switch e.Kind {
-		case "launch", "go-launch", "device-call":
+		if e.Kind == "launch" || e.Kind == "go-launch" || e.Kind == "device-call" {
 			adj[e.From] = append(adj[e.From], e.To)
 		}
 	}
@@ -307,20 +299,18 @@ func (idx *ReachIndex) addGraph(g *Graph) {
 		if fromEntry && !idx.launchMatchesEntries(l) {
 			continue
 		}
-		modSHA := launchCubinSHA(l, kernelByID)
 		idx.launches = append(idx.launches, indexedLaunch{
 			site:      l,
-			modSHA:    modSHA,
+			modSHA:    launchCubinSHA(l, kernelByID),
 			isRuntime: l.Language == "profile",
 			fromEntry: fromEntry,
 		})
 		if l.ID != "" {
 			enqueue(l.ID)
-		} else if l.KernelID != "" {
+		} else {
 			enqueue(l.KernelID)
 		}
 	}
-
 	if fromEntry {
 		for _, k := range g.Kernels {
 			if k != nil && idx.kernelMatchesEntries(k) {
@@ -337,28 +327,24 @@ func (idx *ReachIndex) addGraph(g *Graph) {
 		}
 	}
 
+	ev := "callgraph:device-call"
+	if fromEntry {
+		ev = "callgraph:entry"
+	}
 	for _, k := range g.Kernels {
-		if k == nil || !visited[k.ID] {
-			continue
+		if k != nil && visited[k.ID] {
+			idx.reachedKernels = append(idx.reachedKernels, indexedKernel{
+				modSHA:    cubinSHAFromID(k.ID),
+				name:      k.Name,
+				fromEntry: fromEntry,
+				evidence:  ev,
+			})
 		}
-		ev := "callgraph:device-call"
-		if fromEntry {
-			ev = "callgraph:entry"
-		}
-		idx.reachedKernels = append(idx.reachedKernels, indexedKernel{
-			modSHA:    kernelCubinSHA(k),
-			name:      k.Name,
-			fromEntry: fromEntry,
-			evidence:  ev,
-		})
 	}
 }
 
-func kernelCubinSHA(k *Kernel) string {
-	if k == nil {
-		return ""
-	}
-	if rest, ok := strings.CutPrefix(k.ID, "cubin:"); ok {
+func cubinSHAFromID(id string) string {
+	if rest, ok := strings.CutPrefix(id, "cubin:"); ok {
 		if sha, _, ok := strings.Cut(rest, ":"); ok && len(sha) == 64 {
 			return strings.ToLower(sha)
 		}
@@ -373,17 +359,13 @@ func launchCubinSHA(l *LaunchSite, kernelByID map[string]*Kernel) string {
 	if l.ModuleSHA256 != "" {
 		return strings.ToLower(l.ModuleSHA256)
 	}
-	if l.KernelID != "" {
-		if k := kernelByID[l.KernelID]; k != nil {
-			if sha := kernelCubinSHA(k); sha != "" {
-				return sha
-			}
+	if k := kernelByID[l.KernelID]; k != nil {
+		if sha := cubinSHAFromID(k.ID); sha != "" {
+			return sha
 		}
-		if rest, ok := strings.CutPrefix(l.KernelID, "cubin:"); ok {
-			if sha, _, ok := strings.Cut(rest, ":"); ok && len(sha) == 64 {
-				return strings.ToLower(sha)
-			}
-		}
+	}
+	if sha := cubinSHAFromID(l.KernelID); sha != "" {
+		return sha
 	}
 	if l.Compile != nil && l.Compile.OutputSHA256 != "" {
 		return strings.ToLower(l.Compile.OutputSHA256)
@@ -393,7 +375,7 @@ func launchCubinSHA(l *LaunchSite, kernelByID map[string]*Kernel) string {
 
 func (idx *ReachIndex) launchMatchesEntries(l *LaunchSite) bool {
 	for _, root := range idx.entries {
-		if callerMatchesRoot(l.Caller, root) {
+		if callerMatchesRoot(l.Caller, root) || slices.Contains(l.NVTX, root) {
 			return true
 		}
 		for _, f := range l.HostFrames {
@@ -401,13 +383,8 @@ func (idx *ReachIndex) launchMatchesEntries(l *LaunchSite) bool {
 				return true
 			}
 		}
-		if slices.Contains(l.NVTX, root) {
+		if len(l.NVTX) > 0 && (strings.Join(l.NVTX, " / ") == root || strings.Join(l.NVTX, "/") == root) {
 			return true
-		}
-		if len(l.NVTX) > 0 {
-			if strings.Join(l.NVTX, " / ") == root || strings.Join(l.NVTX, "/") == root {
-				return true
-			}
 		}
 	}
 	return false
@@ -428,24 +405,20 @@ func (idx *ReachIndex) kernelMatchesEntries(k *Kernel) bool {
 }
 
 func callerMatchesRoot(caller, root string) bool {
-	caller = strings.TrimSpace(caller)
-	root = strings.TrimSpace(root)
+	caller, root = strings.TrimSpace(caller), strings.TrimSpace(root)
 	if caller == "" || root == "" {
 		return false
 	}
 	if caller == root {
 		return true
 	}
-	// Strip trailing C++ parameter signature: "app::run(int)" -> "app::run".
 	clean := caller
 	if idx := strings.IndexByte(clean, '('); idx > 0 && !strings.HasPrefix(clean, "(") {
 		clean = strings.TrimSpace(clean[:idx])
 	}
-	// Normalize Go method receiver: "(*pkg.Type).Method" -> "pkg.Type.Method".
 	if strings.HasPrefix(clean, "(") {
 		if end := strings.IndexByte(clean, ')'); end > 0 {
-			recv := strings.TrimPrefix(clean[1:end], "*")
-			clean = recv + clean[end+1:]
+			clean = strings.TrimPrefix(clean[1:end], "*") + clean[end+1:]
 		}
 	}
 	if clean == root {
@@ -459,6 +432,42 @@ func callerMatchesRoot(caller, root string) bool {
 	return false
 }
 
+func shaCompatible(wantSHA, haveSHA string) bool {
+	return wantSHA == "" || haveSHA == "" || haveSHA == wantSHA
+}
+
+func (idx *ReachIndex) filterLaunches(sha string, exactSHA bool, match func(string) bool) []indexedLaunch {
+	var out []indexedLaunch
+	for _, il := range idx.launches {
+		if exactSHA && il.modSHA != sha {
+			continue
+		}
+		if !exactSHA && !shaCompatible(sha, il.modSHA) {
+			continue
+		}
+		if match(il.site.KernelName) {
+			out = append(out, il)
+		}
+	}
+	return out
+}
+
+func (idx *ReachIndex) findReached(sha string, exactSHA bool, match func(string) bool) *indexedKernel {
+	for i := range idx.reachedKernels {
+		rk := &idx.reachedKernels[i]
+		if exactSHA && rk.modSHA != sha {
+			continue
+		}
+		if !exactSHA && !shaCompatible(sha, rk.modSHA) {
+			continue
+		}
+		if match(rk.name) {
+			return rk
+		}
+	}
+	return nil
+}
+
 // Lookup resolves reachability and aggregated launch facts for symbol in the
 // module identified by cubinSHA256 (or "" when inspecting a standalone .sass
 // listing without cubin bytes).
@@ -470,67 +479,36 @@ func (idx *ReachIndex) Lookup(cubinSHA256, symbol string) KernelContext {
 	if symbol != "" {
 		idx.ObserveModule(sha, []string{symbol})
 	}
+	eqSym := func(name string) bool { return name == symbol }
 
 	// 1. Exact provenance join: (cubinSHA256, symbol).
 	if sha != "" {
-		var exact []indexedLaunch
-		for _, il := range idx.launches {
-			if il.modSHA == sha && il.site.KernelName == symbol {
-				exact = append(exact, il)
-			}
-		}
-		var reached *indexedKernel
-		for i := range idx.reachedKernels {
-			rk := &idx.reachedKernels[i]
-			if rk.modSHA == sha && rk.name == symbol {
-				reached = rk
-				break
-			}
-		}
+		exact := idx.filterLaunches(sha, true, eqSym)
+		reached := idx.findReached(sha, true, eqSym)
 		if len(exact) > 0 || reached != nil {
 			ev := "callgraph:sha256"
-			if len(idx.entries) > 0 {
+			switch {
+			case len(idx.entries) > 0:
 				ev = "callgraph:entry"
-			} else if hasRuntimeLaunch(exact) {
+			case hasLaunchProp(exact, func(il indexedLaunch) bool { return il.isRuntime }):
 				ev = "pprof:sha256"
-			} else if reached != nil && len(exact) == 0 {
+			case reached != nil && len(exact) == 0:
 				ev = reached.evidence
 			}
 			return buildKernelContext(ReachActive, ev, exact)
 		}
 	}
 
-	// 2. Exact symbol join when module SHA-256 is absent on either side (e.g.
-	// Chrome trace, pprof without module_sha256, .sass listing, or extern "C"
-	// kernel launched from CUDA/Go source). Launches carrying a conflicting
-	// non-empty module SHA-256 never match.
-	var bySymbol []indexedLaunch
-	for _, il := range idx.launches {
-		if sha != "" && il.modSHA != "" && il.modSHA != sha {
-			continue
-		}
-		if il.site.KernelName == symbol {
-			bySymbol = append(bySymbol, il)
-		}
-	}
-	var reachedSym *indexedKernel
-	for i := range idx.reachedKernels {
-		rk := &idx.reachedKernels[i]
-		if sha != "" && rk.modSHA != "" && rk.modSHA != sha {
-			continue
-		}
-		if rk.name == symbol {
-			reachedSym = rk
-			break
-		}
-	}
+	// 2. Exact symbol join when module SHA-256 is absent on either side.
+	bySymbol := idx.filterLaunches(sha, false, eqSym)
+	reachedSym := idx.findReached(sha, false, eqSym)
 	if len(bySymbol) > 0 || reachedSym != nil {
 		ev := "source:symbol"
 		switch {
 		case len(idx.entries) > 0:
 			ev = "callgraph:entry"
-		case hasRuntimeLaunch(bySymbol):
-			if sha == "" && hasHashedLaunch(bySymbol) {
+		case hasLaunchProp(bySymbol, func(il indexedLaunch) bool { return il.isRuntime }):
+			if sha == "" && hasLaunchProp(bySymbol, func(il indexedLaunch) bool { return il.modSHA != "" }) {
 				ev = "pprof:sha256"
 			} else {
 				ev = "pprof:symbol"
@@ -542,121 +520,72 @@ func (idx *ReachIndex) Lookup(cubinSHA256, symbol string) KernelContext {
 	}
 
 	// 3. Source-only demangled C++ fallback.
-	noParams, base, isMangled := demangleParts(symbol)
-	if isMangled {
+	if noParams, base, isMangled := demangleParts(symbol); isMangled {
 		normNoParams := normalizeCUDASymbolSpaces(noParams)
 		unqualNoParams := normalizeCUDASymbolSpaces(unqualifyCPP(noParams))
 		unqualBase := unqualifyCPP(base)
-
-		// 3a. Template-qualified match (e.g. foo<64, 64> or ns::foo<int>).
-		var specMatches []indexedLaunch
-		for _, il := range idx.launches {
-			if sha != "" && il.modSHA != "" && il.modSHA != sha {
-				continue
-			}
-			kn := normalizeCUDASymbolSpaces(il.site.KernelName)
-			if kn != "" && (kn == normNoParams || kn == unqualNoParams) {
-				specMatches = append(specMatches, il)
-			}
+		demangledEv := "source:demangled"
+		if len(idx.entries) > 0 {
+			demangledEv = "callgraph:entry"
 		}
+
+		// 3a. Template-qualified match.
+		specMatches := idx.filterLaunches(sha, false, func(name string) bool {
+			kn := normalizeCUDASymbolSpaces(name)
+			return kn != "" && (kn == normNoParams || kn == unqualNoParams)
+		})
 		if len(specMatches) > 0 {
-			if idx.countSiblingsByNoParams(sha, unqualNoParams) > 1 {
-				if idx.runtimeDisambiguatesBase(sha, unqualBase) {
-					return KernelContext{Status: ReachLinkedOnly, Evidence: "unreached"}
-				}
-				return KernelContext{Status: ReachUnknown, Evidence: "source:demangled"}
-			}
-			ev := "source:demangled"
-			if len(idx.entries) > 0 {
-				ev = "callgraph:entry"
-			}
-			return buildKernelContext(ReachActive, ev, specMatches)
+			return idx.resolveDemangled(sha, unqualBase, idx.countSiblings(sha, func(sym string) bool {
+				np, _, ok := demangleParts(sym)
+				return ok && normalizeCUDASymbolSpaces(unqualifyCPP(np)) == unqualNoParams
+			}), demangledEv, specMatches)
 		}
 
-		// 3b. Unspecialized base-name match (e.g. .cu or Go names "foo" without
-		// template args, while cubin has mangled C++ symbol(s) for "foo").
-		var baseMatches []indexedLaunch
-		for _, il := range idx.launches {
-			if sha != "" && il.modSHA != "" && il.modSHA != sha {
-				continue
+		// 3b. Unspecialized base-name match.
+		baseMatches := idx.filterLaunches(sha, false, func(name string) bool {
+			kn := strings.TrimSpace(name)
+			return kn != "" && !strings.Contains(kn, "<") && unqualifyCPP(kn) == unqualBase
+		})
+		reachedBase := idx.findReached(sha, false, func(name string) bool {
+			if strings.Contains(name, "<") {
+				return false
 			}
-			kn := strings.TrimSpace(il.site.KernelName)
-			if kn == "" || strings.Contains(kn, "<") {
-				continue
+			if _, rkBase, ok := demangleParts(name); ok {
+				return unqualifyCPP(rkBase) == unqualBase
 			}
-			if unqualifyCPP(kn) == unqualBase {
-				baseMatches = append(baseMatches, il)
-			}
-		}
-		var reachedBase *indexedKernel
-		for i := range idx.reachedKernels {
-			rk := &idx.reachedKernels[i]
-			if sha != "" && rk.modSHA != "" && rk.modSHA != sha {
-				continue
-			}
-			if strings.Contains(rk.name, "<") {
-				continue
-			}
-			if _, rkBase, ok := demangleParts(rk.name); ok {
-				if unqualifyCPP(rkBase) == unqualBase {
-					reachedBase = rk
-					break
-				}
-			} else if unqualifyCPP(rk.name) == unqualBase {
-				reachedBase = rk
-				break
-			}
-		}
+			return unqualifyCPP(name) == unqualBase
+		})
 		if len(baseMatches) > 0 || reachedBase != nil {
-			if idx.countSiblingsByBase(sha, unqualBase) > 1 {
-				if idx.runtimeDisambiguatesBase(sha, unqualBase) {
-					return KernelContext{Status: ReachLinkedOnly, Evidence: "unreached"}
+			return idx.resolveDemangled(sha, unqualBase, idx.countSiblings(sha, func(sym string) bool {
+				if _, b, ok := demangleParts(sym); ok {
+					return unqualifyCPP(b) == unqualBase
 				}
-				return KernelContext{Status: ReachUnknown, Evidence: "source:demangled"}
-			}
-			ev := "source:demangled"
-			if len(idx.entries) > 0 {
-				ev = "callgraph:entry"
-			}
-			return buildKernelContext(ReachActive, ev, baseMatches)
+				return unqualifyCPP(sym) == unqualBase
+			}), demangledEv, baseMatches)
 		}
 	}
 
 	return KernelContext{Status: ReachLinkedOnly, Evidence: "unreached"}
 }
 
-func (idx *ReachIndex) symbolPool(sha string) map[string]bool {
-	if sha != "" {
-		if set := idx.moduleSymbols[sha]; len(set) > 0 {
-			return set
+func (idx *ReachIndex) resolveDemangled(sha, unqualBase string, siblings int, ev string, matches []indexedLaunch) KernelContext {
+	if siblings > 1 {
+		if idx.runtimeDisambiguatesBase(sha, unqualBase) {
+			return KernelContext{Status: ReachLinkedOnly, Evidence: "unreached"}
 		}
+		return KernelContext{Status: ReachUnknown, Evidence: "source:demangled"}
 	}
-	return idx.allSymbols
+	return buildKernelContext(ReachActive, ev, matches)
 }
 
-func (idx *ReachIndex) countSiblingsByNoParams(sha, wantUnqualNoParams string) int {
-	n := 0
-	for sym := range idx.symbolPool(sha) {
-		noParams, _, ok := demangleParts(sym)
-		if !ok {
-			continue
-		}
-		if normalizeCUDASymbolSpaces(unqualifyCPP(noParams)) == wantUnqualNoParams {
-			n++
-		}
+func (idx *ReachIndex) countSiblings(sha string, match func(string) bool) int {
+	pool := idx.allSymbols
+	if sha != "" && len(idx.moduleSymbols[sha]) > 0 {
+		pool = idx.moduleSymbols[sha]
 	}
-	return n
-}
-
-func (idx *ReachIndex) countSiblingsByBase(sha, wantUnqualBase string) int {
 	n := 0
-	for sym := range idx.symbolPool(sha) {
-		_, base, ok := demangleParts(sym)
-		if ok {
-			if unqualifyCPP(base) == wantUnqualBase {
-				n++
-			}
-		} else if unqualifyCPP(sym) == wantUnqualBase {
+	for sym := range pool {
+		if match(sym) {
 			n++
 		}
 	}
@@ -668,10 +597,7 @@ func (idx *ReachIndex) runtimeDisambiguatesBase(sha, wantUnqualBase string) bool
 		return false
 	}
 	for _, il := range idx.launches {
-		if !il.isRuntime {
-			continue
-		}
-		if sha != "" && il.modSHA != "" && il.modSHA != sha {
+		if !il.isRuntime || !shaCompatible(sha, il.modSHA) {
 			continue
 		}
 		if _, base, ok := demangleParts(il.site.KernelName); ok {
@@ -699,17 +625,13 @@ func demangleParts(symbol string) (noParams, base string, ok bool) {
 
 func unqualifyCPP(name string) string {
 	s := strings.TrimSpace(name)
-	// Strip leading namespace qualifiers outside template parameter lists.
-	depth := 0
-	lastSep := -1
+	depth, lastSep := 0, -1
 	for i := 0; i+1 < len(s); i++ {
 		switch s[i] {
 		case '<':
 			depth++
 		case '>':
-			if depth > 0 {
-				depth--
-			}
+			depth = max(depth-1, 0)
 		case ':':
 			if depth == 0 && s[i+1] == ':' {
 				lastSep = i
@@ -723,51 +645,28 @@ func unqualifyCPP(name string) string {
 	return s
 }
 
-func hasRuntimeLaunch(launches []indexedLaunch) bool {
-	for _, il := range launches {
-		if il.isRuntime {
-			return true
-		}
-	}
-	return false
-}
-
-func hasHashedLaunch(launches []indexedLaunch) bool {
-	for _, il := range launches {
-		if il.modSHA != "" {
-			return true
-		}
-	}
-	return false
+func hasLaunchProp(launches []indexedLaunch, pred func(indexedLaunch) bool) bool {
+	return slices.ContainsFunc(launches, pred)
 }
 
 func buildKernelContext(status ReachStatus, evidence string, launches []indexedLaunch) KernelContext {
-	kc := KernelContext{
-		Status:      status,
-		Evidence:    evidence,
-		LaunchCount: len(launches),
-	}
+	kc := KernelContext{Status: status, Evidence: evidence, LaunchCount: len(launches)}
 	if len(launches) == 0 {
 		return kc
 	}
-
-	allBlockKnown := true
+	allBlockKnown, haveFirstBlock := true, false
 	var agreedBlock [3]int64
-	haveFirstBlock := false
-
-	allSmemKnown := true
-	anySmemKnown := false
+	allSmemKnown, anySmemKnown := true, false
 	var smemMin, smemMax int64
 
 	for _, il := range launches {
 		s := il.site
-		bKnown := s.Block[0].Known && s.Block[1].Known && s.Block[2].Known &&
-			s.Block[0].Value > 0 && s.Block[1].Value > 0 && s.Block[2].Value > 0
+		bKnown := true
 		for axis := range 3 {
 			if s.Block[axis].Known && s.Block[axis].Value > 0 {
-				if int(s.Block[axis].Value) > kc.BlockMax[axis] {
-					kc.BlockMax[axis] = int(s.Block[axis].Value)
-				}
+				kc.BlockMax[axis] = max(kc.BlockMax[axis], int(s.Block[axis].Value))
+			} else {
+				bKnown = false
 			}
 		}
 		if !bKnown {
@@ -775,37 +674,24 @@ func buildKernelContext(status ReachStatus, evidence string, launches []indexedL
 		} else {
 			cur := [3]int64{s.Block[0].Value, s.Block[1].Value, s.Block[2].Value}
 			if !haveFirstBlock {
-				agreedBlock = cur
-				haveFirstBlock = true
+				agreedBlock, haveFirstBlock = cur, true
 			} else if agreedBlock != cur {
 				allBlockKnown = false
 			}
 		}
-
 		if !s.DynamicSmem.Known {
 			allSmemKnown = false
 		} else {
 			v := s.DynamicSmem.Value
 			if !anySmemKnown {
-				smemMin, smemMax = v, v
-				anySmemKnown = true
+				smemMin, smemMax, anySmemKnown = v, v, true
 			} else {
-				if v < smemMin {
-					smemMin = v
-				}
-				if v > smemMax {
-					smemMax = v
-				}
+				smemMin, smemMax = min(smemMin, v), max(smemMax, v)
 			}
 		}
 	}
-
 	if allBlockKnown && haveFirstBlock {
-		kc.Block = [3]ConstInt{
-			{Value: agreedBlock[0], Known: true},
-			{Value: agreedBlock[1], Known: true},
-			{Value: agreedBlock[2], Known: true},
-		}
+		kc.Block = [3]ConstInt{{agreedBlock[0], true}, {agreedBlock[1], true}, {agreedBlock[2], true}}
 	}
 	if allSmemKnown && anySmemKnown {
 		kc.DynSmemMin = ConstInt{Value: smemMin, Known: true}

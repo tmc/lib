@@ -32,10 +32,7 @@ type expguardDeps struct {
 }
 
 func defaultExpguardDeps() expguardDeps {
-	return expguardDeps{
-		openGPU: openExpguardGPUProvider,
-		getenv:  os.Getenv,
-	}
+	return expguardDeps{openGPU: openExpguardGPUProvider, getenv: os.Getenv}
 }
 
 func openExpguardGPUProvider(gpuIndex uint32, mode string) (expguard.GPUProvider, error) {
@@ -91,7 +88,7 @@ func runExpguardCLIWithDeps(ctx context.Context, args []string, stdout, stderr i
 
 func runABBACommand(ctx context.Context, args []string, stdout, stderr io.Writer, deps expguardDeps) error {
 	if len(args) == 0 || isHelpFlag(args[0]) {
-		if len(args) > 0 && isHelpFlag(args[0]) {
+		if len(args) > 0 {
 			_, err := fmt.Fprintln(stdout, abbaUsage)
 			return err
 		}
@@ -111,9 +108,43 @@ func runABBACommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 }
 
+func parseExpguardFlags(fs *flag.FlagSet, args []string, prefix, usage string, stdout io.Writer) (help bool, err error) {
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, wErr := fmt.Fprintln(stdout, usage)
+			return true, wErr
+		}
+		return false, &exitCodeError{Code: expguard.ExitUsage, Err: fmt.Errorf("%s: %w", prefix, err)}
+	}
+	return false, nil
+}
+
+func wrapAdmissionOrErr(err error, fallbackCode int) error {
+	var ae *expguard.AdmissionError
+	if errors.As(err, &ae) {
+		return &exitCodeError{Code: ae.ExitCode(), Err: ae}
+	}
+	return &exitCodeError{Code: fallbackCode, Err: err}
+}
+
+func requireLockAndOpenGPU(deps expguardDeps, prefix string, prelock bool, gpuIdx uint, gpuMode string, errCode int) (expguard.GPUProvider, func(string) string, error) {
+	getenv := deps.getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if !prelock && getenv("GPU_LOCK_HELD") != "1" {
+		return nil, getenv, &exitCodeError{Code: expguard.ExitBusy, Err: fmt.Errorf("%s: GPU_LOCK_HELD=1 is required", prefix)}
+	}
+	gpu, err := deps.openGPU(uint32(gpuIdx), gpuMode)
+	if err != nil {
+		return nil, getenv, &exitCodeError{Code: errCode, Err: fmt.Errorf("%s: %w", prefix, err)}
+	}
+	return gpu, getenv, nil
+}
+
 func runABBAQuiet(ctx context.Context, args []string, stdout io.Writer, deps expguardDeps) error {
 	fs := flag.NewFlagSet("abba quiet", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	prelock := fs.Bool("prelock", false, "skip GPU_LOCK_HELD=1 check before acquiring gpu-lock")
 	waitDur := fs.Duration("wait", 0, "poll duration before failing with exit 42")
 	minAvailGiB := fs.Float64("min-avail-gib", expguard.DefaultAdmissionAvailGiB, "minimum host MemAvailable in GiB")
@@ -123,12 +154,8 @@ func runABBAQuiet(ctx context.Context, args []string, stdout io.Writer, deps exp
 	gpuMode := fs.String("gpu-provider", "nvml", "GPU telemetry provider: nvml, cli, or none")
 	procRoot := fs.String("proc-root", "", "override /proc root directory")
 	jsonOut := fs.Bool("json", false, "emit JSON report")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, err = fmt.Fprintln(stdout, abbaUsage)
-			return err
-		}
-		return &exitCodeError{Code: expguard.ExitUsage, Err: fmt.Errorf("abba quiet: %w", err)}
+	if help, err := parseExpguardFlags(fs, args, "abba quiet", abbaUsage, stdout); help || err != nil {
+		return err
 	}
 	if fs.NArg() > 0 {
 		return &exitCodeError{Code: expguard.ExitUsage, Err: errors.New(abbaUsage)}
@@ -147,16 +174,9 @@ func runABBAQuiet(ctx context.Context, args []string, stdout io.Writer, deps exp
 	if *minDiskGiB > 0 {
 		minDiskBytes = uint64(*minDiskGiB * 1024 * 1024 * 1024)
 	}
-
 	rep, admErr := expguard.CheckAdmission(ctx, expguard.AdmissionConfig{
-		OutDir:           *outDir,
-		RequireGPULock:   !*prelock,
-		MinAvailGiB:      *minAvailGiB,
-		MinFreeDiskBytes: minDiskBytes,
-		WaitDuration:     *waitDur,
-		Host:             host,
-		GPU:              gpu,
-		Getenv:           deps.getenv,
+		OutDir: *outDir, RequireGPULock: !*prelock, MinAvailGiB: *minAvailGiB,
+		MinFreeDiskBytes: minDiskBytes, WaitDuration: *waitDur, Host: host, GPU: gpu, Getenv: deps.getenv,
 	})
 	if *jsonOut {
 		_ = writeIndentedJSON(stdout, rep)
@@ -168,11 +188,7 @@ func runABBAQuiet(ctx context.Context, args []string, stdout io.Writer, deps exp
 		}
 	}
 	if admErr != nil {
-		var ae *expguard.AdmissionError
-		if errors.As(admErr, &ae) {
-			return &exitCodeError{Code: ae.ExitCode(), Err: ae}
-		}
-		return &exitCodeError{Code: expguard.ExitBusy, Err: admErr}
+		return wrapAdmissionOrErr(admErr, expguard.ExitBusy)
 	}
 	return nil
 }
@@ -180,7 +196,6 @@ func runABBAQuiet(ctx context.Context, args []string, stdout io.Writer, deps exp
 func runABBARun(ctx context.Context, args []string, stdout, stderr io.Writer, deps expguardDeps) error {
 	flagArgs, cmdArgs := splitDoubleDash(args)
 	fs := flag.NewFlagSet("abba run", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	arm := fs.String("arm", "", "experiment arm label (A, B, C, or G)")
 	outDir := fs.String("out", "", "output directory for guard.tsv, run.log, and run-summary.json")
 	floorGiB := fs.Float64("floor-gib", expguard.DefaultABBAFloorGiB, "MemAvailable killpg floor in GiB")
@@ -192,12 +207,8 @@ func runABBARun(ctx context.Context, args []string, stdout, stderr io.Writer, de
 	gpuMode := fs.String("gpu-provider", "nvml", "GPU telemetry provider: nvml, cli, or none")
 	procRoot := fs.String("proc-root", "", "override /proc root directory")
 	jsonOut := fs.Bool("json", false, "emit JSON run summary")
-	if err := fs.Parse(flagArgs); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, err = fmt.Fprintln(stdout, abbaUsage)
-			return err
-		}
-		return &exitCodeError{Code: expguard.ExitUsage, Err: fmt.Errorf("abba run: %w", err)}
+	if help, err := parseExpguardFlags(fs, flagArgs, "abba run", abbaUsage, stdout); help || err != nil {
+		return err
 	}
 	if len(cmdArgs) == 0 {
 		cmdArgs = fs.Args()
@@ -211,45 +222,25 @@ func runABBARun(ctx context.Context, args []string, stdout, stderr io.Writer, de
 	if *minDiskGiB > 0 {
 		minDiskBytes = uint64(*minDiskGiB * 1024 * 1024 * 1024)
 	}
-	getenv := deps.getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	adm := expguard.AdmissionConfig{
-		OutDir:           *outDir,
-		RequireGPULock:   !*prelock,
-		MinAvailGiB:      *minAvailGiB,
-		MinFreeDiskBytes: minDiskBytes,
-		Host:             host,
-		Getenv:           getenv,
-	}
-	if adm.RequireGPULock && getenv("GPU_LOCK_HELD") != "1" {
-		return &exitCodeError{Code: expguard.ExitBusy, Err: errors.New("abba run: GPU_LOCK_HELD=1 is required")}
-	}
-	gpu, err := deps.openGPU(uint32(*gpuIdx), *gpuMode)
+	gpu, getenv, err := requireLockAndOpenGPU(deps, "abba run", *prelock, *gpuIdx, *gpuMode, expguard.ExitBlocked)
 	if err != nil {
-		return &exitCodeError{Code: expguard.ExitBlocked, Err: fmt.Errorf("abba run: %w", err)}
+		return err
 	}
 	if gpu != nil {
 		defer gpu.Close()
 	}
-	adm.GPU = gpu
 
 	var childStdout io.Writer
 	if !*jsonOut {
 		childStdout = stdout
 	}
+	adm := &expguard.AdmissionConfig{
+		OutDir: *outDir, RequireGPULock: !*prelock, MinAvailGiB: *minAvailGiB,
+		MinFreeDiskBytes: minDiskBytes, Host: host, GPU: gpu, Getenv: getenv,
+	}
 	sum, runErr := expguard.RunGuarded(ctx, expguard.GuardConfig{
-		Arm:         *arm,
-		Command:     cmdArgs,
-		OutDir:      *outDir,
-		FloorGiB:    *floorGiB,
-		Admission:   &adm,
-		MaxDuration: *maxDur,
-		Host:        host,
-		GPU:         gpu,
-		Stdout:      childStdout,
-		Stderr:      stderr,
+		Arm: *arm, Command: cmdArgs, OutDir: *outDir, FloorGiB: *floorGiB,
+		Admission: adm, MaxDuration: *maxDur, Host: host, GPU: gpu, Stdout: childStdout, Stderr: stderr,
 	})
 	if *jsonOut && sum != nil {
 		_ = writeIndentedJSON(stdout, sum)
@@ -258,11 +249,7 @@ func runABBARun(ctx context.Context, args []string, stdout, stderr io.Writer, de
 			sum.Arm, sum.Status, sum.GuardExitCode, sum.ChildExitCode, sum.TickCount, sum.InteriorGaps, sum.GPUUUID)
 	}
 	if runErr != nil {
-		var ae *expguard.AdmissionError
-		if errors.As(runErr, &ae) {
-			return &exitCodeError{Code: ae.ExitCode(), Err: ae}
-		}
-		return &exitCodeError{Code: expguard.ExitError, Err: runErr}
+		return wrapAdmissionOrErr(runErr, expguard.ExitError)
 	}
 	if sum != nil && sum.GuardExitCode != expguard.ExitOK {
 		return &exitCodeError{Code: sum.GuardExitCode}
@@ -272,7 +259,6 @@ func runABBARun(ctx context.Context, args []string, stdout, stderr io.Writer, de
 
 func runABBASeriesCmd(ctx context.Context, args []string, stdout io.Writer, deps expguardDeps) error {
 	fs := flag.NewFlagSet("abba series", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	manifestPath := fs.String("manifest", "", "JSON ABBASeriesSpec manifest")
 	outDir := fs.String("out", "", "output directory")
 	emitAgentDir := fs.String("emit-agent-dir", "", "optional directory for base/cand snapshots and parity-receipt.json")
@@ -284,12 +270,8 @@ func runABBASeriesCmd(ctx context.Context, args []string, stdout io.Writer, deps
 	gpuMode := fs.String("gpu-provider", "nvml", "GPU telemetry provider: nvml, cli, or none")
 	procRoot := fs.String("proc-root", "", "override /proc root directory")
 	jsonOut := fs.Bool("json", false, "emit JSON ABBAReport")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, err = fmt.Fprintln(stdout, abbaUsage)
-			return err
-		}
-		return &exitCodeError{Code: expguard.ExitUsage, Err: fmt.Errorf("abba series: %w", err)}
+	if help, err := parseExpguardFlags(fs, args, "abba series", abbaUsage, stdout); help || err != nil {
+		return err
 	}
 	if strings.TrimSpace(*manifestPath) == "" || fs.NArg() > 0 {
 		return &exitCodeError{Code: expguard.ExitUsage, Err: errors.New("abba series: --manifest is required\n" + abbaUsage)}
@@ -319,39 +301,21 @@ func runABBASeriesCmd(ctx context.Context, args []string, stdout io.Writer, deps
 	}
 
 	host := resolveHostProvider(deps, *procRoot)
-	getenv := deps.getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if !*prelock && getenv("GPU_LOCK_HELD") != "1" {
-		return &exitCodeError{Code: expguard.ExitBusy, Err: errors.New("abba series: GPU_LOCK_HELD=1 is required")}
-	}
-	gpu, err := deps.openGPU(uint32(*gpuIdx), *gpuMode)
+	gpu, getenv, err := requireLockAndOpenGPU(deps, "abba series", *prelock, *gpuIdx, *gpuMode, expguard.ExitBlocked)
 	if err != nil {
-		return &exitCodeError{Code: expguard.ExitBlocked, Err: fmt.Errorf("abba series: %w", err)}
+		return err
 	}
 	if gpu != nil {
 		defer gpu.Close()
 	}
 
-	spec.Host = host
-	spec.GPU = gpu
+	spec.Host, spec.GPU = host, gpu
 	spec.Admission = &expguard.AdmissionConfig{
-		OutDir:         spec.OutDir,
-		RequireGPULock: !*prelock,
-		MinAvailGiB:    *minAvailGiB,
-		Host:           host,
-		GPU:            gpu,
-		Getenv:         getenv,
+		OutDir: spec.OutDir, RequireGPULock: !*prelock, MinAvailGiB: *minAvailGiB, Host: host, GPU: gpu, Getenv: getenv,
 	}
-
 	_, rep, runErr := expguard.RunABBASeries(ctx, spec)
 	if runErr != nil {
-		var ae *expguard.AdmissionError
-		if errors.As(runErr, &ae) {
-			return &exitCodeError{Code: ae.ExitCode(), Err: ae}
-		}
-		return &exitCodeError{Code: expguard.ExitError, Err: runErr}
+		return wrapAdmissionOrErr(runErr, expguard.ExitError)
 	}
 	renderABBAReport(stdout, rep, *jsonOut)
 	if rep.ExitCode != expguard.ExitOK {
@@ -362,7 +326,6 @@ func runABBASeriesCmd(ctx context.Context, args []string, stdout io.Writer, deps
 
 func runABBAVerify(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("abba verify", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	inPath := fs.String("in", "", "path to series-input.json (defaults to <out>/series-input.json)")
 	outDir := fs.String("out", "", "series directory to verify and write summary.json + rows.csv")
 	emitAgentDir := fs.String("emit-agent-dir", "", "optional directory to write base-snapshot.json, cand-snapshot.json, and parity-receipt.json")
@@ -370,23 +333,17 @@ func runABBAVerify(args []string, stdout io.Writer) error {
 	maxCV := fs.Float64("max-cv", 0, "override maximum arm CV")
 	clockDrift := fs.Float64("clock-drift", 0, "override maximum paired SM clock drift fraction")
 	jsonOut := fs.Bool("json", false, "emit JSON ABBAReport")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, err = fmt.Fprintln(stdout, abbaUsage)
-			return err
-		}
-		return &exitCodeError{Code: expguard.ExitUsage, Err: fmt.Errorf("abba verify: %w", err)}
+	if help, err := parseExpguardFlags(fs, args, "abba verify", abbaUsage, stdout); help || err != nil {
+		return err
 	}
 	if fs.NArg() > 0 {
 		return &exitCodeError{Code: expguard.ExitUsage, Err: errors.New(abbaUsage)}
 	}
 
-	srcPath := strings.TrimSpace(*inPath)
-	writeDir := strings.TrimSpace(*outDir)
+	srcPath, writeDir := strings.TrimSpace(*inPath), strings.TrimSpace(*outDir)
 	if srcPath == "" && writeDir != "" {
 		if fi, err := os.Stat(writeDir); err == nil && !fi.IsDir() {
-			srcPath = writeDir
-			writeDir = ""
+			srcPath, writeDir = writeDir, ""
 		} else {
 			srcPath = filepath.Join(writeDir, "series-input.json")
 		}
@@ -413,17 +370,15 @@ func runABBAVerify(args []string, stdout io.Writer) error {
 	}
 
 	rep := expguard.EvaluateABBA(input)
-	if writeDir != "" {
-		if err := expguard.WriteABBAArtifacts(writeDir, input, rep, *emitAgentDir); err != nil {
-			return &exitCodeError{Code: expguard.ExitError, Err: err}
-		}
-	} else if strings.TrimSpace(*emitAgentDir) != "" {
-		tmpArtifacts := filepath.Join(*emitAgentDir, "abba-summary")
-		if err := expguard.WriteABBAArtifacts(tmpArtifacts, input, rep, *emitAgentDir); err != nil {
+	artDir := writeDir
+	if artDir == "" && strings.TrimSpace(*emitAgentDir) != "" {
+		artDir = filepath.Join(*emitAgentDir, "abba-summary")
+	}
+	if artDir != "" {
+		if err := expguard.WriteABBAArtifacts(artDir, input, rep, *emitAgentDir); err != nil {
 			return &exitCodeError{Code: expguard.ExitError, Err: err}
 		}
 	}
-
 	renderABBAReport(stdout, rep, *jsonOut)
 	if rep.ExitCode != expguard.ExitOK {
 		return &exitCodeError{Code: rep.ExitCode}
@@ -434,7 +389,6 @@ func runABBAVerify(args []string, stdout io.Writer) error {
 func runRepeatabilityCommand(ctx context.Context, args []string, stdout, _ io.Writer, deps expguardDeps) error {
 	flagArgs, cmdArgs := splitDoubleDash(args)
 	fs := flag.NewFlagSet("repeatability", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	runs := fs.Int("runs", 0, "number of fresh-process repeatability trials")
 	maxFailRate := fs.Float64("max-fail-rate", expguard.DefaultMaxFailRate, "target Clopper-Pearson upper failure-rate bound")
 	confidence := fs.Float64("confidence", expguard.DefaultConfidence, "Clopper-Pearson confidence level (0..1)")
@@ -454,12 +408,8 @@ func runRepeatabilityCommand(ctx context.Context, args []string, stdout, _ io.Wr
 	outShort := fs.String("o", "", "output directory for trial artifacts and repeatability.json")
 	outLong := fs.String("out", "", "output directory for trial artifacts and repeatability.json")
 	jsonOut := fs.Bool("json", false, "emit JSON report")
-	if err := fs.Parse(flagArgs); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, err = fmt.Fprintln(stdout, repeatabilityUsage)
-			return err
-		}
-		return &exitCodeError{Code: expguard.ExitUsage, Err: fmt.Errorf("repeatability: %w", err)}
+	if help, err := parseExpguardFlags(fs, flagArgs, "repeatability", repeatabilityUsage, stdout); help || err != nil {
+		return err
 	}
 	if len(cmdArgs) == 0 {
 		cmdArgs = fs.Args()
@@ -477,16 +427,9 @@ func runRepeatabilityCommand(ctx context.Context, args []string, stdout, _ io.Wr
 		compareArm = &expguard.ArmFailureCounts{Failures: *cmpFailures, Runs: *cmpRuns}
 	}
 
-	// Offline statistical bound mode (--evaluate-failures=K without spawning processes).
 	if *evalFailures >= 0 && len(cmdArgs) == 0 {
 		bound := expguard.EvaluateRepeatability(*evalFailures, *runs, *maxFailRate, *confidence)
-		rep := &expguard.RepeatabilityReport{
-			Verdict:   bound.Verdict,
-			ExitCode:  bound.ExitCode,
-			ValidRuns: *runs,
-			Failures:  *evalFailures,
-			Bound:     bound,
-		}
+		rep := &expguard.RepeatabilityReport{Verdict: bound.Verdict, ExitCode: bound.ExitCode, ValidRuns: *runs, Failures: *evalFailures, Bound: bound}
 		if compareArm != nil {
 			p := expguard.FisherExactP(*evalFailures, *runs, compareArm.Failures, compareArm.Runs)
 			rep.FisherP = &p
@@ -497,58 +440,29 @@ func runRepeatabilityCommand(ctx context.Context, args []string, stdout, _ io.Wr
 		}
 		return nil
 	}
-
 	if len(cmdArgs) == 0 {
 		return &exitCodeError{Code: expguard.ExitUsage, Err: errors.New("repeatability: command after '--' (or --evaluate-failures=K) is required\n" + repeatabilityUsage)}
 	}
 
 	host := resolveHostProvider(deps, *procRoot)
-	getenv := deps.getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if !*prelock && getenv("GPU_LOCK_HELD") != "1" {
-		return &exitCodeError{Code: expguard.ExitBusy, Err: errors.New("repeatability: GPU_LOCK_HELD=1 is required")}
-	}
-	gpu, err := deps.openGPU(uint32(*gpuIdx), *gpuMode)
+	gpu, getenv, err := requireLockAndOpenGPU(deps, "repeatability", *prelock, *gpuIdx, *gpuMode, expguard.ExitBlocked)
 	if err != nil {
-		return &exitCodeError{Code: expguard.ExitBlocked, Err: fmt.Errorf("repeatability: %w", err)}
+		return err
 	}
 	if gpu != nil {
 		defer gpu.Close()
 	}
 
 	adm := &expguard.AdmissionConfig{
-		OutDir:         outDir,
-		RequireGPULock: !*prelock,
-		MinAvailGiB:    *minAdmissionGiB,
-		Host:           host,
-		GPU:            gpu,
-		Getenv:         getenv,
+		OutDir: outDir, RequireGPULock: !*prelock, MinAvailGiB: *minAdmissionGiB, Host: host, GPU: gpu, Getenv: getenv,
 	}
-
 	rep, runErr := expguard.RunRepeatability(ctx, expguard.RepeatabilityConfig{
-		Runs:           *runs,
-		MaxFailRate:    *maxFailRate,
-		Confidence:     *confidence,
-		MinMemAvailGiB: *minMemAvailGiB,
-		Command:        cmdArgs,
-		OutDir:         outDir,
-		HashFile:       *hashFile,
-		ReceiptFile:    *receiptFile,
-		CaptureDiff:    *captureDiff,
-		StopOnFail:     *stopOnFail,
-		CompareArm:     compareArm,
-		Admission:      adm,
-		Host:           host,
-		GPU:            gpu,
+		Runs: *runs, MaxFailRate: *maxFailRate, Confidence: *confidence, MinMemAvailGiB: *minMemAvailGiB,
+		Command: cmdArgs, OutDir: outDir, HashFile: *hashFile, ReceiptFile: *receiptFile,
+		CaptureDiff: *captureDiff, StopOnFail: *stopOnFail, CompareArm: compareArm, Admission: adm, Host: host, GPU: gpu,
 	})
 	if runErr != nil {
-		var ae *expguard.AdmissionError
-		if errors.As(runErr, &ae) {
-			return &exitCodeError{Code: ae.ExitCode(), Err: ae}
-		}
-		return &exitCodeError{Code: expguard.ExitError, Err: runErr}
+		return wrapAdmissionOrErr(runErr, expguard.ExitError)
 	}
 	renderRepeatabilityReport(stdout, rep, *jsonOut)
 	if rep.ExitCode != expguard.ExitOK {
@@ -564,7 +478,7 @@ func resolveHostProvider(deps expguardDeps, procRoot string) expguard.HostProvid
 	return expguard.NewProcHostProvider(procRoot)
 }
 
-func splitDoubleDash(args []string) (flags []string, cmd []string) {
+func splitDoubleDash(args []string) (flags, cmd []string) {
 	for i, a := range args {
 		if a == "--" {
 			return args[:i], args[i+1:]
@@ -587,17 +501,14 @@ func renderABBAReport(w io.Writer, rep *expguard.ABBAReport, jsonOut bool) {
 		_ = writeIndentedJSON(w, rep)
 		return
 	}
-	fmt.Fprintf(w, "verdict: %s (exit=%d pairs=%d base=%s cand=%s)\n",
-		rep.Verdict, rep.ExitCode, rep.NPairs, rep.BaseArm, rep.CandArm)
+	fmt.Fprintf(w, "verdict: %s (exit=%d pairs=%d base=%s cand=%s)\n", rep.Verdict, rep.ExitCode, rep.NPairs, rep.BaseArm, rep.CandArm)
 	fmt.Fprintf(w, "summary: %s\n", rep.ClaimSummary)
 	for _, name := range rep.MetricOrder {
-		m, ok := rep.Metrics[name]
-		if !ok {
-			continue
+		if m, ok := rep.Metrics[name]; ok {
+			fmt.Fprintf(w, "metric %s: median_%s/%s=%.4f iqr=%.4f %s_med=%.4f(cv=%.4f) %s_med=%.4f(cv=%.4f) dir=%s p=%.6g\n",
+				name, rep.CandArm, rep.BaseArm, m.PairedRatios.Median, m.PairedRatios.IQR,
+				rep.BaseArm, m.Base.Median, m.Base.CV, rep.CandArm, m.Cand.Median, m.Cand.CV, m.Direction, m.SignTestP)
 		}
-		fmt.Fprintf(w, "metric %s: median_%s/%s=%.4f iqr=%.4f %s_med=%.4f(cv=%.4f) %s_med=%.4f(cv=%.4f) dir=%s p=%.6g\n",
-			name, rep.CandArm, rep.BaseArm, m.PairedRatios.Median, m.PairedRatios.IQR,
-			rep.BaseArm, m.Base.Median, m.Base.CV, rep.CandArm, m.Cand.Median, m.Cand.CV, m.Direction, m.SignTestP)
 	}
 	for _, d := range rep.HoldDetails {
 		fmt.Fprintf(w, "hold: %s\n", d)
