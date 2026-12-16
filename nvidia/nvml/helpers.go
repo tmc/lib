@@ -142,7 +142,7 @@ func fieldValuesFor(ids []uint32, call func(int32, *FieldValue) error) ([]FieldV
 // The caller must collect samples more than 100 ms apart as required by NVML.
 // Each metric retains its NvmlReturn; a nil query error does not mean every
 // metric succeeded. Entries left untouched by the driver have status ErrUnknown.
-// An empty list makes no call. At most 333 IDs are accepted.
+// An empty list makes no call. The IDs must fit in [GpmMetricsGetParams.Metrics].
 func GpmMetrics(sample1, sample2 GpmSample, ids ...GpmMetricId) ([]GpmMetric, error) {
 	return gpmMetrics(sample1, sample2, ids, GpmMetricsGet)
 }
@@ -169,6 +169,11 @@ func gpmMetrics(sample1, sample2 GpmSample, ids []GpmMetricId, call func(*GpmMet
 	}
 	if info.NumMetrics != uint32(len(ids)) {
 		return nil, fmt.Errorf("query gpm metrics: returned count %d differs from request %d", info.NumMetrics, len(ids))
+	}
+	for i, id := range ids {
+		if got := info.Metrics[i].MetricId; got != uint32(id) {
+			return nil, fmt.Errorf("query gpm metrics: metric %d at index %d, want %d", got, i, id)
+		}
 	}
 	return append([]GpmMetric(nil), info.Metrics[:len(ids)]...), nil
 }

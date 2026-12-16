@@ -172,13 +172,13 @@ func TestGpmMetricsHelper(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].NvmlReturn != ErrNotSupported || got[1].NvmlReturn != Success || got[1].Value != 43.5 {
 		t.Fatalf("metrics = %+v, %v", got, err)
 	}
-	for _, ids := range [][]GpmMetricId{nil, make([]GpmMetricId, 334), {-1}, {0}} {
+	for _, ids := range [][]GpmMetricId{nil, {-1}, {0}} {
 		_, err := gpmMetrics(0, 0, ids, func(*GpmMetricsGetParams) error { t.Fatal("called on invalid/empty request"); return nil })
 		if (err != nil) != (len(ids) > 0) {
 			t.Fatalf("error = %v", err)
 		}
 	}
-	for _, n := range []uint32{0, 2, 334} {
+	for _, n := range []uint32{0, 2, 1 << 30} {
 		_, err := gpmMetrics(11, 13, []GpmMetricId{1}, func(info *GpmMetricsGetParams) error { info.NumMetrics = n; return nil })
 		if err == nil {
 			t.Fatalf("accepted changed count %d", n)
@@ -281,6 +281,39 @@ func TestGpmMetricsPartialReply(t *testing.T) {
 	for i, want := range []Result{ErrUnknown, Success, ErrNoPermission} {
 		if got[i].MetricId != uint32(ids[i]) || got[i].NvmlReturn != want || got[i].Value != 0 {
 			t.Errorf("metric %d = %+v, want status %v and zero payload", ids[i], got[i], want)
+		}
+	}
+}
+
+func TestGpmMetricsResponseIdentity(t *testing.T) {
+	ids := []GpmMetricId{GpmMetricSmOccupancy, GpmMetricSmUtil}
+	got, err := gpmMetrics(1, 2, ids, func(p *GpmMetricsGetParams) error {
+		p.Metrics[0].MetricId = uint32(ids[1])
+		p.Metrics[0].NvmlReturn = Success
+		return nil
+	})
+	if err == nil || got != nil {
+		t.Fatal("accepted the wrong metric ID")
+	}
+}
+
+func TestGpmMetricsCapacity(t *testing.T) {
+	const capacity = len(GpmMetricsGetParams{}.Metrics)
+	ids := make([]GpmMetricId, capacity+1)
+	for i := range ids {
+		ids[i] = GpmMetricSmUtil
+	}
+	for _, n := range []int{capacity, capacity + 1} {
+		called := false
+		got, err := gpmMetrics(1, 2, ids[:n], func(p *GpmMetricsGetParams) error {
+			called = true
+			if p.NumMetrics != uint32(capacity) {
+				t.Errorf("requested %d metrics, want %d", p.NumMetrics, capacity)
+			}
+			return nil
+		})
+		if n == capacity && (err != nil || !called || len(got) != capacity) || n > capacity && (err == nil || called || got != nil) {
+			t.Errorf("n=%d: called=%t returned=%d err=%v", n, called, len(got), err)
 		}
 	}
 }

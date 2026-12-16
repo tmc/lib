@@ -9,6 +9,9 @@ import (
 )
 
 type gpmSampler struct {
+	// Keep the request separate from driver-written results. Even a
+	// failed query can modify the metric IDs in params.
+	ids      [len(nvml.GpmMetricsGetParams{}.Metrics)]uint32
 	params   nvml.GpmMetricsGetParams
 	capture  func(nvml.GpmSample) error
 	measure  func(*nvml.GpmMetricsGetParams) error
@@ -58,7 +61,7 @@ func newGPMSampler(d nvml.Device, migID *uint32) (*gpmSampler, error) {
 }
 
 func (g *gpmSampler) add(id nvml.GpmMetricId) {
-	g.params.Metrics[g.params.NumMetrics].MetricId = uint32(id)
+	g.ids[g.params.NumMetrics] = uint32(id)
 	g.params.NumMetrics++
 }
 
@@ -81,7 +84,7 @@ func (g *gpmSampler) sample(now time.Time) ([]nvml.GpmMetric, error) {
 	// when the previous sample was never consumed.
 	count := g.params.NumMetrics
 	for i := range count {
-		g.params.Metrics[i] = nvml.GpmMetric{MetricId: g.params.Metrics[i].MetricId, NvmlReturn: nvml.ErrUnknown}
+		g.params.Metrics[i] = nvml.GpmMetric{MetricId: g.ids[i], NvmlReturn: nvml.ErrUnknown}
 	}
 	err := g.measure(&g.params)
 	if g.params.NumMetrics != count && err == nil {
@@ -90,6 +93,11 @@ func (g *gpmSampler) sample(now time.Time) ([]nvml.GpmMetric, error) {
 	g.params.NumMetrics = count
 	if err != nil {
 		return nil, err
+	}
+	for i, id := range g.ids[:count] {
+		if got := g.params.Metrics[i].MetricId; got != id {
+			return nil, fmt.Errorf("gpm returned metric %d at index %d, want %d", got, i, id)
+		}
 	}
 	g.params.Sample1, g.params.Sample2 = g.params.Sample2, g.params.Sample1
 	g.previous = now
@@ -103,7 +111,7 @@ func (g *gpmSampler) discardUnsupported() {
 		if metric.NvmlReturn == nvml.ErrNotSupported || metric.NvmlReturn == nvml.ErrFunctionNotFound {
 			continue
 		}
-		g.params.Metrics[n] = nvml.GpmMetric{MetricId: metric.MetricId}
+		g.ids[n] = metric.MetricId
 		n++
 	}
 	g.params.NumMetrics = uint32(n)

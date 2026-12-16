@@ -131,3 +131,32 @@ func TestGPMSamplerPartialReply(t *testing.T) {
 		}
 	}
 }
+
+func TestGPMSamplerResponseIdentity(t *testing.T) {
+	g := &gpmSampler{capture: func(nvml.GpmSample) error { return nil }}
+	g.add(nvml.GpmMetricSmUtil)
+	start := time.Unix(1, 0)
+	if _, err := g.sample(start); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		g.measure = func(p *nvml.GpmMetricsGetParams) error {
+			m := &p.Metrics[0]
+			if m.MetricId != uint32(nvml.GpmMetricSmUtil) {
+				t.Errorf("call %d reused ID %d", i, m.MetricId)
+			}
+			if i != 2 {
+				m.MetricId = uint32(nvml.GpmMetricSmOccupancy)
+			}
+			if i == 0 {
+				return nvml.ErrUnknown
+			}
+			m.NvmlReturn = nvml.Success
+			return nil
+		}
+		got, err := g.sample(start.Add(time.Duration(i+1) * time.Second))
+		if i != 2 && (err == nil || got != nil) || i == 2 && (err != nil || len(got) != 1) {
+			t.Errorf("call %d returned %d metrics, err=%v", i, len(got), err)
+		}
+	}
+}
