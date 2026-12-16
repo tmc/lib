@@ -58,7 +58,7 @@ func (c *extCounters) read(hd nvml.Device, d *device, now time.Time) {
 		}
 	}
 	var held [numReasons]opt[uint64]
-	if err := hd.FieldValues(int32(len(v)), &v[0]); err == nil {
+	if err := readFields(v, hd.FieldValues); err == nil {
 		j := 0
 		for i, r := range reasons {
 			if r.field == 0 {

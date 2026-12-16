@@ -273,6 +273,18 @@ func (c *errorCount) update(v uint64) {
 	}
 }
 
+// readFields marks untouched output explicitly. Zero is success, and
+// some drivers skip NVLink fields marked unsupported on input.
+func readFields(v []nvml.FieldValue, call func(int32, *nvml.FieldValue) error) error {
+	if len(v) == 0 {
+		return nil
+	}
+	for i, f := range v {
+		v[i] = nvml.FieldValue{FieldId: f.FieldId, ScopeId: f.ScopeId, NvmlReturn: nvml.ErrUnknown}
+	}
+	return call(int32(len(v)), &v[0])
+}
+
 // read follows nvlink_refresh_cached_info. In one call it reads the
 // data counters summed over all links, each of the first links links'
 // CRC error counters, and the ECC error counter, and returns the data
@@ -289,31 +301,24 @@ func (c *nvlinkCounters) read(hd nvml.Device, links uint32, now time.Time) (opt[
 			nvml.FieldValue{FieldId: nvml.FieldDevNvlinkCrcDataErrorCountTotal, ScopeId: link})
 	}
 	v = append(v, nvml.FieldValue{FieldId: nvml.FieldDevNvlinkEccDataErrorCountTotal, ScopeId: 0})
-	if err := hd.FieldValues(int32(len(v)), &v[0]); err != nil {
+	if err := readFields(v, hd.FieldValues); err != nil {
 		v = nil
 	}
 	return c.update(v, links, now)
 }
 
 // update takes the values read by read, or none if the read failed.
-// As in nvtop, a failed data counter read keeps the counters but not
-// their time, and an error count is shown only once every active link
-// has answered.
+// Keep the error counters across gaps. A combined rate requires two
+// consecutive samples with both directions present.
 func (c *nvlinkCounters) update(v []nvml.FieldValue, links uint32, now time.Time) (opt[uint64], opt[nvlinkErrors]) {
 	ok := func(i int) bool { return i < len(v) && v[i].NvmlReturn == nvml.Success }
 	var rate opt[uint64]
-	if ok(0) || ok(1) {
-		cur := nvlinkSample{at: now}
-		if ok(0) {
-			cur.tx = v[0].Value.Uint64()
-		}
-		if ok(1) {
-			cur.rx = v[1].Value.Uint64()
-		}
+	if ok(0) && ok(1) {
+		cur := nvlinkSample{tx: v[0].Value.Uint64(), rx: v[1].Value.Uint64(), at: now}
 		rate = nvlinkRate(c.last, cur)
 		c.last = cur
 	} else {
-		c.last.at = now
+		c.last = nvlinkSample{}
 	}
 	if len(v) > 0 {
 		var sum [2]uint64

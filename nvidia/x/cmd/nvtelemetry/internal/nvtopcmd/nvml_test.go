@@ -86,7 +86,8 @@ func TestNVLinkCountersUpdate(t *testing.T) {
 		{fields(300, 400, -1, 1, 9, 9, 52), some[uint64](200), some(nvlinkErrors{flit: 3, crc: 8, ecc: 2})},
 		// A failed read keeps the counts but restarts the rate.
 		{nil, opt[uint64]{}, some(nvlinkErrors{flit: 3, crc: 8, ecc: 2})},
-		{fields(500, 400, 6, 1, 7, 2, 50), some[uint64](200), some(nvlinkErrors{flit: 3, crc: 1})},
+		{fields(500, 400, 6, 1, 7, 2, 50), opt[uint64]{}, some(nvlinkErrors{flit: 3, crc: 1})},
+		{fields(600, 500, 6, 1, 7, 2, 50), some[uint64](200), some(nvlinkErrors{flit: 3, crc: 1})},
 	}
 	var c nvlinkCounters
 	for i, st := range steps {
@@ -99,5 +100,50 @@ func TestNVLinkCountersUpdate(t *testing.T) {
 	c = nvlinkCounters{}
 	if _, errs := c.update(fields(1, 1, -1, -1, -1, -1, -1), 2, t0); errs != none {
 		t.Errorf("no error counters: errs = %+v, want none", errs)
+	}
+}
+
+func TestNVLinkPartialRate(t *testing.T) {
+	now := time.Unix(100, 0)
+	var c nvlinkCounters
+	for i, tc := range []struct {
+		tx, rx int64
+		want   opt[uint64]
+	}{
+		{-1, -1, opt[uint64]{}},
+		{100, 300, opt[uint64]{}},
+		{110, 320, some[uint64](30)},
+		{120, -1, opt[uint64]{}},
+		{130, 360, opt[uint64]{}},
+		{140, 380, some[uint64](30)},
+		{-1, 400, opt[uint64]{}},
+		{160, 420, opt[uint64]{}},
+		{160, 420, some[uint64](0)},
+	} {
+		rate, _ := c.update(fields(tc.tx, tc.rx), 1, now)
+		if rate != tc.want {
+			t.Errorf("step %d: rate = %+v, want %+v", i, rate, tc.want)
+		}
+		now = now.Add(time.Second)
+	}
+}
+
+func TestReadFields(t *testing.T) {
+	v := []nvml.FieldValue{
+		{FieldId: nvml.FieldDevNvlinkThroughputDataTx, ScopeId: ^uint32(0)},
+		{FieldId: nvml.FieldDevClocksEventReasonSwPowerCap},
+	}
+	v[1].Value.Data[0] = 1234
+	err := readFields(v, func(n int32, p *nvml.FieldValue) error {
+		if n != 2 || p != &v[0] || p.FieldId != nvml.FieldDevNvlinkThroughputDataTx || p.ScopeId != ^uint32(0) {
+			t.Fatalf("bad field request %d, %+v", n, v)
+		}
+		if p.NvmlReturn != nvml.ErrNotSupported {
+			p.NvmlReturn = nvml.Success
+		}
+		return nil
+	})
+	if err != nil || v[0].NvmlReturn != nvml.Success || v[1].NvmlReturn != nvml.ErrUnknown || v[1].Value.Uint64() != 0 {
+		t.Fatalf("readFields = %+v, %v", v, err)
 	}
 }
