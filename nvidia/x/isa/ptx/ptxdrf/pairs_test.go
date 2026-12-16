@@ -182,6 +182,46 @@ $L_noinit:
 			src: strings.Replace(orderingPublish, "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];",
 				"\tmbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];", 1),
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		// fence.mbarrier_init orders only mbarrier inits for the
+		// cluster: it is no release fence.
+		{name: "relaxed_arrive_mbarrier_init_fence",
+			src: strings.Replace(orderingPublish, "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];",
+				"\tfence.mbarrier_init.release.cluster;\n\tmbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];", 1),
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		// mbarrier operands the checker cannot pin down.
+		{name: "init_count_symbolic",
+			src:  strings.Replace(orderingPublish, "mbarrier.init.shared::cta.b64 [full], 1;", "ld.param.u32 %r6, [k_src];\n\tmbarrier.init.shared::cta.b64 [full], %r6;", 1),
+			want: Unknown, unknown: "mbarrier.init: object or count unknown"},
+		{name: "init_two_threads",
+			src:  strings.Replace(orderingPublish, "\tsetp.ne.u32 %p1, %r1, 0;\n\t@%p1 bra $L_noinit;", "\tsetp.gt.u32 %p1, %r1, 1;\n\t@%p1 bra $L_noinit;", 1),
+			want: Unknown, unknown: "not one thread"},
+		{name: "wait_without_parity",
+			src:  twoThreads("", "\tmbarrier.try_wait.shared::cta.b64 %p2, [full], %rd5;\n"),
+			want: Unknown, unknown: "try_wait without .parity is not modeled"},
+		{name: "wait_parity_symbolic",
+			src:  twoThreads("", "\tld.param.u32 %r6, [k_src];\n$L_w:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p2, [full], %r6;\n\t@!%p2 bra $L_w;\n"),
+			want: Unknown, unknown: "wait parity unknown"},
+		{name: "warp_sync_mask_symbolic",
+			src:  orderingHead + "\tld.param.u32 %r6, [k_src];\n\tbar.warp.sync %r6;\n\tret;\n}\n",
+			want: Unknown, unknown: "bar.warp.sync mask unknown"},
+		// An atomic's address is its second operand.
+		{name: "atomic_other_variable",
+			src:  twoThreads("\tatom.shared.add.u32 %r2, [x], 1;\n", "\tst.shared.u32 [tile], 2;\n"),
+			want: Vacuous},
+		// st.bulk is not modeled.
+		{name: "store_bulk",
+			src:  twoThreads("\tst.bulk.weak.shared::cta [tile], 16, 0;\n", ""),
+			want: Unknown, unknown: "st.bulk"},
+		// A shared variable's address in a register is shared, for
+		// any name length.
+		{name: "register_short_name",
+			src: strings.Replace(twoThreads("\tmov.u64 %rd2, s;\n\tst.u32 [%rd2], 1;\n", "\tld.shared.u32 %r3, [s];\n"),
+				"\t.shared .align 4 .b32 x;\n", "\t.shared .align 4 .b32 x;\n\t.shared .align 4 .b32 s;\n", 1),
+			want: Racy, race: [2]string{"st.u32 [%rd2]", "ld.shared.u32 %r3, [s]"}},
+		{name: "register_long_name",
+			src: strings.Replace(twoThreads("\tmov.u64 %rd2, buffer01;\n\tst.u32 [%rd2], 1;\n", "\tld.shared.u32 %r3, [buffer01];\n"),
+				"\t.shared .align 4 .b32 x;\n", "\t.shared .align 4 .b32 x;\n\t.shared .align 4 .b32 buffer01;\n", 1),
+			want: Racy, race: [2]string{"st.u32 [%rd2]", "ld.shared.u32 %r3, [buffer01]"}},
 		// An access at an unknown address may overlap any other.
 		{name: "unknown_address",
 			src:  twoThreads("\tst.shared.u32 [x], 1;\n", unknownStore),
