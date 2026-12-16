@@ -49,7 +49,22 @@ github.com/ebitengine/purego v0.11.0, licensed under the Apache License,
 Version 2.0.
 
 ================================================================================
-4. Third-Party Test Fixtures and Submodule Notices
+4. Lachesis (Apache-2.0)
+================================================================================
+
+Files:
+  - x/isa/ptx/ptxdrf/litmus_test.go
+
+The test kernels transcribe litmus tests from Lachesis
+(https://github.com/builtin-pb/lachesis, commit
+bff6b9f7802ff73a7f4776241f99f93f0fa5f50b), changed from the litmus format
+to PTX entry kernels. Each kernel names its source file.
+
+  Copyright 2026 the Lachesis authors
+  Licensed under the Apache License, Version 2.0.
+
+================================================================================
+5. Third-Party Test Fixtures and Submodule Notices
 ================================================================================
 
 Additional third-party test fixtures and submodule notices are documented
