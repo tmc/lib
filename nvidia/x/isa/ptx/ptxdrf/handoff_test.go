@@ -476,6 +476,16 @@ func TestCheckTileHandoffValid(t *testing.T) {
 		{name: "P2_default_atom_C2", prod: strings.Replace(prodP2, "atom.relaxed.gpu.global.add.u32", "atom.global.add.u32", 1), cons: consC2, opt: mtOpt},
 		{name: "P2_volatile_store_C2", prod: strings.Replace(prodP2, "atom.relaxed.gpu.global.add.u32 %r2, [%rd2], 1;", "st.volatile.global.u32 [%rd2], 1;", 1), cons: consC2, opt: semOpt},
 		{name: "P2_C2_volatile_poll", prod: prodP2, cons: strings.Replace(consC2, "ld.relaxed.gpu.global.u32", "ld.volatile.global.u32", 1), opt: mtOpt},
+		// fence.release before the signal and fence.acquire after the
+		// poll make the same patterns as fence.acq_rel (PTX 8.8); fence
+		// with no .sem is fence.acq_rel (9.7.15.4). The litmus tests
+		// fences/mp-release-gpu-relaxed-poll-fence-acquire-gpu and
+		// fences/mp-fence-release-gpu-relaxed-flag-acquire-poll
+		// (Lachesis, program clean) use them.
+		{name: "P2_release_fence_C2", prod: strings.Replace(prodP2, "fence.acq_rel.gpu;", "fence.release.gpu;", 1), cons: consC2, opt: mtOpt},
+		{name: "P2_C2_acquire_fence", prod: prodP2, cons: strings.Replace(consC2, "fence.acq_rel.gpu;", "fence.acquire.gpu;", 1), opt: mtOpt},
+		{name: "P2_default_fence_C2_default_fence", prod: strings.Replace(prodP2, "fence.acq_rel.gpu;", "fence.gpu;", 1),
+			cons: strings.Replace(consC2, "fence.acq_rel.gpu;", "fence.gpu;", 1), opt: mtOpt},
 		{name: "P3_cudamega_C1", prod: prodP3, cons: consC1, opt: mtOpt},
 		{name: "P1_C3_all_thread_spin", prod: prodP1, cons: consC3, opt: mtOpt},
 		{name: "P1_st_release_C1_atom_acquire", prod: prodStRelease, cons: consAtomAcquire, opt: mtOpt},
@@ -959,6 +969,12 @@ L_after:
 			cons: strings.Replace(consC2, "ld.relaxed.gpu.global.u32", "ld.relaxed.cta.global.u32", 1)},
 		{name: "M4_cons_volatile_poll_cta_fence", prod: prodP2, opt: mtOpt, wantKind: ptxdrf.FindingUnderscopedSync,
 			cons: strings.NewReplacer("ld.relaxed.gpu.global.u32", "ld.volatile.global.u32", "fence.acq_rel.gpu;", "fence.acq_rel.cta;").Replace(consC2)},
+		// An acquire fence releases nothing, and a release fence
+		// acquires nothing.
+		{name: "M1_prod_acquire_fence", cons: consC2, opt: mtOpt, wantKind: ptxdrf.FindingMissingRelease,
+			prod: strings.Replace(prodP2, "fence.acq_rel.gpu;", "fence.acquire.gpu;", 1)},
+		{name: "M4_cons_release_fence", prod: prodP2, opt: mtOpt, wantKind: ptxdrf.FindingWeakConsumerPoll,
+			cons: strings.Replace(consC2, "fence.acq_rel.gpu;", "fence.release.gpu;", 1)},
 		{name: "M5_prod_store_after_signal", prod: m5StoreAfterSignal, cons: consC1, opt: mtOpt, wantKind: ptxdrf.FindingStoreAfterSignal},
 		{name: "M6_cons_load_before_acquire", prod: prodP1, cons: m6LoadBeforeAcquire, opt: mtOpt, wantKind: ptxdrf.FindingLoadBeforeAcquire},
 		{name: "M6_cons_single_lane_hoisted_load", prod: prodP1, cons: m6SingleLaneHoistedLoad, opt: mtOpt, wantKind: ptxdrf.FindingLoadBeforeAcquire},

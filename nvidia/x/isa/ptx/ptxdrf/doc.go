@@ -276,6 +276,16 @@
 //     TestCheckTileHandoffValid/P2_C2_volatile_poll;
 //     TestCheckTileHandoffMutations/M4_cons_volatile_poll,
 //     M4_cons_weak_poll_fence, M2_cons_cta_poll_gpu_fence.
+//   - Fences: a release fence is fence.release, fence.acq_rel (also
+//     fence with no .sem), fence.sc or membar; an acquire fence is
+//     fence.acquire, fence.acq_rel, fence.sc or membar (9.7.15.4).
+//     Equal. Fixed: only fence.acq_rel and fence.sc counted.
+//     TestCheckTileHandoffValid/P2_release_fence_C2,
+//     P2_C2_acquire_fence, P2_default_fence_C2_default_fence;
+//     TestCheckTileHandoffMutations/M1_prod_acquire_fence,
+//     M4_cons_release_fence. Without SemParam, a plain relaxed store
+//     is not inferred as the signal, so a fence.release then
+//     st.relaxed producer reports no signal: stricter.
 //   - A CTA barrier gathers the producer's stores before the signal and
 //     broadcasts the consumer's acquire to its other threads (9.7.15.1,
 //     8.9.5). Equal. Holds. TestCheckTileHandoffMutations/M3_*.

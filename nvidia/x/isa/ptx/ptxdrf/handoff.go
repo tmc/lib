@@ -369,16 +369,24 @@ func strongScope(in *ptxast.Instr) (MemScope, bool) {
 func isOrderFence(in *ptxast.Instr) (MemSem, MemScope, bool) {
 	switch in.Mnemonic {
 	case "membar":
-		_, sem, scope := parseMemOp(in)
-		return sem, scope, scope != ScopeNone
+		// membar is fence.sc (PTX 9.7.15.4).
+		_, _, scope := parseMemOp(in)
+		return SemSC, scope, scope != ScopeNone
 	case "fence":
 		if in.HasMod("proxy") || in.HasMod("mbarrier_init") {
 			return SemWeak, ScopeNone, false
 		}
-		_, sem, scope := parseMemOp(in)
-		if sem == SemAcqRel || sem == SemSC {
-			return sem, scope, true
+		for _, m := range in.Mods {
+			if strings.HasPrefix(m, "sync_restrict") {
+				return SemWeak, ScopeNone, false
+			}
 		}
+		_, sem, scope := parseMemOp(in)
+		if sem == SemWeak {
+			// fence with no .sem is fence.acq_rel (PTX 9.7.15.4).
+			sem = SemAcqRel
+		}
+		return sem, scope, scope != ScopeNone
 	}
 	return SemWeak, ScopeNone, false
 }
@@ -1127,7 +1135,7 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 	ctaBar := make([]bool, n)
 	asyncProxyFence := make([]bool, n)
 	for i, in := range ic.ins {
-		if _, scope, ok := isOrderFence(in); ok {
+		if sem, scope, ok := isOrderFence(in); ok && isReleaseSem(sem) {
 			anyRelFence[i] = true
 			if scope >= minScope {
 				validRelFence[i] = true
@@ -1355,7 +1363,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 	anyAcqFence := make([]bool, n)
 	ctaBar := make([]bool, n)
 	for i, in := range ic.ins {
-		if _, scope, ok := isOrderFence(in); ok {
+		if sem, scope, ok := isOrderFence(in); ok && isAcquireSem(sem) {
 			anyAcqFence[i] = true
 			if scope >= minScope {
 				validAcqFence[i] = true
