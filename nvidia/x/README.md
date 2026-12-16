@@ -37,6 +37,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cuda/lock](cuda/lock/) | Package lock provides cooperative host-wide and per-device GPU lock leasing and host-side device allocation leak tracking. |
 | [cuda/mmap](cuda/mmap/) | Package mmap provides read-only memory-mapped host weight files with CUDA host-memory registration, multi-backend bulk file-to-device loading, and chunked hardware/host tensor decompression. |
 | [cuda/nvtx](cuda/nvtx/) | Package nvtx provides a pure-Go, zero-cgo implementation of NVIDIA Tools Extension (NVTX v3). |
+| [cuda/paritytest](cuda/paritytest/) | Package paritytest provides a single-buffer A/B kernel parity, N-run bit-identical repeatability, and 128-row tail-slack canary harness emitting hash-bound [github.com/tmc/lib/nvidia/x/obs/cudaprof/parity.Receipt] values. |
 | [cuda/vmmarena](cuda/vmmarena/) | Package vmmarena provides a per-allocation-handle CUDA Virtual Memory Management (VMM) bump arena, allocation boundary discovery, and segment-bounded memory region coalescing for GPU weight transfers. |
 | [cuda/weightipc](cuda/weightipc/) | Package weightipc shares resident GPU model weights across processes using CUDA Virtual Memory Management (VMM) POSIX file descriptors over AF_UNIX sockets (SCM_RIGHTS) or legacy cudaIpcMemHandle handles. |
 | [fabric/ncclx](fabric/ncclx/) | Package ncclx provides NCCL 2.31 device-API resources, GIN and symmetric window tables, structured Inspector log/OTLP/stall decoding, cross-rank collective joins, RAS JSON/text diagnostics, host-oracle collective verification, multi-rank collective transports and rank groups, and MoonEP NVLink symmetric expert-parallel buffers, without nvcc or cgo. |
@@ -101,6 +102,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/moe](nn/moe/) | Package moe provides Mixture-of-Experts routing, token permutation, grouped GEMM epilogues, NVFP4 expert weight streaming, Engram memory lookup, and Two-Batch Overlap (TBO) expert-parallel kernels. |
 | [nn/moe/ep](nn/moe/ep/) | Package ep implements a single-host and loopback Mixture-of-Experts (MoE) expert-parallel router with rank-deduped all-to-all dispatch and combine, capacity-factor overflow policies, and live Expert Parallelism Load Balancer (EPLB) weight shuffling. |
 | [nn/moe/mxfp8gemm](nn/moe/mxfp8gemm/) | Package mxfp8gemm multiplies MXFP8 matrices group by group, as a mixture-of-experts layer does, on the tensor cores of sm_100a and sm_103a: each group of rows of x, the tokens routed to one expert, by that expert's weights. |
+| [nn/parity](nn/parity/) | Package parity provides offline numerical comparison, bisection, router boundary verification, quantization bin-flip simulation, and hash-bound receipt emission for tensor and logit dumps. |
 | [nn/quant](nn/quant/) | Package quant provides block-scaled quantization formats, weight prepacking, and fused normalization/activation quantization CUDA kernels (Q4_0, Q8_0, Q8_1, OCP FP8 E4M3FN, MXFP8, MXFP4, NVFP4 E2M1, UE8M0, Q2_K, IQ2_XXS, U2). |
 | [nn/quant/calibrate](nn/quant/calibrate/) | Package calibrate implements post-training NVFP4 and INT4 weight and activation calibration, NVIDIA ModelOpt safetensors export, exact float64 teacher-forced perplexity and KL-divergence evaluation, and VRAM/latency reporting. |
 | [nn/ref](nn/ref/) | Package ref provides CPU float64 reference oracles, graph interpreters, differential trace accumulators, and numerical parity verifiers for neural network and tensor kernels under nvidia/x/nn and nvidia/x/ir. |
@@ -157,6 +159,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag/smtopology](obs/diag/smtopology/) | Package smtopology probes streaming multiprocessor cluster and cache topology on NVIDIA GPUs. |
 | [obs/diag/streamread](obs/diag/streamread/) | Package streamread measures sustained device global-memory read bandwidth across configurable streaming access patterns. |
 | [obs/diag/syncprobe](obs/diag/syncprobe/) | Package syncprobe measures device, stream, and event synchronization latency. |
+| [obs/expguard](obs/expguard/) | Package expguard provides guarded GPU experiment execution, synchronous tick-0 telemetry priming, fail-closed ABBA paired statistical qualification, and fresh-process repeatability bounds. |
 | [obs/iket](obs/iket/) | Package iket provides intra-kernel execution tracing (IKET), device ring buffers, CUDA phase markers, and GPU flight-recorder bundles. |
 | [obs/iket/ikettrace](obs/iket/ikettrace/) | Package ikettrace implements the core in-kernel event trace and phase analysis layer. |
 | [obs/iket/ring](obs/iket/ring/) | Package ring decodes device-side in-kernel %globaltimer event ring buffers. |

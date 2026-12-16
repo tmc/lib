@@ -356,6 +356,15 @@ func TestTopologyChecks(t *testing.T) {
 		}
 	})
 
+	t.Run("allowed_spec_cross_domain_parity_pair", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "nn", "parity", "doc.go"), "// Package parity compares tensor and router dumps.\n"+xBanner+"package parity\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "cudaprof", "parity", "doc.go"), "// Package parity renders parity-mode profile verdicts.\n"+xBanner+"package parity\n")
+		if err := checkTopology(repo, cfg); err != nil {
+			t.Fatalf("expected [nn/parity, obs/cudaprof/parity] pair to be allowed, got: %v", err)
+		}
+	})
+
 	t.Run("missing_compatibility_exemption", func(t *testing.T) {
 		repo, cfg := makeCleanFixture(t)
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "host", "missingbanner", "doc.go"), "// Package missingbanner forgets the exemption.\npackage missingbanner\n")

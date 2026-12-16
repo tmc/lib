@@ -62,7 +62,12 @@ var commandOnlyRequires = map[string]bool{
 func main() {
 	root := flag.String("root", "x", "package directory")
 	check := flag.Bool("check", false, "check the README and topology invariants without writing")
+	write := flag.Bool("write", false, "write the README inventory (default when -check is false)")
 	flag.Parse()
+	if *check && *write {
+		fmt.Fprintln(os.Stderr, "xinventory: -check and -write are mutually exclusive")
+		os.Exit(2)
+	}
 	if err := run(*root, *check); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -394,11 +399,16 @@ func checkDuplicateBasenames(nvidiaDir string) error {
 	return nil
 }
 
-// isAllowedSpecCrossDomainPair reports whether got names both graph packages.
+// isAllowedSpecCrossDomainPair reports whether got is an intentional
+// cross-domain pair ([nvidia/x/cuda/graph, nvidia/x/ir/graph] or
+// [nvidia/x/nn/parity, nvidia/x/obs/cudaprof/parity]).
 func isAllowedSpecCrossDomainPair(got []string) bool {
 	return slices.Equal(got, []string{
 		"github.com/tmc/lib/nvidia/x/cuda/graph",
 		"github.com/tmc/lib/nvidia/x/ir/graph",
+	}) || slices.Equal(got, []string{
+		"github.com/tmc/lib/nvidia/x/nn/parity",
+		"github.com/tmc/lib/nvidia/x/obs/cudaprof/parity",
 	})
 }
 
