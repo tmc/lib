@@ -322,7 +322,7 @@ func (p *prog) bulk(w *world, g *group, in *ptxast.Instr, run []int) error {
 		if !ok {
 			return p.abort(g.pc, "wait_group count unknown")
 		}
-		w.emit(g, event{kind: evWaitGroup, pc: g.pc, line: in.Line, members: run, group: int(n)})
+		w.emit(g, event{kind: evWaitGroup, pc: g.pc, line: in.Line, members: run, group: int(n), read: in.HasMod("read")})
 		return nil
 	case in.HasMod("prefetch"):
 		return nil

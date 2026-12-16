@@ -85,7 +85,13 @@ func TestCheck(t *testing.T) {
 		{name: "unordered", file: wellsync + "unordered.ptx", want: Unknown, zero: true},
 
 		// Generic writes stored by a bulk copy, then reused.
-		{name: "store_tile", file: "testdata/storetile.ptx", want: Proved},
+		// wait_group.read orders the copy's source reads before the
+		// reuse, but read literally it carries no proxy fence (rule 5).
+		{name: "store_tile", file: "testdata/storetile.ptx", want: Racy, race: [2]int{30, 35}},
+		{name: "store_tile_fence_after_wait", file: "testdata/storetile.ptx",
+			edit: replace("\tcp.async.bulk.wait_group.read 0;", "\tcp.async.bulk.wait_group.read 0; fence.proxy.async.shared::cta;"), want: Proved},
+		{name: "store_tile_full_wait", file: "testdata/storetile.ptx",
+			edit: replace("wait_group.read 0;", "wait_group 0;"), want: Proved},
 		{name: "store_tile_no_fence", file: "testdata/storetile.ptx", edit: blank("fence.proxy"), want: Racy, race: [2]int{25, 30}},
 		{name: "store_tile_no_wait", file: "testdata/storetile.ptx", edit: blank("wait_group"), want: Racy, race: [2]int{30, 35}},
 	}

@@ -104,7 +104,8 @@ $T32:
 		race: [2]string{"bulk_group [%rd2]", "{%r1, %r1, %r1, %r1}"},
 	},
 	{
-		// Our control: the issuer waits for the reads and joins the
+		// Our control: the issuer waits for the reads, fences the
+		// proxies (rule 5: wait_group.read alone does not) and joins the
 		// barrier before the sibling overwrites the stage.
 		name:   "exit_issuer_pending_bulk_store_control",
 		file:   "async/exit-issuer-pending-bulk-store-read-before-sibling-overwrite.litmus (control)",
@@ -118,6 +119,7 @@ $T0:
 	cp.async.bulk.global.shared::cta.bulk_group [%rd2], [stage], 16;
 	cp.async.bulk.commit_group;
 	cp.async.bulk.wait_group.read 0;
+	fence.proxy.async.shared::cta;
 	barrier.sync 0;
 	exit;
 $T32:

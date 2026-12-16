@@ -3,6 +3,7 @@ package ptxdrf
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -209,9 +210,15 @@ func (o *order) fences() map[int][]int {
 // fenceMissing checks the proxy rule for a happens-before ordered pair:
 // a generic-proxy access followed by a conflicting async-proxy access
 // needs a proxy fence by the generic access's thread, after the access
-// and ordered before the async access. An async write followed by a
-// generic access needs none: the observed completion orders it.
+// and ordered before the async access. An async access followed by a
+// generic one needs none when a full completion orders them, since a
+// completion carries an implicit proxy fence; a bulk copy's source read
+// completed only by wait_group.read needs a proxy fence by the issuing
+// thread after that wait.
 func (o *order) fenceMissing(a, b *rec, fences map[int][]int) string {
+	if a.async && o.ev[a.ev].kind == evBulkRead && !b.async {
+		return o.readFenceMissing(a, b, fences)
+	}
 	if a.async || !b.async {
 		return ""
 	}
@@ -259,4 +266,70 @@ func (o *order) addrText(a, b *rec) string {
 		return fmt.Sprintf("%s + %d or %s + %d", a.key, a.lo, b.key, b.lo)
 	}
 	return fmt.Sprintf("%s + %d", a.key, lo)
+}
+
+// readFenceMissing checks a bulk copy's source read a against a later
+// generic write b. The read is ordered before b through a wait_group of
+// the issuing thread that completes its group. A full wait carries the
+// implicit proxy fence of a completion (PTX 9.7.10.28.1.2); a
+// wait_group.read waits only for the source reads (9.7.10.28.6.2), so
+// read literally it needs a fence.proxy.async after it (8.6).
+func (o *order) readFenceMissing(a, b *rec, fences map[int][]int) string {
+	t := o.agThr[a.thr-o.p.n]
+	c := o.clockAt(b)
+	// before reports whether the issuer's event at depth d happens
+	// before b: in program order when b is the issuer's own.
+	before := func(d int) bool {
+		if b.thr == t {
+			return d < o.ev[b.ev].depth
+		}
+		return c[t] >= int32(d)
+	}
+	readLine := 0
+	for _, w := range o.completions(a) {
+		we := &o.ev[w]
+		if !before(we.depth) {
+			continue
+		}
+		if !we.read {
+			return ""
+		}
+		for _, d := range fences[t] {
+			if d > we.depth && before(d) {
+				return ""
+			}
+		}
+		readLine = we.line
+	}
+	if readLine == 0 {
+		return ""
+	}
+	return fmt.Sprintf("no fence.proxy.async by thread %d after its cp.async.bulk.wait_group.read at line %d that happens before the generic write at line %d (%s)",
+		t, readLine, o.ev[b.ev].line, o.who(b))
+}
+
+// completions returns the wait_group events of a bulk read's issuing
+// thread that complete the read's group.
+func (o *order) completions(a *rec) []int {
+	t := o.agThr[a.thr-o.p.n]
+	var ws []int
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind != evWaitGroup || !o.alive[i] || !slices.Contains(e.members, t) {
+			continue
+		}
+		seen := 0
+		for j := e.prev; j >= 0; j = o.ev[j].prev {
+			f := &o.ev[j]
+			if f.kind == evCommit {
+				seen++
+				continue
+			}
+			if j == a.ev && seen > e.group {
+				ws = append(ws, i)
+				break
+			}
+		}
+	}
+	return ws
 }

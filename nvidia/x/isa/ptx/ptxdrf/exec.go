@@ -226,7 +226,8 @@ type event struct {
 	count  int64
 	tx     int64
 	parity []int64
-	group  int // bulk-group count for evWaitGroup
+	group  int  // bulk-group count for evWaitGroup
+	read   bool // evWaitGroup is wait_group.read
 	// relaxed marks an mbarrier update or wait that orders no memory:
 	// .relaxed, or a standalone expect_tx, which PTX allows only as
 	// .relaxed. A relaxed wait still observes its phase, so it still

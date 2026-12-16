@@ -73,7 +73,11 @@
 //     are assumed to match the expect_tx of the issuing thread.
 //  5. cp.async.bulk from shared memory (bulk_group): the copy's reads
 //     happen before the issuing thread's cp.async.bulk.wait_group that
-//     completes its group.
+//     completes its group. A full wait_group carries a completion's
+//     implicit proxy fence; a wait_group.read waits only for the reads,
+//     so a later generic write to the source needs a fence.proxy.async
+//     by the issuing thread after the wait that happens before the
+//     write.
 //  6. Proxies: a generic-proxy access followed by a conflicting
 //     async-proxy access needs a fence.proxy.async by the thread of the
 //     generic access, after it, that happens before the async access.
@@ -145,11 +149,16 @@
 //     TestCheckOrdering/carry_store_after_arrive.
 //   - Rule 4, a tensor copy's bytes equal the issuer's expect_tx. An
 //     assumption; open. No test.
-//   - Rule 5, a bulk store's reads complete at the issuer's wait_group,
-//     .read included (9.7.10.28.6.2). Looser than the literal text, which
-//     may need a proxy fence before a generic overwrite after
-//     wait_group.read; Lachesis records the reading as disputed (D-RDF).
-//     Open. TestCheck/store_tile, store_tile_no_wait.
+//   - Rule 5, a bulk store's reads complete at the issuer's wait_group
+//     (9.7.10.28.6.2); after wait_group.read a generic write to the
+//     source needs the issuer's fence.proxy.async (9.7.10.28.1.2, 8.6).
+//     Stricter than the disputed reading (Lachesis D-RDF) that takes the
+//     .read completion as the proxy crossing, and stricter than PTX in
+//     requiring the issuer's fence. Fixed: wait_group.read was a
+//     crossing. TestCheckOrdering/store_read_wait_overwrite,
+//     store_read_wait_sibling_overwrite, store_read_wait_fence_overwrite,
+//     store_fence_before_read_wait_overwrite, store_full_wait_overwrite;
+//     TestCheck/store_tile, store_tile_fence_after_wait.
 //   - Rule 6, a generic write before an async access needs the writer's
 //     fence.proxy.async (8.6). Stricter: PTX lets a proxy fence anywhere
 //     on the causality path compose. Holds.

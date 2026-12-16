@@ -113,6 +113,29 @@ $L_done:
 }
 `
 
+// orderingStore (Lachesis litmus async/bulk-store-wait-group-read-
+// unfenced-overwrite-races, widened to two warps): thread 0 writes tile,
+// stores it to global memory with a bulk copy and waits for the copy to
+// read it; then thread 0 and, after a barrier, thread 32 overwrite tile.
+const orderingStore = orderingHead + `
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_sibling;
+	st.shared.u32 [tile], 1;
+	fence.proxy.async.shared::cta;
+	cp.async.bulk.global.shared::cta.bulk_group [%rd5], [tile], 16;
+	cp.async.bulk.commit_group;
+	cp.async.bulk.wait_group.read 0;
+	st.shared.u32 [tile], 2;
+$L_sibling:
+	bar.sync 0;
+	setp.ne.u32 %p4, %r1, 32;
+	@%p4 bra $L_done;
+	st.shared.u32 [tile], 3;
+$L_done:
+	ret;
+}
+`
+
 func TestCheckOrdering(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -184,6 +207,23 @@ func TestCheckOrdering(t *testing.T) {
 			old:  "\tfence.proxy.async.shared::cta;\n\tmbarrier.arrive.shared::cta.b64 %rd1, [empty];",
 			new:  "\tmbarrier.arrive.shared::cta.b64 %rd1, [empty];\n\tfence.proxy.async.shared::cta;",
 			want: Racy, race: [2]string{"ld.shared.u32 %r2, [tile]", "cp.async.bulk"}},
+		// PTX 9.7.10.28.6.2: wait_group.read waits only for the source
+		// reads; the implicit proxy fence comes with a copy's completion
+		// (9.7.10.28.1.2). Read literally, a generic overwrite after
+		// wait_group.read needs a fence.proxy.async (8.6). Lachesis
+		// reads the .read completion as the crossing (D-RDF, disputed).
+		{name: "store_read_wait_overwrite", src: orderingStore,
+			want: Racy, race: [2]string{"cp.async.bulk.global", "st.shared.u32 [tile], 2"}},
+		{name: "store_read_wait_sibling_overwrite", src: orderingStore,
+			old: "\tst.shared.u32 [tile], 2;\n", new: "",
+			want: Racy, race: [2]string{"cp.async.bulk.global", "st.shared.u32 [tile], 3"}},
+		{name: "store_read_wait_fence_overwrite", src: orderingStore,
+			old: "wait_group.read 0;", new: "wait_group.read 0;\n\tfence.proxy.async.shared::cta;", want: Proved},
+		{name: "store_fence_before_read_wait_overwrite", src: orderingStore,
+			old: "\tcp.async.bulk.wait_group.read 0;", new: "\tfence.proxy.async.shared::cta;\n\tcp.async.bulk.wait_group.read 0;",
+			want: Racy, race: [2]string{"cp.async.bulk.global", "st.shared.u32 [tile], 2"}},
+		{name: "store_full_wait_overwrite", src: orderingStore,
+			old: "wait_group.read 0;", new: "wait_group 0;", want: Proved},
 		{name: "ring_no_empty_wait", src: orderingRing,
 			old: "mbarrier.try_wait.parity.shared::cta.b64 %p2, [empty], 0;", new: "",
 			want: Racy, race: [2]string{"ld.shared.u32 %r2, [tile]", "cp.async.bulk"}},
