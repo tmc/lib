@@ -135,6 +135,15 @@ func TestCheckPairs(t *testing.T) {
 		{name: "wait_group_read_1",
 			src:  twoThreads(waitGroup("cp.async.bulk.wait_group.read 1;\n\tfence.proxy.async.shared::cta;"), ""),
 			want: Racy, race: [2]string{"[%rd5+16], [tile]", "st.shared.u32 [tile], 2"}},
+		// wait_group 1 completes the first copy; the second copy's
+		// read completes only at wait_group.read 0, which needs a
+		// fence before the overwrite (rule 5).
+		{name: "wait_group_1_then_read_0",
+			src:  twoThreads(waitGroup("cp.async.bulk.wait_group 1;\n\tcp.async.bulk.wait_group.read 0;"), ""),
+			want: Racy, race: [2]string{"[%rd5+16], [tile]", "st.shared.u32 [tile], 2"}},
+		{name: "wait_group_1_then_read_0_fence",
+			src:  twoThreads(waitGroup("cp.async.bulk.wait_group 1;\n\tcp.async.bulk.wait_group.read 0;\n\tfence.proxy.async.shared::cta;"), ""),
+			want: Proved},
 		{name: "wait_group_read_0",
 			src:  twoThreads(waitGroup("cp.async.bulk.wait_group.read 0;\n\tfence.proxy.async.shared::cta;"), ""),
 			want: Proved},
