@@ -3,10 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/host/cubincheck"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
@@ -336,68 +336,20 @@ func checkAsyncWait(u *kernelUnit) {
 	}
 }
 
-// sharedWindow returns the guaranteed size and upper bound of the shared
-// address window. The deferred placement of dynamic shared memory can only
-// increase the upper bound; it cannot make extra bytes safe to access.
-func (u *kernelUnit) sharedWindow() (minBytes, maxBytes int64, ok bool) {
-	minBytes = int64(u.k.SharedBytes)
-	if u.sm >= 90 && minBytes == 0 {
-		minBytes = reservedShared
-	}
-	maxBytes = minBytes
-	if u.sm < 90 {
-		// The older targets' reserved prefix is not confirmed.
-		maxBytes += reservedShared
-	}
-	dyn, knownDyn := u.dynSmemMin()
-	if knownDyn && dyn == 0 {
-		return minBytes, maxBytes, true
-	}
-	if !knownDyn {
-		dev, ok := u.device()
-		if !ok || dev.MaxSharedMemoryOptin <= 0 {
-			return 0, 0, false
-		}
-		dyn = int64(dev.MaxSharedMemoryOptin)
-	}
-	// Dynamic shared memory starts after the static portion and may be
-	// aligned up by at most 1 KiB.
-	const align = 1024
-	maxBytes = (maxBytes + align - 1) / align * align
-	if dyn > math.MaxInt64-maxBytes {
-		return 0, 0, false
-	}
-	if knownDyn {
-		minBytes += dyn
-	}
-	return minBytes, maxBytes + dyn, true
-}
-
-// blockX returns blockDim.x when the launch fixes it, or 0, and a bound
-// on it otherwise.
-func (u *kernelUnit) blockX() (exact, bound int) {
-	switch {
-	case u.k.ReqNTID[0] > 0:
-		return u.k.ReqNTID[0], u.k.ReqNTID[0]
-	case u.opts != nil && u.opts.Spec.BlockDim[0] > 0:
-		return u.opts.Spec.BlockDim[0], u.opts.Spec.BlockDim[0]
-	case u.reach != nil && u.reach.Block[0].Known && u.reach.Block[0].Value > 0:
-		bx := int(u.reach.Block[0].Value)
-		return bx, bx
-	case u.k.MaxNTID != [3]int{}:
-		return 0, u.k.MaxNTID[0] * max(u.k.MaxNTID[1], 1) * max(u.k.MaxNTID[2], 1)
-	}
-	return 0, 0
-}
-
 func checkSharedBounds(u *kernelUnit) {
-	minBytes, maxBytes, ok := u.sharedWindow()
+	dev, _ := u.device()
+	dyn, _ := u.dynSmemMin()
+	block := u.blockDim()
+	if block[0] == 0 && u.reach != nil && u.reach.Block[0].Known {
+		block[0] = int(u.reach.Block[0].Value)
+	}
+	limit, ok := cubincheck.SharedLimit(u.k, u.sm, dyn, dev, block)
 	if !ok {
 		u.unknownf("smembounds", -1, "no shared memory limit for target sm_%d", u.sm)
 		return
 	}
-	exact, bound := u.blockX()
-	acc, err := cudasass.CheckSharedBounds(u.fn, cudasass.SharedLimit{Bytes: minBytes, MaxBytes: maxBytes, BlockX: exact, MaxBlockX: bound})
+
+	acc, err := cudasass.CheckSharedBounds(u.fn, limit)
 	if err != nil {
 		u.unknownf("smembounds", -1, "%v", err)
 		return
@@ -407,7 +359,7 @@ func checkSharedBounds(u *kernelUnit) {
 		switch a.Verdict {
 		case cudasass.SharedOutOfBounds:
 			u.errorf("smembounds", int64(a.Address), "%s by threadIdx.x=%d touches %d bytes at shared offset %#x or above, past the %#x bytes the launch has",
-				a.Opcode, a.Thread, a.Width, a.Offset, maxBytes)
+				a.Opcode, a.Thread, a.Width, a.Offset, limit.MaxBytes)
 		case cudasass.SharedUnknown:
 			undecided = append(undecided, a)
 		}

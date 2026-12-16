@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/cubincheck"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
@@ -382,7 +383,7 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 			}
 		case needSASS || mustSASS:
 			var native error
-			u.fn, native, u.sassErr = decodeKernel(data, k.Name)
+			u.fn, native, u.sassErr = cubincheck.Decode(data, k.Name)
 			if native != nil && u.sassErr == nil {
 				// A word the native decoder should know: say so, though
 				// the checks run on nvdisasm's listing.
@@ -487,28 +488,6 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 		rep.Findings = append(rep.Findings, fs...)
 	}
 	return rep, nil
-}
-
-// decodeKernel decodes one kernel of cubin natively, or else with
-// nvdisasm. When the native decoder fails for another reason than a
-// target it has no tables for, such as a word its tables do not cover,
-// and nvdisasm succeeds, native is that failure.
-func decodeKernel(cubin []byte, name string) (fn *cudasass.Function, native, err error) {
-	d, err := cudasass.DecodeCUBINFunction(cubin, name)
-	if err != nil {
-		nd, nerr := (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, name)
-		if nerr != nil {
-			return nil, nil, fmt.Errorf("decode %s: %v; %v", name, err, nerr)
-		}
-		if !errors.Is(err, cuda.ErrUnsupported) {
-			native = err
-		}
-		d = nd
-	}
-	if fn = d.Function(name); fn == nil {
-		return nil, nil, fmt.Errorf("disassembly has no function %s", name)
-	}
-	return fn, native, nil
 }
 
 func fileExists(path string) bool {

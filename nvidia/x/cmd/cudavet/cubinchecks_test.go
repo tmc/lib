@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/cubincheck"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
@@ -405,7 +406,8 @@ func TestSharedWindow(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			u := &kernelUnit{sm: tt.sm, k: elfinspect.Kernel{SharedBytes: tt.static}, opts: &cubinOptions{DynSmem: tt.dynamic}}
-			min, max, ok := u.sharedWindow()
+			limit, ok := cubincheck.SharedLimit(u.k, u.sm, u.opts.DynSmem, cudasass.DeviceProperties{}, [3]int{})
+			min, max := limit.Bytes, limit.MaxBytes
 			if !ok || min != tt.min || max != tt.max {
 				t.Fatalf("sharedWindow() = %d, %d, %t; want %d, %d, true", min, max, ok, tt.min, tt.max)
 			}
