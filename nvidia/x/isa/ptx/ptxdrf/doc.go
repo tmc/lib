@@ -9,10 +9,15 @@
 // needs Unroll of at least k. Pairs further apart, and the induction that
 // would cover every iteration count, are outside this package.
 //
-// Check reports one of three verdicts per entry:
+// Check reports one of four verdicts per entry:
 //
-//   - proved: every conflicting pair on every explored path is ordered.
-//     Report.Pairs counts the pairs; a proof over zero pairs is vacuous.
+//   - proved: every conflicting pair on every explored path is ordered,
+//     and there is at least one. Report.Pairs counts the pairs.
+//   - vacuous: nothing failed, but no conflicting pair was checked. The
+//     entry's memory accesses are global, local or const, never reached
+//     on a completed path, or in no conflicting pair; Report.Accesses
+//     and Report.Excluded count them. An entry with no CTA shape that
+//     cannot touch shared memory is vacuous without being explored.
 //   - race: a pair of accesses by different threads (or a thread and a
 //     bulk copy) touch the same byte, at least one writes, and neither
 //     happens before the other. The report names both accesses, the

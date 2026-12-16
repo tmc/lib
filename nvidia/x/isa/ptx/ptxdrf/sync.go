@@ -431,6 +431,9 @@ func (p *prog) access(w *world, g *group, in *ptxast.Instr, run, maybe []int) er
 		// A generic access through a pointer parameter is global; any
 		// other generic address may be shared.
 		if globalBase(e.addr) {
+			if p.den != nil {
+				p.den.global[in] = true
+			}
 			return nil
 		}
 		e.addr = unknownVal

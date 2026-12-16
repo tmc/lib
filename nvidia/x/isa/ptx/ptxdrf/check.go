@@ -2,6 +2,7 @@ package ptxdrf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -21,6 +22,10 @@ const (
 	// Racy means some conflicting pair is unordered on a path the
 	// checker explored.
 	Racy
+	// Vacuous means the checker found nothing to order: the entry
+	// accesses memory, but no conflicting pair of shared-memory
+	// accesses was checked. Report.Excluded says why.
+	Vacuous
 )
 
 func (v Verdict) String() string {
@@ -29,6 +34,8 @@ func (v Verdict) String() string {
 		return "proved"
 	case Racy:
 		return "race"
+	case Vacuous:
+		return "vacuous"
 	}
 	return "unknown"
 }
@@ -111,6 +118,18 @@ type Report struct {
 	Races   []Race
 	Unknown []Note
 	Dropped int // events beyond the unit: after a barrier or wait the unit does not complete
+
+	// Accesses counts the entry's memory-access instructions, and
+	// Excluded those of them that are in no checked pair, by reason.
+	Accesses int
+	Excluded []Exclusion
+}
+
+// An Exclusion counts the memory-access instructions of an entry that
+// no checked pair covers, for one reason.
+type Exclusion struct {
+	Reason string
+	Count  int
 }
 
 // Check checks each kernel entry in src, or the named ones.
@@ -130,13 +149,27 @@ func Check(src []byte, opt Options, entries ...string) ([]Report, error) {
 	return out, nil
 }
 
-func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) Report {
-	r := Report{Entry: f.Name}
+func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) (r Report) {
+	r.Entry = f.Name
+	den := newDenominator(f)
+	defer den.fill(&r)
 	p, err := newProg(m, f, opt)
 	if err != nil {
+		if errors.Is(err, errNoShape) && sharedFree(m, f, den) {
+			// Without the CTA shape nothing could be checked, but
+			// nothing here touches shared memory either.
+			for in, sp := range den.space {
+				if sp == "generic" {
+					den.global[in] = true
+				}
+			}
+			r.Verdict = Vacuous
+			return r
+		}
 		r.Unknown = append(r.Unknown, Note{Line: f.Line, Reason: err.Error()})
 		return r
 	}
+	p.den = den
 	seenNote := map[Note]bool{}
 	err = p.explore(func(w *world) {
 		r.Paths++
@@ -144,6 +177,11 @@ func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) Report {
 		o.notes = append(o.notes, w.unknown...)
 		// A path the explorer could not finish has no complete order.
 		if len(w.unknown) == 0 && o.run() {
+			for i := range o.ev {
+				if k := o.ev[i].kind; o.alive[i] && (k == evAccess || k == evCopy || k == evBulkRead) {
+					den.executed[p.ins[o.ev[i].pc]] = true
+				}
+			}
 			races, pairs := o.races()
 			r.Pairs += pairs
 			for i := range o.alive {
@@ -177,7 +215,10 @@ func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) Report {
 	switch {
 	case len(r.Races) > 0:
 		r.Verdict = Racy
-	case len(r.Unknown) == 0:
+	case len(r.Unknown) > 0:
+	case r.Pairs == 0:
+		r.Verdict = Vacuous
+	default:
 		r.Verdict = Proved
 	}
 	return r

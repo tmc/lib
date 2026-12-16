@@ -1069,6 +1069,25 @@ L_spin:
 		t.Error("expected error for missing consumer entry")
 	}
 
+	// A side with no tile access has nothing to order: vacuous, not a
+	// race and not a proof.
+	noStore := strings.Replace(combined, "st.global.f32 [%rd1], %f1;", "", 1)
+	rep, err = ptxdrf.CheckTileHandoff([]byte(noStore), nil, ptxdrf.HandoffOptions{MultiThreadProducer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Verdict != ptxdrf.Vacuous {
+		t.Errorf("no tile store: Verdict = %v, want %v; findings = %+v", rep.Verdict, ptxdrf.Vacuous, rep.Findings)
+	}
+	noStoreBadPoll := strings.Replace(noStore, "ld.acquire.gpu.global.u32", "ld.global.u32", 1)
+	rep, err = ptxdrf.CheckTileHandoff([]byte(noStoreBadPoll), nil, ptxdrf.HandoffOptions{MultiThreadProducer: true, SemParam: "sem", DataParam: "data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Verdict != ptxdrf.Racy {
+		t.Errorf("no tile store, weak poll: Verdict = %v, want %v; findings = %+v", rep.Verdict, ptxdrf.Racy, rep.Findings)
+	}
+
 	nilRep := ptxdrf.CheckTileHandoffFuncs(nil, nil, ptxdrf.HandoffOptions{})
 	if nilRep.Verdict != ptxdrf.Unknown {
 		t.Errorf("nil funcs Verdict = %v, want %v", nilRep.Verdict, ptxdrf.Unknown)

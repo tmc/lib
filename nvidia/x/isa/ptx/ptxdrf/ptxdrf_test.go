@@ -253,10 +253,10 @@ func TestCorpusNegatives(t *testing.T) {
 			why = fmt.Sprintf("%d: %s", r.Unknown[0].Line, r.Unknown[0].Reason)
 		}
 		if out != nil {
-			fmt.Fprintf(out, "%s\t%v\tpaths=%d\tpairs=%d\t%s\n", inst, r.Verdict, r.Paths, r.Pairs, why)
+			fmt.Fprintf(out, "%s\t%v\tpaths=%d\tpairs=%d\t%s\taccesses=%d\texcluded=%v\n", inst, r.Verdict, r.Paths, r.Pairs, why, r.Accesses, r.Excluded)
 		}
 	}
-	t.Logf("negatives=%d proved=%d race=%d unknown=%d", n, count[Proved], count[Racy], count[Unknown])
+	t.Logf("negatives=%d proved=%d vacuous=%d race=%d unknown=%d", n, count[Proved], count[Vacuous], count[Racy], count[Unknown])
 }
 
 func tsv(t *testing.T, path string) [][]string {

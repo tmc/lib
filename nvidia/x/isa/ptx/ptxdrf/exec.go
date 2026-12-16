@@ -1,6 +1,7 @@
 package ptxdrf
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -26,7 +27,10 @@ type prog struct {
 	opt     Options
 	memSync bool // the entry synchronizes through memory, which is not modeled
 	conds   map[string]*cond
+	den     *denominator // nil outside Check
 }
+
+var errNoShape = errors.New("no .reqntid or .maxntid and no Options.Block")
 
 func newProg(m *ptxast.Module, f *ptxast.Func, opt Options) (*prog, error) {
 	p := &prog{f: f, target: make(map[int]int), shared: make(map[string]bool), opt: opt, conds: map[string]*cond{}}
@@ -69,7 +73,7 @@ func newProg(m *ptxast.Module, f *ptxast.Func, opt Options) (*prog, error) {
 		p.n, p.dims = blockThreads(f)
 	}
 	if p.n == 0 {
-		return nil, fmt.Errorf("no .reqntid or .maxntid and no Options.Block")
+		return nil, errNoShape
 	}
 	for _, in := range p.ins {
 		if memorySync(in) {

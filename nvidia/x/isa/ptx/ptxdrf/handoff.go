@@ -149,7 +149,8 @@ type HandoffReport struct {
 
 // CheckTileHandoff verifies cross-CTA tile-semaphore happens-before ordering
 // between a producer PTX kernel and a consumer PTX kernel. If consumerPTX is
-// nil, both entries are looked up in producerPTX.
+// nil, both entries are looked up in producerPTX. The verdict is vacuous
+// when the only findings are sides with no tile access.
 func CheckTileHandoff(producerPTX, consumerPTX []byte, opt HandoffOptions) (HandoffReport, error) {
 	pm, err := ptxast.Parse(producerPTX)
 	if err != nil {
@@ -233,10 +234,15 @@ func CheckTileHandoffFuncs(producer, consumer *ptxast.Func, opt HandoffOptions) 
 		})
 	}
 
-	if len(r.Findings) == 0 {
-		r.Verdict = Proved
-	} else {
-		r.Verdict = Racy
+	r.Verdict = Proved
+	if len(r.Findings) > 0 {
+		// A side with no tile access has nothing to order.
+		r.Verdict = Vacuous
+		for _, f := range r.Findings {
+			if f.Kind != FindingNoTileAccess {
+				r.Verdict = Racy
+			}
+		}
 	}
 	return r
 }

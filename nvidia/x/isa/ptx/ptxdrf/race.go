@@ -49,6 +49,10 @@ func (o *order) races() (races []Race, pairs int) {
 			return
 		}
 		pairs++
+		if d := o.p.den; d != nil {
+			d.paired[o.p.ins[o.ev[a.ev].pc]] = true
+			d.paired[o.p.ins[o.ev[b.ev].pc]] = true
+		}
 		ab := o.before(a.ev, a.thr, b.ev, o.clockAt(b))
 		ba := o.before(b.ev, b.thr, a.ev, o.clockAt(a))
 		missing := ""
