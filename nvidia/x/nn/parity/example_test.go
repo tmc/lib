@@ -1,0 +1,59 @@
+package parity_test
+
+import (
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/nn/parity"
+	cudaprofparity "github.com/tmc/lib/nvidia/x/obs/cudaprof/parity"
+)
+
+func Example() {
+	// Row 0 carries >80% of Frobenius energy (a typical BOS outlier), while
+	// row 1 has a concentrated channel perturbation on dim 2.
+	ref := []float64{
+		100, 100, 100, 100,
+		1, 1, 1, 1,
+	}
+	cand := []float64{
+		100, 100, 100, 100,
+		1, 1, 1.2, 1,
+	}
+	rep, err := parity.CompareTensors(ref, cand, 2, 4, parity.DefaultTensorOpts())
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	fmt.Printf("outlier=%v nonbos_rel=%.2f top_dim=%d svd1=%.2f\n",
+		rep.OutlierDominated, rep.NonBOS.MaxRelRMSE, rep.TopDims[0].Dim, rep.Sigma1EnergyFrac)
+	// Output:
+	// outlier=true nonbos_rel=0.10 top_dim=2 svd1=1.00
+}
+
+func ExampleBuildTensorReceipt() {
+	ref := []float64{3.0, 1.0, 0.5, -1.0}
+	cand := []float64{3.0, 1.0, 0.5, -1.0}
+	opts := parity.DefaultTensorOpts()
+	opts.Logits = true
+	opts.TopK = 2
+	rep, err := parity.CompareTensors(ref, cand, 1, 4, opts)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	binSHA := cudaprofparity.SHA256Bytes([]byte("binary"))
+	promptSHA := cudaprofparity.SHA256Bytes([]byte("prompt"))
+	capSHA := cudaprofparity.SHA256Bytes([]byte("capture"))
+	rec, err := parity.BuildTensorReceipt(rep, parity.ReceiptMeta{
+		Binary:  binSHA,
+		Prompt:  promptSHA,
+		Capture: capSHA,
+	})
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	validated := cudaprofparity.ValidateReceipt(rec, binSHA, promptSHA, capSHA, true)
+	fmt.Printf("passed=%v agree=%d/%d\n", validated.Passed, validated.TokenAgree, validated.TokenTotal)
+	// Output:
+	// passed=true agree=1/1
+}

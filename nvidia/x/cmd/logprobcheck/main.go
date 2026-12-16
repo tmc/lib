@@ -8,6 +8,9 @@
 //	logprobcheck split3 [-prefill-threshold t] [-decode-threshold t] ref.jsonl prefill.jsonl decode.jsonl
 //	logprobcheck calibrate -o gate.json aa-ref.jsonl aa-got.jsonl [null-ref.jsonl null-got.jsonl ...]
 //	logprobcheck localize [-tol t] ref-trace.json got-trace.json
+//	logprobcheck tensor -shape R,C [-dtype f32|bf16|f16|fp8e4m3fn|q8_1] [-logits] [-receipt-out r.json] ref.bin cand.bin
+//	logprobcheck router [-experts 384] [-topk 6] [-receipt-out r.json] ref.log cand.log
+//	logprobcheck binflip -quant q8_1|fp8e4m3fn -shape R,C [-eps 1e-5] [-cand cand.bin] ref.bin
 //
 // Records are JSONL files of logprob-evidence/v0 records (package
 // github.com/tmc/lib/nvidia/x/nn/logprob); the records of two files are
@@ -41,19 +44,52 @@ import (
 )
 
 func main() {
-	pass, err := run(os.Args[1:], os.Stdout)
+	code, err := runCLI(os.Args[1:], os.Stdout)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "logprobcheck: %v\n", err)
-		os.Exit(2)
+		if code == 0 {
+			code = 2
+		}
+		os.Exit(code)
 	}
-	if !pass {
-		os.Exit(1)
+	if code != 0 {
+		os.Exit(code)
 	}
 }
 
-var errUsage = errors.New("usage: logprobcheck rescore|zerodiff|firstdiv|split3|calibrate|power|localize [flags] files...")
+var errUsage = errors.New("usage: logprobcheck rescore|zerodiff|firstdiv|split3|calibrate|power|localize|tensor|router|binflip [flags] files...")
 
 func run(args []string, stdout io.Writer) (bool, error) {
+	code, err := runCLI(args, stdout)
+	if err != nil {
+		return false, err
+	}
+	return code == 0, nil
+}
+
+func runCLI(args []string, stdout io.Writer) (int, error) {
+	if len(args) == 0 {
+		return 2, errUsage
+	}
+	switch args[0] {
+	case "tensor":
+		return runTensorCmd(args[1:], stdout)
+	case "router":
+		return runRouterCmd(args[1:], stdout)
+	case "binflip":
+		return runBinFlipCmd(args[1:], stdout)
+	}
+	pass, err := runLogprob(args, stdout)
+	if err != nil {
+		return 2, err
+	}
+	if !pass {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func runLogprob(args []string, stdout io.Writer) (bool, error) {
 	if len(args) == 0 {
 		return false, errUsage
 	}

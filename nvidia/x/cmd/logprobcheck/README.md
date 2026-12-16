@@ -34,8 +34,12 @@ forward pass. Nothing is regenerated.
     logprobcheck calibrate -o gate.json aa-ref.jsonl aa-got.jsonl null1-ref.jsonl null1-got.jsonl ...
     logprobcheck rescore -gate gate.json ref.jsonl recorded.jsonl
     logprobcheck localize ref-trace.json got-trace.json
+    logprobcheck tensor -shape 44,129280 -logits -receipt-out r.json ref.f32 cand.f32
+    logprobcheck router -experts 384 -topk 6 -receipt-out r.json ref.log cand.log
+    logprobcheck binflip -quant fp8e4m3fn -shape 1919,512 -eps 1e-5 ref.f32
 
-The exit status is 0 on pass, 1 on fail, and 2 on bad input. Records of
+The exit status is 0 on pass, 1 on fail (or 4 when `-exit-blocked` is set on
+`tensor`, `router`, or `binflip`), and 2 on bad input. Records of
 different token sequences, different prompt boundaries (prompt_len) or
 different weights digests count as bad input. A position flagged
 support-mismatch stays in the output, listed under flagged, but fails

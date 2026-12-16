@@ -1,0 +1,496 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	nnparity "github.com/tmc/lib/nvidia/x/nn/parity"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/diff"
+	cudaprofparity "github.com/tmc/lib/nvidia/x/obs/cudaprof/parity"
+)
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	if v != "" {
+		*s = append(*s, v)
+	}
+	return nil
+}
+
+type intSliceFlag []int
+
+func (s *intSliceFlag) String() string {
+	parts := make([]string, len(*s))
+	for i, x := range *s {
+		parts[i] = strconv.Itoa(x)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (s *intSliceFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return fmt.Errorf("invalid integer %q: %w", part, err)
+		}
+		if n >= 0 {
+			*s = append(*s, n)
+		}
+	}
+	return nil
+}
+
+type receiptFlags struct {
+	out           string
+	binary        string
+	prompt        string
+	capture       string
+	gitSHA        string
+	gitDirty      bool
+	overrideFlags stringSliceFlag
+	exitBlocked   bool
+}
+
+func (rf *receiptFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&rf.out, "receipt-out", "", "path to write hash-bound parity.Receipt JSON")
+	fs.StringVar(&rf.binary, "binary", "", "binary path or 64-hex SHA-256 for receipt")
+	fs.StringVar(&rf.prompt, "prompt", "", "prompt/input path or 64-hex SHA-256 for receipt")
+	fs.StringVar(&rf.capture, "capture", "", "capture path or 64-hex SHA-256 for receipt")
+	fs.StringVar(&rf.gitSHA, "git-sha", "", "git commit SHA for receipt")
+	fs.BoolVar(&rf.gitDirty, "git-dirty", false, "mark working tree dirty in receipt")
+	fs.Var(&rf.overrideFlags, "override-flag", "repeatable k=v override flag recorded in receipt")
+	fs.BoolVar(&rf.exitBlocked, "exit-blocked", false, "return exit status 4 (diff.ExitBlocked) instead of 1 on parity failure")
+}
+
+func (rf *receiptFlags) meta(start time.Time) nnparity.ReceiptMeta {
+	return nnparity.ReceiptMeta{
+		Binary:        rf.binary,
+		Prompt:        rf.prompt,
+		Capture:       rf.capture,
+		GitSHA:        rf.gitSHA,
+		GitDirty:      rf.gitDirty,
+		OverrideFlags: rf.overrideFlags,
+		ProcessWallMS: float64(time.Since(start).Nanoseconds()) / 1e6,
+	}
+}
+
+func (rf *receiptFlags) exitCode(pass bool) int {
+	if pass {
+		return diff.ExitOK
+	}
+	if rf.exitBlocked {
+		return diff.ExitBlocked
+	}
+	return diff.ExitError
+}
+
+func parseShapeFlag(s string) (int, int, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, 0, fmt.Errorf("missing required -shape R,C")
+	}
+	parts := strings.Split(s, ",")
+	switch len(parts) {
+	case 1:
+		c, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+		if err != nil || c <= 0 {
+			return 0, 0, fmt.Errorf("invalid -shape %q: want R,C or positive C", s)
+		}
+		return 1, c, nil
+	case 2:
+		r, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+		c, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+		if err1 != nil || err2 != nil || r <= 0 || c <= 0 {
+			return 0, 0, fmt.Errorf("invalid -shape %q: want positive R,C", s)
+		}
+		return r, c, nil
+	default:
+		return 0, 0, fmt.Errorf("invalid -shape %q: want R,C", s)
+	}
+}
+
+func parseRoPETailFlag(s string) (int, int, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, 0, nil
+	}
+	a, b, ok := strings.Cut(s, ":")
+	if !ok {
+		return 0, 0, fmt.Errorf("invalid -rope-tail %q: want start:end (e.g. 448:512)", s)
+	}
+	start, err1 := strconv.Atoi(strings.TrimSpace(a))
+	end, err2 := strconv.Atoi(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil || start < 0 || end <= start || (end-start)%2 != 0 {
+		return 0, 0, fmt.Errorf("invalid -rope-tail %q: start:end must have 0 <= start < end and even width", s)
+	}
+	return start, end, nil
+}
+
+func writeJSONReport(stdout io.Writer, v any) error {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func runTensorCmd(args []string, stdout io.Writer) (int, error) {
+	start := time.Now()
+	fs := flag.NewFlagSet("tensor", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var (
+		dtypeStr    = fs.String("dtype", "f32", "candidate tensor dtype: f32|bf16|f16|fp8e4m3fn|q8_1")
+		refDTypeStr = fs.String("ref-dtype", "", "reference tensor dtype (defaults to -dtype)")
+		shapeStr    = fs.String("shape", "", "tensor shape R,C (or C for 1,C)")
+		logits      = fs.Bool("logits", false, "enable logit top-k, margin, rank, and FP64 KL(ref || cand)")
+		topK        = fs.Int("topk", 5, "top-k tokens to compare in -logits mode")
+		atol        = fs.Float64("atol", 1e-3, "elementwise absolute tolerance")
+		rtol        = fs.Float64("rtol", 1e-3, "elementwise relative tolerance")
+		relTol      = fs.Float64("rel-tol", 0, "optional aggregate/non-BOS rel-RMSE pass threshold")
+		cosMin      = fs.Float64("cos-min", 0, "optional per-row minimum cosine pass threshold")
+		maxAbs      = fs.Float64("max-abs", 0, "optional maximum absolute diff pass threshold")
+		maxKL       = fs.Float64("max-kl", 0, "optional maximum KL(ref || cand) pass threshold (-logits)")
+		bosWarn     = fs.Float64("bos-warn", 0.80, "Frobenius energy share threshold for BOS/single-row outlier warning")
+		svdTop      = fs.Int("svd-top", 5, "top dims and rank-1 SVD loadings to report")
+		ropeTail    = fs.String("rope-tail", "", "optional complex RoPE channel range start:end (e.g. 448:512)")
+		tapDir      = fs.Bool("tap-dir", false, "walk P<pos>.L<layer>.<tap>.<dtype> directories")
+		tapCols     = fs.Int("tap-cols", 0, "optional column width for -tap-dir dumps")
+		excludeIDs  intSliceFlag
+		rf          receiptFlags
+	)
+	fs.Var(&excludeIDs, "exclude-id", "token ID(s) to mask out in -logits mode (repeatable or comma-separated)")
+	rf.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return diff.ExitUsage, err
+	}
+	files := fs.Args()
+	if len(files) != 2 {
+		return diff.ExitUsage, fmt.Errorf("usage: logprobcheck tensor -shape R,C [flags] ref.bin cand.bin")
+	}
+	ropeStart, ropeEnd, err := parseRoPETailFlag(*ropeTail)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+
+	if *tapDir {
+		rep, err := nnparity.CompareTapDirs(files[0], files[1], nnparity.TapBisectOpts{
+			Cols:          *tapCols,
+			RelTol:        *relTol,
+			RoPETailStart: ropeStart,
+			RoPETailEnd:   ropeEnd,
+		})
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		if rf.out != "" {
+			meta := rf.meta(start)
+			r, err := buildTapReceipt(rep, meta)
+			if err != nil {
+				return diff.ExitUsage, err
+			}
+			if err := nnparity.WriteReceipt(rf.out, r); err != nil {
+				return diff.ExitError, err
+			}
+		}
+		if err := writeJSONReport(stdout, rep); err != nil {
+			return diff.ExitError, err
+		}
+		return rf.exitCode(rep.Passed), nil
+	}
+
+	rows, cols, err := parseShapeFlag(*shapeStr)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	candDT, err := nnparity.ParseDType(*dtypeStr)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	refDT := candDT
+	if *refDTypeStr != "" {
+		refDT, err = nnparity.ParseDType(*refDTypeStr)
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+	}
+
+	refT, err := nnparity.LoadTensorFile(files[0], refDT, rows, cols)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	candT, err := nnparity.LoadTensorFile(files[1], candDT, rows, cols)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+
+	rep, err := nnparity.CompareTensors(refT.Values, candT.Values, rows, cols, nnparity.TensorOpts{
+		Atol:          *atol,
+		Rtol:          *rtol,
+		RelTol:        *relTol,
+		CosineMin:     *cosMin,
+		MaxAbsMax:     *maxAbs,
+		MaxKL:         *maxKL,
+		BOSWarnShare:  *bosWarn,
+		SVDTopK:       *svdTop,
+		Logits:        *logits,
+		TopK:          *topK,
+		ExcludeIDs:    excludeIDs,
+		RoPETailStart: ropeStart,
+		RoPETailEnd:   ropeEnd,
+	})
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+
+	if rf.out != "" {
+		rec, err := nnparity.BuildTensorReceipt(rep, rf.meta(start))
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		if err := nnparity.WriteReceipt(rf.out, rec); err != nil {
+			return diff.ExitError, err
+		}
+	}
+
+	out := struct {
+		RefSHA256  string `json:"ref_sha256"`
+		CandSHA256 string `json:"cand_sha256"`
+		*nnparity.TensorReport
+	}{
+		RefSHA256:    refT.SHA256,
+		CandSHA256:   candT.SHA256,
+		TensorReport: rep,
+	}
+	if err := writeJSONReport(stdout, out); err != nil {
+		return diff.ExitError, err
+	}
+	return rf.exitCode(rep.Passed), nil
+}
+
+func buildTapReceipt(rep *nnparity.TapBisectReport, meta nnparity.ReceiptMeta) (*cudaprofparity.Receipt, error) {
+	binSHA, err := nnparity.ResolveDigest(meta.Binary)
+	if err != nil {
+		return nil, err
+	}
+	promptSHA, err := nnparity.ResolveDigest(meta.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	capSHA, err := nnparity.ResolveDigest(meta.Capture)
+	if err != nil {
+		return nil, err
+	}
+	allFinite := true
+	minCos := 1.0
+	maxAbs := 0.0
+	for _, e := range rep.Entries {
+		minCos = min(minCos, e.MinCosine)
+		maxAbs = max(maxAbs, e.MaxAbsDiff)
+	}
+	detail := fmt.Sprintf("taps=%d; chain_verified=%v", len(rep.Entries), rep.ChainVerified)
+	if rep.FirstBadLayer >= 0 {
+		detail += fmt.Sprintf("; first_bad=L%02d.%s", rep.FirstBadLayer, rep.FirstBadTap)
+	}
+	return &cudaprofparity.Receipt{
+		ParityInput: diff.ParityInput{
+			Status:        diff.StatusMeasured,
+			Passed:        rep.Passed,
+			BinarySHA256:  binSHA,
+			PromptSHA256:  promptSHA,
+			CaptureSHA256: capSHA,
+			FirstDiffPos:  rep.FirstBadLayer,
+			MaxAbsDiff:    &maxAbs,
+			CosineSim:     &minCos,
+			AllFinite:     &allFinite,
+			Detail:        detail,
+		},
+		GitSHA:        meta.GitSHA,
+		GitDirty:      meta.GitDirty,
+		OverrideFlags: meta.OverrideFlags,
+		ProcessWallMS: meta.ProcessWallMS,
+	}, nil
+}
+
+func runRouterCmd(args []string, stdout io.Writer) (int, error) {
+	start := time.Now()
+	fs := flag.NewFlagSet("router", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var (
+		experts       = fs.Int("experts", 384, "number of routed experts")
+		layers        = fs.Int("layers", 0, "expected layer count (0 = infer from matched logs)")
+		topK          = fs.Int("topk", 6, "selected experts per token")
+		nearTie       = fs.Float64("near-tie", 1e-3, "6th/7th score margin threshold flagging near_tie")
+		weightAtol    = fs.Float64("weight-atol", 1e-5, "slot gate-weight absolute tolerance")
+		bisectCutoff  = fs.Float64("bisect-cutoff", 0.98, "residual cosine cutoff when expert sets agree")
+		refResDir     = fs.String("ref-residuals", "", "optional directory of reference L<layer>.f32/.bf16 residuals")
+		candResDir    = fs.String("cand-residuals", "", "optional directory of candidate L<layer>.f32/.bf16 residuals")
+		residualWidth = fs.Int("residual-width", 20480, "elements per token residual row")
+		position      = fs.Int("position", 42, "token position for multi-row residual dumps")
+		rf            receiptFlags
+	)
+	rf.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return diff.ExitUsage, err
+	}
+	files := fs.Args()
+	if len(files) != 2 {
+		return diff.ExitUsage, fmt.Errorf("usage: logprobcheck router [flags] ref.log cand.log")
+	}
+	if (*refResDir == "") != (*candResDir == "") {
+		return diff.ExitUsage, fmt.Errorf("both -ref-residuals and -cand-residuals must be provided together")
+	}
+
+	opts := nnparity.RouterOpts{
+		NumExperts:       *experts,
+		TopK:             *topK,
+		ExpectedLayers:   *layers,
+		NearTieThreshold: *nearTie,
+		WeightAtol:       *weightAtol,
+		BisectCutoff:     *bisectCutoff,
+		Position:         *position,
+		ResidualWidth:    *residualWidth,
+	}
+	refLayers, err := nnparity.LoadRouteFile(files[0], opts)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	candLayers, err := nnparity.LoadRouteFile(files[1], opts)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	rep, err := nnparity.CompareRouters(refLayers, candLayers, opts)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	if *refResDir != "" && rep.AllExpertSetsAgree {
+		refRes, bisect, fallback, err := nnparity.LoadResidualsDir(*refResDir, *residualWidth, *position)
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		candRes, _, _, err := nnparity.LoadResidualsDir(*candResDir, *residualWidth, *position)
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		if err := nnparity.AttachResidualBisection(rep, refRes, candRes, bisect, fallback, *bisectCutoff, *position); err != nil {
+			return diff.ExitUsage, err
+		}
+	}
+
+	if rf.out != "" {
+		rec, err := nnparity.BuildRouterReceipt(rep, rf.meta(start))
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		if err := nnparity.WriteReceipt(rf.out, rec); err != nil {
+			return diff.ExitError, err
+		}
+	}
+	if err := writeJSONReport(stdout, rep); err != nil {
+		return diff.ExitError, err
+	}
+	return rf.exitCode(rep.Passed), nil
+}
+
+func runBinFlipCmd(args []string, stdout io.Writer) (int, error) {
+	start := time.Now()
+	fs := flag.NewFlagSet("binflip", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var (
+		quantStr = fs.String("quant", "", "target quantization format: q8_1|fp8e4m3fn")
+		dtypeStr = fs.String("dtype", "f32", "input tensor storage dtype: f32|bf16|f16|fp8e4m3fn|q8_1")
+		shapeStr = fs.String("shape", "", "tensor shape R,C (or C for 1,C)")
+		eps      = fs.Float64("eps", 1e-5, "perturbation magnitude when -cand is omitted")
+		candPath = fs.String("cand", "", "optional candidate pre-quantization tensor path")
+		topK     = fs.Int("topk", 5, "top flip-concentrated dims to report")
+		maxFlips = fs.Int("max-flips", -1, "optional maximum allowed observed flips (>=0 enables gate)")
+		rf       receiptFlags
+	)
+	rf.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return diff.ExitUsage, err
+	}
+	files := fs.Args()
+	if len(files) < 1 || len(files) > 2 {
+		return diff.ExitUsage, fmt.Errorf("usage: logprobcheck binflip -quant q8_1|fp8e4m3fn -shape R,C [flags] ref.bin [cand.bin]")
+	}
+	if strings.TrimSpace(*quantStr) == "" {
+		return diff.ExitUsage, fmt.Errorf("missing required -quant q8_1|fp8e4m3fn")
+	}
+	quantDT, err := nnparity.ParseDType(*quantStr)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	inDT, err := nnparity.ParseDType(*dtypeStr)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+	rows, cols, err := parseShapeFlag(*shapeStr)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+
+	refT, err := nnparity.LoadTensorFile(files[0], inDT, rows, cols)
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+
+	cPath := *candPath
+	if len(files) == 2 {
+		if cPath != "" {
+			return diff.ExitUsage, fmt.Errorf("cannot specify both -cand and second positional argument")
+		}
+		cPath = files[1]
+	}
+	var candVals []float64
+	if cPath != "" {
+		candT, err := nnparity.LoadTensorFile(cPath, inDT, rows, cols)
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		candVals = candT.Values
+	}
+
+	rep, err := nnparity.SimulateBinFlips(quantDT, refT.Values, rows, cols, nnparity.BinFlipOpts{
+		Eps:  *eps,
+		Cand: candVals,
+		TopK: *topK,
+	})
+	if err != nil {
+		return diff.ExitUsage, err
+	}
+
+	pass := rep.AllFinite
+	if *maxFlips >= 0 && rep.ObservedFlips > *maxFlips {
+		pass = false
+	}
+
+	if rf.out != "" {
+		rec, err := nnparity.BuildBinFlipReceipt(rep, pass, rf.meta(start))
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		if err := nnparity.WriteReceipt(rf.out, rec); err != nil {
+			return diff.ExitError, err
+		}
+	}
+	out := struct {
+		Passed bool `json:"passed"`
+		*nnparity.BinFlipReport
+	}{
+		Passed:        pass,
+		BinFlipReport: rep,
+	}
+	if err := writeJSONReport(stdout, out); err != nil {
+		return diff.ExitError, err
+	}
+	return rf.exitCode(pass), nil
+}
