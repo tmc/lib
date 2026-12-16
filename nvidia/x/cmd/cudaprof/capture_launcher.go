@@ -25,6 +25,8 @@ import (
 	"github.com/tmc/lib/nvidia/internal/capturefiles"
 
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/diff"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/parity"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
@@ -550,6 +552,10 @@ type captureOptions struct {
 	// Nil reads them through NVML.
 	openGPU gpuOpener
 
+	// newMemSampler constructs the host memory sampler when --preset=parity
+	// is active. Nil uses parity.NewMemSampler.
+	newMemSampler func(pid int, interval time.Duration) hostMemSampler
+
 	// Metrics is the --metrics value: named sets and counter names, or
 	// "off". Empty collects the default set. MetricsExclude is a POSIX
 	// extended regular expression naming kernels never to sample.
@@ -581,6 +587,13 @@ type captureOptions struct {
 	// pod_uid, profiler_mode, generation_id) across captures, summaries,
 	// fleet samples, and OTLP traces.
 	RunIdentity RunIdentity
+}
+
+// hostMemSampler samples host and target memory while a parity-preset
+// capture target is running. *parity.MemSampler implements this interface.
+type hostMemSampler interface {
+	Start()
+	Stop() diff.MemoryInput
 }
 
 func (o captureOptions) producerIdentity() producerIdentity {
@@ -671,6 +684,8 @@ type captureResult struct {
 	Isolation           *obs_cudaprof.Result   `json:"gpu_isolation,omitempty"`
 	IsolationBinding    obs_cudaprof.Binding   `json:"isolation_binding"`
 	isolationRaw        []byte
+	descriptors         []obs_cudaprof.MetricDescriptor
+	observations        []obs_cudaprof.Observation
 	planBudget          *obs_cudaprof.CaptureBudget
 	// keepScratch says the session directory outlives the command, so a
 	// written capture may name it.
@@ -2549,6 +2564,31 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		return result, fmt.Errorf("start capture target: %w", err)
 	}
 	result.State, result.TargetPID = captureStateSpawned, cmd.Process.Pid
+	var memSampler hostMemSampler
+	if o.Preset == capturePresetParity {
+		interval := 50 * time.Millisecond
+		if o.HostSampleHz > 0 {
+			interval = time.Second / time.Duration(o.HostSampleHz)
+		}
+		if o.newMemSampler != nil {
+			memSampler = o.newMemSampler(cmd.Process.Pid, interval)
+		} else {
+			memSampler = parity.NewMemSampler(cmd.Process.Pid, interval)
+		}
+		if memSampler != nil {
+			memSampler.Start()
+		}
+	}
+	stopMemSampler := func() {
+		if memSampler == nil {
+			return
+		}
+		mem := memSampler.Stop()
+		memSampler = nil
+		descs, obs := parity.MemoryObservations(mem)
+		result.descriptors = append(result.descriptors, descs...)
+		result.observations = append(result.observations, obs...)
+	}
 	if globalRange != nil {
 		globalRange.setTargetPID(cmd.Process.Pid)
 	}
@@ -2622,6 +2662,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		if isolationObserver != nil {
 			isolationObserver.finish(&result)
 		}
+		stopMemSampler()
 		watch.stop()
 		return result, errors.Join(context.Cause(runctx), ownershipErr)
 	}
@@ -2629,6 +2670,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		result.IsolationBinding.Window.End = int64(end)
 	}
 	result.State = captureStateFinalized
+	stopMemSampler()
 	var edgeSamples map[edgeKey]*gpuEdgeSample
 	if clocks != nil {
 		edgeSamples = clocks.finish()

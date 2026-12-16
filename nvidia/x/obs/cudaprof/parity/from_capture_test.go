@@ -1,6 +1,7 @@
 package parity
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"strings"
@@ -375,5 +376,90 @@ func TestSnapshotFromCaptureCollectedObservationsTriggerMemFloor(t *testing.T) {
 	d := diff.Compare(nil, nil, snap)
 	if d.ExitCode != diff.ExitBlocked || d.BlockedBy != "mem_floor" {
 		t.Fatalf("expected mem_floor breach (7.7058 < 8.0), got exit=%d blocked_by=%q", d.ExitCode, d.BlockedBy)
+	}
+}
+
+func TestMemoryObservationsRoundTrip(t *testing.T) {
+	descs, obs := MemoryObservations(diff.MemoryInput{
+		MinMemAvailStatus: diff.StatusMeasured,
+		MinMemAvailGiB:    7.25,
+		RssFileStatus:     diff.StatusMeasured,
+		RssFileDeltaGiB:   0.5,
+		MajFltStatus:      diff.StatusMeasured,
+		MajFlt:            4,
+	})
+	unavailable := map[string]string{
+		"source": "not captured",
+		"ptx":    "not captured",
+		"cubin":  "not captured",
+		"sass":   "not captured",
+	}
+	capIn := &cudaprof.Capture{
+		Profile:         &profile.Profile{SampleType: []*profile.ValueType{{Type: "samples", Unit: "count"}}},
+		SystemInfo:      &cudaprof.SystemInfo{GPUName: "NVIDIA GB10", SMArch: "sm_121a"},
+		Files:           map[string][]byte{"capture-status.json": []byte(`{"status":{"collector_finalized":true,"run_completeness":"complete"}}`)},
+		CodeUnavailable: unavailable,
+		Descriptors:     descs,
+		Observations:    obs,
+	}
+	var buf bytes.Buffer
+	if err := cudaprof.Write(&buf, capIn); err != nil {
+		t.Fatalf("cudaprof.Write: %v", err)
+	}
+	capOut, err := cudaprof.Read(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("cudaprof.Read: %v", err)
+	}
+	snap := SnapshotFromCapture(capOut, SnapshotOptions{
+		CaptureSHA256: "c1", BinarySHA256: "b1", PromptSHA256: "p1",
+		ParityReceipt: &Receipt{
+			ParityInput: diff.ParityInput{
+				CaptureSHA256: "c1", BinarySHA256: "b1", PromptSHA256: "p1",
+				Passed: true, TokenAgree: 64, TokenTotal: 64, FirstDiffPos: -1,
+			},
+		},
+	})
+	if snap.Memory.MinMemAvailStatus != diff.StatusMeasured || math.Abs(snap.Memory.MinMemAvailGiB-7.25) > 1e-6 {
+		t.Fatalf("MinMemAvail = (%s, %v), want (measured, 7.25)", snap.Memory.MinMemAvailStatus, snap.Memory.MinMemAvailGiB)
+	}
+	if snap.Memory.RssFileStatus != diff.StatusMeasured || math.Abs(snap.Memory.RssFileDeltaGiB-0.5) > 1e-6 {
+		t.Fatalf("RssFileDelta = (%s, %v), want (measured, 0.5)", snap.Memory.RssFileStatus, snap.Memory.RssFileDeltaGiB)
+	}
+	if snap.Memory.MajFltStatus != diff.StatusMeasured || snap.Memory.MajFlt != 4 {
+		t.Fatalf("MajFlt = (%s, %d), want (measured, 4)", snap.Memory.MajFltStatus, snap.Memory.MajFlt)
+	}
+	d := diff.Compare(nil, nil, snap)
+	if d.ExitCode != diff.ExitBlocked || d.BlockedBy != "mem_floor" {
+		t.Fatalf("expected mem_floor breach, got exit=%d blocked_by=%q", d.ExitCode, d.BlockedBy)
+	}
+	agent := RenderAgent(d, RenderOptions{})
+	if !strings.Contains(agent, "7.25GiB") || strings.Contains(agent, "UNMEASURED (BLIND_SPOT): memory.") {
+		t.Fatalf("unexpected RenderAgent output:\n%s", agent)
+	}
+
+	// Unsupported observations must also pass cudaprof.Write validation and stay non-pass.
+	uDescs, uObs := MemoryObservations(diff.MemoryInput{
+		MinMemAvailStatus: diff.StatusUnsupported,
+		RssFileStatus:     diff.StatusUnsupported,
+		MajFltStatus:      diff.StatusUnsupported,
+	})
+	uCap := &cudaprof.Capture{
+		Profile:         &profile.Profile{SampleType: []*profile.ValueType{{Type: "samples", Unit: "count"}}},
+		Files:           map[string][]byte{"capture-status.json": []byte(`{"status":{"collector_finalized":true,"run_completeness":"complete"}}`)},
+		CodeUnavailable: unavailable,
+		Descriptors:     uDescs,
+		Observations:    uObs,
+	}
+	var uBuf bytes.Buffer
+	if err := cudaprof.Write(&uBuf, uCap); err != nil {
+		t.Fatalf("cudaprof.Write unsupported: %v", err)
+	}
+	uRead, err := cudaprof.Read(bytes.NewReader(uBuf.Bytes()))
+	if err != nil {
+		t.Fatalf("cudaprof.Read unsupported: %v", err)
+	}
+	uSnap := SnapshotFromCapture(uRead, SnapshotOptions{})
+	if uSnap.Memory.MinMemAvailStatus == diff.StatusMeasured || uSnap.Memory.RssFileStatus == diff.StatusMeasured || uSnap.Memory.MajFltStatus == diff.StatusMeasured {
+		t.Fatalf("unsupported observations should not become measured: %+v", uSnap.Memory)
 	}
 }

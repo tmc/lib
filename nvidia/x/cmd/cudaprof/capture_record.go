@@ -1206,9 +1206,11 @@ func writeCaptureWithProgress(path string, result *captureResult, budget capture
 	p, sampleRecords := obs_cudaprof.BuildActivityProfileIndex(result.Session, uint64(result.TargetPID), result.Activities, result.APIRecords)
 	var err error
 	c := &obs_cudaprof.Capture{
-		Profile:    p,
-		SystemInfo: result.SystemInfo,
-		Files:      map[string][]byte{"capture-status.json": metadata},
+		Profile:      p,
+		SystemInfo:   result.SystemInfo,
+		Descriptors:  result.descriptors,
+		Observations: result.observations,
+		Files:        map[string][]byte{"capture-status.json": metadata},
 		CodeUnavailable: map[string]string{
 			"source": "source was not available in this capture",
 			"ptx":    "PTX was not available in this capture",

@@ -1,12 +1,15 @@
 package parity
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/diff"
 )
 
@@ -125,4 +128,83 @@ func parseProcStatMajFlt(data string) (int64, error) {
 		}
 	}
 	return 0, fmt.Errorf("malformed /proc/<pid>/stat")
+}
+
+// MemoryObservations converts a diff.MemoryInput (for example from
+// MemSampler.Stop) into capture metric descriptors and observations suitable
+// for embedding in a cudaprof.Capture. Measured fields carry Availability
+// "collected"; unsupported or unmeasured fields carry "unsupported" or
+// "not_observed" with no value.
+func MemoryObservations(m diff.MemoryInput) ([]cudaprof.MetricDescriptor, []cudaprof.Observation) {
+	descs := []cudaprof.MetricDescriptor{
+		{
+			ID:          "host.min_mem_avail_gib",
+			Namespace:   "host",
+			Name:        "min_mem_avail_gib",
+			Unit:        "GiB",
+			NumericType: "float64",
+			Aggregation: "min",
+			Scope:       "host",
+			Collector:   "proc_meminfo",
+		},
+		{
+			ID:          "host.rss_file_delta_gib",
+			Namespace:   "host",
+			Name:        "rss_file_delta_gib",
+			Unit:        "GiB",
+			NumericType: "float64",
+			Aggregation: "delta",
+			Scope:       "process",
+			Collector:   "proc_status",
+		},
+		{
+			ID:          "host.maj_flt",
+			Namespace:   "host",
+			Name:        "maj_flt",
+			Unit:        "faults",
+			NumericType: "int64",
+			Aggregation: "delta",
+			Scope:       "process",
+			Collector:   "proc_stat",
+		},
+	}
+	obs := []cudaprof.Observation{
+		floatMemObservation("host.min_mem_avail_gib", m.MinMemAvailStatus, m.MinMemAvailGiB),
+		floatMemObservation("host.rss_file_delta_gib", m.RssFileStatus, m.RssFileDeltaGiB),
+		intMemObservation("host.maj_flt", m.MajFltStatus, m.MajFlt),
+	}
+	return descs, obs
+}
+
+func floatMemObservation(id string, status diff.Status, val float64) cudaprof.Observation {
+	switch status {
+	case diff.StatusMeasured:
+		if !math.IsNaN(val) && !math.IsInf(val, 0) {
+			return cudaprof.Observation{
+				DescriptorID: id,
+				Availability: "collected",
+				Value:        json.RawMessage(strconv.FormatFloat(val, 'f', -1, 64)),
+			}
+		}
+		return cudaprof.Observation{DescriptorID: id, Availability: "not_observed"}
+	case diff.StatusUnsupported:
+		return cudaprof.Observation{DescriptorID: id, Availability: "unsupported"}
+	default:
+		return cudaprof.Observation{DescriptorID: id, Availability: "not_observed"}
+	}
+}
+
+func intMemObservation(id string, status diff.Status, val int64) cudaprof.Observation {
+	switch status {
+	case diff.StatusMeasured:
+		return cudaprof.Observation{
+			DescriptorID: id,
+			Availability: "collected",
+			Value:        json.RawMessage(strconv.FormatInt(val, 10)),
+		}
+	case diff.StatusUnsupported:
+		return cudaprof.Observation{DescriptorID: id, Availability: "unsupported"}
+	default:
+		return cudaprof.Observation{DescriptorID: id, Availability: "not_observed"}
+	}
 }
