@@ -939,6 +939,7 @@ func TestDeviceOnlyAndCXXGlobals_UpstreamAndSynthetic(t *testing.T) {
 	dir := t.TempDir()
 	mixedHdr := `#pragma once
 #include <cstdint>
+#include <cuda_fp16.h>
 #include <string>
 #include <vector>
 #include <sys/mman.h>
@@ -964,7 +965,26 @@ struct DeviceTileCfg {
 	uint32_t rows;
 };
 
+struct BlockWithAnonUnion {
+	__extension__ union {
+		float d4[4];
+		__half2 ds4[4];
+	};
+	int8_t qs[32];
+};
+
+#ifdef __APPLE__
+enum { APPLE_ONLY_LOOKAHEAD = 4 };
+#endif
+
+constexpr uint32_t align16_helper(uint32_t x) {
+	return (x + 15u) & ~15u;
+}
+
 static int g_host_counter = 0;
+static const void *g_model_host_base;
+static const char *g_model_device_base;
+static const void *g_support_host_base = nullptr;
 static const int kDeviceBlock = 256;
 
 static const __device__ uint8_t ksigns_table[4] = {1, 2, 4, 8};
@@ -991,10 +1011,10 @@ __device__ static float scale_elem(float x, uint32_t idx) {
 	return x * (float)ksigns_table[idx & 3u] + (float)(tbl::iq_grid[idx & 1u] & 0xffu);
 }
 
-__global__ static void repack_static_kernel(__half* dq, const float* src, DeviceTileCfg cfg) {
+__global__ static void repack_static_kernel(__half* dq, const float* src, const BlockWithAnonUnion* blk, DeviceTileCfg cfg) {
 	uint32_t i = blockIdx.x * (uint32_t)kDeviceBlock + threadIdx.x;
-	if (i < cfg.width * cfg.rows) {
-		(void)dq;
+	if (i < align16_helper(cfg.width * cfg.rows)) {
+		(void)dq; (void)blk;
 		(void)scale_elem(src[i], i);
 	}
 }
@@ -1009,7 +1029,7 @@ extern "C" int host_launch_repack(__half* dq, const float* src, uint32_t w, uint
 	HostScopeGuard g(host_helper("DS4_TEST"));
 	g_host_counter++;
 	DeviceTileCfg cfg{w, r};
-	repack_static_kernel<<<(w * r + 255u) / 256u, 256>>>(dq, src, cfg);
+	repack_static_kernel<<<(w * r + 255u) / 256u, 256>>>(dq, src, nullptr, cfg);
 	norm_tmpl_kernel<true><<<(w + 255u) / 256u, 256>>>(nullptr, src, w);
 	return g.active ? 1 : 0;
 }
@@ -1068,6 +1088,29 @@ extern "C" int host_launch_repack(__half* dq, const float* src, uint32_t w, uint
 	if strings.Contains(string(noneBytes), "MixedMagic") || strings.Contains(string(noneBytes), "KsignsTable") {
 		t.Fatalf("-globals=none / -macros=none leaked globals or macros:\n%s", noneBytes)
 	}
+	mainGenBytes, err := os.ReadFile(filepath.Join(dir, "mixed.cu.gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainTestBytes, err := os.ReadFile(filepath.Join(dir, "mixed.cu.gen_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gate A 5a: #ifdef __APPLE__ enum must not be bound on macOS host.
+	if strings.Contains(string(mainGenBytes), "AppleOnlyLookahead") || strings.Contains(string(mainTestBytes), "APPLE_ONLY_LOOKAHEAD") {
+		t.Fatalf("#ifdef __APPLE__ enum leaked into generated output")
+	}
+	// Gate A 5b: struct with anonymous union of __half2 must be opaque [N]byte without default-ctor layout guard.
+	if !strings.Contains(string(mainGenBytes), "type BlockWithAnonUnion [48]byte") {
+		t.Fatalf("expected opaque BlockWithAnonUnion [48]byte in:\n%s", mainGenBytes)
+	}
+	if strings.Contains(string(mainTestBytes), "__is_trivially_constructible(BlockWithAnonUnion)") {
+		t.Fatalf("opaque union-bearing struct emitted trivial-constructibility static_assert:\n%s", mainTestBytes)
+	}
+	// Gate A 3 & 4: DeviceOnlyPreamble defines __extension__ under __CUDACC_RTC__, and DeviceOnlyHeaders guards #pragma once by content hash.
+	if !strings.Contains(string(mainGenBytes), "#define __extension__") || !strings.Contains(string(mainGenBytes), "__CUDABIND_ONCE_") {
+		t.Fatalf("missing __extension__ NVRTC guard or #pragma once content guard in:\n%s", mainGenBytes)
+	}
 
 	probe := `package devonlypkg
 
@@ -1108,6 +1151,27 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 	}
 	if !strings.Contains(filteredCU, "repack_static_kernel") || !strings.Contains(filteredCU, "norm_tmpl_kernel") {
 		t.Fatalf("DeviceOnly dropped device kernel:\n%s", filteredCU)
+	}
+	rawHdr, err := DevOnlyModFiles.ReadFile("mixed.cuh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filteredHdr := DevOnlyModDeviceOnly(string(rawHdr))
+	if strings.Count(filteredHdr, "\n") != strings.Count(string(rawHdr), "\n") {
+		t.Fatalf("DeviceOnly changed mixed.cuh line count: got %d, want %d", strings.Count(filteredHdr, "\n"), strings.Count(string(rawHdr), "\n"))
+	}
+	// Gate A 1: static const <ptr> *g_... host pointer globals must be elided, while static const int kDeviceBlock = 256 stays.
+	for _, hostPtrGlobal := range []string{"g_model_host_base", "g_model_device_base", "g_support_host_base"} {
+		if strings.Contains(filteredHdr, hostPtrGlobal) {
+			t.Fatalf("DeviceOnly leaked host pointer global %s:\n%s", hostPtrGlobal, filteredHdr)
+		}
+	}
+	if !strings.Contains(filteredHdr, "kDeviceBlock = 256") {
+		t.Fatalf("DeviceOnly dropped scalar const kDeviceBlock:\n%s", filteredHdr)
+	}
+	// Gate A 2: unannotated constexpr function must receive __host__ __device__ execution-space annotation.
+	if !strings.Contains(filteredHdr, "__host__ __device__ constexpr uint32_t align16_helper") {
+		t.Fatalf("DeviceOnly did not annotate constexpr function with __host__ __device__:\n%s", filteredHdr)
 	}
 
 	// Verify C++ globals (ksigns_table and tbl::iq_grid) generated typed getters.
@@ -1158,6 +1222,25 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 			gotGlobals := len(globalRe.FindAllStringIndex(cleanedFiltered, -1))
 			if gotGlobals != wantGlobals {
 				t.Fatalf("upstream %s __global__ count after deviceOnlyCUDA = %d, want %d", rel, gotGlobals, wantGlobals)
+			}
+			if rel == "ds4_cuda.cu" {
+				for _, hostPtrGlobal := range []string{
+					"g_model_host_base", "g_model_device_base", "g_model_fd_host_base",
+					"g_derived_replace_map", "g_mx_tp_split_map", "g_dspark_tp_split_map", "g_support_host_base",
+				} {
+					if strings.Contains(cleanedFiltered, hostPtrGlobal) {
+						t.Fatalf("upstream ds4_cuda.cu still contains host pointer global %s after deviceOnlyCUDA", hostPtrGlobal)
+					}
+				}
+				if !strings.Contains(cleanedFiltered, "__host__ __device__ constexpr size_t tt_align16_const") {
+					t.Fatalf("upstream ds4_cuda.cu tt_align16_const missing __host__ __device__ constexpr annotation")
+				}
+			}
+			if rel == "cuda/mmq/common.cuh" {
+				if !strings.Contains(cleanedFiltered, "__host__ __device__ constexpr bool ggml_cuda_has_arch(") ||
+					!strings.Contains(cleanedFiltered, "__host__ __device__ constexpr int ggml_cuda_highest_compiled_arch(") {
+					t.Fatalf("upstream common.cuh constexpr helpers missing __host__ __device__ annotation")
+				}
 			}
 		}
 
@@ -1265,6 +1348,16 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 		fn := findFuncDecl(t, d2rGen, "DenseQ8D2rKernel")
 		if fn == nil || !strings.Contains(strings.Join(paramNames(fn), ","), "sharedBytes") {
 			t.Fatalf("expected DenseQ8D2rKernel with auto-detected sharedBytes in ds4_mmq_d2r.cu.gen.go")
+		}
+		if !strings.Contains(string(d2rGen), "type D2RBlockQ81Mmq [144]byte") {
+			t.Fatalf("expected opaque D2RBlockQ81Mmq [144]byte in ds4_mmq_d2r.cu.gen.go")
+		}
+		d2rTest, rerr := os.ReadFile(filepath.Join(mmqDir, "ds4_mmq_d2r.cu.gen_test.go"))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if strings.Contains(string(d2rTest), "__is_trivially_constructible(block_q8_1_mmq)") {
+			t.Fatalf("ds4_mmq_d2r.cu.gen_test.go emitted __is_trivially_constructible(block_q8_1_mmq)")
 		}
 		compileAndTestGenerated(t, baseWork, mmqDir)
 	}

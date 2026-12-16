@@ -158,6 +158,9 @@ func parse(cfg *config) (*module, error) {
 	if !hasLocalToolkit {
 		args = append(args, "-nocudainc", "-include", filepath.Join(stubDir, "cudabind_cuda_stubs.h"))
 	}
+	if !hasDefine(cfg.defines, "__APPLE__") {
+		args = append(args, "-U__APPLE__", "-U__MACH__")
+	}
 	if !hasDefine(cfg.defines, "__tile_global__") {
 		args = append(args, `-D__tile_global__=__attribute__((annotate("`+tileGlobalAttr+`"))) __global__`)
 	}
@@ -935,7 +938,7 @@ func (b *binder) mirror(t libclang.Type, def libclang.Cursor) (goType, error) {
 		return goType{}, err
 	}
 	fields := fieldsOf(def)
-	r.opaque = def.Kind() == libclang.UnionDecl || slices.ContainsFunc(fields, func(f libclang.Cursor) bool {
+	r.opaque = def.Kind() == libclang.UnionDecl || hasUnionOrAnonRecord(def, fields) || slices.ContainsFunc(fields, func(f libclang.Cursor) bool {
 		return f.IsBitField() || f.Spelling() == ""
 	})
 	var off, align int64 = 0, 1
@@ -1046,6 +1049,34 @@ func fieldsOf(c libclang.Cursor) []libclang.Cursor {
 		}
 	}
 	return fields
+}
+
+func hasUnionOrAnonRecord(def libclang.Cursor, fields []libclang.Cursor) bool {
+	namedDecls := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		if ft := f.Type().Canonical(); ft.Kind() == libclang.Record {
+			d := ft.Declaration()
+			if d.Kind() == libclang.UnionDecl {
+				return true
+			}
+			if !d.IsNull() {
+				namedDecls[location(d)] = true
+			}
+		}
+	}
+	for _, k := range def.Children() {
+		switch k.Kind() {
+		case libclang.UnionDecl:
+			if unnamed(k.Spelling()) || !namedDecls[location(k)] {
+				return true
+			}
+		case libclang.StructDecl, libclang.ClassDecl:
+			if unnamed(k.Spelling()) && !namedDecls[location(k)] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasAttr(c libclang.Cursor, kind libclang.CursorKind) bool {
@@ -1189,6 +1220,8 @@ struct __nv_fp4x2_e2m1 { unsigned char __x; };
 	}
 	if includeBaseCUDA {
 		files["cudabind_cuda_stubs.h"] = `#pragma once
+#undef __APPLE__
+#undef __MACH__
 #ifdef __cplusplus
 #include <type_traits>
 #endif

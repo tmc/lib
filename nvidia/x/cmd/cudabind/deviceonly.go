@@ -45,6 +45,22 @@ func deviceOnlyCUDA(src string) string {
 		braceDepth     int
 		containerCount int
 	}
+	type insertion struct {
+		pos  int
+		text string
+	}
+	var insertions []insertion
+	scheduleConstexprExecAnnot := func(baseOffset int, seg string) {
+		pos := doFilter_topLevelWordPos(seg, "constexpr")
+		if pos < 0 {
+			return
+		}
+		prefix := "__host__ __device__ "
+		if doFilter_hasWord(seg[:pos], "__host__") {
+			prefix = "__device__ "
+		}
+		insertions = append(insertions, insertion{pos: baseOffset + pos, text: prefix})
+	}
 	var ppStack []ppFrame
 	var containers []int
 	stmtEndMacros := make(map[string]bool)
@@ -351,6 +367,10 @@ func deviceOnlyCUDA(src string) string {
 					} else {
 						blank(declStart, declEnd)
 					}
+				} else {
+					for _, relPos := range doFilter_unannotatedConstexprMemberOffsets(body) {
+						insertions = append(insertions, insertion{pos: firstBrace + 1 + relPos, text: "__host__ __device__ "})
+					}
 				}
 			}
 			continue
@@ -358,7 +378,11 @@ func deviceOnlyCUDA(src string) string {
 
 		// 4. Function declaration or definition.
 		if firstEqBeforeBrace < 0 && doFilter_hasFuncParen(head) {
-			if doFilter_hasDeviceFuncQual(head) {
+			if doFilter_hasExplicitDeviceFuncQual(head) {
+				continue
+			}
+			if doFilter_hasWord(head, "constexpr") {
+				scheduleConstexprExecAnnot(declStart, string(clean[declStart:headEnd]))
 				continue
 			}
 			blank(declStart, declEnd)
@@ -373,11 +397,11 @@ func deviceOnlyCUDA(src string) string {
 		if doFilter_hasDeviceVarQual(varHead) {
 			continue
 		}
-		if doFilter_hasWord(varHead, "const") && !doFilter_mentionsHostToken(full) {
-			init := ""
-			if firstEqBeforeBrace >= declStart {
-				init = string(clean[firstEqBeforeBrace+1 : declEnd])
-			}
+		if firstEqBeforeBrace >= declStart &&
+			!strings.Contains(varHead, "*") &&
+			doFilter_hasWord(varHead, "const") &&
+			!doFilter_mentionsHostToken(full) {
+			init := string(clean[firstEqBeforeBrace+1 : declEnd])
 			if !doFilter_hasHostCallInConstInit(init) {
 				continue
 			}
@@ -385,7 +409,22 @@ func deviceOnlyCUDA(src string) string {
 		blank(declStart, declEnd)
 	}
 
-	return string(out)
+	if len(insertions) == 0 {
+		return string(out)
+	}
+	var b strings.Builder
+	b.Grow(len(out) + len(insertions)*20)
+	prev := 0
+	for _, ins := range insertions {
+		if ins.pos < prev || ins.pos > len(out) {
+			continue
+		}
+		b.Write(out[prev:ins.pos])
+		b.WriteString(ins.text)
+		prev = ins.pos
+	}
+	b.Write(out[prev:])
+	return b.String()
 }
 
 func doFilter_isIdentStart(b byte) bool {
@@ -787,10 +826,14 @@ func doFilter_hasFuncParen(head string) bool {
 	return doFilter_hasTopLevelParenOutsideAngles(s)
 }
 
-func doFilter_hasDeviceFuncQual(head string) bool {
+func doFilter_hasExplicitDeviceFuncQual(head string) bool {
 	return doFilter_hasWord(head, "__global__") ||
 		doFilter_hasWord(head, "__tile_global__") ||
-		doFilter_hasWord(head, "__device__") ||
+		doFilter_hasWord(head, "__device__")
+}
+
+func doFilter_hasDeviceFuncQual(head string) bool {
+	return doFilter_hasExplicitDeviceFuncQual(head) ||
 		doFilter_hasWord(head, "constexpr")
 }
 
@@ -798,7 +841,133 @@ func doFilter_hasDeviceVarQual(head string) bool {
 	return doFilter_hasWord(head, "__device__") ||
 		doFilter_hasWord(head, "__constant__") ||
 		doFilter_hasWord(head, "__shared__") ||
+		doFilter_hasWord(head, "__managed__") ||
 		doFilter_hasWord(head, "constexpr")
+}
+
+func doFilter_topLevelWordPos(s, word string) int {
+	angle, paren, bracket := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '<':
+			if paren == 0 && bracket == 0 {
+				angle++
+			}
+		case '>':
+			if paren == 0 && bracket == 0 && angle > 0 {
+				angle--
+			}
+		default:
+			if angle == 0 && paren == 0 && bracket == 0 && doFilter_isIdentStart(s[i]) {
+				end := i + 1
+				for end < len(s) && doFilter_isIdentCont(s[end]) {
+					end++
+				}
+				if s[i:end] == word {
+					return i
+				}
+				i = end - 1
+			}
+		}
+	}
+	return -1
+}
+
+func doFilter_unannotatedConstexprMemberOffsets(body string) []int {
+	var offsets []int
+	n := len(body)
+	i := 0
+	for i < n {
+		for i < n && (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n' || body[i] == ';') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		if body[i] == '#' {
+			for i < n && body[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		mStart := i
+		paren, bracket, brace := 0, 0, 0
+		eqBeforeBrace := false
+		mBrace := -1
+		for i < n {
+			ch := body[i]
+			if ch == '#' && brace == 0 {
+				for i < n && body[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			switch ch {
+			case '(':
+				if brace == 0 {
+					paren++
+				}
+			case ')':
+				if brace == 0 && paren > 0 {
+					paren--
+				}
+			case '[':
+				if brace == 0 && paren == 0 {
+					bracket++
+				}
+			case ']':
+				if brace == 0 && paren == 0 && bracket > 0 {
+					bracket--
+				}
+			case '=':
+				if mBrace < 0 && brace == 0 && paren == 0 && bracket == 0 {
+					eqBeforeBrace = true
+				}
+			case '{':
+				if brace == 0 && mBrace < 0 {
+					mBrace = i
+				}
+				brace++
+			case '}':
+				if brace > 0 {
+					brace--
+					if brace == 0 && mBrace >= 0 {
+						rawHead := body[mStart:mBrace]
+						mHead := strings.TrimSpace(rawHead)
+						if !eqBeforeBrace && !doFilter_isRecordOrEnumHead(mHead) && doFilter_hasFuncParen(mHead) {
+							if !doFilter_hasExplicitDeviceFuncQual(mHead) && !doFilter_hasWord(mHead, "__host__") && doFilter_hasWord(mHead, "constexpr") {
+								if pos := doFilter_topLevelWordPos(rawHead, "constexpr"); pos >= 0 {
+									offsets = append(offsets, mStart+pos)
+								}
+							}
+						}
+						i++
+						goto nextM
+					}
+				}
+			case ';':
+				if brace == 0 && paren == 0 && bracket == 0 {
+					i++
+					goto nextM
+				}
+			}
+			i++
+		}
+	nextM:
+	}
+	return offsets
 }
 
 func doFilter_isHostSystemHeader(hdr string) bool {
