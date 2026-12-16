@@ -75,3 +75,24 @@ func TestGeneratedLayoutOffsetsMeasureGuardedObjects(t *testing.T) {
 		t.Fatal("unexpected offset intrinsic, header or sizeof-only object")
 	}
 }
+
+func TestDeviceLayoutOffsets(t *testing.T) {
+	m := &module{}
+	for _, name := range []string{"Value", "Pointee"} {
+		m.records = append(m.records, &record{cName: name, goName: name, size: 4, align: 4, fields: []field{{cName: "x", goName: "X", typ: "int32", size: 4}}})
+	}
+	m.globals = []*global{{name: "v", typ: goType{expr: "Value"}}}
+	cfg := &config{typeName: "fixture", pkg: "testfixture", output: "fixture.go", deviceOnly: true}
+	body, err := generateTest(cfg, m, "compileFixture", "newFixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"__is_standard_layout(Pointee)", "offsetof(Pointee, x)", "__is_trivially_copyable(Value)"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(string(body), "__is_trivially_copyable(Pointee)") || strings.Contains(string(body), "cudabind_layout_object_") {
+		t.Error("layout requires copying or constructing a pointee")
+	}
+}

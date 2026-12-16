@@ -4,6 +4,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/build/constraint"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,11 +16,13 @@ import (
 
 // config is what the flags ask for.
 type config struct {
+	list, json    bool
 	file          string // the CUDA source, relative to dir
 	dir           string // the package directory
 	output        string // the Go file, relative to dir
 	outputKind    string // auto, ptx, cubin, tileir, ptx-tileir
 	tile          bool   // enable CUDA 13.5 TileIR compilation
+	build         string // normalized Go build constraint
 	cuptiTest     bool   // emit companion CUPTI step-attribution test file
 	pkg           string
 	typeName      string
@@ -27,6 +31,8 @@ type config struct {
 	defines       []string
 	nvrtcFlags    []string
 	instantiates  []string
+	unions        []string
+	nullable      []string
 	std           string
 	defaultDevice bool
 	deviceOnly    bool
@@ -75,6 +81,19 @@ func newConfig(args []string) (*config, error) {
 			return nil
 		})
 	}
+	fs.Func("build", "Go build constraint for all generated files", func(s string) error {
+		if strings.ContainsAny(s, "\r\n") {
+			return errors.New("build constraint must fit on one line")
+		}
+		expr, err := constraint.Parse("//go:build " + s)
+		if err != nil {
+			return err
+		}
+		cfg.build = expr.String()
+		return nil
+	})
+	fs.BoolVar(&cfg.list, "list", false, "list CUDA declarations without generating Go files")
+	fs.BoolVar(&cfg.json, "json", false, "print -list as JSON")
 	fs.StringVar(&cfg.typeName, "type", "", "Go type of the loaded module")
 	fs.StringVar(&cfg.prefix, "prefix", "", "prefix of the Go names of C structs")
 	fs.StringVar(&cfg.output, "o", "", "output `file` (default file.cu.gen.go)")
@@ -84,6 +103,8 @@ func newConfig(args []string) (*config, error) {
 	repeated("I", "include `dir`, repeatable", &cfg.includes)
 	repeated("D", "macro `name[=value]`, repeatable", &cfg.defines)
 	repeated("nvrtc-flag", "NVRTC compiler `flag` (such as --use_fast_math), repeatable", &cfg.nvrtcFlags)
+	repeated("nullable", "allow a null pointer for `kernel.param`, repeatable", &cfg.nullable)
+	repeated("union", "represent a union by a full-size unsigned array `Type.member`, repeatable", &cfg.unions)
 	repeated("instantiate", "template specialization `[alias=]tmpl<args>`, repeatable", &cfg.instantiates)
 	fs.StringVar(&cfg.std, "std", "", "C++ standard, such as c++20")
 	fs.BoolVar(&cfg.defaultDevice, "default-device", false, "compile unannotated functions as device functions")
@@ -96,13 +117,19 @@ func newConfig(args []string) (*config, error) {
 	fs.StringVar(&cfg.arch, "arch", "sm_80", "architecture clang parses for")
 	fs.StringVar(&cfg.libclang, "libclang", os.Getenv("CUDABIND_LIBCLANG"), "`path` of libclang")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: cudabind -type name [flags] file.cu\n")
+		fmt.Fprintf(fs.Output(), "usage: cudabind (-type name | -list) [flags] file.cu\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
-	if fs.NArg() != 1 || cfg.typeName == "" {
+	if cfg.list && len(cfg.nullable) > 0 {
+		return nil, fmt.Errorf("-nullable cannot be used with -list")
+	}
+	if cfg.json && !cfg.list {
+		return nil, fmt.Errorf("-json requires -list")
+	}
+	if fs.NArg() != 1 || !cfg.list && cfg.typeName == "" {
 		fs.Usage()
 		return nil, flag.ErrHelp
 	}
@@ -142,6 +169,10 @@ func newConfig(args []string) (*config, error) {
 
 // run parses cfg.file and writes the binding and its test.
 func run(cfg *config) error {
+	return runTo(cfg, os.Stdout)
+}
+
+func runTo(cfg *config, stdout io.Writer) error {
 	var err error
 	if cfg.file, err = relative(cfg.dir, cfg.file); err != nil {
 		return err
@@ -153,6 +184,12 @@ func run(cfg *config) error {
 	}
 	m, err := parse(cfg)
 	if err != nil {
+		return err
+	}
+	if cfg.list {
+		return printInventory(stdout, m.inventory, cfg.json)
+	}
+	if err := validateNullable(cfg, m); err != nil {
 		return err
 	}
 	src, test, err := generate(cfg, m)

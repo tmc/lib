@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
 	"strconv"
 	"strings"
 
@@ -26,20 +27,29 @@ type instantiationSpec struct {
 
 // fileDigest records the byte count and SHA-256 of one embedded source/header file.
 type fileDigest struct {
-	path   string
-	bytes  int
-	sha256 string
+	path       string
+	bytes      int
+	sha256     string
+	spans      [][2]int
+	insertions []insertion
+	once       bool
 }
 
 // provenanceData holds deterministic compile-time provenance and hashes for a module.
 type provenanceData struct {
 	source            string
+	parseArch         string
 	outputKind        string
 	std               string
 	defaultDevice     bool
 	deviceOnly        bool
 	defines           []string
 	nvrtcFlags        []string
+	includes          []string
+	globals           []string
+	unions            []string
+	nullable          []string
+	projectionSHA256  string
 	kernels           []string
 	synthesizedSHA256 string
 	filesSHA256       string
@@ -322,25 +332,41 @@ func validateNVRTCFlag(flag string) error {
 	return nil
 }
 
+const provenanceSchema = "cudabind-module-v2"
+
 // computeProvenance computes per-file SHA-256 digests and the deterministic
-// domain-separated module SHA-256 over all compile-affecting inputs.
+// domain-separated module SHA-256 over generation-time compile inputs.
 func computeProvenance(cfg *config, m *module, outKind, filesSum string) (provenanceData, error) {
 	p := provenanceData{
 		source:        cfg.file,
+		parseArch:     m.parseArch,
 		outputKind:    outKind,
 		std:           cfg.std,
 		defaultDevice: cfg.defaultDevice,
 		deviceOnly:    cfg.deviceOnly,
 		defines:       append([]string(nil), cfg.defines...),
 		nvrtcFlags:    append([]string(nil), cfg.nvrtcFlags...),
+		includes:      slices.Clone(cfg.includes),
+		unions:        slices.Clone(cfg.unions),
+		nullable:      slices.Clone(cfg.nullable),
 		filesSHA256:   filesSum,
 	}
 	for _, k := range m.kernels {
 		p.kernels = append(p.kernels, k.name)
 	}
+	for _, gl := range m.globals {
+		p.globals = append(p.globals, gl.name)
+	}
 	if m.synthesized != "" {
 		sum := sha256.Sum256([]byte(m.synthesized))
 		p.synthesizedSHA256 = hex.EncodeToString(sum[:])
+	}
+	projHash := sha256.New()
+	if cfg.deviceOnly {
+		fmt.Fprintf(projHash, "%d\x00%s", len(deviceOnlyPreamble), deviceOnlyPreamble)
+		for _, h := range deviceStdHeaders() {
+			fmt.Fprintf(projHash, "%s\x00%d\x00%s", h[0], len(h[1]), h[1])
+		}
 	}
 	for _, name := range m.files {
 		b, err := os.ReadFile(filepath.Join(cfg.dir, filepath.FromSlash(name)))
@@ -348,11 +374,28 @@ func computeProvenance(cfg *config, m *module, outKind, filesSum string) (proven
 			return provenanceData{}, err
 		}
 		sum := sha256.Sum256(b)
+		var projected projection
+		once := false
+		if cfg.deviceOnly {
+			f, ok := m.projected[name]
+			if ok && f.digest != sum {
+				return provenanceData{}, fmt.Errorf("%s changed during generation", name)
+			}
+			if !ok {
+				f = filterCUDA(string(b), nil)
+			}
+			projected = f
+			once = hasPragmaOnce(f.text)
+			fmt.Fprintf(projHash, "%s\x00%t\x00%d\x00%s", name, once, len(f.text), f.text)
+		}
 		p.files = append(p.files, fileDigest{
-			path:   name,
+			path: name, spans: projected.spans, insertions: projected.insertions, once: once,
 			bytes:  len(b),
 			sha256: hex.EncodeToString(sum[:]),
 		})
+	}
+	if cfg.deviceOnly {
+		p.projectionSHA256 = hex.EncodeToString(projHash.Sum(nil))
 	}
 	p.moduleSHA256 = hashProvenance(p)
 	return p, nil
@@ -369,8 +412,9 @@ func hashProvenance(p provenanceData) string {
 			fmt.Fprintf(h, "%d\x00%s\x00", len(x), x)
 		}
 	}
-	writeStr("schema", "cudabind-module-v1")
+	writeStr("schema", provenanceSchema)
 	writeStr("source", p.source)
+	writeStr("parse_arch", p.parseArch)
 	writeStr("output_kind", p.outputKind)
 	writeStr("std", p.std)
 	if p.defaultDevice {
@@ -383,6 +427,11 @@ func hashProvenance(p provenanceData) string {
 	}
 	writeList("defines", p.defines)
 	writeList("nvrtc_flags", p.nvrtcFlags)
+	writeList("includes", p.includes)
+	writeList("globals", p.globals)
+	writeList("unions", p.unions)
+	writeList("nullable", p.nullable)
+	writeStr("projection_sha256", p.projectionSHA256)
 	writeList("kernels", p.kernels)
 	writeStr("synthesized_sha256", p.synthesizedSHA256)
 	writeStr("files_sha256", p.filesSHA256)
@@ -596,19 +645,17 @@ func collectInstantiations(src string, cliSpecs []string) ([]instantiationSpec, 
 	return all, nil
 }
 
-func instSigIndex(name, declFile, mainPath string, count int) (int, bool) {
-	if filepath.Clean(declFile) != filepath.Clean(mainPath) {
-		return 0, false
-	}
-	index, ok := strings.CutPrefix(name, "__cudabind_inst_sig_")
+func (b *binder) probeIndex(c libclang.Cursor, prefix string) (int, bool) {
+	index, ok := strings.CutPrefix(c.Spelling(), prefix)
 	if !ok {
 		return 0, false
 	}
 	n, err := strconv.Atoi(index)
-	if err != nil || n < 0 || n >= count || strconv.Itoa(n) != index {
+	if err != nil || n < 0 || n >= len(b.instSpecs) || strconv.Itoa(n) != index {
 		return 0, false
 	}
-	return n, true
+	file, _, _ := c.Location()
+	return n, filepath.Clean(file) == filepath.Clean(b.mainPath)
 }
 
 func (b *binder) kernelsNone() bool {
@@ -642,64 +689,52 @@ func parmDeclsOf(c libclang.Cursor) []libclang.Cursor {
 	return out
 }
 
-func (b *binder) findTemplate(base string, arity int) (libclang.Cursor, string, error) {
-	qname := base
-	decls := b.templates[qname]
-	if len(decls) == 0 {
-		var matches []string
-		for k := range b.templates {
-			if strings.HasSuffix(k, "::"+base) {
-				matches = append(matches, k)
-			}
+// The address probe selects a specialization. Stop at the outer declaration
+// reference so a template argument cannot supply a different function.
+func referencedTemplate(c libclang.Cursor) libclang.Cursor {
+	if c.Kind() == libclang.DeclRefExpr {
+		if f := c.Referenced(); !f.IsNull() && f.Kind() == libclang.FunctionDecl {
+			return f.Template()
 		}
-		slices.Sort(matches)
-		if len(matches) > 1 {
-			return libclang.Cursor{}, "", fmt.Errorf("ambiguous unqualified template %s (matches %s)", base, strings.Join(matches, ", "))
-		}
-		if len(matches) == 1 {
-			qname = matches[0]
-			decls = b.templates[qname]
+		return libclang.Cursor{}
+	}
+	for _, child := range c.Children() {
+		if t := referencedTemplate(child); !t.IsNull() {
+			return t
 		}
 	}
-	if len(decls) == 0 {
-		return libclang.Cursor{}, "", fmt.Errorf("no function template %s", base)
+	return libclang.Cursor{}
+}
+
+func (b *binder) findTemplate(probe libclang.Cursor) (libclang.Cursor, string, error) {
+	if probe.IsNull() {
+		return libclang.Cursor{}, "", fmt.Errorf("missing template address probe")
 	}
-	var matching []libclang.Cursor
-	for _, c := range decls {
-		if len(parmDeclsOf(c)) == arity {
-			matching = append(matching, c)
+	tmpl := referencedTemplate(probe)
+	if tmpl.IsNull() {
+		return libclang.Cursor{}, "", fmt.Errorf("cannot resolve specialization to its function template")
+	}
+	var selected decl
+	for _, d := range b.templates[tmpl.Spelling()] {
+		if !tmpl.SameEntity(d.c) {
+			continue
+		}
+		if selected.c.IsNull() {
+			selected = d
+			continue
+		}
+		a, b := selected.c.RawComment(), d.c.RawComment()
+		if hasLaunchContract(a) && hasLaunchContract(b) && a != b {
+			return libclang.Cursor{}, "", fmt.Errorf("template %s has different contracts at %s and %s", d.name, location(selected.c), location(d.c))
+		}
+		if !hasLaunchContract(a) {
+			selected = d
 		}
 	}
-	if len(matching) == 0 {
-		matching = decls
+	if selected.c.IsNull() {
+		return libclang.Cursor{}, "", fmt.Errorf("cannot find declaration of template %s", tmpl.Spelling())
 	}
-	best := matching[0]
-	for _, c := range matching[1:] {
-		ca, cb := best.RawComment(), c.RawComment()
-		if hasLaunchContract(ca) && hasLaunchContract(cb) && ca != cb {
-			return libclang.Cursor{}, "", fmt.Errorf("template %s has different contracts on multiple declarations", qname)
-		}
-		score := func(cur libclang.Cursor) int {
-			s := 0
-			if hasAttr(cur, libclang.CUDAGlobalAttr) || hasAttr(cur, libclang.CUDADeviceAttr) {
-				s += 4
-			}
-			if hasLaunchContract(cur.RawComment()) {
-				s += 2
-			}
-			for _, p := range parmDeclsOf(cur) {
-				if p.Spelling() != "" {
-					s++
-					break
-				}
-			}
-			return s
-		}
-		if score(c) > score(best) {
-			best = c
-		}
-	}
-	return best, qname, nil
+	return selected.c, selected.name, nil
 }
 
 func joinComments(a, b string) string {

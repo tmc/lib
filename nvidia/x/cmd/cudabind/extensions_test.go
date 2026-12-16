@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -667,6 +668,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -707,6 +709,8 @@ func buildTestCubin(sm uint32, kernels []synthKernelSpec) []byte {
 		sym := make([]byte, 24)
 		binary.LittleEndian.PutUint32(sym[0:4], namePos)
 		sym[4] = byte(elf.STT_FUNC)
+		binary.LittleEndian.PutUint16(sym[6:], uint16(len(secs)))
+		binary.LittleEndian.PutUint64(sym[16:], 16)
 		symtab = append(symtab, sym...)
 
 		var nvinfoK bytes.Buffer
@@ -722,6 +726,9 @@ func buildTestCubin(sm uint32, kernels []synthKernelSpec) []byte {
 			nvinfoK.Write(rec)
 			off += sz
 		}
+		bank := []byte{elfinspect.FormatSVal, elfinspect.AttrParamCBank, 8, 0, 0, 0, 0, 0, 0x60, 1, 0, 0}
+		binary.LittleEndian.PutUint16(bank[10:], uint16(off))
+		nvinfoK.Write(bank)
 		cbank := make([]byte, 4)
 		cbank[0] = elfinspect.FormatHVal
 		cbank[1] = elfinspect.AttrCBankParamSize
@@ -748,12 +755,21 @@ func buildTestCubin(sm uint32, kernels []synthKernelSpec) []byte {
 		nvinfo.Write(regRec)
 
 		secs = append(secs,
-			sec{name: ".text." + k.name, typ: elf.SHT_PROGBITS, data: make([]byte, 16)},
+			sec{name: ".text." + k.name, typ: elf.SHT_PROGBITS, data: []byte{0x4d, 0x79, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 3, 0, 0xea, 0x0f, 0}}, // EXIT
 			sec{name: ".nv.shared." + k.name, typ: elf.SHT_PROGBITS, data: make([]byte, k.sharedBytes)},
 			sec{name: ".nv.info." + k.name, typ: elf.SHT_PROGBITS, data: nvinfoK.Bytes()},
 		)
 	}
 	secs = append(secs, sec{name: ".nv.info", typ: elf.SHT_PROGBITS, data: nvinfo.Bytes()})
+	// A tkinfo descriptor with version 2 and the -arch option at blob offset 0.
+	note := make([]byte, 48)
+	copy(note[12:], "NVIDIA Corp")
+	note = append(note, fmt.Sprintf("-arch sm_%d\x00", sm)...)
+	binary.LittleEndian.PutUint32(note[0:], 12)
+	binary.LittleEndian.PutUint32(note[4:], uint32(len(note)-24))
+	binary.LittleEndian.PutUint32(note[8:], 2000)
+	binary.LittleEndian.PutUint32(note[24:], 2)
+	secs = append(secs, sec{name: ".note.nv.tkinfo", typ: elf.SHT_NOTE, data: note})
 	secs[2].data = strtab
 	secs[3].data = symtab
 
@@ -816,17 +832,32 @@ func TestCubinVetHostControls(t *testing.T) {
 		{name: "clean_kern", params: []int{8, 4}, regs: 32, reqNTID: [3]int{128, 1, 1}},
 		{name: "allow_kern", params: []int{8, 4}, regs: 32, reqNTID: [3]int{128, 1, 1}},
 	})
-	if err := VetModCheckCubin(valid, 9, 0, syms); err != nil {
-		t.Fatalf("valid cubin failed: %v", err)
+	coverage, err := VetModCheckCubin(valid, 9, 0, syms)
+	// A host build may lack both ISA tables and nvdisasm. Metadata
+	// must still be checked, but that alone cannot pass qualification.
+	for _, name := range []string{"target", "abi", "static-headroom"} {
+		c := coverage[name]
+		if c.Requested != 2 || c.Checked != 2 || c.Failed != 0 || c.Unavailable != 0 {
+			t.Fatalf("%s coverage = %+v, err = %v", name, c, err)
+		}
+	}
+	if (coverage["decode"].Unavailable != 0) != (err != nil) {
+		t.Fatalf("decode coverage = %+v, err = %v", coverage, err)
+	}
+	// A missing text section leaves the metadata intact but blocks the audit.
+	noCode := bytes.Replace(valid, []byte(".text.clean_kern"), []byte(".gone.clean_kern"), 1)
+	coverage, err = VetModCheckCubin(noCode, 9, 0, syms)
+	if err == nil || coverage["decode"].Unavailable < 1 || coverage["resources"].Checked > 1 {
+		t.Fatalf("missing code: coverage = %+v, err = %v", coverage, err)
 	}
 
 	// Negative control 1: malformed cubin.
-	if err := VetModCheckCubin([]byte("not-an-elf"), 9, 0, syms); err == nil {
+	if _, err := VetModCheckCubin([]byte("not-an-elf"), 9, 0, syms); err == nil {
 		t.Fatal("malformed cubin accepted")
 	}
 
 	// Negative control 2: wrong target SM (sm_90 cubin on 8.0 device).
-	if err := VetModCheckCubin(valid, 8, 0, syms); err == nil || !strings.Contains(err.Error(), "does not run on") {
+	if _, err := VetModCheckCubin(valid, 8, 0, syms); err == nil || !strings.Contains(err.Error(), "does not run on") {
 		t.Fatalf("incompatible target accepted: %v", err)
 	}
 
@@ -834,7 +865,7 @@ func TestCubinVetHostControls(t *testing.T) {
 	missing := buildTestCubin(90, []synthKernelSpec{
 		{name: "clean_kern", params: []int{8, 4}, regs: 32},
 	})
-	if err := VetModCheckCubin(missing, 9, 0, syms); err == nil || !strings.Contains(err.Error(), "allow_kern") {
+	if _, err := VetModCheckCubin(missing, 9, 0, syms); err == nil || !strings.Contains(err.Error(), "allow_kern") {
 		t.Fatalf("missing kernel accepted: %v", err)
 	}
 
@@ -843,7 +874,7 @@ func TestCubinVetHostControls(t *testing.T) {
 		{name: "clean_kern", params: []int{8, 8}, regs: 32},
 		{name: "allow_kern", params: []int{8, 4}, regs: 32},
 	})
-	if err := VetModCheckCubin(badParam, 9, 0, syms); err == nil || !strings.Contains(err.Error(), "EIATTR_KPARAM_INFO") {
+	if _, err := VetModCheckCubin(badParam, 9, 0, syms); err == nil || !strings.Contains(err.Error(), "EIATTR_KPARAM_INFO") {
 		t.Fatalf("wrong parameter width accepted: %v", err)
 	}
 
@@ -852,7 +883,7 @@ func TestCubinVetHostControls(t *testing.T) {
 		{name: "clean_kern", params: []int{8, 4}, regs: 255, reqNTID: [3]int{512, 1, 1}},
 		{name: "allow_kern", params: []int{8, 4}, regs: 32},
 	})
-	if err := VetModCheckCubin(badRegs, 9, 0, syms); err == nil || !strings.Contains(err.Error(), "register file") {
+	if _, err := VetModCheckCubin(badRegs, 9, 0, syms); err == nil || !strings.Contains(err.Error(), "register file") {
 		t.Fatalf("register file overflow accepted: %v", err)
 	}
 }
@@ -881,8 +912,12 @@ func TestSASSDeterminismHostControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VetModCheckSASSDeterminism(dis, syms); err != nil {
-		t.Fatalf("clean + allowlisted SASS failed: %v", err)
+	decode := func(d *cudasass.Disassembly) func(string) (*cudasass.Function, error) {
+		return func(sym string) (*cudasass.Function, error) { return d.Function(sym), nil }
+	}
+	r := VetModCheckSASSDeterminism(syms, decode(dis))
+	if len(r.Findings) != 0 || r.Checked != 2 || r.AllowlistedFPAtomics != 1 || r.ActiveFPAtomics != 0 {
+		t.Fatalf("clean + allowlisted SASS failed: %+v", r)
 	}
 
 	// Planted defect 1: active global FP atomic on non-allowlisted clean_kern MUST fail.
@@ -900,8 +935,9 @@ func TestSASSDeterminismHostControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VetModCheckSASSDeterminism(disAtomic, syms); err == nil || !strings.Contains(err.Error(), "clean_kern") || !strings.Contains(err.Error(), "fp-atomic") {
-		t.Fatalf("active FP atomic on non-allowlisted kernel accepted: %v", err)
+	r = VetModCheckSASSDeterminism(syms, decode(disAtomic))
+	if r.ActiveFPAtomics != 1 || len(r.Findings) != 1 || !strings.Contains(r.Findings[0], "clean_kern") || !strings.Contains(r.Findings[0], "fp-atomic") {
+		t.Fatalf("active FP atomic on non-allowlisted kernel accepted: %+v", r)
 	}
 
 	// Planted defect 2: SR_NCTAID grid-tainted FP reduction MUST fail even on allow_kern.
@@ -920,8 +956,26 @@ func TestSASSDeterminismHostControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VetModCheckSASSDeterminism(disTaint, syms); err == nil || !strings.Contains(err.Error(), "grid-tainted-reduction") {
-		t.Fatalf("grid-tainted reduction accepted: %v", err)
+	r = VetModCheckSASSDeterminism(syms, decode(disTaint))
+	if len(r.Findings) != 1 || !strings.Contains(r.Findings[0], "grid-tainted-reduction") {
+		t.Fatalf("grid-tainted reduction accepted: %+v", r)
+	}
+
+	// A finding or decode failure in the first kernel must not hide the second.
+	for _, first := range []*cudasass.Function{disAtomic.Function(syms[0]), nil} {
+		r = VetModCheckSASSDeterminism(syms, func(sym string) (*cudasass.Function, error) {
+			if sym == syms[0] {
+				if first == nil { return nil, fmt.Errorf("decode unavailable") }
+				return first, nil
+			}
+			return disTaint.Function(sym), nil
+		})
+		if len(r.Findings) != 2 || !strings.Contains(r.Findings[1], "grid-tainted-reduction") {
+			t.Fatalf("incomplete audit: %+v", r)
+		}
+		if first == nil && (r.Checked != 1 || !strings.Contains(r.Findings[0], "decode unavailable")) {
+			t.Fatalf("decode failure hidden: %+v", r)
+		}
 	}
 }
 `
@@ -1142,7 +1196,15 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filteredCU := DevOnlyModDeviceOnly(string(rawCU))
+	filteredCU, err := DevOnlyModDeviceOnly("mixed.cu", rawCU)
+    if err != nil { t.Fatal(err) }
+    if filteredCU != ` + strconv.Quote(deviceOnlyCUDA(mixedCU)) + ` { t.Fatal("projected source differs from clang input") }
+    hdr, err := DevOnlyModFiles.ReadFile("mixed.cuh")
+    if err != nil { t.Fatal(err) }
+    filteredHdr, err := DevOnlyModDeviceOnly("mixed.cuh", hdr)
+    if err != nil { t.Fatal(err) }
+    if filteredHdr != ` + strconv.Quote(deviceOnlyCUDA(mixedHdr)) + ` { t.Fatal("projected header differs from clang input") }
+    if _, err := DevOnlyModDeviceOnly("mixed.cu", nil); err == nil { t.Fatal("accepted truncated source") }
 	if strings.Count(filteredCU, "\n") != strings.Count(string(rawCU), "\n") {
 		t.Fatalf("DeviceOnly changed line count: got %d, want %d", strings.Count(filteredCU, "\n"), strings.Count(string(rawCU), "\n"))
 	}
@@ -1152,13 +1214,8 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 	if !strings.Contains(filteredCU, "repack_static_kernel") || !strings.Contains(filteredCU, "norm_tmpl_kernel") {
 		t.Fatalf("DeviceOnly dropped device kernel:\n%s", filteredCU)
 	}
-	rawHdr, err := DevOnlyModFiles.ReadFile("mixed.cuh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	filteredHdr := DevOnlyModDeviceOnly(string(rawHdr))
-	if strings.Count(filteredHdr, "\n") != strings.Count(string(rawHdr), "\n") {
-		t.Fatalf("DeviceOnly changed mixed.cuh line count: got %d, want %d", strings.Count(filteredHdr, "\n"), strings.Count(string(rawHdr), "\n"))
+	if strings.Count(filteredHdr, "\n") != strings.Count(string(hdr), "\n") {
+		t.Fatalf("DeviceOnly changed mixed.cuh line count: got %d, want %d", strings.Count(filteredHdr, "\n"), strings.Count(string(hdr), "\n"))
 	}
 	// Gate A 1: static const <ptr> *g_... host pointer globals must be elided, while static const int kDeviceBlock = 256 stays.
 	for _, hostPtrGlobal := range []string{"g_model_host_base", "g_model_device_base", "g_support_host_base"} {
@@ -1192,8 +1249,14 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 	// 2. If verbatim upstream DS4 tree is staged on this workstation, verify
 	// deviceOnlyCUDA across real upstream files and run end-to-end cudabind
 	// generation + Go compilation on verbatim cuda/mmq/ds4_repack.{cu,h}.
-	const upstreamRoot = "/Users/tmc/tmp/ds4-cudabind/upstream"
-	if _, err := os.Stat(filepath.Join(upstreamRoot, "cuda", "mmq", "ds4_repack.cu")); err == nil {
+	t.Run("DS4", func(t *testing.T) {
+		upstreamRoot := os.Getenv("CUDABIND_DS4_ROOT")
+		if upstreamRoot == "" {
+			t.Skip("set CUDABIND_DS4_ROOT to an absolute path to a ds4 checkout")
+		}
+		if !filepath.IsAbs(upstreamRoot) {
+			t.Fatal("CUDABIND_DS4_ROOT must be absolute")
+		}
 		globalRe := regexp.MustCompile(`\b__global__\b`)
 		for _, rel := range []string{
 			"cuda/mmq/ds4_repack.cu",
@@ -1211,6 +1274,7 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 			}
 			raw := string(rawBytes)
 			filtered := deviceOnlyCUDA(raw)
+			checkProjection(t, raw, filtered)
 			if gotNL, wantNL := strings.Count(filtered, "\n"), strings.Count(raw, "\n"); gotNL != wantNL {
 				t.Fatalf("upstream %s line count = %d, want %d", rel, gotNL, wantNL)
 			}
@@ -1360,5 +1424,5 @@ func TestDeviceOnlyVerbatimProvenanceAndFilter(t *testing.T) {
 			t.Fatalf("ds4_mmq_d2r.cu.gen_test.go emitted __is_trivially_constructible(block_q8_1_mmq)")
 		}
 		compileAndTestGenerated(t, baseWork, mmqDir)
-	}
+	})
 }

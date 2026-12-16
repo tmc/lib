@@ -76,7 +76,7 @@ func (g *gen) launchHelpers(t string, hasSIMT, hasTile, hasSharedSIMT bool) {
 	}
 }
 
-func (g *gen) kernelChecks(t string, k *kernel, index int, shared string) {
+func (g *gen) kernelChecks(cfg *config, t string, k *kernel, index int, shared string) {
 	g.p("if m == nil { return fmt.Errorf(\"%s: nil module\") }", k.name)
 	g.p("if !m.unchecked.Load() {")
 	// Declared extents run first, yielding the caller's required count rather
@@ -89,7 +89,14 @@ func (g *gen) kernelChecks(t string, k *kernel, index int, shared string) {
 	}
 	for _, p := range k.params {
 		if p.slice {
+			optional := nullable(cfg, k, p)
+			if optional {
+				g.p("if %s.Len() != 0 || %s.Ptr() != 0 {", p.name, p.name)
+			}
 			g.p("if err := %sExtent(%q, %s.Len(), %s.Ptr(), %d); err != nil { return err }", t, p.cName, p.name, p.name, p.alignment)
+			if optional {
+				g.p("}")
+			}
 		}
 	}
 	g.p("if m.dev == nil || m.kernels[%d] == nil { return fmt.Errorf(\"%s: closed module\") }", index, k.name)

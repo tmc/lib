@@ -73,7 +73,7 @@ func witnessArray(typ string) (int64, string, bool) {
 	return count, elem, err == nil
 }
 
-func (g *gen) sentinelSpecial(expr, typ string, records []*record, moduleName string) {
+func (g *gen) sentinelSpecial(expr, typ string, records []*record, moduleName string, depth int) {
 	if typ == "driver.DevicePtr" {
 		g.p("%s = %sSentinelPointer(t,dev)", expr, moduleName)
 		return
@@ -82,9 +82,14 @@ func (g *gen) sentinelSpecial(expr, typ string, records []*record, moduleName st
 		g.p("%s = true", expr)
 		return
 	}
-	if n, elem, ok := witnessArray(typ); ok {
-		for i := int64(0); i < n; i++ {
-			g.sentinelSpecial(fmt.Sprintf("%s[%d]", expr, i), elem, records, moduleName)
+	if _, elem, ok := witnessArray(typ); ok {
+		var body gen
+		index := fmt.Sprintf("i%d", depth)
+		body.sentinelSpecial(expr+"["+index+"]", elem, records, moduleName, depth+1)
+		if body.Len() != 0 {
+			g.p("for %s := range %s {", index, expr)
+			g.Write(body.Bytes())
+			g.p("}")
 		}
 		return
 	}
@@ -92,7 +97,7 @@ func (g *gen) sentinelSpecial(expr, typ string, records []*record, moduleName st
 		if r.goName == typ {
 			for _, f := range r.fields {
 				if f.cName != "" {
-					g.sentinelSpecial(expr+"."+f.goName, f.typ, records, moduleName)
+					g.sentinelSpecial(expr+"."+f.goName, f.typ, records, moduleName, depth)
 				}
 			}
 			return
@@ -100,13 +105,56 @@ func (g *gen) sentinelSpecial(expr, typ string, records []*record, moduleName st
 	}
 }
 
+// parameterHelpers emits the shared host side of the parameter witnesses.
+// Each argument contributes a size word followed by one word per byte.
+func (g *gen) parameterHelpers(name string) {
+	g.p(`func %[1]sParameterBytes[T any](arg *T, fill byte) []byte {
+	b := unsafe.Slice((*byte)(unsafe.Pointer(arg)), int(unsafe.Sizeof(*arg)))
+	for i := range b { b[i] = fill }
+	return b
+}
+
+func %[1]sParameterValues(args [][]byte, padding []int) []uint64 {
+	var want []uint64
+	for _, b := range args {
+		want = append(want, uint64(len(b)))
+		for _, v := range b { want = append(want, uint64(v)) }
+	}
+	for _, i := range padding { want[i] = 0 }
+	return want
+}
+
+func %[1]sCheckParameters(name string, schema kernel.Schema, got, want []uint64, padding []int) error {
+	base := 0
+	for _, p := range schema.Params {
+		if got[base] != want[base] {
+			return fmt.Errorf("%%s argument %%s size = %%d; Go has %%d", name, p.Name, got[base], want[base])
+		}
+		for j := 0; j < p.ByteWidth; j++ {
+			i := base+1+j
+			if len(padding) > 0 && i == padding[0] {
+				padding = padding[1:]
+				continue
+			}
+			if got[i] != want[i] {
+				return fmt.Errorf("%%s argument %%s byte %%d = %%d; Go has %%d", name, p.Name, j, got[i], want[i])
+			}
+		}
+		base += 1+p.ByteWidth
+	}
+	return nil
+}
+`, name)
+}
+
 func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName string) error {
+	helpers := false
 	for ki, k := range m.kernels {
 		if len(k.params) > 64 {
 			return fmt.Errorf("kernel %s exceeds 64 witness parameters", k.name)
 		}
 		var declarations, args []string
-		var masks [][]int
+		var padding []int
 		total := 0
 		for i, p := range k.params {
 			if p.width <= 0 || p.width > 4096 {
@@ -123,7 +171,19 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 			if len(mask) == 0 {
 				return fmt.Errorf("kernel %s: parameter %s has no sentinel value bytes", k.name, p.cName)
 			}
-			masks = append(masks, mask)
+			// Each argument occupies one size word followed by one word
+			// per byte. Record the indices the comparison skips.
+			if len(mask) != int(p.width) {
+				used := make([]bool, p.width)
+				for _, j := range mask {
+					used[j] = true
+				}
+				for j, ok := range used {
+					if !ok {
+						padding = append(padding, total+1+j)
+					}
+				}
+			}
 			declarations = append(declarations, fmt.Sprintf("%s arg%d", p.cType, i))
 			args = append(args, fmt.Sprintf("unsafe.Pointer(&arg%d)", i))
 			total += 1 + int(p.width)
@@ -134,6 +194,10 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		if total == 0 {
 			continue
 		}
+		if !helpers {
+			g.parameterHelpers(cfg.typeName)
+			helpers = true
+		}
 		g.p("func %sParameterSchema%d() (kernel.Schema,error) { return kernel.NewSchema(", cfg.typeName, ki)
 		for _, p := range k.params {
 			g.p("kernel.Param{Name:%q,Type:%q,ByteWidth:%d,Alignment:%d,IsPointer:%v},", p.cName, p.cType, p.width, p.abiAlignment, p.slice)
@@ -143,12 +207,15 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		g.nativeGuard()
 		g.p("dev := cudatest.Require(t)")
 		g.p("t.Cleanup(func() { if err := dev.Close(); err != nil { t.Error(err) } })")
-		g.p("if _,err := %sParameterSchema%d(); err != nil { t.Fatal(err) }", cfg.typeName, ki)
+		g.p("schema, err := %sParameterSchema%d(); if err != nil { t.Fatal(err) }", cfg.typeName, ki)
 		g.p("const parameterSource = `")
 		g.p("extern \"C\" __global__ void cudabind_parameter_%d(unsigned long long* out, %s) {", ki, strings.Join(declarations, ", "))
 		base := 0
 		for i, p := range k.params {
 			g.p("out[%d] = sizeof(arg%d);", base, i)
+			if p.width > 32 {
+				g.p("#pragma unroll 1")
+			}
 			g.p("for (unsigned int j = 0; j < sizeof(arg%d) && j < %d; ++j) out[%d+j] = ((const unsigned char*)&arg%d)[j];", i, p.width, base+1, i)
 			base += 1 + int(p.width)
 		}
@@ -160,41 +227,34 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		g.p("kernel, err := m.mod.Function(%q); if err != nil { t.Fatal(err) }", fmt.Sprintf("cudabind_parameter_%d", ki))
 		g.p("if observer := %sWitnessCompilationObserver; observer != nil { observer(t, dev, kernel.Raw(), %sLayoutSource()+parameterSource, nil, cm, output) }", cfg.typeName, cfg.typeName)
 		g.p("out, err := cuda.Alloc[uint64](dev, %d); defer func() { if err := out.Close(); err != nil { t.Error(err) } }(); if err != nil { t.Fatal(err) }", total)
-		g.p("want := make([]uint64, %d)", total)
-		base = 0
+		g.p("padding := %#v", padding)
+		var special gen
 		for i, p := range k.params {
 			typ := p.typ
 			if p.slice {
 				typ = "driver.DevicePtr"
 			}
 			g.p("var arg%d %s", i, typ)
-			g.p("bytes%d := unsafe.Slice((*byte)(unsafe.Pointer(&arg%d)), int(unsafe.Sizeof(arg%d)))", i, i, i)
-			g.p("for j := range bytes%d { bytes%d[j] = %d }", i, i, 33+i%16)
 			if typ == "bool" {
-				g.p("arg%d = %v", i, i%2 == 0)
+				special.p("arg%d = %v", i, i%2 == 0)
 			} else {
-				g.sentinelSpecial(fmt.Sprintf("arg%d", i), typ, m.records, cfg.typeName)
+				special.sentinelSpecial(fmt.Sprintf("arg%d", i), typ, m.records, cfg.typeName, 0)
 			}
-			g.p("want[%d] = uint64(len(bytes%d))", base, i)
-			for _, j := range masks[i] {
-				g.p("want[%d] = uint64(bytes%d[%d])", base+1+j, i, j)
-			}
-			base += 1 + int(p.width)
 		}
+		g.p("args := [][]byte{")
+		for i := range k.params {
+			g.p("%sParameterBytes(&arg%d, %d),", cfg.typeName, i, 33+i%16)
+		}
+		g.p("}")
+		g.Write(special.Bytes())
+		g.p("want := %sParameterValues(args, padding)", cfg.typeName)
 		g.p("if err := out.CopyFromHost(make([]uint64, len(want))); err != nil { t.Fatal(err) }")
 		g.p("pointer := out.Ptr(); stream := dev.DefaultStream()")
 		g.p("err = stream.WithHandle(func(h driver.Stream) error { return kernel.LaunchRaw([3]uint32{1,1,1}, [3]uint32{1,1,1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), %s}) }); if err != nil { t.Fatal(err) }", strings.Join(args, ", "))
 		g.p("if err := stream.Synchronize(t.Context()); err != nil { t.Fatal(err) }")
 		g.p("got := make([]uint64, len(want)); if err := out.CopyToHost(got); err != nil { t.Fatal(err) }")
-		g.p("receipt, err := json.Marshal(struct { Kind, Kernel string; Observed, Expected []uint64 }{%q, %q, got, want}); if err != nil { t.Fatal(err) }; t.Logf(\"native-readback %%s\", receipt)", "parameter-abi", k.name)
-		base = 0
-		for i, p := range k.params {
-			g.p("if got[%d] != want[%d] { t.Fatalf(%q, got[%d], want[%d]) }", base, base, k.name+" argument "+p.cName+" size = %d; Go has %d", base, base)
-			for _, j := range masks[i] {
-				g.p("if got[%d] != want[%d] { t.Fatalf(%q, got[%d], want[%d]) }", base+1+j, base+1+j, fmt.Sprintf("%s argument %s byte %d = %%d; Go has %%d", k.name, p.cName, j), base+1+j, base+1+j)
-			}
-			base += 1 + int(p.width)
-		}
+		g.p("receipt, err := json.Marshal(struct { Kind, Kernel string; Observed, Expected []uint64; Padding []int }{%q, %q, got, want, padding}); if err != nil { t.Fatal(err) }; t.Logf(\"native-readback %%s\", receipt)", "parameter-abi", k.name)
+		g.p("if err := %sCheckParameters(%q, schema, got, want, padding); err != nil { t.Fatal(err) }", cfg.typeName, k.name)
 		g.p("}")
 	}
 	return nil

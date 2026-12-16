@@ -8,7 +8,7 @@ import (
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"go/token"
 	"go/types"
-	"io/fs"
+
 	"math"
 	"os"
 	"path"
@@ -27,6 +27,9 @@ const (
 // A module is what cudabind binds: the kernels and variables of a
 // translation unit and the C types they use.
 type module struct {
+	parseArch   string // effective clang architecture after fallback
+	inventory   []listing
+	projected   map[string]projection
 	files       []string // files to embed, relative to the package directory
 	synthesized string   // synthesized extern "C" __global__ wrappers, if any
 	kernels     []*kernel
@@ -90,7 +93,8 @@ type record struct {
 	goName string
 	size   int64
 	align  int64
-	opaque bool // an array of size bytes
+	opaque bool   // an array of size bytes
+	union  string // selected union view, Type.member
 	fields []field
 	decl   string // where C declares it
 }
@@ -165,6 +169,10 @@ func parse(cfg *config) (*module, error) {
 		args = append(args, `-D__tile_global__=__attribute__((annotate("`+tileGlobalAttr+`"))) __global__`)
 	}
 	args = append(args, lib.DeviceParseArgs()...)
+	// NVRTC compiles device code without the generator host's Apple SDK.
+	if cfg.deviceOnly {
+		args = append(args, "-U__APPLE__")
+	}
 	if cfg.std != "" {
 		args = append(args, "-std="+cfg.std)
 	}
@@ -187,27 +195,17 @@ func parse(cfg *config) (*module, error) {
 	}
 	var unsaved []libclang.UnsavedFile
 	mainContents := string(origBytes)
+	var projected map[string]projection
 	if cfg.deviceOnly {
-		mainContents = deviceOnlyCUDA(mainContents)
-		walkErr := filepath.WalkDir(cfg.dir, func(p string, d fs.DirEntry, werr error) error {
-			if werr != nil || d.IsDir() {
-				return werr
+		projected, err = discoverDevice(lib, cfg, args, mainPath, mainContents)
+		if err != nil {
+			return nil, err
+		}
+		mainContents = projected[cfg.file].text
+		for name, file := range projected {
+			if name != cfg.file {
+				unsaved = append(unsaved, libclang.UnsavedFile{Name: filepath.Join(cfg.dir, name), Contents: file.text})
 			}
-			if filepath.Clean(p) == filepath.Clean(mainPath) {
-				return nil
-			}
-			switch strings.ToLower(filepath.Ext(d.Name())) {
-			case ".cu", ".cuh", ".h", ".hpp", ".inc", ".c", ".cc", ".cpp":
-				raw, rerr := os.ReadFile(p)
-				if rerr != nil {
-					return rerr
-				}
-				unsaved = append(unsaved, libclang.UnsavedFile{Name: p, Contents: deviceOnlyCUDA(string(raw))})
-			}
-			return nil
-		})
-		if walkErr != nil {
-			return nil, walkErr
 		}
 	}
 	if len(instSpecs) > 0 {
@@ -242,21 +240,45 @@ func parse(cfg *config) (*module, error) {
 		return nil, fmt.Errorf("%s with %s:\n%s", cfg.file, lib.Version(), strings.Join(errs, "\n"))
 	}
 
+	var parseArch string
+	for _, arg := range args {
+		if arch, ok := strings.CutPrefix(arg, "--cuda-gpu-arch="); ok {
+			parseArch = arch
+		}
+	}
+	if parseArch != cfg.arch {
+		fmt.Fprintf(os.Stderr, "cudabind: %s: clang parsed for %s because it does not support %s\n", cfg.file, parseArch, cfg.arch)
+	}
 	b := &binder{
 		cfg:       cfg,
-		m:         new(module),
+		m:         &module{projected: projected, parseArch: parseArch},
 		mainPath:  mainPath,
 		instSpecs: instSpecs,
 		instSigs:  make([]*libclang.Cursor, len(instSpecs)),
-		templates: make(map[string][]libclang.Cursor),
+		instRefs:  make([]libclang.Cursor, len(instSpecs)),
+		templates: make(map[string][]decl),
 		typedefs:  make(map[string]string),
 		types:     make(map[string]goType),
 		names:     make(map[string]string),
 		consts:    make(map[string]bool),
 	}
+	files := tu.Files()
+	if cfg.deviceOnly {
+		for _, path := range files {
+			name, err := relative(cfg.dir, path)
+			if err == nil {
+				if _, ok := projected[name]; !ok {
+					return nil, fmt.Errorf("device-only projection introduced a new include %q", name)
+				}
+			}
+		}
+	}
 	var decls []decl
 	b.walk(tu.Cursor(), "", &decls)
-	if b.m.files, err = b.files(tu.Files()); err != nil {
+	if cfg.list {
+		return b.m, b.listDeclarations(decls)
+	}
+	if b.m.files, err = b.files(files); err != nil {
 		return nil, err
 	}
 	b.errs = append(b.errs, b.bind(decls), b.evalMacros(lib, args, unsaved))
@@ -272,13 +294,14 @@ type binder struct {
 	mainPath  string
 	instSpecs []instantiationSpec
 	instSigs  []*libclang.Cursor
-	templates map[string][]libclang.Cursor // qualified name → template declarations
-	typedefs  map[string]string            // location of an unnamed record → its typedef name
-	types     map[string]goType            // location of a record → its Go type
-	names     map[string]string            // Go name → the C name it came from
-	consts    map[string]bool              // enum constants and macros bound
-	macros    []string                     // macros to evaluate
-	errs      []error                      // from walk
+	instRefs  []libclang.Cursor
+	templates map[string][]decl // spelling → template declarations
+	typedefs  map[string]string // location of an unnamed record → its typedef name
+	types     map[string]goType // location of a record → its Go type
+	names     map[string]string // Go name → the C name it came from
+	consts    map[string]bool   // enum constants and macros bound
+	macros    []string          // macros to evaluate
+	errs      []error           // from walk
 }
 
 // A decl is a kernel or variable declared in the package directory.
@@ -322,14 +345,20 @@ func (b *binder) walk(c libclang.Cursor, ns string, decls *[]decl) {
 				b.macros = append(b.macros, name)
 			}
 		case libclang.FunctionTemplate:
-			qname := ns + k.Spelling()
-			b.templates[qname] = append(b.templates[qname], k)
-			if b.user(k) && hasAttr(k, libclang.CUDAGlobalAttr) && !b.hasInstantiationFor(qname) && !b.kernelsNone() {
+			name := k.Spelling()
+			qname := ns + name
+			b.templates[name] = append(b.templates[name], decl{c: k, name: qname})
+			if b.cfg.list {
+				if b.user(k) && (hasAttr(k, libclang.CUDAGlobalAttr) || hasAttr(k, libclang.CUDADeviceAttr)) {
+					*decls = append(*decls, decl{k, qname, false})
+				}
+				continue
+			}
+			if b.user(k) && hasAttr(k, libclang.CUDAGlobalAttr) && !b.hasInstantiationFor(qname) && len(b.cfg.kernels) == 0 {
 				fmt.Fprintf(os.Stderr, "cudabind: %s: template kernel %s is not bound; use -instantiate or call it from an extern \"C\" kernel\n", location(k), qname)
 			}
 		case libclang.FunctionDecl:
-			declFile, _, _ := k.Location()
-			if idx, ok := instSigIndex(k.Spelling(), declFile, b.mainPath, len(b.instSpecs)); ok {
+			if idx, ok := b.probeIndex(k, "__cudabind_inst_sig_"); ok {
 				cur := k
 				b.instSigs[idx] = &cur
 				continue
@@ -338,7 +367,8 @@ func (b *binder) walk(c libclang.Cursor, ns string, decls *[]decl) {
 				*decls = append(*decls, decl{k, ns + k.Spelling(), false})
 			}
 		case libclang.VarDecl:
-			if strings.HasPrefix(k.Spelling(), "__cudabind_inst_ref_") {
+			if idx, ok := b.probeIndex(k, "__cudabind_inst_ref_"); ok {
+				b.instRefs[idx] = k
 				continue
 			}
 			if b.user(k) && !hasAttr(k, libclang.CUDASharedAttr) &&
@@ -524,6 +554,11 @@ func (b *binder) bind(decls []decl) error {
 			}
 		}
 	}
+	for _, view := range b.cfg.unions {
+		if view == "" || !slices.ContainsFunc(b.m.records, func(r *record) bool { return r.union == view }) {
+			errs = append(errs, fmt.Errorf("-union: no matching union member %q", view))
+		}
+	}
 	errs = append(errs, b.resolveSharedKernels(), b.resolveAllowFPAtomic())
 	return errors.Join(errs...)
 }
@@ -664,7 +699,7 @@ func (b *binder) instantiatedKernel(idx int, spec instantiationSpec, ambientCSym
 	if sig.ResultType().Canonical().Kind() != libclang.Void {
 		return fmt.Errorf("instantiate %s: return type %s is not void", spec.expr, sig.ResultType().Spelling())
 	}
-	tmpl, tmplName, err := b.findTemplate(spec.base, len(sig.Arguments()))
+	tmpl, tmplName, err := b.findTemplate(b.instRefs[idx])
 	if err != nil {
 		return fmt.Errorf("instantiate %s: %w", spec.expr, err)
 	}
@@ -918,6 +953,7 @@ func stripCVQualifiers(s string) string {
 // bit-fields.
 func (b *binder) mirror(t libclang.Type, def libclang.Cursor) (goType, error) {
 	cName := stripCVQualifiers(t.Spelling())
+	cName = strings.ReplaceAll(cName, "(anonymous namespace)::", "")
 	if name, ok := b.typedefs[location(def)]; ok {
 		cName = name
 	} else if unnamed(def.Spelling()) {
@@ -941,6 +977,27 @@ func (b *binder) mirror(t libclang.Type, def libclang.Cursor) (goType, error) {
 	r.opaque = def.Kind() == libclang.UnionDecl || hasUnionOrAnonRecord(def, fields) || slices.ContainsFunc(fields, func(f libclang.Cursor) bool {
 		return f.IsBitField() || f.Spelling() == ""
 	})
+	if def.Kind() == libclang.UnionDecl {
+		for _, f := range fields {
+			view := strings.TrimPrefix(cName, "union ") + "." + f.Spelling()
+			if !slices.Contains(b.cfg.unions, view) {
+				continue
+			}
+			a := f.Type().Canonical()
+			if f.Spelling() == "" || a.Kind() != libclang.ConstantArray || a.Size() != r.size || f.OffsetOfField() != 0 {
+				return goType{}, fmt.Errorf("-union %s: need an array covering the entire union", view)
+			}
+			switch a.Elem().Canonical().Kind() {
+			case libclang.UChar, libclang.UShort, libclang.UInt, libclang.ULong, libclang.ULongLong:
+			default:
+				return goType{}, fmt.Errorf("-union %s: need unsigned integer elements", view)
+			}
+			r.opaque = false
+			r.union = view
+			fields = []libclang.Cursor{f}
+			break
+		}
+	}
 	var off, align int64 = 0, 1
 	if !r.opaque {
 		names := make(map[string]bool)
@@ -1232,6 +1289,7 @@ struct __nv_fp4x2_e2m1 { unsigned char __x; };
 #define __shared__ __attribute__((shared))
 #define __forceinline__ __attribute__((always_inline)) inline
 #define __launch_bounds__(...)
+#define __grid_constant__
 struct alignas(8) int2 { int x, y; };
 struct int3 { int x, y, z; };
 struct alignas(16) int4 { int x, y, z, w; };

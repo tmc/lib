@@ -25,11 +25,12 @@ var vecModuleFiles embed.FS
 const vecModuleSum = "c118e60a0d3a3dc95f4abd6320731250467f2f528e0d4053cca91b68b1892e90"
 
 // vecModuleModuleSHA256 is the deterministic SHA-256 of vecModule's embedded sources, headers, and compile options.
-const vecModuleModuleSHA256 = "9694b4b4ebbdeb347fa671728d8e2c53dddf12af2ebbe31d205e8b1d784cdfd9"
+const vecModuleModuleSHA256 = "ad0cc248024c33a873ff3d74a80cf3a0381031d1af03cb3f5c2feacc0fbb555b"
 
 // vecModuleFileDigest records the byte count and SHA-256 of one embedded CUDA source or header.
 type vecModuleFileDigest struct {
 	Path   string `json:"path"`
+	Once   bool   `json:"once,omitempty"`
 	Bytes  int    `json:"bytes"`
 	SHA256 string `json:"sha256"`
 }
@@ -37,12 +38,18 @@ type vecModuleFileDigest struct {
 // vecModuleProvenance records the compile options and embedded file digests of vecModule.
 type vecModuleProvenance struct {
 	Source            string                `json:"source"`
+	ParseArch         string                `json:"parse_arch"`
 	OutputKind        string                `json:"output_kind"`
 	Standard          string                `json:"std,omitempty"`
 	DefaultDevice     bool                  `json:"default_device,omitempty"`
 	DeviceOnly        bool                  `json:"device_only,omitempty"`
 	Defines           []string              `json:"defines,omitempty"`
 	NVRTCFlags        []string              `json:"nvrtc_flags,omitempty"`
+	Includes          []string              `json:"includes,omitempty"`
+	Globals           []string              `json:"globals,omitempty"`
+	Unions            []string              `json:"unions,omitempty"`
+	Nullable          []string              `json:"nullable,omitempty"`
+	ProjectionSHA256  string                `json:"projection_sha256,omitempty"`
 	Kernels           []string              `json:"kernels,omitempty"`
 	SynthesizedSHA256 string                `json:"synthesized_sha256,omitempty"`
 	FilesSHA256       string                `json:"files_sha256"`
@@ -51,20 +58,22 @@ type vecModuleProvenance struct {
 }
 
 // ModuleHash returns the deterministic SHA-256 digest of vecModule's embedded sources,
-// headers, defines, C++ standard, NVRTC flags, and bound kernel expressions.
+// projected inputs, binding selections, and generation-time compiler options.
 func (m *vecModule) ModuleHash() string { return vecModuleModuleSHA256 }
 
 // Provenance returns a copy of vecModule's compile options and embedded file digests.
 func (m *vecModule) Provenance() vecModuleProvenance {
 	return vecModuleProvenance{
 		Source:        "vec.cu",
+		ParseArch:     "sm_80",
 		OutputKind:    "auto",
 		Standard:      "c++17",
 		DefaultDevice: false,
+		Globals:       []string{"scale", "origin"},
 		Kernels:       []string{"scale_all", "shift", "fill", "sum", "bounded_copy", "decode_packing", "decode_nested", "contract_counts"},
 		FilesSHA256:   vecModuleSum,
 		Files: []vecModuleFileDigest{
-			{Path: "vec.cu", Bytes: 3163, SHA256: "df28ab9c6a455d846a5b3ca7c4e9d6fd267e4818db9bf00dfd0d82c6bb02d214"},
+			{Path: "vec.cu", Bytes: 3163, SHA256: "df28ab9c6a455d846a5b3ca7c4e9d6fd267e4818db9bf00dfd0d82c6bb02d214", Once: false},
 		},
 		ModuleSHA256: vecModuleModuleSHA256,
 	}
@@ -110,6 +119,10 @@ var vecModuleKernels = [...]struct {
 // compileVecModule compiles vec.cu for dev with the options cudabind was run with, then opts.
 // It appends extra to the source.
 func compileVecModule(dev *cuda.Device, extra string, opts ...nvrtc.Option) (*nvrtc.CompiledModule, error) {
+	return compileVecModuleForTarget(extra, nvrtc.WithDeviceArch(dev), nvrtc.WithOutput(nvrtc.OutputAuto), opts...)
+}
+
+func compileVecModuleForTarget(extra string, arch, output nvrtc.Option, opts ...nvrtc.Option) (*nvrtc.CompiledModule, error) {
 	h := sha256.New()
 	for _, name := range [...]string{"vec.cu"} {
 		b, err := vecModuleFiles.ReadFile(name)
@@ -136,7 +149,7 @@ func compileVecModule(dev *cuda.Device, extra string, opts ...nvrtc.Option) (*nv
 		nvrtc.WithName("vec.cu"),
 		nvrtc.WithHeadersFS(vecModuleFiles),
 		nvrtc.WithNameExpressions(exprs...),
-		nvrtc.WithDeviceArch(dev),
+		arch, output,
 		nvrtc.WithStandard("c++17"),
 	}
 	return nvrtc.Compile(string(src)+extra, append(o, opts...)...)

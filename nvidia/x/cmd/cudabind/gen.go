@@ -39,7 +39,7 @@ const imps = `import (
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
-	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/host/cubincheck"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 `
@@ -60,6 +60,16 @@ func (g *gen) doc(text string) {
 		g.p("//%s", strings.TrimRight(" "+line, " \n"))
 	}
 }
+
+const deviceOnlyPreamble = `#include <type_traits>
+#if defined(__CUDACC_RTC__) && !defined(CUDART_VERSION) && defined(__CUDACC_VER_MAJOR__)
+#define CUDART_VERSION (__CUDACC_VER_MAJOR__ * 1000 + __CUDACC_VER_MINOR__ * 10)
+#endif
+#if defined(__CUDACC_RTC__) && !defined(__extension__)
+#define __extension__
+#endif
+#line 1
+`
 
 // generate returns the Go source of the binding of m and of its test.
 func generate(cfg *config, m *module) (src, test []byte, err error) {
@@ -171,52 +181,58 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		g.p("")
 	}
 	if cfg.deviceOnly {
-		g.p("const %sDeviceOnlyPreamble = \"#ifdef __cplusplus\\n#include <type_traits>\\n#endif\\n#if defined(__CUDACC_RTC__) && !defined(CUDART_VERSION) && defined(__CUDACC_VER_MAJOR__)\\n#define CUDART_VERSION (__CUDACC_VER_MAJOR__ * 1000 + __CUDACC_VER_MINOR__ * 10)\\n#endif\\n#if defined(__CUDACC_RTC__) && !defined(__extension__)\\n#define __extension__\\n#endif\\n#line 1\\n\"", t)
-		g.p("func %sHasPragmaOnce(s string) bool {", t)
-		g.p("for line := range strings.Lines(s) {")
-		g.p("trimmed := strings.TrimSpace(line)")
-		g.p("if strings.HasPrefix(trimmed, \"#\") {")
-		g.p("if fs := strings.Fields(trimmed[1:]); len(fs) >= 2 && fs[0] == \"pragma\" && fs[1] == \"once\" { return true }")
-		g.p("}")
-		g.p("}")
-		g.p("return false")
-		g.p("}")
-		g.p("func %sDeviceOnlyHeaders(fsys fs.FS) ([]nvrtc.Option, error) {", t)
-		g.p("var opts []nvrtc.Option")
-		g.p("err := fs.WalkDir(fsys, \".\", func(p string, d fs.DirEntry, err error) error {")
-		g.p("if err != nil || d.IsDir() { return err }")
-		g.p("b, err := fs.ReadFile(fsys, p)")
-		g.p("if err != nil { return err }")
-		g.p("filtered := %sDeviceOnly(string(b))", t)
-		g.p("if %sHasPragmaOnce(filtered) {", t)
-		g.p("sum := sha256.Sum256(b)")
-		g.p("guard := fmt.Sprintf(\"__CUDABIND_ONCE_%%x__\", sum[:8])")
-		g.p("filtered = \"#ifndef \" + guard + \"\\n#define \" + guard + \"\\n#line 1\\n\" + filtered + \"\\n#endif\\n\"")
-		g.p("}")
-		g.p("opts = append(opts, nvrtc.WithHeader(p, filtered))")
-		g.p("return nil")
-		g.p("})")
-		g.p("return opts, err")
-		g.p("}")
-		g.emitDeviceOnlyRuntime(t)
-		g.p("")
+		g.p("const %sDeviceOnlyPreamble = %q", t, deviceOnlyPreamble)
+		g.deviceProjection(t, prov.files)
 	}
 
 	g.p("// %s compiles %s for dev with the options cudabind was run with, then opts.", compileName, cfg.file)
 	g.p("// It appends extra to the source.")
 	g.p("func %s(dev *cuda.Device, extra string, opts ...nvrtc.Option) (*nvrtc.CompiledModule, error) {", compileName)
+	arch := "nvrtc.WithDeviceArch(dev)"
+	if outKind == "ptx" || outKind == "tileir" || outKind == "ptx-tileir" {
+		g.p("if dev == nil { return nil, fmt.Errorf(\"nil device\") }")
+		g.p("major, minor, err := dev.ComputeCapability()")
+		g.p("if err != nil { return nil, err }")
+		arch = "nvrtc.WithArch(major, minor)"
+	}
+	switch outKind {
+	case "tileir":
+		g.p("// --tile-only")
+	case "ptx-tileir":
+		g.p("// --enable-tile")
+	}
+	g.p("return %sForTarget(extra, %s, nvrtc.WithOutput(%s), opts...)", compileName, arch, nvrtcOutputExpr(outKind))
+	g.p("}")
+	g.p("")
+	g.p("func %sForTarget(extra string, arch, output nvrtc.Option, opts ...nvrtc.Option) (*nvrtc.CompiledModule, error) {", compileName)
+	if cfg.deviceOnly {
+		g.p("raw := make(map[string][]byte)")
+	}
 	g.p("h := sha256.New()")
 	g.p("for _, name := range [...]string{%s} {", quoteList(m.files))
 	g.p("b, err := %sFiles.ReadFile(name)", t)
 	g.p("if err != nil { return nil, err }")
 	g.p(`fmt.Fprintf(h, "%%s\x00%%d\x00", name, len(b))`)
 	g.p("h.Write(b)")
+	if cfg.deviceOnly {
+		g.p("raw[name] = b")
+	}
 	g.p("}")
 	g.p("if fmt.Sprintf(\"%%x\", h.Sum(nil)) != %sSum {", t)
 	g.p("return nil, fmt.Errorf(\"%s or a file it includes has changed since %s was generated; run go generate\")", cfg.file, cfg.output)
 	g.p("}")
-	g.p("src, err := %sFiles.ReadFile(%q)", t, cfg.file)
-	g.p("if err != nil { return nil, err }")
+	if cfg.deviceOnly {
+		g.p("sources := make(map[string]string)")
+		g.p("for name, data := range raw {")
+		g.p("s, err := %sDeviceOnly(name, data)", t)
+		g.p("if err != nil { return nil, err }")
+		g.p("sources[name] = s")
+		g.p("}")
+		g.p("src := sources[%q]", cfg.file)
+	} else {
+		g.p("src, err := %sFiles.ReadFile(%q)", t, cfg.file)
+		g.p("if err != nil { return nil, err }")
+	}
 	g.p("var exprs []string")
 	g.p("for _, k := range %sKernels {", t)
 	g.p("if k.cxx { exprs = append(exprs, k.name) }")
@@ -226,33 +242,13 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		g.p("if gl.cxx { exprs = append(exprs, gl.name) }")
 		g.p("}")
 	}
-	useVirtualArch := outKind == "ptx" || outKind == "tileir" || outKind == "ptx-tileir"
-	if useVirtualArch {
-		g.p("if dev == nil { return nil, fmt.Errorf(\"nil device\") }")
-		g.p("major, minor, err := dev.ComputeCapability()")
-		g.p("if err != nil { return nil, err }")
-	}
 	g.p("o := []nvrtc.Option{")
 	g.p("nvrtc.WithName(%q),", cfg.file)
 	if !cfg.deviceOnly {
 		g.p("nvrtc.WithHeadersFS(%sFiles),", t)
 	}
 	g.p("nvrtc.WithNameExpressions(exprs...),")
-	if useVirtualArch {
-		g.p("nvrtc.WithArch(major, minor),")
-	} else {
-		g.p("nvrtc.WithDeviceArch(dev),")
-	}
-	switch outKind {
-	case "ptx":
-		g.p("nvrtc.WithOutput(nvrtc.OutputPTX),")
-	case "cubin":
-		g.p("nvrtc.WithOutput(nvrtc.OutputCUBIN),")
-	case "tileir":
-		g.p("nvrtc.WithOutput(nvrtc.OutputTileIR), // --tile-only")
-	case "ptx-tileir":
-		g.p("nvrtc.WithOutput(nvrtc.OutputPTXTileIR), // --enable-tile")
-	}
+	g.p("arch, output,")
 	if len(cfg.defines) > 0 {
 		g.p("nvrtc.WithDefines(%s),", quoteList(cfg.defines))
 	}
@@ -266,28 +262,22 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		g.p("nvrtc.WithFlag(%q),", f)
 	}
 	g.p("}")
-	if cfg.deviceOnly {
-		g.p("hdrs, err := %sDeviceOnlyHeaders(%sFiles)", t, t)
-		g.p("if err != nil { return nil, err }")
-		g.p("o = append(o, hdrs...)")
-	}
-	for i, dir := range cfg.includes {
-		if dir == "." {
-			continue
-		}
-		g.p("dir%d, err := fs.Sub(%sFiles, %q)", i, t, dir)
-		g.p("if err != nil { return nil, err }")
-		if cfg.deviceOnly {
-			g.p("hdrs%d, err := %sDeviceOnlyHeaders(dir%d)", i, t, i)
-			g.p("if err != nil { return nil, err }")
-			g.p("o = append(o, hdrs%d...)", i)
-		} else {
-			g.p("o = append(o, nvrtc.WithHeadersFS(dir%d))", i)
-		}
-	}
 	srcExpr := "string(src)"
 	if cfg.deviceOnly {
-		srcExpr = t + "DeviceOnlyPreamble+" + t + "DeviceOnly(string(src))"
+		for _, h := range deviceStdHeaders() {
+			g.p("o = append(o, nvrtc.WithHeader(%q, %q))", h[0], h[1])
+		}
+		g.deviceHeaders(prov.files, cfg.includes)
+		srcExpr = t + "DeviceOnlyPreamble+src"
+	} else {
+		for i, dir := range cfg.includes {
+			if dir == "." {
+				continue
+			}
+			g.p("dir%d, err := fs.Sub(%sFiles, %q)", i, t, dir)
+			g.p("if err != nil { return nil, err }")
+			g.p("o = append(o, nvrtc.WithHeadersFS(dir%d))", i)
+		}
 	}
 	if m.synthesized != "" {
 		g.p("return nvrtc.Compile(%s+%sSynthesized+extra, append(o, opts...)...)", srcExpr, t)
@@ -459,7 +449,7 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		} else {
 			g.p("func (m *%s) %s(stream *cuda.Stream, grid, block [3]uint32%s) error {", t, k.method, paramList)
 		}
-		g.kernelChecks(t, k, i, shared)
+		g.kernelChecks(cfg, t, k, i, shared)
 		if len(ptrs) > 0 {
 			g.p("ptrs := [...]driver.DevicePtr{%s}", strings.Join(ptrs, ", "))
 		}
@@ -601,9 +591,12 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	for _, r := range m.records {
 		for _, f := range r.fields {
 			if f.cName != "" {
+				offset := fmt.Sprintf("(reinterpret_cast<unsigned long long>(&%s.%s) - reinterpret_cast<unsigned long long>(&%s))", offsetObjects[r], f.cName, offsetObjects[r])
+				if cfg.deviceOnly {
+					offset = fmt.Sprintf("offsetof(%s, %s)", r.cName, f.cName)
+				}
 				checks = append(checks, check{
-					fmt.Sprintf("offsetof(%s, %s)", r.cName, f.cName),
-					fmt.Sprintf("(reinterpret_cast<unsigned long long>(&%s.%s) - reinterpret_cast<unsigned long long>(&%s))", offsetObjects[r], f.cName, offsetObjects[r]),
+					fmt.Sprintf("offsetof(%s, %s)", r.cName, f.cName), offset,
 					fmt.Sprintf("int64(unsafe.Offsetof(%s{}.%s))", r.goName, f.goName),
 				})
 				checks = append(checks, check{fmt.Sprintf("sizeof(%s.%s)", r.cName, f.cName), fmt.Sprintf("sizeof(((%s*)0)->%s)", r.cName, f.cName), fmt.Sprintf("int64(unsafe.Sizeof(%s{}.%s))", r.goName, f.goName)})
@@ -616,11 +609,17 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 		checks = append(checks, c("sizeof("+mt.cName+")", fmt.Sprintf("int64(unsafe.Sizeof(*new(%s)))", mt.typ.expr)))
 		checks = append(checks, c("alignof("+mt.cName+")", fmt.Sprintf("int64(abiAlignment%d.Params[0].Alignment)", len(checks))))
 	}
+	byValue := make(map[string]bool)
+	for _, gl := range m.globals {
+		byValue[gl.typ.expr] = true
+	}
 	for _, k := range m.kernels {
 		for _, p := range k.params {
 			typ := p.typ
 			if p.slice {
 				typ = "driver.DevicePtr"
+			} else {
+				byValue[typ] = true
 			}
 			checks = append(checks, check{fmt.Sprintf("sizeof(%s argument %s)", k.name, p.cName), "sizeof(" + p.cType + ")", fmt.Sprintf("int64(unsafe.Sizeof(*new(%s)))", typ)})
 			checks = append(checks, check{fmt.Sprintf("alignof(%s argument %s)", k.name, p.cName), "alignof(" + p.cType + ")", fmt.Sprintf("int64(abiAlignment%d.Params[0].Alignment)", len(checks))})
@@ -654,7 +653,7 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 			return nil, err
 		}
 		g.provenanceTest(cfg)
-		g.cubinAndSASSTests(cfg, m, outKind, compileName)
+		g.cubinAndSASSTests(cfg, m, compileName)
 		return format(testName(cfg.output), g.Bytes())
 	}
 	g.p("type %sLayoutValue struct { c string; v int64 }", cfg.typeName)
@@ -707,9 +706,21 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	g.p("receipt,err := json.Marshal(struct { Kind string; Labels []string; Observed,Expected []int64 }{kind,labels,got,expected}); if err != nil { t.Fatal(err) }; t.Logf(\"native-readback %%s\",receipt)")
 	g.p("}")
 	g.p("func %sLayoutSource() string { return `", cfg.typeName)
+	if cfg.deviceOnly {
+		g.p("#include <cuda/std/cstddef>")
+	}
 	g.p(`extern "C" __global__ void cudabind_layout(long long* out) {`)
 	for _, r := range m.records {
 		if object, ok := offsetObjects[r]; ok {
+			if cfg.deviceOnly {
+				// CCCL offsetof needs no constructed object. Some CUDA records
+				// have a non-trivial default constructor or a deleted one.
+				g.p("static_assert(__is_standard_layout(%s), %q);", r.cName, "cudabind offsetof requires standard layout")
+				if byValue[r.goName] {
+					g.p("static_assert(__is_trivially_copyable(%s), %q);", r.cName, "cudabind by-value records must be trivially copyable")
+				}
+				continue
+			}
 			g.p("static_assert(__is_trivially_constructible(%s) && __is_trivially_copyable(%s) && __is_standard_layout(%s), %q);", r.cName, r.cName, r.cName, "cudabind layout requires trivial default construction and standard layout")
 			g.p("%s %s{};", r.cName, object)
 		}
@@ -768,15 +779,23 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 		return nil, err
 	}
 	g.provenanceTest(cfg)
-	g.cubinAndSASSTests(cfg, m, outKind, compileName)
+	g.cubinAndSASSTests(cfg, m, compileName)
 	return format(testName(cfg.output), g.Bytes())
 }
 
-func (g *gen) header(cfg *config) {
+func (g *gen) preamble(cfg *config) {
+	if cfg.build != "" {
+		g.p("//go:build %s", cfg.build)
+		g.p("")
+	}
 	g.p("// Code generated by cudabind %s; DO NOT EDIT.", strings.Join(cfg.args, " "))
 	g.p("")
 	g.p("package %s", cfg.pkg)
 	g.p("")
+}
+
+func (g *gen) header(cfg *config) {
+	g.preamble(cfg)
 	g.WriteString(imps)
 	g.p("")
 }

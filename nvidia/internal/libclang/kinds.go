@@ -18,6 +18,7 @@ const (
 	Namespace        CursorKind = 22
 	LinkageSpec      CursorKind = 23
 	TypeAliasDecl    CursorKind = 36
+	DeclRefExpr      CursorKind = 101
 	MacroDefinition  CursorKind = 501
 	CUDAConstantAttr CursorKind = 412
 	CUDADeviceAttr   CursorKind = 413

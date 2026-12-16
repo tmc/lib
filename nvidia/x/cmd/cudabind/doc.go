@@ -4,6 +4,17 @@
 //
 //	cudabind [flags] file.cu
 //
+// To inspect a translation unit without generating files, run
+//
+//	cudabind -list -json file.cu
+//
+// Each row describes one package declaration in clang traversal order,
+// including redeclarations, followed by any requested specializations.
+// File names are relative to the package directory. Selected reports
+// the effect of -kernels, -globals and -instantiate before Go type
+// checks or device compilation. Templates are selected through their
+// specialization rows. Omit -json for a text listing.
+//
 // Cudabind parses the file with libclang in CUDA mode and writes a Go file
 // that embeds the source and the headers it includes, compiles them with
 // NVRTC when loaded, and has a typed method for each __global__ or
@@ -42,6 +53,9 @@
 // CamelCase. A struct from a toolkit header maps by its shape: uint4 to
 // [4]uint32, __nv_bfloat162 to [2]uint16, anything else to an array of its
 // bytes. Unions and structs with bit-fields also map to arrays of bytes.
+// For a union with a named unsigned integer array covering every byte,
+// -union Table.words selects that member for the Go struct and ABI checks.
+// The caller must use that representation when populating the union.
 //
 // Kernels and __device__ or __constant__ variables with C++ or internal
 // linkage are bound by their NVRTC name expressions.
@@ -122,11 +136,15 @@
 // storage alignment 4 and declared CUDA ABI alignment 16. A slice of that mirror
 // still requires a 16-byte-aligned device address.
 //
-// Records with named field offsets must be trivially default constructible,
-// trivially copyable and standard-layout. The layout witness measures member
-// addresses in a guarded record object; it does not read field values.
+// Records with named field offsets must have standard layout. The default
+// witness measures addresses in a trivially default constructible, trivially
+// copyable object. With -device-only it uses CCCL offsetof instead. Records
+// passed by value or bound as globals must still be trivially copyable.
 //
-// Sentinel tests exclude record padding, whose value C does not specify. Opaque
+// Sentinel tests exclude record padding, whose value C does not specify.
+// The Padding field lists zero-based indices in the Observed and Expected
+// arrays that are excluded from comparison. Size words are always checked.
+// Opaque
 // unions, bit-field records and opaque toolkit mappings passed by value are
 // refused; pointers to them
 // remain supported. Witnesses are bounded to 64 parameters, 4096 bytes per
@@ -135,9 +153,10 @@
 // An embedded source digest check separately refuses stale generated sources.
 // Each sentinel launch first validates layout and parameter widths from its own
 // compiled module, so a wider stale C parameter is refused before host marshalling.
-// For SIMT modules, the generated tests also compile a physical CUBIN and run
-// static CUBIN checks (.nv.info parameter ABI, target compatibility, hardware
-// headroom, register bounds, async-copy waits, shared-memory bounds, and CTA
+// For SIMT modules, Test<Type>CubinVet compiles one physical CUBIN for
+// both the Cudavet and SASSDeterminism subtests. They run
+// static CUBIN checks (.nv.info parameter ABI, target compatibility, static resource
+// limits, register bounds, async-copy waits, shared-memory bounds, and CTA
 // barriers) and SASS determinism checks (refusing floating-point global atomics
 // unless allowlisted by -allow-fp-atomic or "// cudabind:allow-fp-atomic", and
 // refusing grid-size-tainted floating-point reductions).
@@ -147,9 +166,20 @@
 // # Provenance
 //
 // Generated module types expose ModuleHash and Provenance, recording the
-// embedded source and header digests, C++ standard, -D defines, ordered
-// -nvrtc-flag compiler flags, and bound kernel expressions under a
+// embedded source, projected device input, clang target, include order,
+// C++ standard, -D defines, ordered -nvrtc-flag compiler flags, and bound
+// kernels and globals under a
 // deterministic SHA-256 module digest verified on the host by Test<Type>Provenance.
+// This digest describes generation inputs. The native audit also records the
+// NVRTC compilation key and the digest of the physical CUBIN.
+//
+// With -device-only, a preliminary clang parse locates included files and
+// CUDA declarations, including attributes supplied by macros. A lexical
+// filter removes host code. The generated loader checks the original
+// files and blanks the recorded byte ranges, preserving line numbers.
+// NVRTC needs the CUDA CCCL headers. The loader forwards common C headers
+// to cuda/std and provides std::is_same_v for C++17 type_traits users.
+// This supports a subset of the host standard library.
 //
 // The generated names are unexported when the -type name is. Each binding
 // in a package needs its own -type, and its own -prefix if two bindings
@@ -157,7 +187,10 @@
 //
 // The flags are:
 //
-//	-type name       Go type of the loaded module (required)
+//	-build expr      Go build constraint for bindings and tests (for example, !cgo)
+//	-list            list CUDA declarations and requested specializations
+//	-json            print the list as a JSON array
+//	-type name       Go type of the loaded module (required unless -list)
 //	-prefix p        prefix of the Go names of C structs
 //	-o file          output file (default file.cu.gen.go)
 //	-output format   NVRTC output format: auto, ptx, cubin, tileir, or ptx-tileir (default auto)
@@ -171,6 +204,8 @@
 //	-I dir                   include directory, repeatable
 //	-D name[=value]          macro definition, repeatable
 //	-nvrtc-flag flag         NVRTC compiler flag (such as --use_fast_math), repeatable
+//	-nullable kernel.param   allow a null pointer of length zero, repeatable
+//	-union Type.member       mirror a union by its full-size unsigned array, repeatable
 //	-instantiate [a=]t<args> C++ template specialization to bind, repeatable
 //	-std std                 C++ standard, such as c++20
 //	-default-device          compile unannotated functions as device functions

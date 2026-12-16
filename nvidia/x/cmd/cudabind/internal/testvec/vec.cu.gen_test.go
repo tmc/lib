@@ -3,10 +3,8 @@
 package testvec
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -19,7 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
-	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/host/cubincheck"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -483,6 +481,49 @@ func TestVecModuleLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func vecModuleParameterBytes[T any](arg *T, fill byte) []byte {
+	b := unsafe.Slice((*byte)(unsafe.Pointer(arg)), int(unsafe.Sizeof(*arg)))
+	for i := range b {
+		b[i] = fill
+	}
+	return b
+}
+
+func vecModuleParameterValues(args [][]byte, padding []int) []uint64 {
+	var want []uint64
+	for _, b := range args {
+		want = append(want, uint64(len(b)))
+		for _, v := range b {
+			want = append(want, uint64(v))
+		}
+	}
+	for _, i := range padding {
+		want[i] = 0
+	}
+	return want
+}
+
+func vecModuleCheckParameters(name string, schema kernel.Schema, got, want []uint64, padding []int) error {
+	base := 0
+	for _, p := range schema.Params {
+		if got[base] != want[base] {
+			return fmt.Errorf("%s argument %s size = %d; Go has %d", name, p.Name, got[base], want[base])
+		}
+		for j := 0; j < p.ByteWidth; j++ {
+			i := base + 1 + j
+			if len(padding) > 0 && i == padding[0] {
+				padding = padding[1:]
+				continue
+			}
+			if got[i] != want[i] {
+				return fmt.Errorf("%s argument %s byte %d = %d; Go has %d", name, p.Name, j, got[i], want[i])
+			}
+		}
+		base += 1 + p.ByteWidth
+	}
+	return nil
+}
+
 func vecModuleParameterSchema0() (kernel.Schema, error) {
 	return kernel.NewSchema(
 		kernel.Param{Name: "x", Type: "float *", ByteWidth: 8, Alignment: 8, IsPointer: true},
@@ -508,7 +549,8 @@ func TestVecModuleParameterABI0(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema0(); err != nil {
+	schema, err := vecModuleParameterSchema0()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -551,32 +593,15 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 14)
+	padding := []int(nil)
 	var arg0 driver.DevicePtr
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
+	var arg1 int32
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg0 = vecModuleSentinelPointer(t, dev)
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
-	want[5] = uint64(bytes0[4])
-	want[6] = uint64(bytes0[5])
-	want[7] = uint64(bytes0[6])
-	want[8] = uint64(bytes0[7])
-	var arg1 int32
-	bytes1 := unsafe.Slice((*byte)(unsafe.Pointer(&arg1)), int(unsafe.Sizeof(arg1)))
-	for j := range bytes1 {
-		bytes1[j] = 34
-	}
-	want[9] = uint64(len(bytes1))
-	want[10] = uint64(bytes1[0])
-	want[11] = uint64(bytes1[1])
-	want[12] = uint64(bytes1[2])
-	want[13] = uint64(bytes1[3])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -598,52 +623,14 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "scale_all", got, want})
+		Padding            []int
+	}{"parameter-abi", "scale_all", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("scale_all argument x size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("scale_all argument x byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("scale_all argument x byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("scale_all argument x byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("scale_all argument x byte 3 = %d; Go has %d", got[4], want[4])
-	}
-	if got[5] != want[5] {
-		t.Fatalf("scale_all argument x byte 4 = %d; Go has %d", got[5], want[5])
-	}
-	if got[6] != want[6] {
-		t.Fatalf("scale_all argument x byte 5 = %d; Go has %d", got[6], want[6])
-	}
-	if got[7] != want[7] {
-		t.Fatalf("scale_all argument x byte 6 = %d; Go has %d", got[7], want[7])
-	}
-	if got[8] != want[8] {
-		t.Fatalf("scale_all argument x byte 7 = %d; Go has %d", got[8], want[8])
-	}
-	if got[9] != want[9] {
-		t.Fatalf("scale_all argument n size = %d; Go has %d", got[9], want[9])
-	}
-	if got[10] != want[10] {
-		t.Fatalf("scale_all argument n byte 0 = %d; Go has %d", got[10], want[10])
-	}
-	if got[11] != want[11] {
-		t.Fatalf("scale_all argument n byte 1 = %d; Go has %d", got[11], want[11])
-	}
-	if got[12] != want[12] {
-		t.Fatalf("scale_all argument n byte 2 = %d; Go has %d", got[12], want[12])
-	}
-	if got[13] != want[13] {
-		t.Fatalf("scale_all argument n byte 3 = %d; Go has %d", got[13], want[13])
+	if err := vecModuleCheckParameters("scale_all", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 func vecModuleParameterSchema1() (kernel.Schema, error) {
@@ -673,7 +660,8 @@ func TestVecModuleParameterABI1(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema1(); err != nil {
+	schema, err := vecModuleParameterSchema1()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -720,57 +708,20 @@ for (unsigned int j = 0; j < sizeof(arg3) && j < 4; ++j) out[24+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 28)
+	padding := []int(nil)
 	var arg0 driver.DevicePtr
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
+	var arg1 driver.DevicePtr
+	var arg2 int32
+	var arg3 int32
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
+		vecModuleParameterBytes(&arg2, 35),
+		vecModuleParameterBytes(&arg3, 36),
 	}
 	arg0 = vecModuleSentinelPointer(t, dev)
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
-	want[5] = uint64(bytes0[4])
-	want[6] = uint64(bytes0[5])
-	want[7] = uint64(bytes0[6])
-	want[8] = uint64(bytes0[7])
-	var arg1 driver.DevicePtr
-	bytes1 := unsafe.Slice((*byte)(unsafe.Pointer(&arg1)), int(unsafe.Sizeof(arg1)))
-	for j := range bytes1 {
-		bytes1[j] = 34
-	}
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want[9] = uint64(len(bytes1))
-	want[10] = uint64(bytes1[0])
-	want[11] = uint64(bytes1[1])
-	want[12] = uint64(bytes1[2])
-	want[13] = uint64(bytes1[3])
-	want[14] = uint64(bytes1[4])
-	want[15] = uint64(bytes1[5])
-	want[16] = uint64(bytes1[6])
-	want[17] = uint64(bytes1[7])
-	var arg2 int32
-	bytes2 := unsafe.Slice((*byte)(unsafe.Pointer(&arg2)), int(unsafe.Sizeof(arg2)))
-	for j := range bytes2 {
-		bytes2[j] = 35
-	}
-	want[18] = uint64(len(bytes2))
-	want[19] = uint64(bytes2[0])
-	want[20] = uint64(bytes2[1])
-	want[21] = uint64(bytes2[2])
-	want[22] = uint64(bytes2[3])
-	var arg3 int32
-	bytes3 := unsafe.Slice((*byte)(unsafe.Pointer(&arg3)), int(unsafe.Sizeof(arg3)))
-	for j := range bytes3 {
-		bytes3[j] = 36
-	}
-	want[23] = uint64(len(bytes3))
-	want[24] = uint64(bytes3[0])
-	want[25] = uint64(bytes3[1])
-	want[26] = uint64(bytes3[2])
-	want[27] = uint64(bytes3[3])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -792,94 +743,14 @@ for (unsigned int j = 0; j < sizeof(arg3) && j < 4; ++j) out[24+j] = ((const uns
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "shift", got, want})
+		Padding            []int
+	}{"parameter-abi", "shift", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("shift argument p size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("shift argument p byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("shift argument p byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("shift argument p byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("shift argument p byte 3 = %d; Go has %d", got[4], want[4])
-	}
-	if got[5] != want[5] {
-		t.Fatalf("shift argument p byte 4 = %d; Go has %d", got[5], want[5])
-	}
-	if got[6] != want[6] {
-		t.Fatalf("shift argument p byte 5 = %d; Go has %d", got[6], want[6])
-	}
-	if got[7] != want[7] {
-		t.Fatalf("shift argument p byte 6 = %d; Go has %d", got[7], want[7])
-	}
-	if got[8] != want[8] {
-		t.Fatalf("shift argument p byte 7 = %d; Go has %d", got[8], want[8])
-	}
-	if got[9] != want[9] {
-		t.Fatalf("shift argument tags size = %d; Go has %d", got[9], want[9])
-	}
-	if got[10] != want[10] {
-		t.Fatalf("shift argument tags byte 0 = %d; Go has %d", got[10], want[10])
-	}
-	if got[11] != want[11] {
-		t.Fatalf("shift argument tags byte 1 = %d; Go has %d", got[11], want[11])
-	}
-	if got[12] != want[12] {
-		t.Fatalf("shift argument tags byte 2 = %d; Go has %d", got[12], want[12])
-	}
-	if got[13] != want[13] {
-		t.Fatalf("shift argument tags byte 3 = %d; Go has %d", got[13], want[13])
-	}
-	if got[14] != want[14] {
-		t.Fatalf("shift argument tags byte 4 = %d; Go has %d", got[14], want[14])
-	}
-	if got[15] != want[15] {
-		t.Fatalf("shift argument tags byte 5 = %d; Go has %d", got[15], want[15])
-	}
-	if got[16] != want[16] {
-		t.Fatalf("shift argument tags byte 6 = %d; Go has %d", got[16], want[16])
-	}
-	if got[17] != want[17] {
-		t.Fatalf("shift argument tags byte 7 = %d; Go has %d", got[17], want[17])
-	}
-	if got[18] != want[18] {
-		t.Fatalf("shift argument n size = %d; Go has %d", got[18], want[18])
-	}
-	if got[19] != want[19] {
-		t.Fatalf("shift argument n byte 0 = %d; Go has %d", got[19], want[19])
-	}
-	if got[20] != want[20] {
-		t.Fatalf("shift argument n byte 1 = %d; Go has %d", got[20], want[20])
-	}
-	if got[21] != want[21] {
-		t.Fatalf("shift argument n byte 2 = %d; Go has %d", got[21], want[21])
-	}
-	if got[22] != want[22] {
-		t.Fatalf("shift argument n byte 3 = %d; Go has %d", got[22], want[22])
-	}
-	if got[23] != want[23] {
-		t.Fatalf("shift argument op size = %d; Go has %d", got[23], want[23])
-	}
-	if got[24] != want[24] {
-		t.Fatalf("shift argument op byte 0 = %d; Go has %d", got[24], want[24])
-	}
-	if got[25] != want[25] {
-		t.Fatalf("shift argument op byte 1 = %d; Go has %d", got[25], want[25])
-	}
-	if got[26] != want[26] {
-		t.Fatalf("shift argument op byte 2 = %d; Go has %d", got[26], want[26])
-	}
-	if got[27] != want[27] {
-		t.Fatalf("shift argument op byte 3 = %d; Go has %d", got[27], want[27])
+	if err := vecModuleCheckParameters("shift", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 func vecModuleParameterSchema2() (kernel.Schema, error) {
@@ -907,7 +778,8 @@ func TestVecModuleParameterABI2(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema2(); err != nil {
+	schema, err := vecModuleParameterSchema2()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -950,48 +822,15 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[34+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 42)
+	padding := []int{5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 	var arg0 pair
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
-	}
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
-	want[17] = uint64(bytes0[16])
-	want[18] = uint64(bytes0[17])
-	want[19] = uint64(bytes0[18])
-	want[20] = uint64(bytes0[19])
-	want[21] = uint64(bytes0[20])
-	want[22] = uint64(bytes0[21])
-	want[23] = uint64(bytes0[22])
-	want[24] = uint64(bytes0[23])
-	want[25] = uint64(bytes0[24])
-	want[26] = uint64(bytes0[25])
-	want[27] = uint64(bytes0[26])
-	want[28] = uint64(bytes0[27])
-	want[29] = uint64(bytes0[28])
-	want[30] = uint64(bytes0[29])
-	want[31] = uint64(bytes0[30])
-	want[32] = uint64(bytes0[31])
 	var arg1 driver.DevicePtr
-	bytes1 := unsafe.Slice((*byte)(unsafe.Pointer(&arg1)), int(unsafe.Sizeof(arg1)))
-	for j := range bytes1 {
-		bytes1[j] = 34
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want[33] = uint64(len(bytes1))
-	want[34] = uint64(bytes1[0])
-	want[35] = uint64(bytes1[1])
-	want[36] = uint64(bytes1[2])
-	want[37] = uint64(bytes1[3])
-	want[38] = uint64(bytes1[4])
-	want[39] = uint64(bytes1[5])
-	want[40] = uint64(bytes1[6])
-	want[41] = uint64(bytes1[7])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -1013,100 +852,14 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[34+j] = ((const uns
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "fill", got, want})
+		Padding            []int
+	}{"parameter-abi", "fill", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("fill argument pair size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("fill argument pair byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("fill argument pair byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("fill argument pair byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("fill argument pair byte 3 = %d; Go has %d", got[4], want[4])
-	}
-	if got[17] != want[17] {
-		t.Fatalf("fill argument pair byte 16 = %d; Go has %d", got[17], want[17])
-	}
-	if got[18] != want[18] {
-		t.Fatalf("fill argument pair byte 17 = %d; Go has %d", got[18], want[18])
-	}
-	if got[19] != want[19] {
-		t.Fatalf("fill argument pair byte 18 = %d; Go has %d", got[19], want[19])
-	}
-	if got[20] != want[20] {
-		t.Fatalf("fill argument pair byte 19 = %d; Go has %d", got[20], want[20])
-	}
-	if got[21] != want[21] {
-		t.Fatalf("fill argument pair byte 20 = %d; Go has %d", got[21], want[21])
-	}
-	if got[22] != want[22] {
-		t.Fatalf("fill argument pair byte 21 = %d; Go has %d", got[22], want[22])
-	}
-	if got[23] != want[23] {
-		t.Fatalf("fill argument pair byte 22 = %d; Go has %d", got[23], want[23])
-	}
-	if got[24] != want[24] {
-		t.Fatalf("fill argument pair byte 23 = %d; Go has %d", got[24], want[24])
-	}
-	if got[25] != want[25] {
-		t.Fatalf("fill argument pair byte 24 = %d; Go has %d", got[25], want[25])
-	}
-	if got[26] != want[26] {
-		t.Fatalf("fill argument pair byte 25 = %d; Go has %d", got[26], want[26])
-	}
-	if got[27] != want[27] {
-		t.Fatalf("fill argument pair byte 26 = %d; Go has %d", got[27], want[27])
-	}
-	if got[28] != want[28] {
-		t.Fatalf("fill argument pair byte 27 = %d; Go has %d", got[28], want[28])
-	}
-	if got[29] != want[29] {
-		t.Fatalf("fill argument pair byte 28 = %d; Go has %d", got[29], want[29])
-	}
-	if got[30] != want[30] {
-		t.Fatalf("fill argument pair byte 29 = %d; Go has %d", got[30], want[30])
-	}
-	if got[31] != want[31] {
-		t.Fatalf("fill argument pair byte 30 = %d; Go has %d", got[31], want[31])
-	}
-	if got[32] != want[32] {
-		t.Fatalf("fill argument pair byte 31 = %d; Go has %d", got[32], want[32])
-	}
-	if got[33] != want[33] {
-		t.Fatalf("fill argument out size = %d; Go has %d", got[33], want[33])
-	}
-	if got[34] != want[34] {
-		t.Fatalf("fill argument out byte 0 = %d; Go has %d", got[34], want[34])
-	}
-	if got[35] != want[35] {
-		t.Fatalf("fill argument out byte 1 = %d; Go has %d", got[35], want[35])
-	}
-	if got[36] != want[36] {
-		t.Fatalf("fill argument out byte 2 = %d; Go has %d", got[36], want[36])
-	}
-	if got[37] != want[37] {
-		t.Fatalf("fill argument out byte 3 = %d; Go has %d", got[37], want[37])
-	}
-	if got[38] != want[38] {
-		t.Fatalf("fill argument out byte 4 = %d; Go has %d", got[38], want[38])
-	}
-	if got[39] != want[39] {
-		t.Fatalf("fill argument out byte 5 = %d; Go has %d", got[39], want[39])
-	}
-	if got[40] != want[40] {
-		t.Fatalf("fill argument out byte 6 = %d; Go has %d", got[40], want[40])
-	}
-	if got[41] != want[41] {
-		t.Fatalf("fill argument out byte 7 = %d; Go has %d", got[41], want[41])
+	if err := vecModuleCheckParameters("fill", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 func vecModuleParameterSchema3() (kernel.Schema, error) {
@@ -1135,7 +888,8 @@ func TestVecModuleParameterABI3(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema3(); err != nil {
+	schema, err := vecModuleParameterSchema3()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -1180,47 +934,18 @@ for (unsigned int j = 0; j < sizeof(arg2) && j < 8; ++j) out[15+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 23)
+	padding := []int(nil)
 	var arg0 driver.DevicePtr
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
+	var arg1 int32
+	var arg2 driver.DevicePtr
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
+		vecModuleParameterBytes(&arg2, 35),
 	}
 	arg0 = vecModuleSentinelPointer(t, dev)
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
-	want[5] = uint64(bytes0[4])
-	want[6] = uint64(bytes0[5])
-	want[7] = uint64(bytes0[6])
-	want[8] = uint64(bytes0[7])
-	var arg1 int32
-	bytes1 := unsafe.Slice((*byte)(unsafe.Pointer(&arg1)), int(unsafe.Sizeof(arg1)))
-	for j := range bytes1 {
-		bytes1[j] = 34
-	}
-	want[9] = uint64(len(bytes1))
-	want[10] = uint64(bytes1[0])
-	want[11] = uint64(bytes1[1])
-	want[12] = uint64(bytes1[2])
-	want[13] = uint64(bytes1[3])
-	var arg2 driver.DevicePtr
-	bytes2 := unsafe.Slice((*byte)(unsafe.Pointer(&arg2)), int(unsafe.Sizeof(arg2)))
-	for j := range bytes2 {
-		bytes2[j] = 35
-	}
 	arg2 = vecModuleSentinelPointer(t, dev)
-	want[14] = uint64(len(bytes2))
-	want[15] = uint64(bytes2[0])
-	want[16] = uint64(bytes2[1])
-	want[17] = uint64(bytes2[2])
-	want[18] = uint64(bytes2[3])
-	want[19] = uint64(bytes2[4])
-	want[20] = uint64(bytes2[5])
-	want[21] = uint64(bytes2[6])
-	want[22] = uint64(bytes2[7])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -1242,79 +967,14 @@ for (unsigned int j = 0; j < sizeof(arg2) && j < 8; ++j) out[15+j] = ((const uns
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "sum", got, want})
+		Padding            []int
+	}{"parameter-abi", "sum", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("sum argument in size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("sum argument in byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("sum argument in byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("sum argument in byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("sum argument in byte 3 = %d; Go has %d", got[4], want[4])
-	}
-	if got[5] != want[5] {
-		t.Fatalf("sum argument in byte 4 = %d; Go has %d", got[5], want[5])
-	}
-	if got[6] != want[6] {
-		t.Fatalf("sum argument in byte 5 = %d; Go has %d", got[6], want[6])
-	}
-	if got[7] != want[7] {
-		t.Fatalf("sum argument in byte 6 = %d; Go has %d", got[7], want[7])
-	}
-	if got[8] != want[8] {
-		t.Fatalf("sum argument in byte 7 = %d; Go has %d", got[8], want[8])
-	}
-	if got[9] != want[9] {
-		t.Fatalf("sum argument n size = %d; Go has %d", got[9], want[9])
-	}
-	if got[10] != want[10] {
-		t.Fatalf("sum argument n byte 0 = %d; Go has %d", got[10], want[10])
-	}
-	if got[11] != want[11] {
-		t.Fatalf("sum argument n byte 1 = %d; Go has %d", got[11], want[11])
-	}
-	if got[12] != want[12] {
-		t.Fatalf("sum argument n byte 2 = %d; Go has %d", got[12], want[12])
-	}
-	if got[13] != want[13] {
-		t.Fatalf("sum argument n byte 3 = %d; Go has %d", got[13], want[13])
-	}
-	if got[14] != want[14] {
-		t.Fatalf("sum argument out size = %d; Go has %d", got[14], want[14])
-	}
-	if got[15] != want[15] {
-		t.Fatalf("sum argument out byte 0 = %d; Go has %d", got[15], want[15])
-	}
-	if got[16] != want[16] {
-		t.Fatalf("sum argument out byte 1 = %d; Go has %d", got[16], want[16])
-	}
-	if got[17] != want[17] {
-		t.Fatalf("sum argument out byte 2 = %d; Go has %d", got[17], want[17])
-	}
-	if got[18] != want[18] {
-		t.Fatalf("sum argument out byte 3 = %d; Go has %d", got[18], want[18])
-	}
-	if got[19] != want[19] {
-		t.Fatalf("sum argument out byte 4 = %d; Go has %d", got[19], want[19])
-	}
-	if got[20] != want[20] {
-		t.Fatalf("sum argument out byte 5 = %d; Go has %d", got[20], want[20])
-	}
-	if got[21] != want[21] {
-		t.Fatalf("sum argument out byte 6 = %d; Go has %d", got[21], want[21])
-	}
-	if got[22] != want[22] {
-		t.Fatalf("sum argument out byte 7 = %d; Go has %d", got[22], want[22])
+	if err := vecModuleCheckParameters("sum", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 func vecModuleParameterSchema4() (kernel.Schema, error) {
@@ -1342,7 +1002,8 @@ func TestVecModuleParameterABI4(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema4(); err != nil {
+	schema, err := vecModuleParameterSchema4()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -1385,32 +1046,15 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 14)
+	padding := []int(nil)
 	var arg0 driver.DevicePtr
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
+	var arg1 int32
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg0 = vecModuleSentinelPointer(t, dev)
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
-	want[5] = uint64(bytes0[4])
-	want[6] = uint64(bytes0[5])
-	want[7] = uint64(bytes0[6])
-	want[8] = uint64(bytes0[7])
-	var arg1 int32
-	bytes1 := unsafe.Slice((*byte)(unsafe.Pointer(&arg1)), int(unsafe.Sizeof(arg1)))
-	for j := range bytes1 {
-		bytes1[j] = 34
-	}
-	want[9] = uint64(len(bytes1))
-	want[10] = uint64(bytes1[0])
-	want[11] = uint64(bytes1[1])
-	want[12] = uint64(bytes1[2])
-	want[13] = uint64(bytes1[3])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -1432,52 +1076,14 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "bounded_copy", got, want})
+		Padding            []int
+	}{"parameter-abi", "bounded_copy", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("bounded_copy argument out size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("bounded_copy argument out byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("bounded_copy argument out byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("bounded_copy argument out byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("bounded_copy argument out byte 3 = %d; Go has %d", got[4], want[4])
-	}
-	if got[5] != want[5] {
-		t.Fatalf("bounded_copy argument out byte 4 = %d; Go has %d", got[5], want[5])
-	}
-	if got[6] != want[6] {
-		t.Fatalf("bounded_copy argument out byte 5 = %d; Go has %d", got[6], want[6])
-	}
-	if got[7] != want[7] {
-		t.Fatalf("bounded_copy argument out byte 6 = %d; Go has %d", got[7], want[7])
-	}
-	if got[8] != want[8] {
-		t.Fatalf("bounded_copy argument out byte 7 = %d; Go has %d", got[8], want[8])
-	}
-	if got[9] != want[9] {
-		t.Fatalf("bounded_copy argument n size = %d; Go has %d", got[9], want[9])
-	}
-	if got[10] != want[10] {
-		t.Fatalf("bounded_copy argument n byte 0 = %d; Go has %d", got[10], want[10])
-	}
-	if got[11] != want[11] {
-		t.Fatalf("bounded_copy argument n byte 1 = %d; Go has %d", got[11], want[11])
-	}
-	if got[12] != want[12] {
-		t.Fatalf("bounded_copy argument n byte 2 = %d; Go has %d", got[12], want[12])
-	}
-	if got[13] != want[13] {
-		t.Fatalf("bounded_copy argument n byte 3 = %d; Go has %d", got[13], want[13])
+	if err := vecModuleCheckParameters("bounded_copy", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 func vecModuleParameterSchema5() (kernel.Schema, error) {
@@ -1505,7 +1111,8 @@ func TestVecModuleParameterABI5(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema5(); err != nil {
+	schema, err := vecModuleParameterSchema5()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -1548,40 +1155,15 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[18+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 26)
+	padding := []int{5, 6, 7, 8}
 	var arg0 packing
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
-	}
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
-	want[9] = uint64(bytes0[8])
-	want[10] = uint64(bytes0[9])
-	want[11] = uint64(bytes0[10])
-	want[12] = uint64(bytes0[11])
-	want[13] = uint64(bytes0[12])
-	want[14] = uint64(bytes0[13])
-	want[15] = uint64(bytes0[14])
-	want[16] = uint64(bytes0[15])
 	var arg1 driver.DevicePtr
-	bytes1 := unsafe.Slice((*byte)(unsafe.Pointer(&arg1)), int(unsafe.Sizeof(arg1)))
-	for j := range bytes1 {
-		bytes1[j] = 34
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want[17] = uint64(len(bytes1))
-	want[18] = uint64(bytes1[0])
-	want[19] = uint64(bytes1[1])
-	want[20] = uint64(bytes1[2])
-	want[21] = uint64(bytes1[3])
-	want[22] = uint64(bytes1[4])
-	want[23] = uint64(bytes1[5])
-	want[24] = uint64(bytes1[6])
-	want[25] = uint64(bytes1[7])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -1603,76 +1185,14 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[18+j] = ((const uns
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "decode_packing", got, want})
+		Padding            []int
+	}{"parameter-abi", "decode_packing", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("decode_packing argument value size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("decode_packing argument value byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("decode_packing argument value byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("decode_packing argument value byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("decode_packing argument value byte 3 = %d; Go has %d", got[4], want[4])
-	}
-	if got[9] != want[9] {
-		t.Fatalf("decode_packing argument value byte 8 = %d; Go has %d", got[9], want[9])
-	}
-	if got[10] != want[10] {
-		t.Fatalf("decode_packing argument value byte 9 = %d; Go has %d", got[10], want[10])
-	}
-	if got[11] != want[11] {
-		t.Fatalf("decode_packing argument value byte 10 = %d; Go has %d", got[11], want[11])
-	}
-	if got[12] != want[12] {
-		t.Fatalf("decode_packing argument value byte 11 = %d; Go has %d", got[12], want[12])
-	}
-	if got[13] != want[13] {
-		t.Fatalf("decode_packing argument value byte 12 = %d; Go has %d", got[13], want[13])
-	}
-	if got[14] != want[14] {
-		t.Fatalf("decode_packing argument value byte 13 = %d; Go has %d", got[14], want[14])
-	}
-	if got[15] != want[15] {
-		t.Fatalf("decode_packing argument value byte 14 = %d; Go has %d", got[15], want[15])
-	}
-	if got[16] != want[16] {
-		t.Fatalf("decode_packing argument value byte 15 = %d; Go has %d", got[16], want[16])
-	}
-	if got[17] != want[17] {
-		t.Fatalf("decode_packing argument out size = %d; Go has %d", got[17], want[17])
-	}
-	if got[18] != want[18] {
-		t.Fatalf("decode_packing argument out byte 0 = %d; Go has %d", got[18], want[18])
-	}
-	if got[19] != want[19] {
-		t.Fatalf("decode_packing argument out byte 1 = %d; Go has %d", got[19], want[19])
-	}
-	if got[20] != want[20] {
-		t.Fatalf("decode_packing argument out byte 2 = %d; Go has %d", got[20], want[20])
-	}
-	if got[21] != want[21] {
-		t.Fatalf("decode_packing argument out byte 3 = %d; Go has %d", got[21], want[21])
-	}
-	if got[22] != want[22] {
-		t.Fatalf("decode_packing argument out byte 4 = %d; Go has %d", got[22], want[22])
-	}
-	if got[23] != want[23] {
-		t.Fatalf("decode_packing argument out byte 5 = %d; Go has %d", got[23], want[23])
-	}
-	if got[24] != want[24] {
-		t.Fatalf("decode_packing argument out byte 6 = %d; Go has %d", got[24], want[24])
-	}
-	if got[25] != want[25] {
-		t.Fatalf("decode_packing argument out byte 7 = %d; Go has %d", got[25], want[25])
+	if err := vecModuleCheckParameters("decode_packing", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 func vecModuleParameterSchema6() (kernel.Schema, error) {
@@ -1700,7 +1220,8 @@ func TestVecModuleParameterABI6(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema6(); err != nil {
+	schema, err := vecModuleParameterSchema6()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -1743,48 +1264,15 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[22+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 30)
+	padding := []int(nil)
 	var arg0 nested
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
-	}
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
-	want[5] = uint64(bytes0[4])
-	want[6] = uint64(bytes0[5])
-	want[7] = uint64(bytes0[6])
-	want[8] = uint64(bytes0[7])
-	want[9] = uint64(bytes0[8])
-	want[10] = uint64(bytes0[9])
-	want[11] = uint64(bytes0[10])
-	want[12] = uint64(bytes0[11])
-	want[13] = uint64(bytes0[12])
-	want[14] = uint64(bytes0[13])
-	want[15] = uint64(bytes0[14])
-	want[16] = uint64(bytes0[15])
-	want[17] = uint64(bytes0[16])
-	want[18] = uint64(bytes0[17])
-	want[19] = uint64(bytes0[18])
-	want[20] = uint64(bytes0[19])
 	var arg1 driver.DevicePtr
-	bytes1 := unsafe.Slice((*byte)(unsafe.Pointer(&arg1)), int(unsafe.Sizeof(arg1)))
-	for j := range bytes1 {
-		bytes1[j] = 34
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want[21] = uint64(len(bytes1))
-	want[22] = uint64(bytes1[0])
-	want[23] = uint64(bytes1[1])
-	want[24] = uint64(bytes1[2])
-	want[25] = uint64(bytes1[3])
-	want[26] = uint64(bytes1[4])
-	want[27] = uint64(bytes1[5])
-	want[28] = uint64(bytes1[6])
-	want[29] = uint64(bytes1[7])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -1806,100 +1294,14 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[22+j] = ((const uns
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "decode_nested", got, want})
+		Padding            []int
+	}{"parameter-abi", "decode_nested", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("decode_nested argument value size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("decode_nested argument value byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("decode_nested argument value byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("decode_nested argument value byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("decode_nested argument value byte 3 = %d; Go has %d", got[4], want[4])
-	}
-	if got[5] != want[5] {
-		t.Fatalf("decode_nested argument value byte 4 = %d; Go has %d", got[5], want[5])
-	}
-	if got[6] != want[6] {
-		t.Fatalf("decode_nested argument value byte 5 = %d; Go has %d", got[6], want[6])
-	}
-	if got[7] != want[7] {
-		t.Fatalf("decode_nested argument value byte 6 = %d; Go has %d", got[7], want[7])
-	}
-	if got[8] != want[8] {
-		t.Fatalf("decode_nested argument value byte 7 = %d; Go has %d", got[8], want[8])
-	}
-	if got[9] != want[9] {
-		t.Fatalf("decode_nested argument value byte 8 = %d; Go has %d", got[9], want[9])
-	}
-	if got[10] != want[10] {
-		t.Fatalf("decode_nested argument value byte 9 = %d; Go has %d", got[10], want[10])
-	}
-	if got[11] != want[11] {
-		t.Fatalf("decode_nested argument value byte 10 = %d; Go has %d", got[11], want[11])
-	}
-	if got[12] != want[12] {
-		t.Fatalf("decode_nested argument value byte 11 = %d; Go has %d", got[12], want[12])
-	}
-	if got[13] != want[13] {
-		t.Fatalf("decode_nested argument value byte 12 = %d; Go has %d", got[13], want[13])
-	}
-	if got[14] != want[14] {
-		t.Fatalf("decode_nested argument value byte 13 = %d; Go has %d", got[14], want[14])
-	}
-	if got[15] != want[15] {
-		t.Fatalf("decode_nested argument value byte 14 = %d; Go has %d", got[15], want[15])
-	}
-	if got[16] != want[16] {
-		t.Fatalf("decode_nested argument value byte 15 = %d; Go has %d", got[16], want[16])
-	}
-	if got[17] != want[17] {
-		t.Fatalf("decode_nested argument value byte 16 = %d; Go has %d", got[17], want[17])
-	}
-	if got[18] != want[18] {
-		t.Fatalf("decode_nested argument value byte 17 = %d; Go has %d", got[18], want[18])
-	}
-	if got[19] != want[19] {
-		t.Fatalf("decode_nested argument value byte 18 = %d; Go has %d", got[19], want[19])
-	}
-	if got[20] != want[20] {
-		t.Fatalf("decode_nested argument value byte 19 = %d; Go has %d", got[20], want[20])
-	}
-	if got[21] != want[21] {
-		t.Fatalf("decode_nested argument out size = %d; Go has %d", got[21], want[21])
-	}
-	if got[22] != want[22] {
-		t.Fatalf("decode_nested argument out byte 0 = %d; Go has %d", got[22], want[22])
-	}
-	if got[23] != want[23] {
-		t.Fatalf("decode_nested argument out byte 1 = %d; Go has %d", got[23], want[23])
-	}
-	if got[24] != want[24] {
-		t.Fatalf("decode_nested argument out byte 2 = %d; Go has %d", got[24], want[24])
-	}
-	if got[25] != want[25] {
-		t.Fatalf("decode_nested argument out byte 3 = %d; Go has %d", got[25], want[25])
-	}
-	if got[26] != want[26] {
-		t.Fatalf("decode_nested argument out byte 4 = %d; Go has %d", got[26], want[26])
-	}
-	if got[27] != want[27] {
-		t.Fatalf("decode_nested argument out byte 5 = %d; Go has %d", got[27], want[27])
-	}
-	if got[28] != want[28] {
-		t.Fatalf("decode_nested argument out byte 6 = %d; Go has %d", got[28], want[28])
-	}
-	if got[29] != want[29] {
-		t.Fatalf("decode_nested argument out byte 7 = %d; Go has %d", got[29], want[29])
+	if err := vecModuleCheckParameters("decode_nested", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 func vecModuleParameterSchema7() (kernel.Schema, error) {
@@ -1926,7 +1328,8 @@ func TestVecModuleParameterABI7(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := vecModuleParameterSchema7(); err != nil {
+	schema, err := vecModuleParameterSchema7()
+	if err != nil {
 		t.Fatal(err)
 	}
 	const parameterSource = `
@@ -1967,17 +1370,12 @@ for (unsigned int j = 0; j < sizeof(arg0) && j < 4; ++j) out[1+j] = ((const unsi
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := make([]uint64, 5)
+	padding := []int(nil)
 	var arg0 int32
-	bytes0 := unsafe.Slice((*byte)(unsafe.Pointer(&arg0)), int(unsafe.Sizeof(arg0)))
-	for j := range bytes0 {
-		bytes0[j] = 33
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
 	}
-	want[0] = uint64(len(bytes0))
-	want[1] = uint64(bytes0[0])
-	want[2] = uint64(bytes0[1])
-	want[3] = uint64(bytes0[2])
-	want[4] = uint64(bytes0[3])
+	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
@@ -1999,25 +1397,14 @@ for (unsigned int j = 0; j < sizeof(arg0) && j < 4; ++j) out[1+j] = ((const unsi
 	receipt, err := json.Marshal(struct {
 		Kind, Kernel       string
 		Observed, Expected []uint64
-	}{"parameter-abi", "contract_counts", got, want})
+		Padding            []int
+	}{"parameter-abi", "contract_counts", got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if got[0] != want[0] {
-		t.Fatalf("contract_counts argument n size = %d; Go has %d", got[0], want[0])
-	}
-	if got[1] != want[1] {
-		t.Fatalf("contract_counts argument n byte 0 = %d; Go has %d", got[1], want[1])
-	}
-	if got[2] != want[2] {
-		t.Fatalf("contract_counts argument n byte 1 = %d; Go has %d", got[2], want[2])
-	}
-	if got[3] != want[3] {
-		t.Fatalf("contract_counts argument n byte 2 = %d; Go has %d", got[3], want[3])
-	}
-	if got[4] != want[4] {
-		t.Fatalf("contract_counts argument n byte 3 = %d; Go has %d", got[4], want[4])
+	if err := vecModuleCheckParameters("contract_counts", schema, got, want, padding); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -2059,8 +1446,9 @@ func TestVecModuleProvenance(t *testing.T) {
 			fmt.Fprintf(mh, "%d\x00%s\x00", len(x), x)
 		}
 	}
-	writeStr("schema", "cudabind-module-v1")
+	writeStr("schema", "cudabind-module-v2")
 	writeStr("source", p.Source)
+	writeStr("parse_arch", p.ParseArch)
 	writeStr("output_kind", p.OutputKind)
 	writeStr("std", p.Standard)
 	if p.DefaultDevice {
@@ -2073,6 +1461,11 @@ func TestVecModuleProvenance(t *testing.T) {
 	}
 	writeList("defines", p.Defines)
 	writeList("nvrtc_flags", p.NVRTCFlags)
+	writeList("includes", p.Includes)
+	writeList("globals", p.Globals)
+	writeList("unions", p.Unions)
+	writeList("nullable", p.Nullable)
+	writeStr("projection_sha256", p.ProjectionSHA256)
 	writeList("kernels", p.Kernels)
 	writeStr("synthesized_sha256", p.SynthesizedSHA256)
 	writeStr("files_sha256", p.FilesSHA256)
@@ -2124,7 +1517,7 @@ var vecModuleAllowFPAtomic = [8]bool{
 }
 
 func vecModuleCompileCubin(dev *cuda.Device) (*nvrtc.CompiledModule, error) {
-	return compileVecModule(dev, "", nvrtc.WithOutput(nvrtc.OutputCUBIN))
+	return compileVecModuleForTarget("", nvrtc.WithDeviceArch(dev), nvrtc.WithOutput(nvrtc.OutputCUBIN))
 }
 
 func vecModuleResolveCubinSymbols(cm *nvrtc.CompiledModule) ([]string, error) {
@@ -2146,198 +1539,55 @@ func vecModuleResolveCubinSymbols(cm *nvrtc.CompiledModule) ([]string, error) {
 	return out, nil
 }
 
-func vecModuleDisassembleCubin(cubin []byte, symbols []string) (*cudasass.Disassembly, error) {
-	if len(cubin) == 0 {
-		return nil, fmt.Errorf("empty cubin image")
+func vecModuleCheckCubin(cubin []byte, major, minor int, symbols []string) (map[string]cubincheck.Coverage, error) {
+	if len(symbols) != len(vecModuleKernels) {
+		return nil, fmt.Errorf("got %d symbols, want %d", len(symbols), len(vecModuleKernels))
 	}
-	out := new(cudasass.Disassembly)
-	if target, err := cudasass.ReadTarget(bytes.NewReader(cubin)); err == nil && target.SM != 0 {
-		out.Target = target.String()
+	bindings := make([]cubincheck.Binding, len(symbols))
+	for i, sym := range symbols {
+		bindings[i] = cubincheck.Binding{Symbol: sym, ParamSizes: vecModuleKernelParamSizes[i], DynamicShared: vecModuleKernelShared[i]}
 	}
-	for _, sym := range symbols {
-		d, err := cudasass.DecodeCUBINFunction(cubin, sym)
-		if err != nil {
-			nd, nerr := (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, sym)
-			if nerr != nil {
-				return nil, fmt.Errorf("decode %s: %v; %v", sym, err, nerr)
-			}
-			d = nd
-		}
-		fn := d.Function(sym)
-		if fn == nil {
-			return nil, fmt.Errorf("disassembly has no function %s", sym)
-		}
-		out.Functions = append(out.Functions, fn)
-	}
-	return out, nil
+	return cubincheck.Check(cubin, major, minor, bindings)
 }
 
-// vecModuleCheckCubin runs cudavet cubin checks (ABI .nv.info parameter layout,
-// target compatibility, hardware headroom, and SASS resources, asyncwait,
-// shared-memory bounds, and barrier checks) on cubin.
-func vecModuleCheckCubin(cubin []byte, major, minor int, symbols []string) (retErr error) {
-	if len(cubin) == 0 {
-		return fmt.Errorf("empty cubin image")
-	}
+type vecModuleSASSReport struct {
+	Checked, ActiveFPAtomics, AllowlistedFPAtomics int
+	Findings                                       []string
+}
+
+func vecModuleCheckSASSDeterminism(symbols []string, decode func(string) (*cudasass.Function, error)) (r vecModuleSASSReport) {
 	if len(symbols) != len(vecModuleKernels) {
-		return fmt.Errorf("got %d symbols, want %d", len(symbols), len(vecModuleKernels))
+		r.Findings = append(r.Findings, fmt.Sprintf("got %d symbols, want %d", len(symbols), len(vecModuleKernels)))
+		return r
 	}
-	sm, err := elfinspect.Arch(bytes.NewReader(cubin))
-	if err != nil {
-		return fmt.Errorf("cubin arch: %w", err)
-	}
-	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
-	if err != nil {
-		return fmt.Errorf("open cubin: %w", err)
-	}
-	defer func() { retErr = errors.Join(retErr, ef.Close()) }()
-	target, _ := cudasass.ReadTarget(bytes.NewReader(cubin))
-	if major > 0 {
-		tgt := target
-		if tgt.SM == 0 && sm > 0 {
-			tgt = cudasass.Target{SM: sm}
-		}
-		if tgt.SM > 0 && !tgt.RunsOn(major, minor) {
-			return fmt.Errorf("cubin target %s does not run on compute capability %d.%d", tgt, major, minor)
-		}
-	}
-	ks, err := elfinspect.Kernels(ef)
-	if err != nil {
-		return fmt.Errorf("decode cubin .nv.info: %w", err)
-	}
-	byName := make(map[string]elfinspect.Kernel, len(ks))
-	for _, ek := range ks {
-		byName[ek.Name] = ek
-	}
-	im, err := cudasass.OpenCubin(cubin)
-	if err != nil {
-		return fmt.Errorf("open sass cubin: %w", err)
-	}
-	arch := target.String()
-	if target.SM == 0 && sm > 0 {
-		arch = fmt.Sprintf("sm_%d", sm)
-	}
-	devProps, propErr := cudasass.LookupDevice(arch)
-	if propErr != nil && target.SM > 0 {
-		devProps, propErr = cudasass.LookupDevice(fmt.Sprintf("sm_%d", target.SM))
-	}
-	hasProps := propErr == nil
 	for i, sym := range symbols {
-		kName := vecModuleKernels[i].name
-		ek, ok := byName[sym]
-		if !ok {
-			return fmt.Errorf("kernel %s (symbol %q) not found in cubin", kName, sym)
-		}
-		wantSizes := vecModuleKernelParamSizes[i]
-		if len(wantSizes) != len(ek.Params) {
-			return fmt.Errorf("kernel %s: host passes %d params, cubin .nv.info has %d", kName, len(wantSizes), len(ek.Params))
-		}
-		for j, want := range wantSizes {
-			if got := ek.Params[j].Size; got != want {
-				return fmt.Errorf("kernel %s param #%d: host size %dB != cubin EIATTR_KPARAM_INFO size %dB (offset %#x)", kName, ek.Params[j].Ordinal, want, got, ek.Params[j].Offset)
-			}
-		}
-		if hasProps {
-			static := int64(ek.SharedBytes)
-			if sm >= 80 && static > 1024 {
-				static -= 1024
-			} else if sm >= 80 {
-				static = 0
-			}
-			if limit := int64(devProps.MaxSharedMemoryOptin); limit > 0 && static > limit {
-				return fmt.Errorf("kernel %s: static shared memory %d exceeds %s opt-in limit %d", kName, static, devProps.Architecture, limit)
-			}
-			threads := int64(ek.ReqNTID[0]) * int64(ek.ReqNTID[1]) * int64(ek.ReqNTID[2])
-			if threads > 0 && ek.Registers > 0 && devProps.MaxRegistersPerSM > 0 {
-				if need := int64(ek.Registers) * threads; need > int64(devProps.MaxRegistersPerSM) {
-					return fmt.Errorf("kernel %s: %d regs * %d threads = %d exceeds %s SM register file %d", kName, ek.Registers, threads, need, devProps.Architecture, devProps.MaxRegistersPerSM)
-				}
-			}
-		}
-		var fn *cudasass.Function
-		if d, derr := cudasass.DecodeCUBINFunction(cubin, sym); derr == nil {
-			fn = d.Function(sym)
-		} else if nd, nerr := (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, sym); nerr == nil {
-			fn = nd.Function(sym)
-		}
-		if fn == nil {
+		name := vecModuleKernels[i].name
+		fn, err := decode(sym)
+		if err != nil {
+			r.Findings = append(r.Findings, fmt.Sprintf("kernel %s (%s): %v", name, sym, err))
 			continue
 		}
-		if c, cerr := im.Contract(fn, sym); cerr == nil {
-			if c.Registers > 0 && c.MaxGPR >= c.Registers {
-				return fmt.Errorf("kernel %s: SASS names R%d with EIATTR_REGCOUNT=%d", kName, c.MaxGPR, c.Registers)
-			}
-			var mw *cudasass.MissingWaitError
-			if errors.As(c.Err, &mw) {
-				return fmt.Errorf("kernel %s asyncwait: %w", kName, mw)
-			}
+		if fn == nil || len(fn.Instructions) == 0 {
+			r.Findings = append(r.Findings, fmt.Sprintf("kernel %s (%s): missing SASS", name, sym))
+			continue
 		}
-		if hasProps {
-			minBytes := int64(ek.SharedBytes)
-			if sm >= 90 && minBytes == 0 {
-				minBytes = 1024
-			}
-			maxBytes := minBytes
-			if sm < 90 {
-				maxBytes += 1024
-			}
-			if vecModuleKernelShared[i] && devProps.MaxSharedMemoryOptin > 0 {
-				maxBytes = ((maxBytes + 1023) / 1024 * 1024) + int64(devProps.MaxSharedMemoryOptin)
-			}
-			exact, bound := 0, 0
-			if ek.ReqNTID[0] > 0 {
-				exact, bound = ek.ReqNTID[0], ek.ReqNTID[0]
-			} else if ek.MaxNTID != ([3]int{}) {
-				bound = ek.MaxNTID[0] * max(ek.MaxNTID[1], 1) * max(ek.MaxNTID[2], 1)
-			}
-			if acc, serr := cudasass.CheckSharedBounds(fn, cudasass.SharedLimit{Bytes: minBytes, MaxBytes: maxBytes, BlockX: exact, MaxBlockX: bound}); serr == nil {
-				for _, a := range acc {
-					if a.Verdict == cudasass.SharedOutOfBounds {
-						return fmt.Errorf("kernel %s smembounds at %#x: %s touches %dB at shared offset %#x past %#x", kName, a.Address, a.Opcode, a.Width, a.Offset, maxBytes)
-					}
+		r.Checked++
+		for _, f := range cudasass.AuditDeterminism(fn).Findings {
+			if f.Kind == "fp-atomic" {
+				if vecModuleAllowFPAtomic[i] {
+					r.AllowlistedFPAtomics++
+					continue
 				}
+				r.ActiveFPAtomics++
 			}
-		}
-		if issues, berr := cudasass.CheckBarriers(fn, ek.ReqNTID, ek.MaxNTID[0]*ek.MaxNTID[1]*ek.MaxNTID[2]); berr == nil {
-			for _, is := range issues {
-				if is.Proved {
-					return fmt.Errorf("kernel %s barrier at %#x: %s %s", kName, is.Address, is.Opcode, is.Reason)
-				}
-			}
+			r.Findings = append(r.Findings, fmt.Sprintf("kernel %s (%s): %s", name, sym, f.String()))
 		}
 	}
-	return nil
+	return r
 }
 
-// vecModuleCheckSASSDeterminism audits every bound kernel with cudasass.AuditDeterminism,
-// failing on any active floating-point global atomic (unless explicitly allowlisted)
-// or grid-size-tainted floating-point reduction.
-func vecModuleCheckSASSDeterminism(dis *cudasass.Disassembly, symbols []string) error {
-	if dis == nil || len(dis.Functions) == 0 {
-		return fmt.Errorf("empty SASS disassembly")
-	}
-	if len(symbols) != len(vecModuleKernels) {
-		return fmt.Errorf("got %d symbols, want %d", len(symbols), len(vecModuleKernels))
-	}
-	for i, sym := range symbols {
-		kName := vecModuleKernels[i].name
-		fn := dis.Function(sym)
-		if fn == nil {
-			return fmt.Errorf("SASS disassembly missing kernel %s (symbol %q)", kName, sym)
-		}
-		rep := cudasass.AuditDeterminism(fn)
-		for _, f := range rep.Findings {
-			if f.Kind == "fp-atomic" && vecModuleAllowFPAtomic[i] {
-				continue
-			}
-			return fmt.Errorf("kernel %s (%s): %s", kName, sym, f.String())
-		}
-	}
-	return nil
-}
-
-// TestVecModuleCubinVet compiles vec.cu to a physical CUBIN under CUDABIND_NATIVE=1
-// and verifies 0 error findings across cudavet cubin checks.
+// TestVecModuleCubinVet runs both audits on one compilation of vec.cu.
+// Separate NVRTC compilations can have different lowered names and bytes.
 func TestVecModuleCubinVet(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
@@ -2370,75 +1620,44 @@ func TestVecModuleCubinVet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := vecModuleCheckCubin(cubin, major, minor, symbols); err != nil {
-		t.Fatal(err)
-	}
-	cubinSum := fmt.Sprintf("%x", sha256.Sum256(cubin))
-	receipt, err := json.Marshal(struct {
-		Kind, CubinSHA256, ModuleSHA256 string
-		Kernels                         []string
-		ErrorCount                      int
-	}{"cudavet-cubin", cubinSum, (*vecModule)(nil).ModuleHash(), symbols, 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-}
-
-// TestVecModuleSASSDeterminism compiles vec.cu to a physical CUBIN under CUDABIND_NATIVE=1
-// and verifies 0 active floating-point atomics and 0 grid-tainted reductions in SASS.
-func TestVecModuleSASSDeterminism(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	cm, err := vecModuleCompileCubin(dev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cubin := cm.CUBIN()
-	symbols, err := vecModuleResolveCubinSymbols(cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dis, err := vecModuleDisassembleCubin(cubin, symbols)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vecModuleCheckSASSDeterminism(dis, symbols); err != nil {
-		t.Fatal(err)
-	}
-	allowlisted := 0
-	for _, sym := range symbols {
-		rep := cudasass.AuditDeterminism(dis.Function(sym))
-		for _, f := range rep.Findings {
-			if f.Kind == "fp-atomic" {
-				allowlisted++
-			}
-		}
-	}
-	cubinSum := fmt.Sprintf("%x", sha256.Sum256(cubin))
-	receipt, err := json.Marshal(struct {
-		Kind, CubinSHA256, ModuleSHA256       string
+	type image struct {
+		CubinSHA256, ModuleSHA256, CompileKey string
 		Kernels                               []string
-		ActiveFPAtomics, AllowlistedFPAtomics int
-	}{"sass-determinism", cubinSum, (*vecModule)(nil).ModuleHash(), symbols, 0, allowlisted})
-	if err != nil {
-		t.Fatal(err)
 	}
-	t.Logf("native-readback %s", receipt)
+	id := image{fmt.Sprintf("%x", sha256.Sum256(cubin)), (*vecModule)(nil).ModuleHash(), cm.Key(), symbols}
+	t.Run("Cudavet", func(t *testing.T) {
+		coverage, checkErr := vecModuleCheckCubin(cubin, major, minor, symbols)
+		receipt, err := json.Marshal(struct {
+			Kind string
+			image
+			Coverage map[string]cubincheck.Coverage
+			Passed   bool
+		}{"cudavet-cubin", id, coverage, checkErr == nil})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("native-readback %s", receipt)
+		if checkErr != nil {
+			t.Fatal(checkErr)
+		}
+	})
+	t.Run("SASSDeterminism", func(t *testing.T) {
+		report := vecModuleCheckSASSDeterminism(symbols, func(sym string) (*cudasass.Function, error) {
+			fn, _, err := cubincheck.Decode(cubin, sym)
+			return fn, err
+		})
+		receipt, err := json.Marshal(struct {
+			Kind string
+			image
+			vecModuleSASSReport
+			Passed bool
+		}{"sass-determinism", id, report, len(report.Findings) == 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("native-readback %s", receipt)
+		for _, finding := range report.Findings {
+			t.Error(finding)
+		}
+	})
 }

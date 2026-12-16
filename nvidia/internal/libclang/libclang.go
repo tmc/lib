@@ -78,9 +78,14 @@ type Library struct {
 	getCursorSpelling                func(cxCursor) cxString
 	getCursorType                    func(cxCursor) cxType
 	getCursorResultType              func(cxCursor) cxType
+	getCursorReferenced              func(cxCursor) cxCursor
+	getSpecializedCursorTemplate     func(cxCursor) cxCursor
+	getCanonicalCursor               func(cxCursor) cxCursor
+	equalCursors                     func(cxCursor, cxCursor) uint32
 	getCursorDefinition              func(cxCursor) cxCursor
 	getCursorLocation                func(cxCursor) cxSourceLocation
 	getSpellingLocation              func(cxSourceLocation, *uintptr, *uint32, *uint32, *uint32)
+	getExpansionLocation             func(cxSourceLocation, *uintptr, *uint32, *uint32, *uint32)
 	getFileName                      func(uintptr) cxString
 	cursorGetRawCommentText          func(cxCursor) cxString
 	cursorGetMangling                func(cxCursor) cxString
@@ -207,9 +212,14 @@ func open(path string) (l *Library, err error) {
 		{&l.getCursorSpelling, "clang_getCursorSpelling"},
 		{&l.getCursorType, "clang_getCursorType"},
 		{&l.getCursorResultType, "clang_getCursorResultType"},
+		{&l.getCursorReferenced, "clang_getCursorReferenced"},
+		{&l.getSpecializedCursorTemplate, "clang_getSpecializedCursorTemplate"},
+		{&l.getCanonicalCursor, "clang_getCanonicalCursor"},
+		{&l.equalCursors, "clang_equalCursors"},
 		{&l.getCursorDefinition, "clang_getCursorDefinition"},
 		{&l.getCursorLocation, "clang_getCursorLocation"},
 		{&l.getSpellingLocation, "clang_getSpellingLocation"},
+		{&l.getExpansionLocation, "clang_getExpansionLocation"},
 		{&l.getFileName, "clang_getFileName"},
 		{&l.cursorGetRawCommentText, "clang_Cursor_getRawCommentText"},
 		{&l.cursorGetMangling, "clang_Cursor_getMangling"},
@@ -451,6 +461,22 @@ func (c Cursor) Definition() Cursor {
 	return Cursor{c.lib, c.lib.getCursorDefinition(c.c)}
 }
 
+// Referenced returns the declaration referenced by c, or a null cursor.
+func (c Cursor) Referenced() Cursor {
+	return Cursor{c.lib, c.lib.getCursorReferenced(c.c)}
+}
+
+// Template returns the template specialized by c, or a null cursor.
+func (c Cursor) Template() Cursor {
+	return Cursor{c.lib, c.lib.getSpecializedCursorTemplate(c.c)}
+}
+
+// SameEntity reports whether c and d declare the same entity in a translation unit.
+func (c Cursor) SameEntity(d Cursor) bool {
+	return c.lib == d.lib && !c.IsNull() && !d.IsNull() &&
+		c.lib.equalCursors(c.lib.getCanonicalCursor(c.c), c.lib.getCanonicalCursor(d.c)) != 0
+}
+
 // IsNull reports whether c is the null cursor.
 func (c Cursor) IsNull() bool {
 	return c.lib == nil || c.Kind() == cursorInvalidFile
@@ -465,6 +491,18 @@ func (c Cursor) Location() (file string, line, col int) {
 		file = c.lib.string(c.lib.getFileName(f))
 	}
 	return file, int(ln), int(cl)
+}
+
+// Expansion returns the file and byte offset of the expansion of c.
+// For a declaration written directly, this is its spelling location.
+func (c Cursor) Expansion() (file string, offset int) {
+	var f uintptr
+	var off uint32
+	c.lib.getExpansionLocation(c.lib.getCursorLocation(c.c), &f, nil, nil, &off)
+	if f != 0 {
+		file = c.lib.string(c.lib.getFileName(f))
+	}
+	return file, int(off)
 }
 
 // RawComment returns the documentation comment attached to the

@@ -1,35 +1,22 @@
 package main
 
 import (
-	_ "embed"
+	"slices"
 	"strings"
 )
-
-//go:embed deviceonly.go
-var deviceOnlySelfSource string
-
-// emitDeviceOnlyRuntime emits the line-preserving CUDA host-declaration filter
-// into g with all top-level identifiers prefixed by typePrefix.
-func (g *gen) emitDeviceOnlyRuntime(typePrefix string) {
-	const marker = "// ---- cudabind device-only runtime ----\n"
-	idx := strings.Index(deviceOnlySelfSource, marker)
-	if idx < 0 {
-		panic("deviceonly.go: missing runtime marker")
-	}
-	code := deviceOnlySelfSource[idx+len(marker):]
-	code = strings.ReplaceAll(code, "deviceOnlyCUDA", typePrefix+"DeviceOnly")
-	code = strings.ReplaceAll(code, "doFilter_", typePrefix+"DO_")
-	g.p("")
-	g.WriteString(code)
-}
-
-// ---- cudabind device-only runtime ----
 
 // deviceOnlyCUDA returns a copy of src with host-only system #includes,
 // unannotated host functions (including <<<...>>> launcher wrappers), host-only
 // record bodies, and non-device mutable global variables replaced by spaces.
 // Every newline in src is preserved at its original line offset.
 func deviceOnlyCUDA(src string) string {
+	return filterCUDA(src, nil).text
+}
+
+// filterCUDA keeps declarations that clang identified as device code,
+// including declarations whose CUDA attributes come from macros.
+// The scanner handles inactive branches and host headers clang cannot parse.
+func filterCUDA(src string, device []int) projection {
 	out := []byte(src)
 	clean := doFilter_clean(src)
 	ppKeep := make([]bool, len(src))
@@ -44,10 +31,6 @@ func deviceOnlyCUDA(src string) string {
 	type ppFrame struct {
 		braceDepth     int
 		containerCount int
-	}
-	type insertion struct {
-		pos  int
-		text string
 	}
 	var insertions []insertion
 	scheduleConstexprExecAnnot := func(baseOffset int, seg string) {
@@ -316,6 +299,9 @@ func deviceOnlyCUDA(src string) string {
 		if declEnd <= declStart {
 			continue
 		}
+		if j, _ := slices.BinarySearch(device, declStart); j < len(device) && device[j] < declEnd {
+			continue
+		}
 		headEnd := declEnd
 		if firstBrace >= 0 {
 			headEnd = firstBrace
@@ -409,8 +395,10 @@ func deviceOnlyCUDA(src string) string {
 		blank(declStart, declEnd)
 	}
 
+	p := projection{text: string(out)}
+	p.spans = blankRanges([]byte(src), p.text)
 	if len(insertions) == 0 {
-		return string(out)
+		return p
 	}
 	var b strings.Builder
 	b.Grow(len(out) + len(insertions)*20)
@@ -419,12 +407,14 @@ func deviceOnlyCUDA(src string) string {
 		if ins.pos < prev || ins.pos > len(out) {
 			continue
 		}
+		p.insertions = append(p.insertions, ins)
 		b.Write(out[prev:ins.pos])
 		b.WriteString(ins.text)
 		prev = ins.pos
 	}
 	b.Write(out[prev:])
-	return b.String()
+	p.text = b.String()
+	return p
 }
 
 func doFilter_isIdentStart(b byte) bool {
