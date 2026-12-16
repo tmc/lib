@@ -17,8 +17,11 @@ func TestParameterWitnessRetainsReadback(t *testing.T) {
 	}
 	s := g.String()
 	read := strings.Index(s, "out.CopyToHost(got)")
-	receipt := strings.Index(s, `"parameter-abi", "sentinel", got, want`)
+	receipt := strings.Index(s, `"parameter-abi", name, got, want`)
 	check := strings.Index(s, "if err := fixtureCheckParameters(")
+	if !strings.Contains(s, `fixtureRunParameterTest(t, dev, "sentinel", "cudabind_parameter_0"`) {
+		t.Fatal("lost parameter witness identity")
+	}
 	if read < 0 || receipt <= read || check <= receipt {
 		t.Fatalf("readback, receipt and comparison order: %d, %d, %d", read, receipt, check)
 	}

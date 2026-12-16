@@ -147,13 +147,40 @@ func %[1]sCheckParameters(name string, schema kernel.Schema, got, want []uint64,
 `, name)
 }
 
+func (g *gen) parameterRunner(cfg *config, compileName string) {
+	g.p("func %sParameterDevice(t *testing.T) *cuda.Device {", cfg.typeName)
+	g.p("t.Helper()")
+	g.nativeGuard()
+	g.p("dev := cudatest.Require(t)")
+	g.p("t.Cleanup(func() { if err := dev.Close(); err != nil { t.Error(err) } })")
+	g.p("return dev }")
+	g.p("func %sRunParameterTest(t *testing.T, dev *cuda.Device, name, symbol, parameterSource string, schema kernel.Schema, total int, args [][]byte, padding []int) {", cfg.typeName)
+	g.p("t.Helper()")
+	g.p("cm, err := %s(dev, %sLayoutSource()+parameterSource); if err != nil { t.Fatal(err) }", compileName, cfg.typeName)
+	g.p("m, output, err := %sLoadWitnessModule(t, dev, cm); if err != nil { t.Fatal(err) }; defer func() { if err := m.Close(); err != nil { t.Error(err) } }()", cfg.typeName)
+	g.p("if err := %sCheckLayout(%sReadLayout(t,dev,m)); err != nil {t.Fatal(err)}", cfg.typeName, cfg.typeName)
+	g.p("kernel, err := m.mod.Function(symbol); if err != nil { t.Fatal(err) }")
+	g.p("if observer := %sWitnessCompilationObserver; observer != nil { observer(t, dev, kernel.Raw(), %sLayoutSource()+parameterSource, nil, cm, output) }", cfg.typeName, cfg.typeName)
+	g.p("out, err := cuda.Alloc[uint64](dev, total); defer func() { if err := out.Close(); err != nil { t.Error(err) } }(); if err != nil { t.Fatal(err) }")
+	g.p("want := %sParameterValues(args, padding)", cfg.typeName)
+	g.p("if err := out.CopyFromHost(make([]uint64, len(want))); err != nil { t.Fatal(err) }")
+	g.p("pointer := out.Ptr(); stream := dev.DefaultStream()")
+	g.p("params := []unsafe.Pointer{unsafe.Pointer(&pointer)}; for _, arg := range args { params = append(params, unsafe.Pointer(unsafe.SliceData(arg))) }")
+	g.p("err = stream.WithHandle(func(h driver.Stream) error { return kernel.LaunchRaw([3]uint32{1,1,1}, [3]uint32{1,1,1}, 0, h, params) }); if err != nil { t.Fatal(err) }")
+	g.p("if err := stream.Synchronize(t.Context()); err != nil { t.Fatal(err) }")
+	g.p("got := make([]uint64, len(want)); if err := out.CopyToHost(got); err != nil { t.Fatal(err) }")
+	g.p("receipt, err := json.Marshal(struct { Kind, Kernel string; Observed, Expected []uint64; Padding []int }{%q, name, got, want, padding}); if err != nil { t.Fatal(err) }; t.Logf(\"native-readback %%s\", receipt)", "parameter-abi")
+	g.p("if err := %sCheckParameters(name, schema, got, want, padding); err != nil { t.Fatal(err) }", cfg.typeName)
+	g.p("}")
+}
+
 func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName string) error {
 	helpers := false
 	for ki, k := range m.kernels {
 		if len(k.params) > 64 {
 			return fmt.Errorf("kernel %s exceeds 64 witness parameters", k.name)
 		}
-		var declarations, args []string
+		var declarations []string
 		var padding []int
 		total := 0
 		for i, p := range k.params {
@@ -185,7 +212,6 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 				}
 			}
 			declarations = append(declarations, fmt.Sprintf("%s arg%d", p.cType, i))
-			args = append(args, fmt.Sprintf("unsafe.Pointer(&arg%d)", i))
 			total += 1 + int(p.width)
 		}
 		if total > 16384 {
@@ -196,6 +222,7 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		}
 		if !helpers {
 			g.parameterHelpers(cfg.typeName)
+			g.parameterRunner(cfg, compileName)
 			helpers = true
 		}
 		g.p("func %sParameterSchema%d() (kernel.Schema,error) { return kernel.NewSchema(", cfg.typeName, ki)
@@ -204,9 +231,7 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		}
 		g.p(") }")
 		g.p("func Test%sParameterABI%d(t *testing.T) {", upperFirst(cfg.typeName), ki)
-		g.nativeGuard()
-		g.p("dev := cudatest.Require(t)")
-		g.p("t.Cleanup(func() { if err := dev.Close(); err != nil { t.Error(err) } })")
+		g.p("dev := %sParameterDevice(t)", cfg.typeName)
 		g.p("schema, err := %sParameterSchema%d(); if err != nil { t.Fatal(err) }", cfg.typeName, ki)
 		g.p("const parameterSource = `")
 		g.p("extern \"C\" __global__ void cudabind_parameter_%d(unsigned long long* out, %s) {", ki, strings.Join(declarations, ", "))
@@ -221,12 +246,6 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		}
 		g.p("}")
 		g.p("`")
-		g.p("cm, err := %s(dev, %sLayoutSource()+parameterSource); if err != nil { t.Fatal(err) }", compileName, cfg.typeName)
-		g.p("m, output, err := %sLoadWitnessModule(t, dev, cm); if err != nil { t.Fatal(err) }; defer func() { if err := m.Close(); err != nil { t.Error(err) } }()", cfg.typeName)
-		g.p("if err := %sCheckLayout(%sReadLayout(t,dev,m)); err != nil {t.Fatal(err)}", cfg.typeName, cfg.typeName)
-		g.p("kernel, err := m.mod.Function(%q); if err != nil { t.Fatal(err) }", fmt.Sprintf("cudabind_parameter_%d", ki))
-		g.p("if observer := %sWitnessCompilationObserver; observer != nil { observer(t, dev, kernel.Raw(), %sLayoutSource()+parameterSource, nil, cm, output) }", cfg.typeName, cfg.typeName)
-		g.p("out, err := cuda.Alloc[uint64](dev, %d); defer func() { if err := out.Close(); err != nil { t.Error(err) } }(); if err != nil { t.Fatal(err) }", total)
 		g.p("padding := %#v", padding)
 		var special gen
 		for i, p := range k.params {
@@ -247,14 +266,7 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		}
 		g.p("}")
 		g.Write(special.Bytes())
-		g.p("want := %sParameterValues(args, padding)", cfg.typeName)
-		g.p("if err := out.CopyFromHost(make([]uint64, len(want))); err != nil { t.Fatal(err) }")
-		g.p("pointer := out.Ptr(); stream := dev.DefaultStream()")
-		g.p("err = stream.WithHandle(func(h driver.Stream) error { return kernel.LaunchRaw([3]uint32{1,1,1}, [3]uint32{1,1,1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), %s}) }); if err != nil { t.Fatal(err) }", strings.Join(args, ", "))
-		g.p("if err := stream.Synchronize(t.Context()); err != nil { t.Fatal(err) }")
-		g.p("got := make([]uint64, len(want)); if err := out.CopyToHost(got); err != nil { t.Fatal(err) }")
-		g.p("receipt, err := json.Marshal(struct { Kind, Kernel string; Observed, Expected []uint64; Padding []int }{%q, %q, got, want, padding}); if err != nil { t.Fatal(err) }; t.Logf(\"native-readback %%s\", receipt)", "parameter-abi", k.name)
-		g.p("if err := %sCheckParameters(%q, schema, got, want, padding); err != nil { t.Fatal(err) }", cfg.typeName, k.name)
+		g.p("%sRunParameterTest(t, dev, %q, %q, parameterSource, schema, %d, args, padding)", cfg.typeName, k.name, fmt.Sprintf("cudabind_parameter_%d", ki), total)
 		g.p("}")
 	}
 	return nil

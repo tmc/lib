@@ -524,13 +524,8 @@ func vecModuleCheckParameters(name string, schema kernel.Schema, got, want []uin
 	return nil
 }
 
-func vecModuleParameterSchema0() (kernel.Schema, error) {
-	return kernel.NewSchema(
-		kernel.Param{Name: "x", Type: "float *", ByteWidth: 8, Alignment: 8, IsPointer: true},
-		kernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
-	)
-}
-func TestVecModuleParameterABI0(t *testing.T) {
+func vecModuleParameterDevice(t *testing.T) *cuda.Device {
+	t.Helper()
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
@@ -549,18 +544,10 @@ func TestVecModuleParameterABI0(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	schema, err := vecModuleParameterSchema0()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const parameterSource = `
-extern "C" __global__ void cudabind_parameter_0(unsigned long long* out, float * arg0, int arg1) {
-out[0] = sizeof(arg0);
-for (unsigned int j = 0; j < sizeof(arg0) && j < 8; ++j) out[1+j] = ((const unsigned char*)&arg0)[j];
-out[9] = sizeof(arg1);
-for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const unsigned char*)&arg1)[j];
+	return dev
 }
-`
+func vecModuleRunParameterTest(t *testing.T, dev *cuda.Device, name, symbol, parameterSource string, schema kernel.Schema, total int, args [][]byte, padding []int) {
+	t.Helper()
 	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
 	if err != nil {
 		t.Fatal(err)
@@ -577,14 +564,14 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
 		t.Fatal(err)
 	}
-	kernel, err := m.mod.Function("cudabind_parameter_0")
+	kernel, err := m.mod.Function(symbol)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cuda.Alloc[uint64](dev, 14)
+	out, err := cuda.Alloc[uint64](dev, total)
 	defer func() {
 		if err := out.Close(); err != nil {
 			t.Error(err)
@@ -593,22 +580,18 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	if err != nil {
 		t.Fatal(err)
 	}
-	padding := []int(nil)
-	var arg0 driver.DevicePtr
-	var arg1 int32
-	args := [][]byte{
-		vecModuleParameterBytes(&arg0, 33),
-		vecModuleParameterBytes(&arg1, 34),
-	}
-	arg0 = vecModuleSentinelPointer(t, dev)
 	want := vecModuleParameterValues(args, padding)
 	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
 		t.Fatal(err)
 	}
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
+	params := []unsafe.Pointer{unsafe.Pointer(&pointer)}
+	for _, arg := range args {
+		params = append(params, unsafe.Pointer(unsafe.SliceData(arg)))
+	}
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, params)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -624,14 +607,44 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 		Kind, Kernel       string
 		Observed, Expected []uint64
 		Padding            []int
-	}{"parameter-abi", "scale_all", got, want, padding})
+	}{"parameter-abi", name, got, want, padding})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("scale_all", schema, got, want, padding); err != nil {
+	if err := vecModuleCheckParameters(name, schema, got, want, padding); err != nil {
 		t.Fatal(err)
 	}
+}
+func vecModuleParameterSchema0() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "x", Type: "float *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+		kernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
+	)
+}
+func TestVecModuleParameterABI0(t *testing.T) {
+	dev := vecModuleParameterDevice(t)
+	schema, err := vecModuleParameterSchema0()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const parameterSource = `
+extern "C" __global__ void cudabind_parameter_0(unsigned long long* out, float * arg0, int arg1) {
+out[0] = sizeof(arg0);
+for (unsigned int j = 0; j < sizeof(arg0) && j < 8; ++j) out[1+j] = ((const unsigned char*)&arg0)[j];
+out[9] = sizeof(arg1);
+for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const unsigned char*)&arg1)[j];
+}
+`
+	padding := []int(nil)
+	var arg0 driver.DevicePtr
+	var arg1 int32
+	args := [][]byte{
+		vecModuleParameterBytes(&arg0, 33),
+		vecModuleParameterBytes(&arg1, 34),
+	}
+	arg0 = vecModuleSentinelPointer(t, dev)
+	vecModuleRunParameterTest(t, dev, "scale_all", "cudabind_parameter_0", parameterSource, schema, 14, args, padding)
 }
 func vecModuleParameterSchema1() (kernel.Schema, error) {
 	return kernel.NewSchema(
@@ -642,24 +655,7 @@ func vecModuleParameterSchema1() (kernel.Schema, error) {
 	)
 }
 func TestVecModuleParameterABI1(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev := vecModuleParameterDevice(t)
 	schema, err := vecModuleParameterSchema1()
 	if err != nil {
 		t.Fatal(err)
@@ -676,38 +672,6 @@ out[23] = sizeof(arg3);
 for (unsigned int j = 0; j < sizeof(arg3) && j < 4; ++j) out[24+j] = ((const unsigned char*)&arg3)[j];
 }
 `
-	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, output, err := vecModuleLoadWitnessModule(t, dev, cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
-		t.Fatal(err)
-	}
-	kernel, err := m.mod.Function("cudabind_parameter_1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observer := vecModuleWitnessCompilationObserver; observer != nil {
-		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
-	}
-	out, err := cuda.Alloc[uint64](dev, 28)
-	defer func() {
-		if err := out.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err != nil {
-		t.Fatal(err)
-	}
 	padding := []int(nil)
 	var arg0 driver.DevicePtr
 	var arg1 driver.DevicePtr
@@ -721,37 +685,7 @@ for (unsigned int j = 0; j < sizeof(arg3) && j < 4; ++j) out[24+j] = ((const uns
 	}
 	arg0 = vecModuleSentinelPointer(t, dev)
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want := vecModuleParameterValues(args, padding)
-	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
-		t.Fatal(err)
-	}
-	pointer := out.Ptr()
-	stream := dev.DefaultStream()
-	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1), unsafe.Pointer(&arg2), unsafe.Pointer(&arg3)})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Synchronize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint64, len(want))
-	if err := out.CopyToHost(got); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := json.Marshal(struct {
-		Kind, Kernel       string
-		Observed, Expected []uint64
-		Padding            []int
-	}{"parameter-abi", "shift", got, want, padding})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("shift", schema, got, want, padding); err != nil {
-		t.Fatal(err)
-	}
+	vecModuleRunParameterTest(t, dev, "shift", "cudabind_parameter_1", parameterSource, schema, 28, args, padding)
 }
 func vecModuleParameterSchema2() (kernel.Schema, error) {
 	return kernel.NewSchema(
@@ -760,24 +694,7 @@ func vecModuleParameterSchema2() (kernel.Schema, error) {
 	)
 }
 func TestVecModuleParameterABI2(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev := vecModuleParameterDevice(t)
 	schema, err := vecModuleParameterSchema2()
 	if err != nil {
 		t.Fatal(err)
@@ -790,38 +707,6 @@ out[33] = sizeof(arg1);
 for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[34+j] = ((const unsigned char*)&arg1)[j];
 }
 `
-	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, output, err := vecModuleLoadWitnessModule(t, dev, cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
-		t.Fatal(err)
-	}
-	kernel, err := m.mod.Function("cudabind_parameter_2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observer := vecModuleWitnessCompilationObserver; observer != nil {
-		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
-	}
-	out, err := cuda.Alloc[uint64](dev, 42)
-	defer func() {
-		if err := out.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err != nil {
-		t.Fatal(err)
-	}
 	padding := []int{5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 	var arg0 pair
 	var arg1 driver.DevicePtr
@@ -830,37 +715,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[34+j] = ((const uns
 		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want := vecModuleParameterValues(args, padding)
-	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
-		t.Fatal(err)
-	}
-	pointer := out.Ptr()
-	stream := dev.DefaultStream()
-	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Synchronize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint64, len(want))
-	if err := out.CopyToHost(got); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := json.Marshal(struct {
-		Kind, Kernel       string
-		Observed, Expected []uint64
-		Padding            []int
-	}{"parameter-abi", "fill", got, want, padding})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("fill", schema, got, want, padding); err != nil {
-		t.Fatal(err)
-	}
+	vecModuleRunParameterTest(t, dev, "fill", "cudabind_parameter_2", parameterSource, schema, 42, args, padding)
 }
 func vecModuleParameterSchema3() (kernel.Schema, error) {
 	return kernel.NewSchema(
@@ -870,24 +725,7 @@ func vecModuleParameterSchema3() (kernel.Schema, error) {
 	)
 }
 func TestVecModuleParameterABI3(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev := vecModuleParameterDevice(t)
 	schema, err := vecModuleParameterSchema3()
 	if err != nil {
 		t.Fatal(err)
@@ -902,38 +740,6 @@ out[14] = sizeof(arg2);
 for (unsigned int j = 0; j < sizeof(arg2) && j < 8; ++j) out[15+j] = ((const unsigned char*)&arg2)[j];
 }
 `
-	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, output, err := vecModuleLoadWitnessModule(t, dev, cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
-		t.Fatal(err)
-	}
-	kernel, err := m.mod.Function("cudabind_parameter_3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observer := vecModuleWitnessCompilationObserver; observer != nil {
-		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
-	}
-	out, err := cuda.Alloc[uint64](dev, 23)
-	defer func() {
-		if err := out.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err != nil {
-		t.Fatal(err)
-	}
 	padding := []int(nil)
 	var arg0 driver.DevicePtr
 	var arg1 int32
@@ -945,37 +751,7 @@ for (unsigned int j = 0; j < sizeof(arg2) && j < 8; ++j) out[15+j] = ((const uns
 	}
 	arg0 = vecModuleSentinelPointer(t, dev)
 	arg2 = vecModuleSentinelPointer(t, dev)
-	want := vecModuleParameterValues(args, padding)
-	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
-		t.Fatal(err)
-	}
-	pointer := out.Ptr()
-	stream := dev.DefaultStream()
-	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1), unsafe.Pointer(&arg2)})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Synchronize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint64, len(want))
-	if err := out.CopyToHost(got); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := json.Marshal(struct {
-		Kind, Kernel       string
-		Observed, Expected []uint64
-		Padding            []int
-	}{"parameter-abi", "sum", got, want, padding})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("sum", schema, got, want, padding); err != nil {
-		t.Fatal(err)
-	}
+	vecModuleRunParameterTest(t, dev, "sum", "cudabind_parameter_3", parameterSource, schema, 23, args, padding)
 }
 func vecModuleParameterSchema4() (kernel.Schema, error) {
 	return kernel.NewSchema(
@@ -984,24 +760,7 @@ func vecModuleParameterSchema4() (kernel.Schema, error) {
 	)
 }
 func TestVecModuleParameterABI4(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev := vecModuleParameterDevice(t)
 	schema, err := vecModuleParameterSchema4()
 	if err != nil {
 		t.Fatal(err)
@@ -1014,38 +773,6 @@ out[9] = sizeof(arg1);
 for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const unsigned char*)&arg1)[j];
 }
 `
-	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, output, err := vecModuleLoadWitnessModule(t, dev, cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
-		t.Fatal(err)
-	}
-	kernel, err := m.mod.Function("cudabind_parameter_4")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observer := vecModuleWitnessCompilationObserver; observer != nil {
-		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
-	}
-	out, err := cuda.Alloc[uint64](dev, 14)
-	defer func() {
-		if err := out.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err != nil {
-		t.Fatal(err)
-	}
 	padding := []int(nil)
 	var arg0 driver.DevicePtr
 	var arg1 int32
@@ -1054,37 +781,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg0 = vecModuleSentinelPointer(t, dev)
-	want := vecModuleParameterValues(args, padding)
-	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
-		t.Fatal(err)
-	}
-	pointer := out.Ptr()
-	stream := dev.DefaultStream()
-	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Synchronize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint64, len(want))
-	if err := out.CopyToHost(got); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := json.Marshal(struct {
-		Kind, Kernel       string
-		Observed, Expected []uint64
-		Padding            []int
-	}{"parameter-abi", "bounded_copy", got, want, padding})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("bounded_copy", schema, got, want, padding); err != nil {
-		t.Fatal(err)
-	}
+	vecModuleRunParameterTest(t, dev, "bounded_copy", "cudabind_parameter_4", parameterSource, schema, 14, args, padding)
 }
 func vecModuleParameterSchema5() (kernel.Schema, error) {
 	return kernel.NewSchema(
@@ -1093,24 +790,7 @@ func vecModuleParameterSchema5() (kernel.Schema, error) {
 	)
 }
 func TestVecModuleParameterABI5(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev := vecModuleParameterDevice(t)
 	schema, err := vecModuleParameterSchema5()
 	if err != nil {
 		t.Fatal(err)
@@ -1123,38 +803,6 @@ out[17] = sizeof(arg1);
 for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[18+j] = ((const unsigned char*)&arg1)[j];
 }
 `
-	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, output, err := vecModuleLoadWitnessModule(t, dev, cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
-		t.Fatal(err)
-	}
-	kernel, err := m.mod.Function("cudabind_parameter_5")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observer := vecModuleWitnessCompilationObserver; observer != nil {
-		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
-	}
-	out, err := cuda.Alloc[uint64](dev, 26)
-	defer func() {
-		if err := out.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err != nil {
-		t.Fatal(err)
-	}
 	padding := []int{5, 6, 7, 8}
 	var arg0 packing
 	var arg1 driver.DevicePtr
@@ -1163,37 +811,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[18+j] = ((const uns
 		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want := vecModuleParameterValues(args, padding)
-	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
-		t.Fatal(err)
-	}
-	pointer := out.Ptr()
-	stream := dev.DefaultStream()
-	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Synchronize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint64, len(want))
-	if err := out.CopyToHost(got); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := json.Marshal(struct {
-		Kind, Kernel       string
-		Observed, Expected []uint64
-		Padding            []int
-	}{"parameter-abi", "decode_packing", got, want, padding})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("decode_packing", schema, got, want, padding); err != nil {
-		t.Fatal(err)
-	}
+	vecModuleRunParameterTest(t, dev, "decode_packing", "cudabind_parameter_5", parameterSource, schema, 26, args, padding)
 }
 func vecModuleParameterSchema6() (kernel.Schema, error) {
 	return kernel.NewSchema(
@@ -1202,24 +820,7 @@ func vecModuleParameterSchema6() (kernel.Schema, error) {
 	)
 }
 func TestVecModuleParameterABI6(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev := vecModuleParameterDevice(t)
 	schema, err := vecModuleParameterSchema6()
 	if err != nil {
 		t.Fatal(err)
@@ -1232,38 +833,6 @@ out[21] = sizeof(arg1);
 for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[22+j] = ((const unsigned char*)&arg1)[j];
 }
 `
-	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, output, err := vecModuleLoadWitnessModule(t, dev, cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
-		t.Fatal(err)
-	}
-	kernel, err := m.mod.Function("cudabind_parameter_6")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observer := vecModuleWitnessCompilationObserver; observer != nil {
-		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
-	}
-	out, err := cuda.Alloc[uint64](dev, 30)
-	defer func() {
-		if err := out.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err != nil {
-		t.Fatal(err)
-	}
 	padding := []int(nil)
 	var arg0 nested
 	var arg1 driver.DevicePtr
@@ -1272,37 +841,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[22+j] = ((const uns
 		vecModuleParameterBytes(&arg1, 34),
 	}
 	arg1 = vecModuleSentinelPointer(t, dev)
-	want := vecModuleParameterValues(args, padding)
-	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
-		t.Fatal(err)
-	}
-	pointer := out.Ptr()
-	stream := dev.DefaultStream()
-	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Synchronize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint64, len(want))
-	if err := out.CopyToHost(got); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := json.Marshal(struct {
-		Kind, Kernel       string
-		Observed, Expected []uint64
-		Padding            []int
-	}{"parameter-abi", "decode_nested", got, want, padding})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("decode_nested", schema, got, want, padding); err != nil {
-		t.Fatal(err)
-	}
+	vecModuleRunParameterTest(t, dev, "decode_nested", "cudabind_parameter_6", parameterSource, schema, 30, args, padding)
 }
 func vecModuleParameterSchema7() (kernel.Schema, error) {
 	return kernel.NewSchema(
@@ -1310,24 +849,7 @@ func vecModuleParameterSchema7() (kernel.Schema, error) {
 	)
 }
 func TestVecModuleParameterABI7(t *testing.T) {
-	if os.Getenv("CUDABIND_NATIVE") != "1" {
-		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
-	}
-	lease, err := lock.Ensure(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := lease.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	dev := cudatest.Require(t)
-	t.Cleanup(func() {
-		if err := dev.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	dev := vecModuleParameterDevice(t)
 	schema, err := vecModuleParameterSchema7()
 	if err != nil {
 		t.Fatal(err)
@@ -1338,74 +860,12 @@ out[0] = sizeof(arg0);
 for (unsigned int j = 0; j < sizeof(arg0) && j < 4; ++j) out[1+j] = ((const unsigned char*)&arg0)[j];
 }
 `
-	cm, err := compileVecModule(dev, vecModuleLayoutSource()+parameterSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, output, err := vecModuleLoadWitnessModule(t, dev, cm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := vecModuleCheckLayout(vecModuleReadLayout(t, dev, m)); err != nil {
-		t.Fatal(err)
-	}
-	kernel, err := m.mod.Function("cudabind_parameter_7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observer := vecModuleWitnessCompilationObserver; observer != nil {
-		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
-	}
-	out, err := cuda.Alloc[uint64](dev, 5)
-	defer func() {
-		if err := out.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err != nil {
-		t.Fatal(err)
-	}
 	padding := []int(nil)
 	var arg0 int32
 	args := [][]byte{
 		vecModuleParameterBytes(&arg0, 33),
 	}
-	want := vecModuleParameterValues(args, padding)
-	if err := out.CopyFromHost(make([]uint64, len(want))); err != nil {
-		t.Fatal(err)
-	}
-	pointer := out.Ptr()
-	stream := dev.DefaultStream()
-	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0)})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Synchronize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint64, len(want))
-	if err := out.CopyToHost(got); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := json.Marshal(struct {
-		Kind, Kernel       string
-		Observed, Expected []uint64
-		Padding            []int
-	}{"parameter-abi", "contract_counts", got, want, padding})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native-readback %s", receipt)
-	if err := vecModuleCheckParameters("contract_counts", schema, got, want, padding); err != nil {
-		t.Fatal(err)
-	}
+	vecModuleRunParameterTest(t, dev, "contract_counts", "cudabind_parameter_7", parameterSource, schema, 5, args, padding)
 }
 
 // TestVecModuleProvenance verifies embedded file digests and deterministic ModuleHash on the host.
