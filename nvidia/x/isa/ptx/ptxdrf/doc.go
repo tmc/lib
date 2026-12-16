@@ -198,9 +198,17 @@
 //   - fence.mbarrier_init and fences restricted to .shared::cluster
 //     order nothing in one CTA (9.7.15.4). Stricter, at worst.
 //   - Rule 3, relaxed updates and waits in a kernel with more than one
-//     phase. The phase checks use the same clocks, which a relaxed
-//     operation no longer joins, so such a kernel may be unknown or
-//     report a false race: stricter. Untested.
+//     phase (8.8, 9.7.15.16.19). A wait counts phase k complete when a
+//     wait that observed phase k or a later one happens before it:
+//     completion is a property of the object, which a relaxed update
+//     establishes as a release one does. Equal. Fixed: after a relaxed
+//     phase 0 update, a parity 1 wait counted no completed phase,
+//     returned at once and reported a false race.
+//     TestCheckTwoPhase, with a negative for each missing fence and
+//     for a parity 1 wait with no earlier wait (no_wait_p0). The check
+//     that phase k+1's updates follow phase k's still uses the clocks,
+//     which relaxed updates by different threads do not join: such a
+//     kernel may be unknown, which is stricter.
 //   - Rule 3, phases assigned by counting, then checked (9.7.15.16.5,
 //     9.7.15.16.8). Argued, not proved (see below). Litmus
 //     ring_empty_count_misses_one_consumer.

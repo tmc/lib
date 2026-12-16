@@ -496,6 +496,9 @@ func (o *order) resolve() (changed bool) {
 				if k == len(ob.phases)-1 && ob.partial {
 					break
 				}
+				if o.observedBefore(e.key, k, i, c) {
+					continue
+				}
 				for _, u := range ob.phases[k] {
 					if !o.updateBefore(u, i, c) {
 						break phases
@@ -518,6 +521,34 @@ func (o *order) resolve() (changed bool) {
 		}
 	}
 	return changed
+}
+
+// observedBefore reports whether phase k of mbarrier key completes
+// before wait w because a wait that observed phase k or a later one
+// happens before w. Phase completion is a property of the object, which
+// relaxed updates establish as well as release ones; a relaxed update
+// is absent from the clocks.
+func (o *order) observedBefore(key string, k, w int, c clock) bool {
+	for j := o.ev[w].prev; j >= 0; j = o.ev[j].prev {
+		if f := &o.ev[j]; f.kind == evWait && f.key == key && o.target[j] >= k {
+			return true
+		}
+	}
+	if c == nil {
+		return false
+	}
+	for j := range o.ev {
+		f := &o.ev[j]
+		if j == w || f.kind != evWait || f.key != key || o.target[j] < k || !o.alive[j] {
+			continue
+		}
+		for _, t := range f.members {
+			if c[t] >= int32(f.depth) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (o *order) updateBefore(u update, w int, c clock) bool {
