@@ -92,7 +92,9 @@ func memorySync(in *ptxast.Instr) bool {
 	case "ld", "st":
 		return in.HasMod("acquire") || in.HasMod("release") || in.HasMod("volatile") || in.HasMod("relaxed")
 	case "fence", "membar":
-		return !in.HasMod("proxy") && !strings.HasPrefix(in.Opcode(), "fence.mbarrier_init")
+		// Fences are modeled; they synchronize only with the mbarrier
+		// operations they make patterns with.
+		return false
 	}
 	return false
 }
@@ -201,6 +203,7 @@ const (
 	evCommit           // cp.async.bulk.commit_group
 	evWaitGroup        // cp.async.bulk.wait_group
 	evFence            // fence.proxy.async
+	evMemFence         // fence.sc, fence.acq_rel, fence.acquire, fence.release, membar
 )
 
 // An event is one step of a group in program order. All members of the
@@ -237,6 +240,8 @@ type event struct {
 	// .relaxed. A relaxed wait still observes its phase, so it still
 	// blocks until the phase completes.
 	relaxed bool
+	// acquire and release give an evMemFence's semantics.
+	acquire, release bool
 }
 
 type gstate uint8

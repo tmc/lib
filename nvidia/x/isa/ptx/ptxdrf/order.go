@@ -385,16 +385,17 @@ func (o *order) clockOf(i int) clock {
 		}
 		c = join(c, ic)
 	case evWait:
-		if t := o.target[i]; t >= 0 && !e.relaxed {
-			ob := o.obj[e.key]
-			for _, u := range ob.phases[t] {
-				if u.agent >= 0 {
-					// A copy's complete-tx carries the copy's own
-					// writes, not what its issuer did before the
-					// issue (PTX 8.9.1.1).
-					c = o.with(c, []int{u.agent}, 1)
-				} else if !o.ev[u.ev].relaxed {
-					c = join(c, o.rel(u.ev))
+		if !e.relaxed {
+			c = o.observe(c, i)
+		}
+	case evMemFence:
+		// A relaxed wait followed by an acquire fence is an acquire
+		// pattern (PTX 8.8): the fence acquires what the waits before
+		// it observed.
+		if e.acquire && !e.maybe {
+			for j := e.prev; j >= 0; j = o.ev[j].prev {
+				if w := &o.ev[j]; w.kind == evWait && w.relaxed {
+					c = o.observe(c, j)
 				}
 			}
 		}
@@ -618,4 +619,44 @@ func (o *order) clockBefore(u update) clock {
 		return nil
 	}
 	return o.clockOf(e.prev)
+}
+
+// observe joins into c what wait i acquires from the phase it observes.
+func (o *order) observe(c clock, i int) clock {
+	t := o.target[i]
+	if t < 0 {
+		return c
+	}
+	for _, u := range o.obj[o.ev[i].key].phases[t] {
+		if u.agent >= 0 {
+			// A copy's complete-tx carries the copy's own writes, not
+			// what its issuer did before the issue (PTX 8.9.1.1).
+			c = o.with(c, []int{u.agent}, 1)
+		} else if r := o.released(u.ev); r != nil {
+			c = join(c, r)
+		}
+	}
+	return c
+}
+
+// released returns the clock an mbarrier update releases: its own for a
+// release update; for a relaxed one, the clock at the last release fence
+// before it in program order, which with the update makes a release
+// pattern (PTX 8.8); or nil.
+func (o *order) released(i int) clock {
+	e := &o.ev[i]
+	if !e.relaxed {
+		return o.rel(i)
+	}
+	for j := e.prev; j >= 0; j = o.ev[j].prev {
+		f := &o.ev[j]
+		if f.kind == evMemFence && f.release && !f.maybe {
+			var c clock
+			if f.prev >= 0 {
+				c = o.clockOf(f.prev)
+			}
+			return o.with(c, e.members, int32(f.depth))
+		}
+	}
+	return nil
 }

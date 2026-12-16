@@ -57,10 +57,12 @@
 //     belongs to (acquire). A .relaxed arrive, and a standalone
 //     expect_tx (which PTX allows only as .relaxed), count toward the
 //     phase but order no memory. A .relaxed wait blocks until it
-//     observes its phase but acquires nothing; PTX would make it an
-//     acquire pattern when an acquire fence follows it, but fences are
-//     not modeled, so such a kernel's unordered pairs are unknown. A
-//     phase completes when its arrival count reaches the count given to
+//     observes its phase but acquires nothing. A release fence (sc,
+//     acq_rel, release, or membar) before a relaxed update in program
+//     order releases what the thread did before the fence, and an
+//     acquire fence (sc, acq_rel, acquire, or membar) after a relaxed
+//     wait acquires the phase from the fence on: the patterns of PTX 8.8.
+//     A phase completes when its arrival count reaches the count given to
 //     mbarrier.init and its pending transaction count is zero. Phases
 //     are assigned by counting updates in an order consistent with the
 //     happens-before graph; the checker then verifies that every update
@@ -98,10 +100,11 @@
 // an address computed from kernel parameters is to global memory;
 // .reqntid or .maxntid (or Options.Block) is the launched CTA shape;
 // elect.sync elects the lowest lane when Options.ElectLowest is set. A
-// kernel that synchronizes through memory (atomics, acquire or release
-// accesses, fences other than proxy fences) reports unordered pairs as
-// unknown rather than as races, since that synchronization is not
-// modeled.
+// kernel that synchronizes through memory (atomics, or acquire, release,
+// relaxed or volatile accesses) reports unordered pairs as unknown
+// rather than as races, since that synchronization is not modeled.
+// Memory fences synchronize only through the mbarrier patterns of rule
+// 3.
 //
 // Not modeled: tcgen05 and wgmma operations and the tensor memory they
 // access, non-bulk cp.async, ldmatrix and stmatrix, mbarrier waits on a
@@ -135,11 +138,20 @@
 //     nothing (9.7.15.16.14, 9.7.15.16.16). Equal. Fixed: both were
 //     releases. TestCheckOrdering/publish_relaxed_arrive,
 //     carry_expect_tx_then_relaxed_arrive.
-//   - Rule 3, a .relaxed wait acquires nothing (9.7.15.16.19). Equal
-//     alone; stricter followed by an acquire fence, which PTX makes an
-//     acquire pattern (8.8) and the checker reports unknown. Fixed: it was
-//     an acquire. TestCheckOrdering/publish_relaxed_wait,
-//     publish_relaxed_wait_fence.
+//   - Rule 3, a .relaxed wait acquires nothing (9.7.15.16.19). Equal.
+//     Fixed: it was an acquire. TestCheckOrdering/publish_relaxed_wait.
+//   - Rule 3, a relaxed wait then an acquire fence, and a release fence
+//     then a relaxed update, are acquire and release patterns (8.8,
+//     9.7.15.4); fence.sc, fence.acq_rel (the default) and membar are
+//     both. Equal to PTX; looser than Lachesis D-RQ, which heads no
+//     pattern with a relaxed query. Fixed: such kernels were unknown.
+//     TestCheckOrdering/publish_relaxed_wait_fence, *_fence_sc, *_membar,
+//     publish_relaxed_arrive_fence, publish_relaxed_both_fenced,
+//     carry_relaxed_wait_fence; the negatives
+//     publish_relaxed_wait_release_fence, *_fence_before_wait,
+//     publish_relaxed_arrive_acquire_fence, *_fence_before_store.
+//   - fence.mbarrier_init and fences restricted to .shared::cluster
+//     order nothing in one CTA (9.7.15.4). Stricter, at worst.
 //   - Rule 3, relaxed updates and waits in a kernel with more than one
 //     phase. The phase checks use the same clocks, which a relaxed
 //     operation no longer joins, so such a kernel may be unknown or
@@ -176,9 +188,9 @@
 //   - Rule 6, an async write needs no proxy fence before a generic access
 //     after its observed completion (9.7.10.28.1.2). Equal. Holds. Litmus
 //     fill_other_warp_default_wait_loop.
-//   - Atomics, acquire and release accesses and fences other than proxy
-//     fences (8.8). Not modeled: stricter, unordered pairs are unknown.
-//     TestCheckOrdering/publish_relaxed_wait_fence.
+//   - Atomics and acquire, release, relaxed or volatile accesses (8.8).
+//     Not modeled: stricter, unordered pairs are unknown. A fence alone
+//     orders nothing: TestCheckOrdering/publish_fence_no_barrier.
 //
 // [CheckTileHandoff] checks paths, not values, over a producer and a
 // consumer entry. It takes MinScope as the scope in which the other side

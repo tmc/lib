@@ -75,7 +75,17 @@ func (p *prog) sync(w *world, g *group, in *ptxast.Instr, run, maybe []int) (boo
 			w.emit(g, event{kind: evFence, pc: g.pc, line: in.Line, members: run, maybe: len(maybe) > 0})
 			return true, nil
 		}
-		// Other fences only add order; ignoring them is conservative.
+		if in.HasMod("proxy") || in.HasMod("mbarrier_init") {
+			// Other proxy fences order proxies the checker does not
+			// model; fence.mbarrier_init orders inits for other CTAs
+			// of the cluster.
+			return true, nil
+		}
+		acq, rel := fenceSem(in)
+		w.emit(g, event{kind: evMemFence, pc: g.pc, line: in.Line, members: run, maybe: len(maybe) > 0, acquire: acq, release: rel})
+		return true, nil
+	case "membar":
+		w.emit(g, event{kind: evMemFence, pc: g.pc, line: in.Line, members: run, maybe: len(maybe) > 0, acquire: true, release: true})
 		return true, nil
 	case "tcgen05", "wgmma", "ldmatrix", "stmatrix", "movmatrix":
 		return true, p.abort(g.pc, "%s is not modeled", in.Mnemonic)
@@ -497,4 +507,24 @@ func accessSize(in *ptxast.Instr) int64 {
 		}
 	}
 	return int64(bits * lanes / 8)
+}
+
+// fenceSem returns the semantics of a memory fence: fence.sc, membar and
+// fence.acq_rel (the default) both acquire and release (PTX 9.7.15.4).
+// Every scope includes the CTA, which is all the checker models. A fence
+// restricted to .shared::cluster objects is taken to order nothing, as
+// the checker models .shared::cta.
+func fenceSem(in *ptxast.Instr) (acquire, release bool) {
+	for _, m := range in.Mods {
+		if strings.HasPrefix(m, "sync_restrict::shared::cluster") {
+			return false, false
+		}
+	}
+	switch {
+	case in.HasMod("acquire"):
+		return true, false
+	case in.HasMod("release"):
+		return false, true
+	}
+	return true, true
 }
