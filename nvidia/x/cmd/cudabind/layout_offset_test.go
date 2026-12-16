@@ -96,3 +96,33 @@ func TestDeviceLayoutOffsets(t *testing.T) {
 		t.Error("layout requires copying or constructing a pointee")
 	}
 }
+
+func TestLayoutSharesSchemasButChecksEachArgument(t *testing.T) {
+	m := new(module)
+	for _, name := range []string{"left", "right"} {
+		m.kernels = append(m.kernels, &kernel{name: name, params: []param{
+			{cName: "x", typ: "uint32", cType: "unsigned", width: 4, abiAlignment: 4},
+		}})
+	}
+	cfg := &config{typeName: "fixture", pkg: "testfixture", output: "fixture.go"}
+	b, err := generateTest(cfg, m, "compileFixture", "newFixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, tt := range []struct {
+		expr string
+		want int
+	}{
+		{"abiAlignment0, err :=", 1},
+		{"abiAlignment1, err :=", 0},
+		{"abiAlignment0.Params[0].Alignment", 2},
+		{"alignof(left argument x)", 1},
+		{"alignof(right argument x)", 1},
+		{"(long long)(alignof(unsigned))", 2},
+	} {
+		if n := strings.Count(s, tt.expr); n != tt.want {
+			t.Errorf("%s occurs %d times, want %d", tt.expr, n, tt.want)
+		}
+	}
+}

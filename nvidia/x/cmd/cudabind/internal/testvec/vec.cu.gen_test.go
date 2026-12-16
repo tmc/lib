@@ -42,99 +42,63 @@ type vecModuleLayoutValue struct {
 }
 
 func vecModuleLayoutExpected() ([]vecModuleLayoutValue, error) {
-	abiAlignment5, err := kernel.NewSchema(kernel.Param{Name: "alignof(Point)", Type: "Point", ByteWidth: 16, Alignment: 8})
+	abiAlignment0, err := kernel.NewSchema(kernel.Param{Name: "alignof(Point)", Type: "Point", ByteWidth: 16, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment11, err := kernel.NewSchema(kernel.Param{Name: "alignof(Pair)", Type: "Pair", ByteWidth: 32, Alignment: 16})
+	abiAlignment1, err := kernel.NewSchema(kernel.Param{Name: "alignof(Pair)", Type: "Pair", ByteWidth: 32, Alignment: 16})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment17, err := kernel.NewSchema(kernel.Param{Name: "alignof(Packing)", Type: "Packing", ByteWidth: 16, Alignment: 8})
+	abiAlignment2, err := kernel.NewSchema(kernel.Param{Name: "alignof(Packing)", Type: "Packing", ByteWidth: 16, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment21, err := kernel.NewSchema(kernel.Param{Name: "alignof(AlignedVector)", Type: "AlignedVector", ByteWidth: 16, Alignment: 4})
+	abiAlignment3, err := kernel.NewSchema(kernel.Param{Name: "alignof(AlignedVector)", Type: "AlignedVector", ByteWidth: 16, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment27, err := kernel.NewSchema(kernel.Param{Name: "alignof(Nested)", Type: "Nested", ByteWidth: 20, Alignment: 4})
+	abiAlignment4, err := kernel.NewSchema(kernel.Param{Name: "alignof(Nested)", Type: "Nested", ByteWidth: 20, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment29, err := kernel.NewSchema(kernel.Param{Name: "alignof(uint4)", Type: "uint4", ByteWidth: 16, Alignment: 16})
+	abiAlignment5, err := kernel.NewSchema(kernel.Param{Name: "alignof(uint4)", Type: "uint4", ByteWidth: 16, Alignment: 16})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment31, err := kernel.NewSchema(kernel.Param{Name: "alignof(scale_all argument x)", Type: "float *", ByteWidth: 8, Alignment: 8})
+	abiAlignment6, err := kernel.NewSchema(kernel.Param{Name: "alignof(float *)", Type: "float *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment33, err := kernel.NewSchema(kernel.Param{Name: "alignof(scale_all argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment7, err := kernel.NewSchema(kernel.Param{Name: "alignof(int)", Type: "int", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment35, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument p)", Type: "Point *", ByteWidth: 8, Alignment: 8})
+	abiAlignment8, err := kernel.NewSchema(kernel.Param{Name: "alignof(Point *)", Type: "Point *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment37, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument tags)", Type: "Pair *", ByteWidth: 8, Alignment: 8})
+	abiAlignment9, err := kernel.NewSchema(kernel.Param{Name: "alignof(Pair *)", Type: "Pair *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment39, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment10, err := kernel.NewSchema(kernel.Param{Name: "alignof(Op)", Type: "Op", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment41, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument op)", Type: "Op", ByteWidth: 4, Alignment: 4})
+	abiAlignment11, err := kernel.NewSchema(kernel.Param{Name: "alignof(const int *)", Type: "const int *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment43, err := kernel.NewSchema(kernel.Param{Name: "alignof(fill argument pair)", Type: "Pair", ByteWidth: 32, Alignment: 16})
+	abiAlignment12, err := kernel.NewSchema(kernel.Param{Name: "alignof(int *)", Type: "int *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment45, err := kernel.NewSchema(kernel.Param{Name: "alignof(fill argument out)", Type: "Pair *", ByteWidth: 8, Alignment: 8})
+	abiAlignment13, err := kernel.NewSchema(kernel.Param{Name: "alignof(Packing *)", Type: "Packing *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment47, err := kernel.NewSchema(kernel.Param{Name: "alignof(sum argument in)", Type: "const int *", ByteWidth: 8, Alignment: 8})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment49, err := kernel.NewSchema(kernel.Param{Name: "alignof(sum argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment51, err := kernel.NewSchema(kernel.Param{Name: "alignof(sum argument out)", Type: "int *", ByteWidth: 8, Alignment: 8})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment53, err := kernel.NewSchema(kernel.Param{Name: "alignof(bounded_copy argument out)", Type: "float *", ByteWidth: 8, Alignment: 8})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment55, err := kernel.NewSchema(kernel.Param{Name: "alignof(bounded_copy argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment57, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_packing argument value)", Type: "Packing", ByteWidth: 16, Alignment: 8})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment59, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_packing argument out)", Type: "Packing *", ByteWidth: 8, Alignment: 8})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment61, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_nested argument value)", Type: "Nested", ByteWidth: 20, Alignment: 4})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment63, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_nested argument out)", Type: "Nested *", ByteWidth: 8, Alignment: 8})
-	if err != nil {
-		return nil, err
-	}
-	abiAlignment65, err := kernel.NewSchema(kernel.Param{Name: "alignof(contract_counts argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment14, err := kernel.NewSchema(kernel.Param{Name: "alignof(Nested *)", Type: "Nested *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
@@ -144,67 +108,67 @@ func vecModuleLayoutExpected() ([]vecModuleLayoutValue, error) {
 		{"offsetof(Point, y)", int64(unsafe.Offsetof(point{}.Y))},
 		{"sizeof(Point.y)", int64(unsafe.Sizeof(point{}.Y))},
 		{"sizeof(Point)", int64(unsafe.Sizeof(point{}))},
-		{"alignof(Point)", int64(abiAlignment5.Params[0].Alignment)},
+		{"alignof(Point)", int64(abiAlignment0.Params[0].Alignment)},
 		{"offsetof(Pair, a)", int64(unsafe.Offsetof(pair{}.A))},
 		{"sizeof(Pair.a)", int64(unsafe.Sizeof(pair{}.A))},
 		{"offsetof(Pair, b)", int64(unsafe.Offsetof(pair{}.B))},
 		{"sizeof(Pair.b)", int64(unsafe.Sizeof(pair{}.B))},
 		{"sizeof(Pair)", int64(unsafe.Sizeof(pair{}))},
-		{"alignof(Pair)", int64(abiAlignment11.Params[0].Alignment)},
+		{"alignof(Pair)", int64(abiAlignment1.Params[0].Alignment)},
 		{"offsetof(Packing, head)", int64(unsafe.Offsetof(packing{}.Head))},
 		{"sizeof(Packing.head)", int64(unsafe.Sizeof(packing{}.Head))},
 		{"offsetof(Packing, value)", int64(unsafe.Offsetof(packing{}.Value))},
 		{"sizeof(Packing.value)", int64(unsafe.Sizeof(packing{}.Value))},
 		{"sizeof(Packing)", int64(unsafe.Sizeof(packing{}))},
-		{"alignof(Packing)", int64(abiAlignment17.Params[0].Alignment)},
+		{"alignof(Packing)", int64(abiAlignment2.Params[0].Alignment)},
 		{"offsetof(AlignedVector, lanes)", int64(unsafe.Offsetof(alignedVector{}.Lanes))},
 		{"sizeof(AlignedVector.lanes)", int64(unsafe.Sizeof(alignedVector{}.Lanes))},
 		{"sizeof(AlignedVector)", int64(unsafe.Sizeof(alignedVector{}))},
-		{"alignof(AlignedVector)", int64(abiAlignment21.Params[0].Alignment)},
+		{"alignof(AlignedVector)", int64(abiAlignment3.Params[0].Alignment)},
 		{"offsetof(Nested, head)", int64(unsafe.Offsetof(nested{}.Head))},
 		{"sizeof(Nested.head)", int64(unsafe.Sizeof(nested{}.Head))},
 		{"offsetof(Nested, vector)", int64(unsafe.Offsetof(nested{}.Vector))},
 		{"sizeof(Nested.vector)", int64(unsafe.Sizeof(nested{}.Vector))},
 		{"sizeof(Nested)", int64(unsafe.Sizeof(nested{}))},
-		{"alignof(Nested)", int64(abiAlignment27.Params[0].Alignment)},
+		{"alignof(Nested)", int64(abiAlignment4.Params[0].Alignment)},
 		{"sizeof(uint4)", int64(unsafe.Sizeof(*new([4]uint32)))},
-		{"alignof(uint4)", int64(abiAlignment29.Params[0].Alignment)},
+		{"alignof(uint4)", int64(abiAlignment5.Params[0].Alignment)},
 		{"sizeof(scale_all argument x)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(scale_all argument x)", int64(abiAlignment31.Params[0].Alignment)},
+		{"alignof(scale_all argument x)", int64(abiAlignment6.Params[0].Alignment)},
 		{"sizeof(scale_all argument n)", int64(unsafe.Sizeof(*new(int32)))},
-		{"alignof(scale_all argument n)", int64(abiAlignment33.Params[0].Alignment)},
+		{"alignof(scale_all argument n)", int64(abiAlignment7.Params[0].Alignment)},
 		{"sizeof(shift argument p)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(shift argument p)", int64(abiAlignment35.Params[0].Alignment)},
+		{"alignof(shift argument p)", int64(abiAlignment8.Params[0].Alignment)},
 		{"sizeof(shift argument tags)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(shift argument tags)", int64(abiAlignment37.Params[0].Alignment)},
+		{"alignof(shift argument tags)", int64(abiAlignment9.Params[0].Alignment)},
 		{"sizeof(shift argument n)", int64(unsafe.Sizeof(*new(int32)))},
-		{"alignof(shift argument n)", int64(abiAlignment39.Params[0].Alignment)},
+		{"alignof(shift argument n)", int64(abiAlignment7.Params[0].Alignment)},
 		{"sizeof(shift argument op)", int64(unsafe.Sizeof(*new(int32)))},
-		{"alignof(shift argument op)", int64(abiAlignment41.Params[0].Alignment)},
+		{"alignof(shift argument op)", int64(abiAlignment10.Params[0].Alignment)},
 		{"sizeof(fill argument pair)", int64(unsafe.Sizeof(*new(pair)))},
-		{"alignof(fill argument pair)", int64(abiAlignment43.Params[0].Alignment)},
+		{"alignof(fill argument pair)", int64(abiAlignment1.Params[0].Alignment)},
 		{"sizeof(fill argument out)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(fill argument out)", int64(abiAlignment45.Params[0].Alignment)},
+		{"alignof(fill argument out)", int64(abiAlignment9.Params[0].Alignment)},
 		{"sizeof(sum argument in)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(sum argument in)", int64(abiAlignment47.Params[0].Alignment)},
+		{"alignof(sum argument in)", int64(abiAlignment11.Params[0].Alignment)},
 		{"sizeof(sum argument n)", int64(unsafe.Sizeof(*new(int32)))},
-		{"alignof(sum argument n)", int64(abiAlignment49.Params[0].Alignment)},
+		{"alignof(sum argument n)", int64(abiAlignment7.Params[0].Alignment)},
 		{"sizeof(sum argument out)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(sum argument out)", int64(abiAlignment51.Params[0].Alignment)},
+		{"alignof(sum argument out)", int64(abiAlignment12.Params[0].Alignment)},
 		{"sizeof(bounded_copy argument out)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(bounded_copy argument out)", int64(abiAlignment53.Params[0].Alignment)},
+		{"alignof(bounded_copy argument out)", int64(abiAlignment6.Params[0].Alignment)},
 		{"sizeof(bounded_copy argument n)", int64(unsafe.Sizeof(*new(int32)))},
-		{"alignof(bounded_copy argument n)", int64(abiAlignment55.Params[0].Alignment)},
+		{"alignof(bounded_copy argument n)", int64(abiAlignment7.Params[0].Alignment)},
 		{"sizeof(decode_packing argument value)", int64(unsafe.Sizeof(*new(packing)))},
-		{"alignof(decode_packing argument value)", int64(abiAlignment57.Params[0].Alignment)},
+		{"alignof(decode_packing argument value)", int64(abiAlignment2.Params[0].Alignment)},
 		{"sizeof(decode_packing argument out)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(decode_packing argument out)", int64(abiAlignment59.Params[0].Alignment)},
+		{"alignof(decode_packing argument out)", int64(abiAlignment13.Params[0].Alignment)},
 		{"sizeof(decode_nested argument value)", int64(unsafe.Sizeof(*new(nested)))},
-		{"alignof(decode_nested argument value)", int64(abiAlignment61.Params[0].Alignment)},
+		{"alignof(decode_nested argument value)", int64(abiAlignment4.Params[0].Alignment)},
 		{"sizeof(decode_nested argument out)", int64(unsafe.Sizeof(*new(driver.DevicePtr)))},
-		{"alignof(decode_nested argument out)", int64(abiAlignment63.Params[0].Alignment)},
+		{"alignof(decode_nested argument out)", int64(abiAlignment14.Params[0].Alignment)},
 		{"sizeof(contract_counts argument n)", int64(unsafe.Sizeof(*new(int32)))},
-		{"alignof(contract_counts argument n)", int64(abiAlignment65.Params[0].Alignment)},
+		{"alignof(contract_counts argument n)", int64(abiAlignment7.Params[0].Alignment)},
 		{"OP_ADD", opAdd},
 		{"OP_MUL", opMul},
 		{"geom::Side::LEFT", geomSideLeft},

@@ -587,6 +587,24 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 			}
 		}
 	}
+	// Many kernels use the same parameter type. Validate its ABI once,
+	// retaining a separate device observation and label for each argument.
+	type abiType struct {
+		name         string
+		width, align int64
+	}
+	seen := make(map[abiType]int)
+	var types []abiType
+	alignment := func(name string, width, align int64) string {
+		typ := abiType{name, width, align}
+		i, ok := seen[typ]
+		if !ok {
+			i = len(types)
+			seen[typ] = i
+			types = append(types, typ)
+		}
+		return fmt.Sprintf("int64(abiAlignment%d.Params[0].Alignment)", i)
+	}
 	c := func(cExpr, goExpr string) check { return check{cExpr, cExpr, goExpr} }
 	for _, r := range m.records {
 		for _, f := range r.fields {
@@ -603,11 +621,11 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 			}
 		}
 		checks = append(checks, c("sizeof("+r.cName+")", fmt.Sprintf("int64(unsafe.Sizeof(%s{}))", r.goName)))
-		checks = append(checks, c("alignof("+r.cName+")", fmt.Sprintf("int64(abiAlignment%d.Params[0].Alignment)", len(checks))))
+		checks = append(checks, c("alignof("+r.cName+")", alignment(r.cName, r.size, r.align)))
 	}
 	for _, mt := range m.mapped {
 		checks = append(checks, c("sizeof("+mt.cName+")", fmt.Sprintf("int64(unsafe.Sizeof(*new(%s)))", mt.typ.expr)))
-		checks = append(checks, c("alignof("+mt.cName+")", fmt.Sprintf("int64(abiAlignment%d.Params[0].Alignment)", len(checks))))
+		checks = append(checks, c("alignof("+mt.cName+")", alignment(mt.cName, mt.typ.size, mt.align)))
 	}
 	byValue := make(map[string]bool)
 	for _, gl := range m.globals {
@@ -622,7 +640,7 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 				byValue[typ] = true
 			}
 			checks = append(checks, check{fmt.Sprintf("sizeof(%s argument %s)", k.name, p.cName), "sizeof(" + p.cType + ")", fmt.Sprintf("int64(unsafe.Sizeof(*new(%s)))", typ)})
-			checks = append(checks, check{fmt.Sprintf("alignof(%s argument %s)", k.name, p.cName), "alignof(" + p.cType + ")", fmt.Sprintf("int64(abiAlignment%d.Params[0].Alignment)", len(checks))})
+			checks = append(checks, check{fmt.Sprintf("alignof(%s argument %s)", k.name, p.cName), "alignof(" + p.cType + ")", alignment(p.cType, p.width, p.abiAlignment)})
 		}
 	}
 	for _, k := range m.consts {
@@ -658,35 +676,8 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	}
 	g.p("type %sLayoutValue struct { c string; v int64 }", cfg.typeName)
 	g.p("func %sLayoutExpected() ([]%sLayoutValue, error) {", cfg.typeName, cfg.typeName)
-	for i, c := range checks {
-		if !strings.HasPrefix(c.cExpr, "alignof(") {
-			continue
-		}
-		var align int64
-		var width int64
-		var typeName string
-		for _, r := range m.records {
-			if c.cExpr == "alignof("+r.cName+")" {
-				align = r.align
-				width, typeName = r.size, r.cName
-			}
-		}
-		for _, mt := range m.mapped {
-			if c.cExpr == "alignof("+mt.cName+")" {
-				align = mt.align
-				width, typeName = mt.typ.size, mt.cName
-			}
-		}
-		for _, k := range m.kernels {
-			for _, p := range k.params {
-				if c.name == "alignof("+k.name+" argument "+p.cName+")" {
-					align = p.abiAlignment
-					width = p.width
-					typeName = p.cType
-				}
-			}
-		}
-		g.p("abiAlignment%d, err := kernel.NewSchema(kernel.Param{Name:%q,Type:%q,ByteWidth:%d,Alignment:%d}); if err != nil { return nil, err }", i, c.name, typeName, width, align)
+	for i, typ := range types {
+		g.p("abiAlignment%d, err := kernel.NewSchema(kernel.Param{Name:%q,Type:%q,ByteWidth:%d,Alignment:%d}); if err != nil { return nil, err }", i, "alignof("+typ.name+")", typ.name, typ.width, typ.align)
 	}
 	g.p("want := []%sLayoutValue{", cfg.typeName)
 	for _, c := range checks {
