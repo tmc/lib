@@ -150,6 +150,14 @@
 //     carry_relaxed_wait_fence; the negatives
 //     publish_relaxed_wait_release_fence, *_fence_before_wait,
 //     publish_relaxed_arrive_acquire_fence, *_fence_before_store.
+//     A fence counts only in its own thread's program order:
+//     publish_relaxed_wait_other_thread_fence,
+//     publish_relaxed_arrive_other_thread_fence.
+//   - A release fence then a bulk copy is a release pattern only when
+//     the copy's write is strong (8.8). A copy with .relaxed or .release
+//     is not modeled: unknown. A weak copy releases nothing: Equal.
+//     TestCheckOrdering/carry_fence_before_weak_copy,
+//     carry_fence_before_strong_copy.
 //   - fence.mbarrier_init and fences restricted to .shared::cluster
 //     order nothing in one CTA (9.7.15.4). Stricter, at worst.
 //   - Rule 3, relaxed updates and waits in a kernel with more than one

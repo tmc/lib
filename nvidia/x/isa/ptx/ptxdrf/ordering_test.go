@@ -221,6 +221,27 @@ func TestCheckOrdering(t *testing.T) {
 			"mbarrier.try_wait.parity.shared::cta", "mbarrier.try_wait.parity.relaxed.cta.shared::cta", 1),
 			old: "\tmbarrier.arrive.shared::cta", new: "\tfence.acq_rel.cta;\n\tmbarrier.arrive.relaxed.cta.shared::cta",
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		// PTX 8.8's form: the acquire fence guarded by the wait's result.
+		{name: "publish_relaxed_wait_guarded_fence", src: strings.Replace(orderingPublish,
+			"mbarrier.try_wait.parity.shared::cta", "mbarrier.try_wait.parity.relaxed.cta.shared::cta", 1),
+			old: "\tld.shared.u32 %r2, [x];", new: "\t@%p3 fence.acquire.cta;\n\tld.shared.u32 %r2, [x];",
+			want: Proved},
+		// A fence orders only its own thread's pattern: here thread 0
+		// fences, after the barrier, while thread 32 waits relaxed.
+		{name: "publish_relaxed_wait_other_thread_fence", src: strings.Replace(orderingPublish,
+			"mbarrier.try_wait.parity.shared::cta", "mbarrier.try_wait.parity.relaxed.cta.shared::cta", 1),
+			old: "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];", new: "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];\n\tfence.acq_rel.cta;",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "publish_relaxed_arrive_other_thread_fence", src: strings.Replace(orderingPublish,
+			"\tmbarrier.arrive.shared::cta", "\tmbarrier.arrive.relaxed.cta.shared::cta", 1),
+			old: "$L_wf:\n", new: "\tfence.acq_rel.cta;\n$L_wf:\n",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		// One fence before the barrier, run by every thread, is in both
+		// threads' program order but before the store: no pattern.
+		{name: "publish_relaxed_arrive_fence_all_before_bar", src: strings.Replace(orderingPublish,
+			"\tmbarrier.arrive.shared::cta", "\tmbarrier.arrive.relaxed.cta.shared::cta", 1),
+			old: "\tbar.sync 0;", new: "\tfence.acq_rel.cta;\n\tbar.sync 0;",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
 		{name: "publish_fence_no_barrier", src: strings.Replace(orderingPublish,
 			"\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n", "\tfence.sc.cta;\n", 1),
 			old: "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];", new: "\tfence.sc.cta;",
@@ -243,6 +264,17 @@ func TestCheckOrdering(t *testing.T) {
 		{name: "carry_relaxed_wait", src: strings.Replace(orderingCarry,
 			"mbarrier.try_wait.parity.shared::cta", "mbarrier.try_wait.parity.relaxed.cta.shared::cta", 1),
 			want: Racy, race: [2]string{"cp.async.bulk", "ld.shared.u32 %r3, [tile]"}},
+		// A release fence before a weak bulk copy releases nothing: the
+		// copy performs no strong write, so they make no pattern (PTX 8.8).
+		{name: "carry_fence_before_weak_copy", src: orderingCarry,
+			old:  "\tmbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;\n",
+			new:  "\tmbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 %rd0, [full], 16;\n\tfence.release.cta;\n",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "carry_fence_before_strong_copy", src: strings.Replace(orderingCarry,
+			"complete_tx::bytes [tile]", "complete_tx::bytes.relaxed.cta [tile]", 1),
+			old:  "\tmbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;\n",
+			new:  "\tmbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 %rd0, [full], 16;\n\tfence.release.cta;\n",
+			want: Unknown},
 		{name: "carry_no_wait", src: orderingCarry,
 			old: "mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;", new: "",
 			want: Racy, race: [2]string{"cp.async.bulk", "ld.shared.u32 %r3, [tile]"}},
@@ -307,7 +339,7 @@ func checkOrdering(t *testing.T, src string, opt Options, want Verdict, race [2]
 	if r.Verdict != want {
 		t.Fatalf("verdict %v, want %v; races %+v; unknown %v", r.Verdict, want, r.Races, r.Unknown)
 	}
-	if r.Pairs == 0 {
+	if r.Pairs == 0 && want != Unknown {
 		t.Errorf("checked 0 pairs")
 	}
 	if want != Racy {

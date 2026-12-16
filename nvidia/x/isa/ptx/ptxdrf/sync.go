@@ -320,6 +320,11 @@ func (p *prog) bulk(w *world, g *group, in *ptxast.Instr, run []int) error {
 	if !in.HasMod("bulk") {
 		return p.abort(g.pc, "cp.async is not modeled")
 	}
+	if in.HasMod("relaxed") || in.HasMod("release") {
+		// A strong async write after a release fence is a release
+		// pattern (PTX 8.8), which the checker does not model.
+		return p.abort(g.pc, "bulk copy with a memory order is not modeled")
+	}
 	switch {
 	case in.HasMod("commit_group"):
 		w.emit(g, event{kind: evCommit, pc: g.pc, line: in.Line, members: run})
