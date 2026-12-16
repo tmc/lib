@@ -456,6 +456,8 @@ func TestCheckTileHandoffValid(t *testing.T) {
 		MultiThreadProducer: true,
 		MultiThreadConsumer: true,
 	}
+	semOpt := mtOpt
+	semOpt.SemParam, semOpt.DataParam = "sem", "data"
 	cases := []struct {
 		name string
 		prod string
@@ -468,6 +470,11 @@ func TestCheckTileHandoffValid(t *testing.T) {
 		// PTX 8.4.2: a volatile read is a relaxed read at system scope,
 		// so a volatile poll followed by an acquire fence is an acquire
 		// pattern (PTX 8.8).
+		// An atom without .sem or .scope is .relaxed.gpu, a strong write,
+		// and a volatile store is a relaxed system-scope one, so either
+		// after the release fence is a release pattern (PTX 8.8).
+		{name: "P2_default_atom_C2", prod: strings.Replace(prodP2, "atom.relaxed.gpu.global.add.u32", "atom.global.add.u32", 1), cons: consC2, opt: mtOpt},
+		{name: "P2_volatile_store_C2", prod: strings.Replace(prodP2, "atom.relaxed.gpu.global.add.u32 %r2, [%rd2], 1;", "st.volatile.global.u32 [%rd2], 1;", 1), cons: consC2, opt: semOpt},
 		{name: "P2_C2_volatile_poll", prod: prodP2, cons: strings.Replace(consC2, "ld.relaxed.gpu.global.u32", "ld.volatile.global.u32", 1), opt: mtOpt},
 		{name: "P3_cudamega_C1", prod: prodP3, cons: consC1, opt: mtOpt},
 		{name: "P1_C3_all_thread_spin", prod: prodP1, cons: consC3, opt: mtOpt},
@@ -521,6 +528,8 @@ func TestCheckTileHandoffMutations(t *testing.T) {
 		MultiThreadProducer: true,
 		MultiThreadConsumer: true,
 	}
+	semOpt := mtOpt
+	semOpt.SemParam, semOpt.DataParam = "sem", "data"
 
 	// M1: missing release fence before relaxed/plain atomic increment.
 	m1Relaxed := `
@@ -937,6 +946,17 @@ L_after:
 		{name: "M3_cons_missing_broadcast", prod: prodP1, cons: m3ConsNoBroadcast, opt: mtOpt, wantKind: ptxdrf.FindingMissingBroadcast},
 		{name: "M4_cons_volatile_poll", prod: prodP1, cons: m4Volatile, opt: mtOpt, wantKind: ptxdrf.FindingWeakConsumerPoll},
 		{name: "M4_cons_relaxed_no_fence", prod: prodP1, cons: m4RelaxedNoFence, opt: mtOpt, wantKind: ptxdrf.FindingWeakConsumerPoll},
+		// A fence makes a release or acquire pattern only with a strong
+		// access to the semaphore, in a scope that includes the other
+		// side (PTX 8.7, 8.8).
+		{name: "M1_prod_weak_signal_fence", cons: consC2, opt: semOpt, wantKind: ptxdrf.FindingMissingRelease,
+			prod: strings.Replace(prodP2, "atom.relaxed.gpu.global.add.u32 %r2, [%rd2], 1;", "st.global.u32 [%rd2], 1;", 1)},
+		{name: "M2_prod_cta_signal_gpu_fence", cons: consC2, opt: mtOpt, wantKind: ptxdrf.FindingUnderscopedSync,
+			prod: strings.Replace(prodP2, "atom.relaxed.gpu.global.add.u32", "atom.relaxed.cta.global.add.u32", 1)},
+		{name: "M4_cons_weak_poll_fence", prod: prodP2, opt: semOpt, wantKind: ptxdrf.FindingWeakConsumerPoll,
+			cons: strings.Replace(consC2, "ld.relaxed.gpu.global.u32", "ld.global.u32", 1)},
+		{name: "M2_cons_cta_poll_gpu_fence", prod: prodP2, opt: mtOpt, wantKind: ptxdrf.FindingUnderscopedSync,
+			cons: strings.Replace(consC2, "ld.relaxed.gpu.global.u32", "ld.relaxed.cta.global.u32", 1)},
 		{name: "M4_cons_volatile_poll_cta_fence", prod: prodP2, opt: mtOpt, wantKind: ptxdrf.FindingUnderscopedSync,
 			cons: strings.NewReplacer("ld.relaxed.gpu.global.u32", "ld.volatile.global.u32", "fence.acq_rel.gpu;", "fence.acq_rel.cta;").Replace(consC2)},
 		{name: "M5_prod_store_after_signal", prod: m5StoreAfterSignal, cons: consC1, opt: mtOpt, wantKind: ptxdrf.FindingStoreAfterSignal},

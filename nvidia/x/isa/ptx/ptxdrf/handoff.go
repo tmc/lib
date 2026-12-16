@@ -338,6 +338,28 @@ func isAcquireSem(s MemSem) bool {
 	return s == SemAcquire || s == SemAcqRel || s == SemSC
 }
 
+// strongScope reports whether in is a strong access to memory, and its
+// scope. Only a strong access forms a release or acquire pattern with a
+// fence, and only with an access whose thread its scope includes (PTX
+// 8.7, 8.8). An atom or red is strong, .gpu when it has no .scope; a
+// volatile access is relaxed at system scope (PTX 8.4.2); an ld or st
+// with no .sem is weak.
+func strongScope(in *ptxast.Instr) (MemScope, bool) {
+	_, sem, scope := parseMemOp(in)
+	switch {
+	case in.Mnemonic == "atom" || in.Mnemonic == "red":
+		if scope == ScopeNone {
+			scope = ScopeGPU
+		}
+		return scope, true
+	case sem == SemVolatile:
+		return ScopeSys, true
+	case sem == SemWeak:
+		return ScopeNone, false
+	}
+	return scope, true
+}
+
 func isOrderFence(in *ptxast.Instr) (MemSem, MemScope, bool) {
 	switch in.Mnemonic {
 	case "membar":
@@ -1129,9 +1151,26 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 		}
 		if !reachNoValidFence[s] {
 			// Every path from tile stores to this signal passes through a
-			// valid release fence at >= minScope.
-			if minScope < minEffective {
-				minEffective = minScope
+			// valid release fence at >= minScope. The fence and the signal
+			// form a release pattern only if the signal is strong.
+			if sc, ok := strongScope(in); !ok {
+				minEffective = ScopeNone
+				res.findings = append(res.findings, HandoffFinding{
+					Side:   "producer",
+					Kind:   FindingMissingRelease,
+					Line:   in.Line,
+					Reason: fmt.Sprintf("semaphore signal %s is a weak write, so the release fence before it forms no release pattern", in.Opcode()),
+				})
+			} else if sc < minScope {
+				minEffective = min(minEffective, sc)
+				res.findings = append(res.findings, HandoffFinding{
+					Side:   "producer",
+					Kind:   FindingUnderscopedSync,
+					Line:   in.Line,
+					Reason: fmt.Sprintf("semaphore signal %s after the release fence uses .%s scope, requires at least .%s", in.Opcode(), sc, minScope),
+				})
+			} else {
+				minEffective = min(minEffective, minScope)
 			}
 			continue
 		}
@@ -1438,8 +1477,26 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			}
 		}
 		if !reachesLoadNoValid {
-			if minScope < minEffective {
-				minEffective = minScope
+			// The poll and the fence form an acquire pattern only if the
+			// poll is strong.
+			if sc, ok := strongScope(in); !ok {
+				minEffective = ScopeNone
+				res.findings = append(res.findings, HandoffFinding{
+					Side:   "consumer",
+					Kind:   FindingWeakConsumerPoll,
+					Line:   in.Line,
+					Reason: fmt.Sprintf("consumer semaphore poll %s is a weak read, so the acquire fence after it forms no acquire pattern", in.Opcode()),
+				})
+			} else if sc < minScope {
+				minEffective = min(minEffective, sc)
+				res.findings = append(res.findings, HandoffFinding{
+					Side:   "consumer",
+					Kind:   FindingUnderscopedSync,
+					Line:   in.Line,
+					Reason: fmt.Sprintf("consumer semaphore poll %s before the acquire fence uses .%s scope, requires at least .%s", in.Opcode(), sc, minScope),
+				})
+			} else {
+				minEffective = min(minEffective, minScope)
 			}
 			continue
 		}

@@ -284,6 +284,14 @@ func promotePTXToSysScope(ptx string) string {
 	return strings.ReplaceAll(s, "ld.acquire.gpu.global.u64", "ld.acquire.sys.global.u64")
 }
 
+// promotePTXAtomicsToSysScope gives the producer's signal atomics system
+// scope, as atomicMax_system and atomicAdd_system would. mega_tile_signal
+// uses atomicMax and atomicAdd in both modes, which are .gpu atomics, so
+// the cases that use it check PTX the kernel does not emit today.
+func promotePTXAtomicsToSysScope(ptx string) string {
+	return strings.ReplaceAll(ptx, "atom.global.", "atom.sys.global.")
+}
+
 func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 	t.Run("source_contract", func(t *testing.T) {
 		base := Llama32_1BConfig()
@@ -394,8 +402,8 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				wantScope: ptxdrf.ScopeGPU,
 			},
 			{
-				name:      "rmsnorm_1_to_N_sys",
-				prod:      promotePTXToSysScope(llamaRMSNormProdGPUPTX),
+				name:      "rmsnorm_1_to_N_sys_atomics",
+				prod:      promotePTXAtomicsToSysScope(promotePTXToSysScope(llamaRMSNormProdGPUPTX)),
 				cons:      promotePTXToSysScope(llamaRMSNormConsRotatedGPUPTX),
 				opt:       sysOpt,
 				wantScope: ptxdrf.ScopeSys,
@@ -415,8 +423,8 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				wantScope: ptxdrf.ScopeGPU,
 			},
 			{
-				name:      "lmhead_N_to_1_sys",
-				prod:      promotePTXToSysScope(llamaLMHeadProdGPUPTX),
+				name:      "lmhead_N_to_1_sys_atomics",
+				prod:      promotePTXAtomicsToSysScope(promotePTXToSysScope(llamaLMHeadProdGPUPTX)),
 				cons:      promotePTXToSysScope(llamaLMHeadConsRotatedGPUPTX),
 				opt:       sysOpt,
 				wantScope: ptxdrf.ScopeSys,
@@ -560,6 +568,29 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				opt:      gpuOpt,
 				wantSide: "consumer",
 				wantKind: ptxdrf.FindingWeakConsumerPoll,
+			},
+			// Finding: with MEGA_TILE_SYS, mega_tile_signal still signals
+			// with atomicMax and atomicAdd, .gpu atomics. Observation
+			// order needs the signal and the poll to be morally strong
+			// (PTX 8.7, 8.9.2), so after fence.acq_rel.sys the hand-off
+			// holds for a consumer on the same GPU but not for one
+			// outside it, which MinScope sys allows. The PTX is the
+			// hand-written representative fixture, not nvcc output.
+			{
+				name:     "rmsnorm_1_to_N_sys_gpu_signal_atomics",
+				prod:     promotePTXToSysScope(llamaRMSNormProdGPUPTX),
+				cons:     promotePTXToSysScope(llamaRMSNormConsRotatedGPUPTX),
+				opt:      sysOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingUnderscopedSync,
+			},
+			{
+				name:     "lmhead_N_to_1_sys_gpu_signal_atomics",
+				prod:     promotePTXToSysScope(llamaLMHeadProdGPUPTX),
+				cons:     promotePTXToSysScope(llamaLMHeadConsRotatedGPUPTX),
+				opt:      sysOpt,
+				wantSide: "producer",
+				wantKind: ptxdrf.FindingUnderscopedSync,
 			},
 			{
 				name:     "gpu_scope_rejected_under_sys_requirement",
