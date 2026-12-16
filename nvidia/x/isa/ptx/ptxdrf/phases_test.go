@@ -122,3 +122,63 @@ func TestCheckTwoPhase(t *testing.T) {
 		})
 	}
 }
+
+// orderingObserver: thread 0 publishes two writes of x through phases 0
+// and 1 of full; thread 33 observes phase 0; thread 32 waits for parity
+// 1 and reads x. HANDOFF is what orders thread 33's observation before
+// thread 32's wait.
+const orderingObserver = orderingHead + `
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_noinit;
+	mbarrier.init.shared::cta.b64 [full], 1;
+	mbarrier.init.shared::cta.b64 [empty], 1;
+$L_noinit:
+	bar.sync 0;
+	@%p1 bra $L_other;
+	st.shared.u32 [x], 1;
+	fence.release.cta;
+	mbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];
+	st.shared.u32 [x], 2;
+	fence.release.cta;
+	mbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];
+	bra.uni $L_done;
+$L_other:
+	setp.ne.u32 %p4, %r1, 33;
+	@%p4 bra $L_reader;
+$L_w0:
+	mbarrier.try_wait.parity.relaxed.cta.shared::cta.b64 %p3, [full], 0;
+	@!%p3 bra $L_w0;
+	HANDOFF_ARRIVE
+	bra.uni $L_done;
+$L_reader:
+	setp.ne.u32 %p4, %r1, 32;
+	@%p4 bra $L_done;
+	HANDOFF_WAIT
+$L_w1:
+	mbarrier.try_wait.parity.relaxed.cta.shared::cta.b64 %p5, [full], 1;
+	@!%p5 bra $L_w1;
+	fence.acquire.cta;
+	ld.shared.u32 %r3, [x];
+$L_done:
+	ret;
+}
+`
+
+// TestCheckPhaseObserver checks that another thread's observation of a
+// phase counts for a wait only when it happens before the wait.
+func TestCheckPhaseObserver(t *testing.T) {
+	handoff := strings.NewReplacer(
+		"HANDOFF_ARRIVE", "mbarrier.arrive.shared::cta.b64 %rd1, [empty];",
+		"HANDOFF_WAIT", "$L_we:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p2, [empty], 0;\n\t@!%p2 bra $L_we;",
+	).Replace(orderingObserver)
+	none := strings.NewReplacer("HANDOFF_ARRIVE", "", "HANDOFF_WAIT", "").Replace(orderingObserver)
+	opt := Options{Solver: solver(t)}
+	t.Run("ordered", func(t *testing.T) {
+		checkOrdering(t, handoff, opt, Proved, [2]string{})
+	})
+	// With no happens-before from thread 33 to thread 32, phase 0 may
+	// be incomplete when thread 32's parity 1 wait returns at once.
+	t.Run("unordered", func(t *testing.T) {
+		checkOrdering(t, none, opt, Racy, [2]string{"st.shared.u32 [x], 2", "ld.shared.u32 %r3, [x]"})
+	})
+}

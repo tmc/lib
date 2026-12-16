@@ -188,6 +188,14 @@
 //     TestCheckMbarrierObject/oneshot_*; litmus
 //     mbarrier_inval_after_oneshot_test_wait (proved),
 //     mbarrier_inval_after_oneshot_relaxed_test_wait (race).
+//     Two Lachesis litmus files expect a race that ptxdrf, following
+//     PTX, proves absent, because the project rule (open fault 6)
+//     takes a query outside a retry loop to order nothing:
+//     open-faults/mbarrier-inval-after-oneshot-test-wait-races.litmus
+//     (TestLachesisLitmus/mbarrier_inval_after_oneshot_test_wait) and
+//     queries/try-wait-braced-selp-setp-no-retry-loop-bulk-read-bad.litmus
+//     (try_wait_braced_selp_no_retry_loop), the bad neighbour of
+//     try_wait_braced_selp_retry_loop.
 //   - Retry loops through selp and setp, and inline-assembly
 //     registers named without %. Equal. Fixed: such waits were
 //     unknown. TestCheckOrdering/publish_selp_wait_warp, *_inverted,
