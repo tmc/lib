@@ -8,6 +8,7 @@ import (
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"math"
 	"os"
 	"path"
@@ -26,25 +27,30 @@ const (
 // A module is what cudabind binds: the kernels and variables of a
 // translation unit and the C types they use.
 type module struct {
-	files   []string // files to embed, relative to the package directory
-	kernels []*kernel
-	globals []*global
-	consts  []*constant
-	records []*record // Go structs, each after the records it contains
-	mapped  []mapped  // toolkit types mapped by shape
+	files       []string // files to embed, relative to the package directory
+	synthesized string   // synthesized extern "C" __global__ wrappers, if any
+	kernels     []*kernel
+	globals     []*global
+	consts      []*constant
+	records     []*record // Go structs, each after the records it contains
+	mapped      []mapped  // toolkit types mapped by shape
 }
 
 type kernel struct {
-	name      string // C name, qualified for C++ linkage
-	mangled   string // mangled symbol name from libclang
-	method    string
-	cxx       bool // has C++ linkage, so is found by name expression
-	tile      bool // declared with CUDA 13.5 __tile_global__
-	decl      string
-	doc       string
-	params    []param
-	shared    bool
-	contracts []launchContract
+	name          string // C name, qualified for C++ linkage (or NVRTC name expression)
+	alias         string // explicit or derived instantiation alias, if instantiated
+	templateBase  string // qualified template base name, if instantiated
+	mangled       string // mangled symbol name from libclang
+	method        string
+	cxx           bool // has C++ linkage, so is found by name expression
+	tile          bool // declared with CUDA 13.5 __tile_global__
+	decl          string
+	doc           string
+	rawComment    string
+	params        []param
+	shared        bool
+	allowFPAtomic bool
+	contracts     []launchContract
 }
 
 type param struct {
@@ -60,6 +66,7 @@ type param struct {
 
 type global struct {
 	name   string
+	cxx    bool
 	getter string
 	setter string
 	decl   string
@@ -165,7 +172,59 @@ func parse(cfg *config) (*module, error) {
 		args = append(args, "-idirafter", filepath.Join(cfg.dir, dir))
 	}
 	args = append(args, "-idirafter", stubDir)
-	tu, err := lib.Parse(filepath.Join(cfg.dir, cfg.file), args)
+
+	mainPath := filepath.Join(cfg.dir, cfg.file)
+	origBytes, err := os.ReadFile(mainPath)
+	if err != nil {
+		return nil, err
+	}
+	instSpecs, err := collectInstantiations(string(origBytes), cfg.instantiates)
+	if err != nil {
+		return nil, err
+	}
+	var unsaved []libclang.UnsavedFile
+	mainContents := string(origBytes)
+	if cfg.deviceOnly {
+		mainContents = deviceOnlyCUDA(mainContents)
+		walkErr := filepath.WalkDir(cfg.dir, func(p string, d fs.DirEntry, werr error) error {
+			if werr != nil || d.IsDir() {
+				return werr
+			}
+			if filepath.Clean(p) == filepath.Clean(mainPath) {
+				return nil
+			}
+			switch strings.ToLower(filepath.Ext(d.Name())) {
+			case ".cu", ".cuh", ".h", ".hpp", ".inc", ".c", ".cc", ".cpp":
+				raw, rerr := os.ReadFile(p)
+				if rerr != nil {
+					return rerr
+				}
+				unsaved = append(unsaved, libclang.UnsavedFile{Name: p, Contents: deviceOnlyCUDA(string(raw))})
+			}
+			return nil
+		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
+	}
+	if len(instSpecs) > 0 {
+		var probe strings.Builder
+		probe.WriteString(mainContents)
+		if len(mainContents) > 0 && mainContents[len(mainContents)-1] != '\n' {
+			probe.WriteByte('\n')
+		}
+		probe.WriteString("\n// ---- cudabind template instantiation probes ----\n")
+		for i, spec := range instSpecs {
+			fmt.Fprintf(&probe, "decltype(%s) __cudabind_inst_sig_%d;\n", spec.expr, i)
+			fmt.Fprintf(&probe, "__device__ auto __cudabind_inst_ref_%d = &(%s);\n", i, spec.expr)
+		}
+		mainContents = probe.String()
+	}
+	if cfg.deviceOnly || len(instSpecs) > 0 {
+		unsaved = append(unsaved, libclang.UnsavedFile{Name: mainPath, Contents: mainContents})
+	}
+
+	tu, args, err := parseWithArchFallback(lib, mainPath, args, cfg.arch, unsaved)
 	if err != nil {
 		return nil, err
 	}
@@ -181,34 +240,42 @@ func parse(cfg *config) (*module, error) {
 	}
 
 	b := &binder{
-		cfg:      cfg,
-		m:        new(module),
-		typedefs: make(map[string]string),
-		types:    make(map[string]goType),
-		names:    make(map[string]string),
-		consts:   make(map[string]bool),
+		cfg:       cfg,
+		m:         new(module),
+		mainPath:  mainPath,
+		instSpecs: instSpecs,
+		instSigs:  make([]*libclang.Cursor, len(instSpecs)),
+		templates: make(map[string][]libclang.Cursor),
+		typedefs:  make(map[string]string),
+		types:     make(map[string]goType),
+		names:     make(map[string]string),
+		consts:    make(map[string]bool),
 	}
 	var decls []decl
 	b.walk(tu.Cursor(), "", &decls)
-	b.errs = append(b.errs, b.bind(decls), b.evalMacros(lib, args))
-	if err := errors.Join(b.errs...); err != nil {
+	if b.m.files, err = b.files(tu.Files()); err != nil {
 		return nil, err
 	}
-	if b.m.files, err = b.files(tu.Files()); err != nil {
+	b.errs = append(b.errs, b.bind(decls), b.evalMacros(lib, args, unsaved))
+	if err := errors.Join(b.errs...); err != nil {
 		return nil, err
 	}
 	return b.m, nil
 }
 
 type binder struct {
-	cfg      *config
-	m        *module
-	typedefs map[string]string // location of an unnamed record → its typedef name
-	types    map[string]goType // location of a record → its Go type
-	names    map[string]string // Go name → the C name it came from
-	consts   map[string]bool   // enum constants and macros bound
-	macros   []string          // macros to evaluate
-	errs     []error           // from walk
+	cfg       *config
+	m         *module
+	mainPath  string
+	instSpecs []instantiationSpec
+	instSigs  []*libclang.Cursor
+	templates map[string][]libclang.Cursor // qualified name → template declarations
+	typedefs  map[string]string            // location of an unnamed record → its typedef name
+	types     map[string]goType            // location of a record → its Go type
+	names     map[string]string            // Go name → the C name it came from
+	consts    map[string]bool              // enum constants and macros bound
+	macros    []string                     // macros to evaluate
+	errs      []error                      // from walk
 }
 
 // A decl is a kernel or variable declared in the package directory.
@@ -224,7 +291,11 @@ func (b *binder) walk(c libclang.Cursor, ns string, decls *[]decl) {
 	for _, k := range c.Children() {
 		switch k.Kind() {
 		case libclang.Namespace:
-			b.walk(k, ns+k.Spelling()+"::", decls)
+			if s := k.Spelling(); s != "" {
+				b.walk(k, ns+s+"::", decls)
+			} else {
+				b.walk(k, ns, decls)
+			}
 		case libclang.LinkageSpec:
 			b.walk(k, ns, decls)
 		case libclang.TypedefDecl, libclang.TypeAliasDecl:
@@ -242,20 +313,31 @@ func (b *binder) walk(c libclang.Cursor, ns string, decls *[]decl) {
 			}
 		case libclang.MacroDefinition:
 			name := k.Spelling()
-			if b.user(k) && !k.IsMacroFunctionLike() && !b.consts[name] &&
+			if !b.macrosNone() && b.user(k) && !k.IsMacroFunctionLike() && !b.consts[name] &&
 				(len(b.cfg.macros) == 0 || slices.Contains(b.cfg.macros, name)) {
 				b.consts[name] = true
 				b.macros = append(b.macros, name)
 			}
 		case libclang.FunctionTemplate:
-			if b.user(k) && hasAttr(k, libclang.CUDAGlobalAttr) {
-				fmt.Fprintf(os.Stderr, "cudabind: %s: template kernel %s is not bound; call it from an extern \"C\" kernel\n", location(k), ns+k.Spelling())
+			qname := ns + k.Spelling()
+			b.templates[qname] = append(b.templates[qname], k)
+			if b.user(k) && hasAttr(k, libclang.CUDAGlobalAttr) && !b.hasInstantiationFor(qname) && !b.kernelsNone() {
+				fmt.Fprintf(os.Stderr, "cudabind: %s: template kernel %s is not bound; use -instantiate or call it from an extern \"C\" kernel\n", location(k), qname)
 			}
 		case libclang.FunctionDecl:
+			declFile, _, _ := k.Location()
+			if idx, ok := instSigIndex(k.Spelling(), declFile, b.mainPath, len(b.instSpecs)); ok {
+				cur := k
+				b.instSigs[idx] = &cur
+				continue
+			}
 			if b.user(k) && hasAttr(k, libclang.CUDAGlobalAttr) {
 				*decls = append(*decls, decl{k, ns + k.Spelling(), false})
 			}
 		case libclang.VarDecl:
+			if strings.HasPrefix(k.Spelling(), "__cudabind_inst_ref_") {
+				continue
+			}
 			if b.user(k) && !hasAttr(k, libclang.CUDASharedAttr) &&
 				(hasAttr(k, libclang.CUDAConstantAttr) || hasAttr(k, libclang.CUDADeviceAttr)) {
 				*decls = append(*decls, decl{k, ns + k.Spelling(), true})
@@ -287,8 +369,8 @@ func (b *binder) enum(c libclang.Cursor, scope string) {
 // evalMacros binds the macros that are numbers. Clang evaluates each as the
 // initializer of a variable declared at the end of cfg.file, so it has the
 // value the source has there.
-func (b *binder) evalMacros(lib *libclang.Library, args []string) error {
-	if len(b.macros) == 0 {
+func (b *binder) evalMacros(lib *libclang.Library, args []string, baseUnsaved []libclang.UnsavedFile) error {
+	if b.macrosNone() || len(b.macros) == 0 {
 		return nil
 	}
 	var src strings.Builder
@@ -297,7 +379,8 @@ func (b *binder) evalMacros(lib *libclang.Library, args []string) error {
 		fmt.Fprintf(&src, "constexpr auto cudabind_macro_%d = (%s);\n", i, name)
 	}
 	file := filepath.Join(b.cfg.dir, "cudabind_macros.cu")
-	tu, err := lib.Parse(file, args, libclang.UnsavedFile{Name: file, Contents: src.String()})
+	allUnsaved := append(append([]libclang.UnsavedFile(nil), baseUnsaved...), libclang.UnsavedFile{Name: file, Contents: src.String()})
+	tu, err := lib.Parse(file, args, allUnsaved...)
 	if err != nil {
 		return err
 	}
@@ -371,8 +454,13 @@ func (b *binder) bind(decls []decl) error {
 		return err
 	}
 	seen := make(map[string]string) // name → mangled name
+	ambientCSymbols := make(map[string]bool)
+	for _, d := range decls {
+		ambientCSymbols[d.name] = true
+	}
 	kernels, globals := make(map[string]bool), make(map[string]bool)
 	var errs []error
+	skipAmbientKernels := b.kernelsNone() && len(b.instSpecs) > 0
 	for _, d := range decls {
 		// With function bodies skipped, clang knows no definition of a
 		// kernel, only of a variable.
@@ -391,12 +479,18 @@ func (b *binder) bind(decls []decl) error {
 		}
 		seen[d.name] = d.c.Mangling()
 		if d.isVar {
+			if b.globalsNone() {
+				continue
+			}
 			if len(b.cfg.globals) > 0 && !slices.Contains(b.cfg.globals, d.name) {
 				continue
 			}
 			globals[d.name] = true
 			errs = append(errs, b.global(def, d.name))
 		} else {
+			if skipAmbientKernels {
+				continue
+			}
 			if len(b.cfg.kernels) > 0 && !slices.Contains(b.cfg.kernels, d.name) {
 				continue
 			}
@@ -404,21 +498,30 @@ func (b *binder) bind(decls []decl) error {
 			errs = append(errs, b.kernel(def, d.name))
 		}
 	}
-	for _, name := range b.cfg.kernels {
-		if !kernels[name] {
-			errs = append(errs, fmt.Errorf("no kernel %s", name))
+
+	var synth strings.Builder
+	for i, spec := range b.instSpecs {
+		kernels[spec.alias] = true
+		kernels[spec.expr] = true
+		errs = append(errs, b.instantiatedKernel(i, spec, ambientCSymbols, &synth))
+	}
+	b.m.synthesized = synth.String()
+
+	if !skipAmbientKernels {
+		for _, name := range b.cfg.kernels {
+			if !kernels[name] {
+				errs = append(errs, fmt.Errorf("no kernel %s", name))
+			}
 		}
 	}
-	for _, name := range b.cfg.globals {
-		if !globals[name] {
-			errs = append(errs, fmt.Errorf("no __device__ or __constant__ variable %s", name))
+	if !b.globalsNone() {
+		for _, name := range b.cfg.globals {
+			if !globals[name] {
+				errs = append(errs, fmt.Errorf("no __device__ or __constant__ variable %s", name))
+			}
 		}
 	}
-	for _, name := range b.cfg.shared {
-		if !kernels[name] {
-			errs = append(errs, fmt.Errorf("-shared: no kernel %s", name))
-		}
-	}
+	errs = append(errs, b.resolveSharedKernels(), b.resolveAllowFPAtomic())
 	return errors.Join(errs...)
 }
 
@@ -451,36 +554,67 @@ func coalesceKernelDecls(decls []decl) ([]decl, error) {
 	return out, nil
 }
 
-func (b *binder) kernel(c libclang.Cursor, name string) error {
-	k := &kernel{
-		name:    name,
-		mangled: c.Mangling(),
-		method:  b.funcName(c.Spelling()),
-		cxx:     c.Mangling() != c.Spelling(),
-		tile:    isTileGlobal(c),
-		doc:     docComment(c.RawComment(), c.Spelling()),
-		shared:  slices.Contains(b.cfg.shared, name),
+func isReservedMethod(name string) bool {
+	switch name {
+	case "Close", "SetLaunchChecks", "ModuleHash", "Provenance", "launch", "copyGlobal":
+		return true
 	}
-	if k.method == "Close" || k.method == "SetLaunchChecks" || k.method == "launch" || k.method == "copyGlobal" {
+	return false
+}
+
+func (b *binder) kernel(c libclang.Cursor, name string) error {
+	rawComment := c.RawComment()
+	k := &kernel{
+		name:       name,
+		mangled:    c.Mangling(),
+		method:     b.funcName(c.Spelling()),
+		cxx:        c.Mangling() != c.Spelling(),
+		tile:       isTileGlobal(c),
+		doc:        docComment(rawComment, c.Spelling()),
+		rawComment: rawComment,
+	}
+	if isReservedMethod(k.method) {
 		return fmt.Errorf("kernel %s conflicts with generated method %s", name, k.method)
 	}
 	if err := b.claim(k.method, name); err != nil {
 		return err
 	}
+	cparams, err := b.bindParams(k, name, c.Arguments(), nil)
+	if err != nil {
+		return err
+	}
+	qualifier := "__global__"
+	if k.tile {
+		qualifier = "__tile_global__"
+	}
+	k.decl = fmt.Sprintf("%s void %s(%s)", qualifier, c.Spelling(), strings.Join(cparams, ", "))
+	if k.contracts, err = parseKernelLaunchContracts(rawComment, k.params, k.tile); err != nil {
+		return fmt.Errorf("kernel %s: %w", name, err)
+	}
+	b.m.kernels = append(b.m.kernels, k)
+	return nil
+}
+
+func (b *binder) bindParams(k *kernel, kernelLabel string, typeArgs []libclang.Cursor, nameArgs []libclang.Cursor) ([]string, error) {
 	used := make(map[string]bool)
 	for _, name := range []string{"m", "ptrs", "stream", "grid", "block", "sharedBytes", "err",
-		"cuda", "driver", "unsafe", "fmt", "nvrtc"} {
+		"bytes", "sha256", "embed", "json", "errors", "fmt", "fs", "math", "os", "strings", "sync", "atomic", "testing", "unsafe",
+		"cuda", "cudatest", "driver", "kernel", "lock", "nvrtc", "elfinspect", "cudasass"} {
 		used[name] = true
 	}
-	for _, suffix := range []string{"Required", "Count", "Arithmetic", "Extent", "Geometry", "TileGeometry"} {
+	for _, suffix := range []string{"Required", "Count", "Arithmetic", "Extent", "Geometry", "TileGeometry", "DynamicShared", "Provenance", "FileDigest", "ModuleHash"} {
 		used[b.cfg.typeName+suffix] = true
 	}
 	var cparams []string
-	for _, a := range c.Arguments() {
+	for i, a := range typeArgs {
 		t := a.Type()
-		cparams = append(cparams, strings.TrimSpace(t.Spelling()+" "+a.Spelling()))
+		argName := a.Spelling()
+		if argName == "" && i < len(nameArgs) {
+			argName = nameArgs[i].Spelling()
+		}
+		cparams = append(cparams, strings.TrimSpace(t.Spelling()+" "+argName))
 		var p param
-		p.cName, p.cType = a.Spelling(), t.Spelling()
+		p.cName, p.cType = argName, t.Spelling()
 		p.width, p.alignment = t.Canonical().Size(), t.Canonical().Align()
 		p.abiAlignment = p.alignment
 		if t.Canonical().Kind() == libclang.Pointer {
@@ -492,18 +626,18 @@ func (b *binder) kernel(c libclang.Cursor, name string) error {
 		}
 		var err error
 		if p.typ, p.slice, err = b.paramType(t); err != nil {
-			return fmt.Errorf("kernel %s: parameter %s: %w", name, a.Spelling(), err)
+			return nil, fmt.Errorf("kernel %s: parameter %s: %w", kernelLabel, argName, err)
 		}
 		if _, err := cudakernel.NewSchema(cudakernel.Param{Name: "element", Type: "u8", ByteWidth: 1, Alignment: int(p.alignment)}); err != nil {
-			return fmt.Errorf("kernel %s: parameter %s element alignment: %w", name, a.Spelling(), err)
+			return nil, fmt.Errorf("kernel %s: parameter %s element alignment: %w", kernelLabel, argName, err)
 		}
 		k.params = append(k.params, p)
 	}
 	// Name the parameters once their types are known, so that no name
 	// hides a Go type the signature uses.
-	for i, a := range c.Arguments() {
+	for i := range typeArgs {
 		p := &k.params[i]
-		p.name = lowerFirst(camel(a.Spelling()))
+		p.name = lowerFirst(camel(p.cName))
 		if p.name == "" {
 			p.name = fmt.Sprintf("arg%d", i)
 		}
@@ -515,23 +649,90 @@ func (b *binder) kernel(c libclang.Cursor, name string) error {
 			p.cName = p.name
 		}
 	}
-	qualifier := "__global__"
-	if k.tile {
-		qualifier = "__tile_global__"
+	return cparams, nil
+}
+
+func (b *binder) instantiatedKernel(idx int, spec instantiationSpec, ambientCSymbols map[string]bool, synth *strings.Builder) error {
+	sigPtr := b.instSigs[idx]
+	if sigPtr == nil {
+		return fmt.Errorf("instantiate %s: resolved signature declaration not found", spec.expr)
 	}
-	k.decl = fmt.Sprintf("%s void %s(%s)", qualifier, c.Spelling(), strings.Join(cparams, ", "))
-	var err error
-	if k.contracts, err = parseKernelLaunchContracts(c.RawComment(), k.params, k.tile); err != nil {
-		return fmt.Errorf("kernel %s: %w", name, err)
+	sig := *sigPtr
+	if sig.ResultType().Canonical().Kind() != libclang.Void {
+		return fmt.Errorf("instantiate %s: return type %s is not void", spec.expr, sig.ResultType().Spelling())
+	}
+	tmpl, tmplName, err := b.findTemplate(spec.base, len(sig.Arguments()))
+	if err != nil {
+		return fmt.Errorf("instantiate %s: %w", spec.expr, err)
+	}
+	isGlobal := hasAttr(tmpl, libclang.CUDAGlobalAttr)
+	isDevice := hasAttr(tmpl, libclang.CUDADeviceAttr)
+	if !isGlobal && !isDevice {
+		return fmt.Errorf("instantiate %s: %s is neither a __global__ nor a __device__ function template", spec.expr, tmplName)
+	}
+	rawComment := joinComments(tmpl.RawComment(), spec.rawComment)
+	doc := docComment(spec.rawComment, spec.alias)
+	if doc == "" {
+		doc = docComment(tmpl.RawComment(), tmpl.Spelling())
+	}
+	k := &kernel{
+		alias:        spec.alias,
+		templateBase: tmplName,
+		method:       b.funcName(spec.alias),
+		doc:          doc,
+		rawComment:   rawComment,
+	}
+	if isGlobal {
+		k.name = spec.expr
+		k.cxx = true
+		k.tile = isTileGlobal(tmpl)
+	} else {
+		if ambientCSymbols[spec.alias] {
+			return fmt.Errorf("instantiate %s: wrapper symbol %s conflicts with an existing declaration", spec.expr, spec.alias)
+		}
+		ambientCSymbols[spec.alias] = true
+		k.name = spec.alias
+		k.cxx = false
+		k.tile = false
+	}
+	if isReservedMethod(k.method) {
+		return fmt.Errorf("instantiate %s: method %s conflicts with generated method %s", spec.expr, k.method, k.method)
+	}
+	if err := b.claim(k.method, spec.expr); err != nil {
+		return err
+	}
+	cparams, err := b.bindParams(k, spec.expr, sig.Arguments(), parmDeclsOf(tmpl))
+	if err != nil {
+		return err
+	}
+	if isGlobal {
+		qualifier := "__global__"
+		if k.tile {
+			qualifier = "__tile_global__"
+		}
+		k.decl = fmt.Sprintf("%s void %s(%s)", qualifier, spec.expr, strings.Join(cparams, ", "))
+	} else {
+		k.decl = fmt.Sprintf("extern \"C\" __global__ void %s(%s)", spec.alias, strings.Join(cparams, ", "))
+		var wrapperParams, callArgs []string
+		for i, p := range k.params {
+			arg := fmt.Sprintf("__cb_a%d", i)
+			wrapperParams = append(wrapperParams, fmt.Sprintf("%s %s", p.cType, arg))
+			callArgs = append(callArgs, arg)
+		}
+		if synth.Len() == 0 {
+			synth.WriteString("\n// ---- cudabind synthesized extern \"C\" __global__ wrappers ----\n")
+		}
+		fmt.Fprintf(synth, "extern \"C\" __global__ void %s(%s) {\n\t%s(%s);\n}\n",
+			spec.alias, strings.Join(wrapperParams, ", "), spec.expr, strings.Join(callArgs, ", "))
+	}
+	if k.contracts, err = parseKernelLaunchContracts(rawComment, k.params, k.tile); err != nil {
+		return fmt.Errorf("kernel %s: %w", spec.expr, err)
 	}
 	b.m.kernels = append(b.m.kernels, k)
 	return nil
 }
 
 func (b *binder) global(c libclang.Cursor, name string) error {
-	if c.Mangling() != c.Spelling() {
-		return fmt.Errorf("variable %s: C++ linkage is not supported", name)
-	}
 	t, err := b.valueType(c.Type())
 	if err != nil {
 		return fmt.Errorf("variable %s: %w", name, err)
@@ -543,7 +744,7 @@ func (b *binder) global(c libclang.Cursor, name string) error {
 	getter := b.funcName(c.Spelling())
 	setter := b.funcName("set") + camel(c.Spelling())
 	for _, n := range []string{getter, setter} {
-		if n == "Close" || n == "SetLaunchChecks" || n == "launch" || n == "copyGlobal" {
+		if isReservedMethod(n) {
 			return fmt.Errorf("variable %s conflicts with generated method %s", name, n)
 		}
 		if err := b.claim(n, name); err != nil {
@@ -552,6 +753,7 @@ func (b *binder) global(c libclang.Cursor, name string) error {
 	}
 	b.m.globals = append(b.m.globals, &global{
 		name:   name,
+		cxx:    c.Mangling() != c.Spelling(),
 		getter: getter,
 		setter: setter,
 		decl:   fmt.Sprintf("%s %s %s", space, c.Type().Spelling(), c.Spelling()),
@@ -682,21 +884,47 @@ func (b *binder) shape(t libclang.Type, def libclang.Cursor) (goType, error) {
 			}
 		}
 	}
-	b.m.mapped = append(b.m.mapped, mapped{cName: t.Spelling(), typ: g, align: t.Align()})
+	b.m.mapped = append(b.m.mapped, mapped{cName: stripCVQualifiers(t.Spelling()), typ: g, align: t.Align()})
 	return g, nil
+}
+
+func stripCVQualifiers(s string) string {
+	s = strings.TrimSpace(s)
+	for {
+		changed := false
+		for _, pfx := range []string{"const ", "volatile "} {
+			if after, ok := strings.CutPrefix(s, pfx); ok {
+				s = strings.TrimSpace(after)
+				changed = true
+			}
+		}
+		for _, sfx := range []string{" const", " volatile"} {
+			if before, ok := strings.CutSuffix(s, sfx); ok {
+				s = strings.TrimSpace(before)
+				changed = true
+			}
+		}
+		if !changed {
+			return s
+		}
+	}
 }
 
 // mirror generates a Go struct with the layout of a struct declared in the
 // package directory, or an array of its bytes for a union or a struct with
 // bit-fields.
 func (b *binder) mirror(t libclang.Type, def libclang.Cursor) (goType, error) {
-	cName := t.Spelling()
+	cName := stripCVQualifiers(t.Spelling())
 	if name, ok := b.typedefs[location(def)]; ok {
 		cName = name
 	} else if unnamed(def.Spelling()) {
 		return goType{}, fmt.Errorf("unnamed type %s", cName)
 	}
-	short := cName[strings.LastIndex(cName, ":")+1:]
+	short := cName
+	for _, kw := range []string{"struct ", "class ", "union "} {
+		short = strings.TrimPrefix(short, kw)
+	}
+	short = short[strings.LastIndex(short, ":")+1:]
 	r := &record{cName: cName, goName: b.typeName(short), size: t.Size(), align: t.Align()}
 	file, line, _ := def.Location()
 	if rel, err := relative(b.cfg.dir, file); err == nil {
@@ -830,6 +1058,57 @@ func isTileGlobal(c libclang.Cursor) bool {
 	})
 }
 
+// parseWithArchFallback parses mainPath with args, falling back to the newest
+// architecture libclang supports when cfgArch (such as sm_121a) is newer than
+// the loaded libclang's target table.
+func parseWithArchFallback(lib *libclang.Library, mainPath string, args []string, cfgArch string, unsaved []libclang.UnsavedFile) (*libclang.TranslationUnit, []string, error) {
+	tu, err := lib.Parse(mainPath, args, unsaved...)
+	if err != nil {
+		return nil, args, err
+	}
+	if !hasUnsupportedArchDiagnostic(tu) {
+		return tu, args, nil
+	}
+	tu.Close()
+
+	var fallbacks []string
+	if trimmed := strings.TrimRight(cfgArch, "af"); trimmed != "" && trimmed != cfgArch {
+		fallbacks = append(fallbacks, trimmed)
+	}
+	for _, cand := range []string{"sm_120", "sm_100", "sm_90", "sm_89", "sm_80"} {
+		if cand != cfgArch && !slices.Contains(fallbacks, cand) {
+			fallbacks = append(fallbacks, cand)
+		}
+	}
+	for _, arch := range fallbacks {
+		nextArgs := slices.Clone(args)
+		for i, a := range nextArgs {
+			if strings.HasPrefix(a, "--cuda-gpu-arch=") {
+				nextArgs[i] = "--cuda-gpu-arch=" + arch
+			}
+		}
+		candTU, cerr := lib.Parse(mainPath, nextArgs, unsaved...)
+		if cerr != nil {
+			return nil, args, cerr
+		}
+		if !hasUnsupportedArchDiagnostic(candTU) {
+			return candTU, nextArgs, nil
+		}
+		candTU.Close()
+	}
+	tu, err = lib.Parse(mainPath, args, unsaved...)
+	return tu, args, err
+}
+
+func hasUnsupportedArchDiagnostic(tu *libclang.TranslationUnit) bool {
+	for _, d := range tu.Diagnostics() {
+		if d.Severity >= libclang.Error && strings.Contains(d.Text, "unsupported CUDA gpu architecture") {
+			return true
+		}
+	}
+	return false
+}
+
 func hasDefine(defines []string, name string) bool {
 	for _, d := range defines {
 		if d == name || strings.HasPrefix(d, name+"=") {
@@ -851,6 +1130,10 @@ func writeParseStubs(includeBaseCUDA bool) (string, error) {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "cuda"), 0o700); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "cub", "block"), 0o700); err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
@@ -879,10 +1162,14 @@ struct __nv_fp4x2_e2m1 { unsigned char __x; };
 		"cuda_fp16.h": `#pragma once
 struct alignas(2) __half { unsigned short __x; };
 struct alignas(4) __half2 { __half x; __half y; };
+typedef __half half;
+typedef __half2 half2;
 `,
 		"cuda_bf16.h": `#pragma once
 struct alignas(2) __nv_bfloat16 { unsigned short __x; };
 struct alignas(4) __nv_bfloat162 { __nv_bfloat16 x; __nv_bfloat16 y; };
+typedef __nv_bfloat16 nv_bfloat16;
+typedef __nv_bfloat162 nv_bfloat162;
 `,
 		"cuda_fp8.h": `#pragma once
 struct __nv_fp8_e4m3 { unsigned char __x; };
@@ -902,6 +1189,9 @@ struct __nv_fp4x2_e2m1 { unsigned char __x; };
 	}
 	if includeBaseCUDA {
 		files["cudabind_cuda_stubs.h"] = `#pragma once
+#ifdef __cplusplus
+#include <type_traits>
+#endif
 #define __global__ __attribute__((global))
 #define __device__ __attribute__((device))
 #define __host__ __attribute__((host))
@@ -936,9 +1226,151 @@ typedef long long intptr_t;
 typedef unsigned long long uintptr_t;
 `
 		files["stddef.h"] = `#pragma once
-typedef unsigned long long size_t;
-typedef long long ptrdiff_t;
+typedef __SIZE_TYPE__ size_t;
+typedef __PTRDIFF_TYPE__ ptrdiff_t;
 `
+		files["cstdint"] = `#pragma once
+#include <stdint.h>
+#ifndef INT8_MIN
+#define INT8_MIN (-128)
+#define INT8_MAX 127
+#define UINT8_MAX 255U
+#define INT16_MIN (-32768)
+#define INT16_MAX 32767
+#define UINT16_MAX 65535U
+#define INT32_MIN (-2147483647 - 1)
+#define INT32_MAX 2147483647
+#define UINT32_MAX 4294967295U
+#define INT64_MIN (-9223372036854775807LL - 1)
+#define INT64_MAX 9223372036854775807LL
+#define UINT64_MAX 18446744073709551615ULL
+#endif
+namespace std {
+using ::int8_t;
+using ::uint8_t;
+using ::int16_t;
+using ::uint16_t;
+using ::int32_t;
+using ::uint32_t;
+using ::int64_t;
+using ::uint64_t;
+using ::intptr_t;
+using ::uintptr_t;
+}
+`
+		files["cstddef"] = `#pragma once
+#include <stddef.h>
+namespace std {
+using ::size_t;
+using ::ptrdiff_t;
+typedef decltype(nullptr) nullptr_t;
+}
+`
+		files["limits.h"] = `#pragma once
+#define CHAR_BIT 8
+#define SCHAR_MIN (-128)
+#define SCHAR_MAX 127
+#define UCHAR_MAX 255
+#define SHRT_MIN (-32768)
+#define SHRT_MAX 32767
+#define USHRT_MAX 65535
+#define INT_MIN (-2147483647 - 1)
+#define INT_MAX 2147483647
+#define UINT_MAX 4294967295U
+#define LONG_MIN (-9223372036854775807L - 1L)
+#define LONG_MAX 9223372036854775807L
+#define ULONG_MAX 18446744073709551615UL
+#define LLONG_MIN (-9223372036854775807LL - 1LL)
+#define LLONG_MAX 9223372036854775807LL
+#define ULLONG_MAX 18446744073709551615ULL
+`
+		files["climits"] = `#pragma once
+#include <limits.h>
+`
+		files["cfloat"] = `#pragma once
+#include <float.h>
+`
+		files["math.h"] = `#pragma once
+#ifndef NAN
+#define NAN __builtin_nanf("")
+#endif
+#ifndef INFINITY
+#define INFINITY __builtin_inff()
+#endif
+`
+		files["cmath"] = `#pragma once
+#include <math.h>
+`
+		files["string.h"] = `#pragma once
+#include <stddef.h>
+`
+		files["cstring"] = `#pragma once
+#include <string.h>
+`
+		files["assert.h"] = `#pragma once
+#ifndef assert
+#define assert(x) ((void)0)
+#endif
+`
+		files["cassert"] = `#pragma once
+#include <assert.h>
+`
+		files["inttypes.h"] = `#pragma once
+#include <stdint.h>
+`
+		files["cinttypes"] = `#pragma once
+#include <inttypes.h>
+`
+		files["type_traits"] = `#pragma once
+namespace std {
+template <class T, T v> struct integral_constant { static constexpr T value = v; };
+typedef integral_constant<bool, true> true_type;
+typedef integral_constant<bool, false> false_type;
+template <class A, class B> struct is_same : false_type {};
+template <class A> struct is_same<A, A> : true_type {};
+template <class A, class B> inline constexpr bool is_same_v = is_same<A, B>::value;
+template <class T> struct is_integral : false_type {};
+template <> struct is_integral<bool> : true_type {};
+template <> struct is_integral<char> : true_type {};
+template <> struct is_integral<signed char> : true_type {};
+template <> struct is_integral<unsigned char> : true_type {};
+template <> struct is_integral<short> : true_type {};
+template <> struct is_integral<unsigned short> : true_type {};
+template <> struct is_integral<int> : true_type {};
+template <> struct is_integral<unsigned int> : true_type {};
+template <> struct is_integral<long> : true_type {};
+template <> struct is_integral<unsigned long> : true_type {};
+template <> struct is_integral<long long> : true_type {};
+template <> struct is_integral<unsigned long long> : true_type {};
+template <class T> inline constexpr bool is_integral_v = is_integral<T>::value;
+template <class T> struct is_floating_point : false_type {};
+template <> struct is_floating_point<float> : true_type {};
+template <> struct is_floating_point<double> : true_type {};
+template <class T> inline constexpr bool is_floating_point_v = is_floating_point<T>::value;
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <bool B, class T, class F> struct conditional { typedef T type; };
+template <class T, class F> struct conditional<false, T, F> { typedef F type; };
+template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
+template <class T> struct remove_cv { typedef T type; };
+template <class T> struct remove_cv<const T> { typedef T type; };
+template <class T> struct remove_cv<volatile T> { typedef T type; };
+template <class T> struct remove_cv<const volatile T> { typedef T type; };
+template <class T> using remove_cv_t = typename remove_cv<T>::type;
+template <class T> struct remove_reference { typedef T type; };
+template <class T> struct remove_reference<T&> { typedef T type; };
+template <class T> struct remove_reference<T&&> { typedef T type; };
+template <class T> using remove_reference_t = typename remove_reference<T>::type;
+}
+`
+		files["stdarg.h"] = "#pragma once\ntypedef __builtin_va_list va_list;\n"
+		files["cstdarg"] = "#pragma once\n#include \"stdarg.h\"\nnamespace std { using ::va_list; }\n"
+		files["utility"] = "#pragma once\n"
+		files["limits"] = "#pragma once\n"
+		files["mma.h"] = "#pragma once\n"
+		files["cooperative_groups.h"] = "#pragma once\n"
+		files[filepath.Join("cub", "block", "block_radix_sort.cuh")] = "#pragma once\n"
 	}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {

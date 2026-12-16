@@ -43,9 +43,17 @@
 // [4]uint32, __nv_bfloat162 to [2]uint16, anything else to an array of its
 // bytes. Unions and structs with bit-fields also map to arrays of bytes.
 //
-// Kernels with C++ linkage are bound by their NVRTC name expressions.
-// Cudabind rejects overloaded kernels and skips template kernels with a
-// warning; an extern "C" kernel that calls the template can be bound instead.
+// Kernels and __device__ or __constant__ variables with C++ or internal
+// linkage are bound by their NVRTC name expressions.
+// Cudabind rejects overloaded kernels. Function templates are skipped with a
+// warning unless instantiated explicitly with -instantiate or a
+// "// cudabind:instantiate [alias =] tmpl<args...>" directive (or called from
+// an extern "C" shim kernel). For a __global__ or __tile_global__ template,
+// cudabind checks the concrete specialization with libclang, preserves its
+// parameter names and launch contracts, and binds its NVRTC name expression
+// under the Go method named by alias. For a __device__ template with void
+// return type, cudabind synthesizes an extern "C" __global__ wrapper into the
+// compiled translation unit.
 //
 // The constants of an enum declared in the package directory become Go
 // constants, named like structs: with -prefix p, BREAKOUT_STATE_GROUPS is
@@ -68,8 +76,11 @@
 // pointee alignment through x/cuda/kernel's alignment rule. They also check
 // nonzero geometry, block dimensions, device and kernel thread limits, and
 // dynamic plus static shared memory against the device's reported opt-in
-// maximum. Dynamic shared memory must also fit the kernel's configured limit;
-// the binding does not raise that limit or choose launch geometry.
+// maximum. On SIMT kernels marked with -shared (by name, *, auto detection of
+// extern __shared__, or a "// cudabind:shared" comment), launch methods
+// automatically raise CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES when
+// sharedBytes exceeds the kernel's configured default, caching the configured
+// high-water mark per function so repeated launches incur no extra driver calls.
 //
 // Declare argument relationships in the kernel's immediately preceding comment:
 //
@@ -124,8 +135,21 @@
 // An embedded source digest check separately refuses stale generated sources.
 // Each sentinel launch first validates layout and parameter widths from its own
 // compiled module, so a wider stale C parameter is refused before host marshalling.
+// For SIMT modules, the generated tests also compile a physical CUBIN and run
+// static CUBIN checks (.nv.info parameter ABI, target compatibility, hardware
+// headroom, register bounds, async-copy waits, shared-memory bounds, and CTA
+// barriers) and SASS determinism checks (refusing floating-point global atomics
+// unless allowlisted by -allow-fp-atomic or "// cudabind:allow-fp-atomic", and
+// refusing grid-size-tainted floating-point reductions).
 // Device tests require CUDABIND_NATIVE=1 and an inherited gpu-lock lease. Without
 // that opt-in the generated device tests skip before initializing CUDA.
+//
+// # Provenance
+//
+// Generated module types expose ModuleHash and Provenance, recording the
+// embedded source and header digests, C++ standard, -D defines, ordered
+// -nvrtc-flag compiler flags, and bound kernel expressions under a
+// deterministic SHA-256 module digest verified on the host by Test<Type>Provenance.
 //
 // The generated names are unexported when the -type name is. Each binding
 // in a package needs its own -type, and its own -prefix if two bindings
@@ -144,16 +168,22 @@
 //	                 SyntheticSession protocol-wiring attribution test and a live GPU
 //	                 node-mode CUDA Graph attribution test (DisableGraphNodeTracking: false,
 //	                 RequireGraphNodeAttribution: true) plus IKET and golden .pprof hooks
-//	-I dir           include directory, repeatable
-//	-D name[=value]  macro definition, repeatable
-//	-std std         C++ standard, such as c++20
-//	-default-device  compile unannotated functions as device functions
-//	-kernels a,b     kernels to bind (default all)
-//	-globals a,b     variables to bind (default all)
-//	-macros a,b      macros to bind (default all that are numbers)
-//	-shared a,b      kernels that take dynamic shared memory
-//	-arch sm_NN      architecture clang parses for (default sm_80)
-//	-libclang path   libclang to parse with (default $CUDABIND_LIBCLANG)
+//	-I dir                   include directory, repeatable
+//	-D name[=value]          macro definition, repeatable
+//	-nvrtc-flag flag         NVRTC compiler flag (such as --use_fast_math), repeatable
+//	-instantiate [a=]t<args> C++ template specialization to bind, repeatable
+//	-std std                 C++ standard, such as c++20
+//	-default-device          compile unannotated functions as device functions
+//	-device-only             elide host-only includes, functions, records, and globals
+//	                         in memory before parse and NVRTC compile while embedding
+//	                         verbatim source files
+//	-kernels a,b             kernels to bind, or none for only -instantiate (default all)
+//	-globals a,b             variables to bind, or none (default all)
+//	-macros a,b              macros to bind, or none (default all that are numbers)
+//	-shared a,b              kernels taking dynamic shared memory, *, or auto
+//	-allow-fp-atomic a,b     kernels allowlisted for SASS floating-point atomics, or *
+//	-arch sm_NN              architecture clang parses for (default sm_80)
+//	-libclang path           libclang to parse with (default $CUDABIND_LIBCLANG)
 //
 // The package internal/testvec is a small example of a binding and its use.
 //

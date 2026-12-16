@@ -7,7 +7,7 @@ import (
 	"strconv"
 )
 
-func (g *gen) launchHelpers(t string, hasSIMT, hasTile bool) {
+func (g *gen) launchHelpers(t string, hasSIMT, hasTile, hasSharedSIMT bool) {
 	g.p("func %sRequired(name string, actual, required uint64, equal bool) error {", t)
 	g.p("if actual < required || equal && actual != required { return fmt.Errorf(\"%%s: actual %%d; this launch requires %%d\", name, actual, required) }; return nil")
 	g.p("}")
@@ -45,6 +45,27 @@ func (g *gen) launchHelpers(t string, hasSIMT, hasTile bool) {
 		g.p("if dynamic < 0 || uint64(shared) > uint64(dynamic) { return fmt.Errorf(\"sharedBytes has %%d bytes; configured maximum %%d\", shared, dynamic) }; return nil")
 		g.p("}")
 	}
+	if hasSharedSIMT {
+		g.p("func %sDynamicShared(mu *sync.Mutex, highWater *atomic.Uint32, shared uint32, deviceAttribute func(driver.DeviceAttribute) (int, error), kernelAttribute func(driver.FunctionAttribute) (int, error), setKernelAttribute func(driver.FunctionAttribute, int) error) error {", t)
+		g.p("if shared <= highWater.Load() { return nil }")
+		g.p("mu.Lock(); defer mu.Unlock()")
+		g.p("if shared <= highWater.Load() { return nil }")
+		g.p("limit, err := deviceAttribute(driver.DevAttrMaxSharedMemoryPerBlockOptin); if err != nil { return fmt.Errorf(\"shared memory limit: %%w\", err) }")
+		g.p("static, err := kernelAttribute(driver.FuncAttributeSharedSizeBytes); if err != nil { return fmt.Errorf(\"static shared memory: %%w\", err) }")
+		g.p("if limit < 0 || static < 0 || uint64(shared)+uint64(static) > uint64(limit) { return fmt.Errorf(\"sharedBytes has %%d dynamic and %%d static bytes; maximum %%d\", shared, static, limit) }")
+		g.p("dynamic, err := kernelAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes); if err != nil { return fmt.Errorf(\"dynamic shared memory limit: %%w\", err) }")
+		g.p("if dynamic < 0 { return fmt.Errorf(\"sharedBytes has %%d bytes; configured maximum %%d\", shared, dynamic) }")
+		g.p("if uint64(shared) > uint64(dynamic) {")
+		g.p("if uint64(shared) > math.MaxInt32 { return fmt.Errorf(\"sharedBytes %%d exceeds int32 maximum\", shared) }")
+		g.p("if err := setKernelAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, int(shared)); err != nil { return fmt.Errorf(\"set dynamic shared memory (%%d bytes): %%w\", shared, err) }")
+		g.p("highWater.Store(shared); return nil")
+		g.p("}")
+		g.p("configured := uint32(math.MaxUint32)")
+		g.p("if uint64(dynamic) < math.MaxUint32 { configured = uint32(dynamic) }")
+		g.p("if configured > highWater.Load() { highWater.Store(configured) }")
+		g.p("return nil")
+		g.p("}")
+	}
 	if hasTile {
 		g.p("func %sTileGeometry(grid [3]uint32) error {", t)
 		g.p("for i, d := range grid {")
@@ -75,7 +96,14 @@ func (g *gen) kernelChecks(t string, k *kernel, index int, shared string) {
 	if k.tile {
 		g.p("if err := %sTileGeometry(grid); err != nil { return err }", t)
 	} else {
+		if k.shared {
+			g.p("if err := %sDynamicShared(&m.smemMu, &m.dynSmem[%d], %s, m.dev.Attribute, m.kernels[%d].Attribute, m.kernels[%d].SetAttribute); err != nil { return err }", t, index, shared, index, index)
+		}
 		g.p("if err := %sGeometry(grid, block, %s, m.dev.Attribute, m.kernels[%d].Attribute); err != nil { return err }", t, shared, index)
+	}
+	if k.shared && !k.tile {
+		g.p("} else if m.dev != nil && m.kernels[%d] != nil {", index)
+		g.p("if err := %sDynamicShared(&m.smemMu, &m.dynSmem[%d], %s, m.dev.Attribute, m.kernels[%d].Attribute, m.kernels[%d].SetAttribute); err != nil { return err }", t, index, shared, index, index)
 	}
 	g.p("}")
 }

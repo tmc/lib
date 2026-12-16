@@ -26,10 +26,66 @@ func contractLine(line string) (string, bool) {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "cudabind:"), "*/")), true
 }
 
+// classifyDirective inspects the text after "cudabind:" and reports whether it
+// is a non-comparison directive (instantiate, shared, allow-fp-atomic).
+func classifyDirective(text string) (kind, arg string, isDirective bool, err error) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return "", "", false, nil
+	}
+	switch fields[0] {
+	case "instantiate":
+		rest := strings.TrimSpace(strings.TrimPrefix(text, "instantiate"))
+		if rest == "" {
+			return "instantiate", "", true, fmt.Errorf("cudabind:instantiate requires a template specialization")
+		}
+		return "instantiate", rest, true, nil
+	case "shared":
+		if len(fields) != 1 {
+			return "shared", "", true, fmt.Errorf("cudabind:shared takes no arguments (got %q)", text)
+		}
+		return "shared", "", true, nil
+	case "allow-fp-atomic":
+		if len(fields) != 1 {
+			return "allow-fp-atomic", "", true, fmt.Errorf("cudabind:allow-fp-atomic takes no arguments (got %q)", text)
+		}
+		return "allow-fp-atomic", "", true, nil
+	}
+	return "", "", false, nil
+}
+
 func hasLaunchContract(raw string) bool {
 	for line := range strings.Lines(raw) {
-		if _, ok := contractLine(line); ok {
-			return true
+		text, ok := contractLine(line)
+		if !ok {
+			continue
+		}
+		kind, _, isDir, _ := classifyDirective(text)
+		if isDir && kind == "instantiate" {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func hasSharedDirective(raw string) bool {
+	for line := range strings.Lines(raw) {
+		if text, ok := contractLine(line); ok {
+			if kind, _, isDir, err := classifyDirective(text); isDir && err == nil && kind == "shared" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasAllowFPAtomicDirective(raw string) bool {
+	for line := range strings.Lines(raw) {
+		if text, ok := contractLine(line); ok {
+			if kind, _, isDir, err := classifyDirective(text); isDir && err == nil && kind == "allow-fp-atomic" {
+				return true
+			}
 		}
 	}
 	return false
@@ -44,12 +100,26 @@ func parseKernelLaunchContracts(raw string, params []param, tile bool) ([]launch
 	for _, p := range params {
 		byName[p.cName] = p
 	}
+	seen := make(map[string]bool)
 	var out []launchContract
 	for line := range strings.Lines(raw) {
 		text, ok := contractLine(line)
 		if !ok {
 			continue
 		}
+		if kind, _, isDir, err := classifyDirective(text); isDir {
+			if err != nil {
+				return nil, err
+			}
+			if kind == "shared" && tile {
+				return nil, fmt.Errorf("cudabind:shared is not supported on __tile_global__ kernels")
+			}
+			continue
+		}
+		if seen[text] {
+			continue
+		}
+		seen[text] = true
 		if len(text) > 1024 || len(out) >= 32 {
 			return nil, fmt.Errorf("launch contract exceeds bounded syntax")
 		}

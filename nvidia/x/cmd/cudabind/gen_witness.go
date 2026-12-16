@@ -306,6 +306,7 @@ func generateTileIRTest(cfg *config, m *module, compileName string) ([]byte, err
 	g.p("if err != nil { t.Fatal(err) }")
 	g.p("if len(cm.TileIR()) == 0 { t.Fatal(\"empty TileIR artifact\") }")
 	g.p("}")
+	g.provenanceTest(cfg)
 	return format(testName(cfg.output), g.Bytes())
 }
 

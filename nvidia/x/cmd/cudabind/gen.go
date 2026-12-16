@@ -5,26 +5,31 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"go/ast"
+	goformat "go/format"
+	"go/parser"
+	"go/token"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"golang.org/x/tools/imports"
 )
 
 const imps = `import (
-	"encoding/json"
-	"errors"
+	"bytes"
 	"crypto/sha256"
 	"embed"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
 	"os"
-	"sync/atomic"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"unsafe"
 
@@ -34,6 +39,8 @@ const imps = `import (
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 `
 
@@ -67,13 +74,26 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	prov, err := computeProvenance(cfg, m, outKind, sum)
+	if err != nil {
+		return nil, nil, err
+	}
 	mixed := outKind == "ptx-tileir"
-	var hasSIMT, hasTile bool
+	var hasSIMT, hasTile, hasSharedSIMT, hasCXXGlobal bool
 	for _, k := range m.kernels {
 		if k.tile {
 			hasTile = true
 		} else {
 			hasSIMT = true
+			if k.shared {
+				hasSharedSIMT = true
+			}
+		}
+	}
+	for _, gl := range m.globals {
+		if gl.cxx {
+			hasCXXGlobal = true
+			break
 		}
 	}
 	t := cfg.typeName
@@ -90,6 +110,11 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("")
 	g.p("// %sSum is the SHA-256 of the files %s was generated from.", t, cfg.output)
 	g.p("const %sSum = %q", t, sum)
+	if m.synthesized != "" {
+		g.p("")
+		g.p("const %sSynthesized = %q", t, m.synthesized)
+	}
+	g.provenance(cfg, prov)
 	g.p("")
 	g.p("// %s is %s, compiled with NVRTC and loaded on a device.", t, cfg.file)
 	g.p("type %s struct {", t)
@@ -101,6 +126,13 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		g.p("tileRaw driver.Module")
 	}
 	g.p("unchecked atomic.Bool")
+	if hasSharedSIMT {
+		g.p("smemMu sync.Mutex")
+		g.p("dynSmem [%d]atomic.Uint32", len(m.kernels))
+	}
+	if hasCXXGlobal {
+		g.p("globalSyms [%d]string", len(m.globals))
+	}
 	g.p("kernels [%d]*cuda.Kernel", len(m.kernels))
 	g.p("}")
 	g.p("")
@@ -130,6 +162,30 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	}
 	g.p("}")
 	g.p("")
+	if hasCXXGlobal {
+		g.p("var %sGlobals = [...]struct { name string; cxx bool }{", t)
+		for _, gl := range m.globals {
+			g.p("{%q, %v},", gl.name, gl.cxx)
+		}
+		g.p("}")
+		g.p("")
+	}
+	if cfg.deviceOnly {
+		g.p("const %sDeviceOnlyPreamble = \"#ifdef __cplusplus\\n#include <type_traits>\\n#endif\\n#if defined(__CUDACC_RTC__) && !defined(CUDART_VERSION) && defined(__CUDACC_VER_MAJOR__)\\n#define CUDART_VERSION (__CUDACC_VER_MAJOR__ * 1000 + __CUDACC_VER_MINOR__ * 10)\\n#endif\\n#line 1\\n\"", t)
+		g.p("func %sDeviceOnlyHeaders(fsys fs.FS) ([]nvrtc.Option, error) {", t)
+		g.p("var opts []nvrtc.Option")
+		g.p("err := fs.WalkDir(fsys, \".\", func(p string, d fs.DirEntry, err error) error {")
+		g.p("if err != nil || d.IsDir() { return err }")
+		g.p("b, err := fs.ReadFile(fsys, p)")
+		g.p("if err != nil { return err }")
+		g.p("opts = append(opts, nvrtc.WithHeader(p, %sDeviceOnly(string(b))))", t)
+		g.p("return nil")
+		g.p("})")
+		g.p("return opts, err")
+		g.p("}")
+		g.emitDeviceOnlyRuntime(t)
+		g.p("")
+	}
 
 	g.p("// %s compiles %s for dev with the options cudabind was run with, then opts.", compileName, cfg.file)
 	g.p("// It appends extra to the source.")
@@ -150,6 +206,11 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("for _, k := range %sKernels {", t)
 	g.p("if k.cxx { exprs = append(exprs, k.name) }")
 	g.p("}")
+	if hasCXXGlobal {
+		g.p("for _, gl := range %sGlobals {", t)
+		g.p("if gl.cxx { exprs = append(exprs, gl.name) }")
+		g.p("}")
+	}
 	useVirtualArch := outKind == "ptx" || outKind == "tileir" || outKind == "ptx-tileir"
 	if useVirtualArch {
 		g.p("if dev == nil { return nil, fmt.Errorf(\"nil device\") }")
@@ -158,7 +219,9 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	}
 	g.p("o := []nvrtc.Option{")
 	g.p("nvrtc.WithName(%q),", cfg.file)
-	g.p("nvrtc.WithHeadersFS(%sFiles),", t)
+	if !cfg.deviceOnly {
+		g.p("nvrtc.WithHeadersFS(%sFiles),", t)
+	}
 	g.p("nvrtc.WithNameExpressions(exprs...),")
 	if useVirtualArch {
 		g.p("nvrtc.WithArch(major, minor),")
@@ -184,16 +247,38 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	if cfg.defaultDevice {
 		g.p("nvrtc.WithDefaultDevice(),")
 	}
+	for _, f := range cfg.nvrtcFlags {
+		g.p("nvrtc.WithFlag(%q),", f)
+	}
 	g.p("}")
+	if cfg.deviceOnly {
+		g.p("hdrs, err := %sDeviceOnlyHeaders(%sFiles)", t, t)
+		g.p("if err != nil { return nil, err }")
+		g.p("o = append(o, hdrs...)")
+	}
 	for i, dir := range cfg.includes {
 		if dir == "." {
 			continue
 		}
 		g.p("dir%d, err := fs.Sub(%sFiles, %q)", i, t, dir)
 		g.p("if err != nil { return nil, err }")
-		g.p("o = append(o, nvrtc.WithHeadersFS(dir%d))", i)
+		if cfg.deviceOnly {
+			g.p("hdrs%d, err := %sDeviceOnlyHeaders(dir%d)", i, t, i)
+			g.p("if err != nil { return nil, err }")
+			g.p("o = append(o, hdrs%d...)", i)
+		} else {
+			g.p("o = append(o, nvrtc.WithHeadersFS(dir%d))", i)
+		}
 	}
-	g.p("return nvrtc.Compile(string(src)+extra, append(o, opts...)...)")
+	srcExpr := "string(src)"
+	if cfg.deviceOnly {
+		srcExpr = t + "DeviceOnlyPreamble+" + t + "DeviceOnly(string(src))"
+	}
+	if m.synthesized != "" {
+		g.p("return nvrtc.Compile(%s+%sSynthesized+extra, append(o, opts...)...)", srcExpr, t)
+	} else {
+		g.p("return nvrtc.Compile(%s+extra, append(o, opts...)...)", srcExpr)
+	}
 	g.p("}")
 	g.p("")
 
@@ -271,6 +356,13 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		g.p("}")
 		g.p("}")
 	}
+	if hasCXXGlobal {
+		g.p("for i, gl := range %sGlobals {", t)
+		g.p("name := gl.name")
+		g.p("if gl.cxx { if lowered, _ := cm.LoweredName(gl.name); lowered != \"\" { name = lowered } }")
+		g.p("m.globalSyms[i] = name")
+		g.p("}")
+	}
 	g.p("return m, nil")
 	g.p("}")
 	g.p("")
@@ -313,7 +405,7 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("if err != nil { return fmt.Errorf(\"%%s: %%w\", %sKernels[k].name, err) }", t)
 	g.p("return nil")
 	g.p("}")
-	g.launchHelpers(t, hasSIMT, hasTile)
+	g.launchHelpers(t, hasSIMT, hasTile, hasSharedSIMT)
 
 	for i, k := range m.kernels {
 		g.p("")
@@ -376,7 +468,11 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		g.p("})")
 		g.p("}")
 	}
-	for _, gl := range m.globals {
+	for i, gl := range m.globals {
+		symExpr := fmt.Sprintf("%q", gl.name)
+		if hasCXXGlobal {
+			symExpr = fmt.Sprintf("m.globalSym(%d)", i)
+		}
 		g.p("")
 		g.p("// %s returns the value of %s:", gl.getter, gl.name)
 		g.p("//")
@@ -387,13 +483,20 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		}
 		g.p("func (m *%s) %s() (%s, error) {", t, gl.getter, gl.typ.expr)
 		g.p("var v %s", gl.typ.expr)
-		g.p("err := m.copyGlobal(%q, unsafe.Pointer(&v), unsafe.Sizeof(v), false)", gl.name)
+		g.p("err := m.copyGlobal(%s, unsafe.Pointer(&v), unsafe.Sizeof(v), false)", symExpr)
 		g.p("return v, err")
 		g.p("}")
 		g.p("")
 		g.p("// %s sets %s to v.", gl.setter, gl.name)
 		g.p("func (m *%s) %s(v %s) error {", t, gl.setter, gl.typ.expr)
-		g.p("return m.copyGlobal(%q, unsafe.Pointer(&v), unsafe.Sizeof(v), true)", gl.name)
+		g.p("return m.copyGlobal(%s, unsafe.Pointer(&v), unsafe.Sizeof(v), true)", symExpr)
+		g.p("}")
+	}
+	if hasCXXGlobal {
+		g.p("")
+		g.p("func (m *%s) globalSym(i int) string {", t)
+		g.p("if m != nil && m.globalSyms[i] != \"\" { return m.globalSyms[i] }")
+		g.p("return %sGlobals[i].name", t)
 		g.p("}")
 	}
 
@@ -535,6 +638,8 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 		if err := g.parameterWitness(cfg, m, compileName, newName); err != nil {
 			return nil, err
 		}
+		g.provenanceTest(cfg)
+		g.cubinAndSASSTests(cfg, m, outKind, compileName)
 		return format(testName(cfg.output), g.Bytes())
 	}
 	g.p("type %sLayoutValue struct { c string; v int64 }", cfg.typeName)
@@ -647,6 +752,8 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	if err := g.parameterWitness(cfg, m, compileName, newName); err != nil {
 		return nil, err
 	}
+	g.provenanceTest(cfg)
+	g.cubinAndSASSTests(cfg, m, outKind, compileName)
 	return format(testName(cfg.output), g.Bytes())
 }
 
@@ -664,11 +771,91 @@ func (g *gen) nativeGuard() {
 	g.p("lease,err := lock.Ensure(t.Context()); if err != nil { t.Fatal(err) }; t.Cleanup(func() { if err := lease.Close(); err != nil { t.Error(err) } })")
 }
 
-// format removes the unused imports from src and formats it.
+// format removes unused imports from src and formats it without scanning GOPATH.
 func format(name string, src []byte) ([]byte, error) {
-	out, err := imports.Process(name, src, &imports.Options{Comments: true, TabIndent: true, TabWidth: 8})
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, name, src, 0)
 	if err != nil {
 		return nil, fmt.Errorf("format %s: %w\n%s", name, err, src)
+	}
+	usedPkg := make(map[string]bool)
+	for _, decl := range f.Decls {
+		if gd, ok := decl.(*ast.GenDecl); ok && gd.Tok == token.IMPORT {
+			continue
+		}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil {
+					usedPkg[id.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	var importDecl *ast.GenDecl
+	for _, decl := range f.Decls {
+		if gd, ok := decl.(*ast.GenDecl); ok && gd.Tok == token.IMPORT {
+			importDecl = gd
+			break
+		}
+	}
+	pruned := src
+	if importDecl != nil && importDecl.Lparen.IsValid() {
+		startLine := fset.Position(importDecl.Pos()).Line
+		endLine := fset.Position(importDecl.Rparen).Line
+		dropLine := make(map[int]bool)
+		kept := 0
+		for _, spec := range f.Imports {
+			var local string
+			if spec.Name != nil {
+				local = spec.Name.Name
+			} else {
+				p, uerr := strconv.Unquote(spec.Path.Value)
+				if uerr != nil {
+					continue
+				}
+				local = path.Base(p)
+			}
+			if local == "_" || local == "." || usedPkg[local] {
+				kept++
+			} else {
+				dropLine[fset.Position(spec.Pos()).Line] = true
+			}
+		}
+		lines := strings.Split(string(src), "\n")
+		var outLines []string
+		if kept == 0 {
+			outLines = append(outLines, lines[:startLine-1]...)
+			after := endLine
+			if after < len(lines) && strings.TrimSpace(lines[after]) == "" {
+				after++
+			}
+			outLines = append(outLines, lines[after:]...)
+		} else {
+			outLines = append(outLines, lines[:startLine]...)
+			var body []string
+			for ln := startLine + 1; ln <= endLine-1; ln++ {
+				if dropLine[ln] {
+					continue
+				}
+				if strings.TrimSpace(lines[ln-1]) == "" {
+					if len(body) == 0 || strings.TrimSpace(body[len(body)-1]) == "" {
+						continue
+					}
+				}
+				body = append(body, lines[ln-1])
+			}
+			for len(body) > 0 && strings.TrimSpace(body[len(body)-1]) == "" {
+				body = body[:len(body)-1]
+			}
+			outLines = append(outLines, body...)
+			outLines = append(outLines, lines[endLine-1:]...)
+		}
+		pruned = []byte(strings.Join(outLines, "\n"))
+	}
+	out, err := goformat.Source(pruned)
+	if err != nil {
+		return nil, fmt.Errorf("format %s: %w\n%s", name, err, pruned)
 	}
 	return out, nil
 }

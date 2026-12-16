@@ -25,12 +25,16 @@ type config struct {
 	prefix        string
 	includes      []string // relative to dir
 	defines       []string
+	nvrtcFlags    []string
+	instantiates  []string
 	std           string
 	defaultDevice bool
+	deviceOnly    bool
 	kernels       []string
 	globals       []string
 	macros        []string
 	shared        []string
+	allowFPAtomic []string
 	arch          string
 	libclang      string
 	args          []string // the command line, for the generated header
@@ -62,7 +66,14 @@ func newConfig(args []string) (*config, error) {
 		fs.Func(name, usage, func(s string) error { *p = append(*p, s); return nil })
 	}
 	list := func(name, usage string, p *[]string) {
-		fs.Func(name, usage, func(s string) error { *p = strings.Split(s, ","); return nil })
+		fs.Func(name, usage, func(s string) error {
+			items, err := splitCommaList(s)
+			if err != nil {
+				return fmt.Errorf("-%s: %w", name, err)
+			}
+			*p = items
+			return nil
+		})
 	}
 	fs.StringVar(&cfg.typeName, "type", "", "Go type of the loaded module")
 	fs.StringVar(&cfg.prefix, "prefix", "", "prefix of the Go names of C structs")
@@ -72,12 +83,16 @@ func newConfig(args []string) (*config, error) {
 	fs.BoolVar(&cfg.cuptiTest, "cuptitest", false, "emit companion CUPTI step-attribution and graph-node test file")
 	repeated("I", "include `dir`, repeatable", &cfg.includes)
 	repeated("D", "macro `name[=value]`, repeatable", &cfg.defines)
+	repeated("nvrtc-flag", "NVRTC compiler `flag` (such as --use_fast_math), repeatable", &cfg.nvrtcFlags)
+	repeated("instantiate", "template specialization `[alias=]tmpl<args>`, repeatable", &cfg.instantiates)
 	fs.StringVar(&cfg.std, "std", "", "C++ standard, such as c++20")
 	fs.BoolVar(&cfg.defaultDevice, "default-device", false, "compile unannotated functions as device functions")
-	list("kernels", "comma-separated kernels to bind (default all)", &cfg.kernels)
-	list("globals", "comma-separated variables to bind (default all)", &cfg.globals)
-	list("macros", "comma-separated macros to bind (default all that are numbers)", &cfg.macros)
-	list("shared", "comma-separated kernels that take dynamic shared memory", &cfg.shared)
+	fs.BoolVar(&cfg.deviceOnly, "device-only", false, "elide host-only includes, functions, records, and globals in memory before NVRTC compile")
+	list("kernels", "comma-separated kernels to bind, or none for only -instantiate (default all)", &cfg.kernels)
+	list("globals", "comma-separated variables to bind, or none (default all)", &cfg.globals)
+	list("macros", "comma-separated macros to bind, or none (default all that are numbers)", &cfg.macros)
+	list("shared", "comma-separated kernels that take dynamic shared memory, *, or auto", &cfg.shared)
+	list("allow-fp-atomic", "comma-separated kernels allowlisted for SASS floating-point atomics, or *", &cfg.allowFPAtomic)
 	fs.StringVar(&cfg.arch, "arch", "sm_80", "architecture clang parses for")
 	fs.StringVar(&cfg.libclang, "libclang", os.Getenv("CUDABIND_LIBCLANG"), "`path` of libclang")
 	fs.Usage = func() {
@@ -98,6 +113,16 @@ func newConfig(args []string) (*config, error) {
 	}
 	if cfg.tile && (cfg.outputKind == "ptx" || cfg.outputKind == "cubin") {
 		return nil, fmt.Errorf("-tile cannot combine with -output=%s; use -output=auto, tileir, or ptx-tileir", cfg.outputKind)
+	}
+	for _, f := range cfg.nvrtcFlags {
+		if err := validateNVRTCFlag(f); err != nil {
+			return nil, err
+		}
+	}
+	for _, inst := range cfg.instantiates {
+		if _, err := parseInstantiateSpec(inst); err != nil {
+			return nil, fmt.Errorf("-instantiate: %w", err)
+		}
 	}
 	cfg.file = fs.Arg(0)
 	if cfg.output == "" {

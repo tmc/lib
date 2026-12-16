@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -23,12 +24,60 @@ var vecModuleFiles embed.FS
 // vecModuleSum is the SHA-256 of the files vec.cu.gen.go was generated from.
 const vecModuleSum = "c118e60a0d3a3dc95f4abd6320731250467f2f528e0d4053cca91b68b1892e90"
 
+// vecModuleModuleSHA256 is the deterministic SHA-256 of vecModule's embedded sources, headers, and compile options.
+const vecModuleModuleSHA256 = "9694b4b4ebbdeb347fa671728d8e2c53dddf12af2ebbe31d205e8b1d784cdfd9"
+
+// vecModuleFileDigest records the byte count and SHA-256 of one embedded CUDA source or header.
+type vecModuleFileDigest struct {
+	Path   string `json:"path"`
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+// vecModuleProvenance records the compile options and embedded file digests of vecModule.
+type vecModuleProvenance struct {
+	Source            string                `json:"source"`
+	OutputKind        string                `json:"output_kind"`
+	Standard          string                `json:"std,omitempty"`
+	DefaultDevice     bool                  `json:"default_device,omitempty"`
+	DeviceOnly        bool                  `json:"device_only,omitempty"`
+	Defines           []string              `json:"defines,omitempty"`
+	NVRTCFlags        []string              `json:"nvrtc_flags,omitempty"`
+	Kernels           []string              `json:"kernels,omitempty"`
+	SynthesizedSHA256 string                `json:"synthesized_sha256,omitempty"`
+	FilesSHA256       string                `json:"files_sha256"`
+	Files             []vecModuleFileDigest `json:"files"`
+	ModuleSHA256      string                `json:"module_sha256"`
+}
+
+// ModuleHash returns the deterministic SHA-256 digest of vecModule's embedded sources,
+// headers, defines, C++ standard, NVRTC flags, and bound kernel expressions.
+func (m *vecModule) ModuleHash() string { return vecModuleModuleSHA256 }
+
+// Provenance returns a copy of vecModule's compile options and embedded file digests.
+func (m *vecModule) Provenance() vecModuleProvenance {
+	return vecModuleProvenance{
+		Source:        "vec.cu",
+		OutputKind:    "auto",
+		Standard:      "c++17",
+		DefaultDevice: false,
+		Kernels:       []string{"scale_all", "shift", "fill", "sum", "bounded_copy", "decode_packing", "decode_nested", "contract_counts"},
+		FilesSHA256:   vecModuleSum,
+		Files: []vecModuleFileDigest{
+			{Path: "vec.cu", Bytes: 3163, SHA256: "df28ab9c6a455d846a5b3ca7c4e9d6fd267e4818db9bf00dfd0d82c6bb02d214"},
+		},
+		ModuleSHA256: vecModuleModuleSHA256,
+	}
+}
+
 // vecModule is vec.cu, compiled with NVRTC and loaded on a device.
 type vecModule struct {
 	dev       *cuda.Device
 	mod       *cuda.Module
 	raw       driver.Module
 	unchecked atomic.Bool
+	smemMu    sync.Mutex
+	dynSmem   [8]atomic.Uint32
 	kernels   [8]*cuda.Kernel
 }
 
@@ -278,6 +327,52 @@ func vecModuleGeometry(grid, block [3]uint32, shared uint32, deviceAttribute fun
 	}
 	return nil
 }
+func vecModuleDynamicShared(mu *sync.Mutex, highWater *atomic.Uint32, shared uint32, deviceAttribute func(driver.DeviceAttribute) (int, error), kernelAttribute func(driver.FunctionAttribute) (int, error), setKernelAttribute func(driver.FunctionAttribute, int) error) error {
+	if shared <= highWater.Load() {
+		return nil
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if shared <= highWater.Load() {
+		return nil
+	}
+	limit, err := deviceAttribute(driver.DevAttrMaxSharedMemoryPerBlockOptin)
+	if err != nil {
+		return fmt.Errorf("shared memory limit: %w", err)
+	}
+	static, err := kernelAttribute(driver.FuncAttributeSharedSizeBytes)
+	if err != nil {
+		return fmt.Errorf("static shared memory: %w", err)
+	}
+	if limit < 0 || static < 0 || uint64(shared)+uint64(static) > uint64(limit) {
+		return fmt.Errorf("sharedBytes has %d dynamic and %d static bytes; maximum %d", shared, static, limit)
+	}
+	dynamic, err := kernelAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes)
+	if err != nil {
+		return fmt.Errorf("dynamic shared memory limit: %w", err)
+	}
+	if dynamic < 0 {
+		return fmt.Errorf("sharedBytes has %d bytes; configured maximum %d", shared, dynamic)
+	}
+	if uint64(shared) > uint64(dynamic) {
+		if uint64(shared) > math.MaxInt32 {
+			return fmt.Errorf("sharedBytes %d exceeds int32 maximum", shared)
+		}
+		if err := setKernelAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, int(shared)); err != nil {
+			return fmt.Errorf("set dynamic shared memory (%d bytes): %w", shared, err)
+		}
+		highWater.Store(shared)
+		return nil
+	}
+	configured := uint32(math.MaxUint32)
+	if uint64(dynamic) < math.MaxUint32 {
+		configured = uint32(dynamic)
+	}
+	if configured > highWater.Load() {
+		highWater.Store(configured)
+	}
+	return nil
+}
 
 // scaleAll launches scale_all:
 //
@@ -422,7 +517,14 @@ func (m *vecModule) sum(stream *cuda.Stream, grid, block [3]uint32, sharedBytes 
 		if m.dev == nil || m.kernels[3] == nil {
 			return fmt.Errorf("sum: closed module")
 		}
+		if err := vecModuleDynamicShared(&m.smemMu, &m.dynSmem[3], sharedBytes, m.dev.Attribute, m.kernels[3].Attribute, m.kernels[3].SetAttribute); err != nil {
+			return err
+		}
 		if err := vecModuleGeometry(grid, block, sharedBytes, m.dev.Attribute, m.kernels[3].Attribute); err != nil {
+			return err
+		}
+	} else if m.dev != nil && m.kernels[3] != nil {
+		if err := vecModuleDynamicShared(&m.smemMu, &m.dynSmem[3], sharedBytes, m.dev.Attribute, m.kernels[3].Attribute, m.kernels[3].SetAttribute); err != nil {
 			return err
 		}
 	}

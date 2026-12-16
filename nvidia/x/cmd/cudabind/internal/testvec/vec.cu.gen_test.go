@@ -3,7 +3,10 @@
 package testvec
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -16,6 +19,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 var vecModuleWitnessCompilationObserver func(*testing.T, *cuda.Device, driver.Function, string, []string, *nvrtc.CompiledModule, nvrtc.OutputKind)
@@ -337,9 +342,15 @@ out[72] = (long long)(__double_as_longlong((double)(VEC_HALF)));
 }
 func vecModuleSentinelPointer(t *testing.T, dev *cuda.Device) driver.DevicePtr {
 	t.Helper()
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	buffer, err := cuda.Alloc[byte](dev, 1)
 	t.Cleanup(func() {
 		if err := buffer.Close(); err != nil {
@@ -353,9 +364,15 @@ func vecModuleSentinelPointer(t *testing.T, dev *cuda.Device) driver.DevicePtr {
 }
 func vecModuleReadLayout(t *testing.T, dev *cuda.Device, m *vecModule) []int64 {
 	t.Helper()
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	want, err := vecModuleLayoutExpected()
 	if err != nil {
 		t.Fatal(err)
@@ -398,9 +415,15 @@ func TestVecModuleLayout(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -470,9 +493,15 @@ func TestVecModuleParameterABI0(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -629,9 +658,15 @@ func TestVecModuleParameterABI1(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -857,9 +892,15 @@ func TestVecModuleParameterABI2(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -1079,9 +1120,15 @@ func TestVecModuleParameterABI3(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -1280,9 +1327,15 @@ func TestVecModuleParameterABI4(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -1437,9 +1490,15 @@ func TestVecModuleParameterABI5(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -1626,9 +1685,15 @@ func TestVecModuleParameterABI6(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -1846,9 +1911,15 @@ func TestVecModuleParameterABI7(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	dev := cudatest.Require(t)
 	t.Cleanup(func() {
 		if err := dev.Close(); err != nil {
@@ -1948,4 +2019,426 @@ for (unsigned int j = 0; j < sizeof(arg0) && j < 4; ++j) out[1+j] = ((const unsi
 	if got[4] != want[4] {
 		t.Fatalf("contract_counts argument n byte 3 = %d; Go has %d", got[4], want[4])
 	}
+}
+
+// TestVecModuleProvenance verifies embedded file digests and deterministic ModuleHash on the host.
+func TestVecModuleProvenance(t *testing.T) {
+	var m *vecModule
+	p := m.Provenance()
+	gotHash := m.ModuleHash()
+	if len(gotHash) != 64 || p.ModuleSHA256 != gotHash {
+		t.Fatalf("ModuleHash() = %q, Provenance().ModuleSHA256 = %q", gotHash, p.ModuleSHA256)
+	}
+	if p.FilesSHA256 != vecModuleSum {
+		t.Fatalf("Provenance().FilesSHA256 = %q, want %q", p.FilesSHA256, vecModuleSum)
+	}
+	fh := sha256.New()
+	for _, f := range p.Files {
+		b, err := vecModuleFiles.ReadFile(f.Path)
+		if err != nil {
+			t.Fatalf("read embedded %s: %v", f.Path, err)
+		}
+		if len(b) != f.Bytes {
+			t.Fatalf("embedded %s bytes = %d, want %d", f.Path, len(b), f.Bytes)
+		}
+		sum := fmt.Sprintf("%x", sha256.Sum256(b))
+		if sum != f.SHA256 {
+			t.Fatalf("embedded %s sha256 = %s, want %s", f.Path, sum, f.SHA256)
+		}
+		fmt.Fprintf(fh, "%s\x00%d\x00", f.Path, len(b))
+		fh.Write(b)
+	}
+	if got := fmt.Sprintf("%x", fh.Sum(nil)); got != p.FilesSHA256 {
+		t.Fatalf("recomputed FilesSHA256 = %s, want %s", got, p.FilesSHA256)
+	}
+	mh := sha256.New()
+	writeStr := func(tag, v string) { fmt.Fprintf(mh, "%s\x00%d\x00%s\x00", tag, len(v), v) }
+	writeList := func(tag string, xs []string) {
+		fmt.Fprintf(mh, "%s\x00%d\x00", tag, len(xs))
+		for _, x := range xs {
+			fmt.Fprintf(mh, "%d\x00%s\x00", len(x), x)
+		}
+	}
+	writeStr("schema", "cudabind-module-v1")
+	writeStr("source", p.Source)
+	writeStr("output_kind", p.OutputKind)
+	writeStr("std", p.Standard)
+	if p.DefaultDevice {
+		writeStr("default_device", "1")
+	} else {
+		writeStr("default_device", "0")
+	}
+	if p.DeviceOnly {
+		writeStr("device_only", "1")
+	}
+	writeList("defines", p.Defines)
+	writeList("nvrtc_flags", p.NVRTCFlags)
+	writeList("kernels", p.Kernels)
+	writeStr("synthesized_sha256", p.SynthesizedSHA256)
+	writeStr("files_sha256", p.FilesSHA256)
+	fmt.Fprintf(mh, "files\x00%d\x00", len(p.Files))
+	for _, f := range p.Files {
+		fmt.Fprintf(mh, "%d\x00%s\x00%d\x00%s\x00", len(f.Path), f.Path, f.Bytes, f.SHA256)
+	}
+	if got := fmt.Sprintf("%x", mh.Sum(nil)); got != gotHash {
+		t.Fatalf("recomputed ModuleHash = %s, want %s", got, gotHash)
+	}
+	if len(p.Files) > 0 {
+		orig := p.Files[0].Path
+		p.Files[0].Path = "mutated"
+		if again := m.Provenance(); again.Files[0].Path != orig {
+			t.Fatalf("Provenance() returned aliased Files slice")
+		}
+	}
+}
+
+var vecModuleKernelParamSizes = [8][]int{
+	{8, 4},
+	{8, 8, 4, 4},
+	{32, 8},
+	{8, 4, 8},
+	{8, 4},
+	{16, 8},
+	{20, 8},
+	{4},
+}
+var vecModuleKernelShared = [8]bool{
+	false,
+	false,
+	false,
+	true,
+	false,
+	false,
+	false,
+	false,
+}
+var vecModuleAllowFPAtomic = [8]bool{
+	false,
+	false,
+	false,
+	false,
+	false,
+	false,
+	false,
+	false,
+}
+
+func vecModuleCompileCubin(dev *cuda.Device) (*nvrtc.CompiledModule, error) {
+	return compileVecModule(dev, "", nvrtc.WithOutput(nvrtc.OutputCUBIN))
+}
+
+func vecModuleResolveCubinSymbols(cm *nvrtc.CompiledModule) ([]string, error) {
+	if cm == nil {
+		return nil, fmt.Errorf("nil compiled module")
+	}
+	out := make([]string, len(vecModuleKernels))
+	for i, k := range vecModuleKernels {
+		name := k.name
+		if k.cxx {
+			var ok bool
+			name, ok = cm.LoweredName(k.name)
+			if !ok || name == "" {
+				return nil, fmt.Errorf("missing lowered name for %q", k.name)
+			}
+		}
+		out[i] = name
+	}
+	return out, nil
+}
+
+func vecModuleDisassembleCubin(cubin []byte, symbols []string) (*cudasass.Disassembly, error) {
+	if len(cubin) == 0 {
+		return nil, fmt.Errorf("empty cubin image")
+	}
+	out := new(cudasass.Disassembly)
+	if target, err := cudasass.ReadTarget(bytes.NewReader(cubin)); err == nil && target.SM != 0 {
+		out.Target = target.String()
+	}
+	for _, sym := range symbols {
+		d, err := cudasass.DecodeCUBINFunction(cubin, sym)
+		if err != nil {
+			nd, nerr := (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, sym)
+			if nerr != nil {
+				return nil, fmt.Errorf("decode %s: %v; %v", sym, err, nerr)
+			}
+			d = nd
+		}
+		fn := d.Function(sym)
+		if fn == nil {
+			return nil, fmt.Errorf("disassembly has no function %s", sym)
+		}
+		out.Functions = append(out.Functions, fn)
+	}
+	return out, nil
+}
+
+// vecModuleCheckCubin runs cudavet cubin checks (ABI .nv.info parameter layout,
+// target compatibility, hardware headroom, and SASS resources, asyncwait,
+// shared-memory bounds, and barrier checks) on cubin.
+func vecModuleCheckCubin(cubin []byte, major, minor int, symbols []string) (retErr error) {
+	if len(cubin) == 0 {
+		return fmt.Errorf("empty cubin image")
+	}
+	if len(symbols) != len(vecModuleKernels) {
+		return fmt.Errorf("got %d symbols, want %d", len(symbols), len(vecModuleKernels))
+	}
+	sm, err := elfinspect.Arch(bytes.NewReader(cubin))
+	if err != nil {
+		return fmt.Errorf("cubin arch: %w", err)
+	}
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
+	if err != nil {
+		return fmt.Errorf("open cubin: %w", err)
+	}
+	defer func() { retErr = errors.Join(retErr, ef.Close()) }()
+	target, _ := cudasass.ReadTarget(bytes.NewReader(cubin))
+	if major > 0 {
+		tgt := target
+		if tgt.SM == 0 && sm > 0 {
+			tgt = cudasass.Target{SM: sm}
+		}
+		if tgt.SM > 0 && !tgt.RunsOn(major, minor) {
+			return fmt.Errorf("cubin target %s does not run on compute capability %d.%d", tgt, major, minor)
+		}
+	}
+	ks, err := elfinspect.Kernels(ef)
+	if err != nil {
+		return fmt.Errorf("decode cubin .nv.info: %w", err)
+	}
+	byName := make(map[string]elfinspect.Kernel, len(ks))
+	for _, ek := range ks {
+		byName[ek.Name] = ek
+	}
+	im, err := cudasass.OpenCubin(cubin)
+	if err != nil {
+		return fmt.Errorf("open sass cubin: %w", err)
+	}
+	arch := target.String()
+	if target.SM == 0 && sm > 0 {
+		arch = fmt.Sprintf("sm_%d", sm)
+	}
+	devProps, propErr := cudasass.LookupDevice(arch)
+	if propErr != nil && target.SM > 0 {
+		devProps, propErr = cudasass.LookupDevice(fmt.Sprintf("sm_%d", target.SM))
+	}
+	hasProps := propErr == nil
+	for i, sym := range symbols {
+		kName := vecModuleKernels[i].name
+		ek, ok := byName[sym]
+		if !ok {
+			return fmt.Errorf("kernel %s (symbol %q) not found in cubin", kName, sym)
+		}
+		wantSizes := vecModuleKernelParamSizes[i]
+		if len(wantSizes) != len(ek.Params) {
+			return fmt.Errorf("kernel %s: host passes %d params, cubin .nv.info has %d", kName, len(wantSizes), len(ek.Params))
+		}
+		for j, want := range wantSizes {
+			if got := ek.Params[j].Size; got != want {
+				return fmt.Errorf("kernel %s param #%d: host size %dB != cubin EIATTR_KPARAM_INFO size %dB (offset %#x)", kName, ek.Params[j].Ordinal, want, got, ek.Params[j].Offset)
+			}
+		}
+		if hasProps {
+			static := int64(ek.SharedBytes)
+			if sm >= 80 && static > 1024 {
+				static -= 1024
+			} else if sm >= 80 {
+				static = 0
+			}
+			if limit := int64(devProps.MaxSharedMemoryOptin); limit > 0 && static > limit {
+				return fmt.Errorf("kernel %s: static shared memory %d exceeds %s opt-in limit %d", kName, static, devProps.Architecture, limit)
+			}
+			threads := int64(ek.ReqNTID[0]) * int64(ek.ReqNTID[1]) * int64(ek.ReqNTID[2])
+			if threads > 0 && ek.Registers > 0 && devProps.MaxRegistersPerSM > 0 {
+				if need := int64(ek.Registers) * threads; need > int64(devProps.MaxRegistersPerSM) {
+					return fmt.Errorf("kernel %s: %d regs * %d threads = %d exceeds %s SM register file %d", kName, ek.Registers, threads, need, devProps.Architecture, devProps.MaxRegistersPerSM)
+				}
+			}
+		}
+		var fn *cudasass.Function
+		if d, derr := cudasass.DecodeCUBINFunction(cubin, sym); derr == nil {
+			fn = d.Function(sym)
+		} else if nd, nerr := (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, sym); nerr == nil {
+			fn = nd.Function(sym)
+		}
+		if fn == nil {
+			continue
+		}
+		if c, cerr := im.Contract(fn, sym); cerr == nil {
+			if c.Registers > 0 && c.MaxGPR >= c.Registers {
+				return fmt.Errorf("kernel %s: SASS names R%d with EIATTR_REGCOUNT=%d", kName, c.MaxGPR, c.Registers)
+			}
+			var mw *cudasass.MissingWaitError
+			if errors.As(c.Err, &mw) {
+				return fmt.Errorf("kernel %s asyncwait: %w", kName, mw)
+			}
+		}
+		if hasProps {
+			minBytes := int64(ek.SharedBytes)
+			if sm >= 90 && minBytes == 0 {
+				minBytes = 1024
+			}
+			maxBytes := minBytes
+			if sm < 90 {
+				maxBytes += 1024
+			}
+			if vecModuleKernelShared[i] && devProps.MaxSharedMemoryOptin > 0 {
+				maxBytes = ((maxBytes + 1023) / 1024 * 1024) + int64(devProps.MaxSharedMemoryOptin)
+			}
+			exact, bound := 0, 0
+			if ek.ReqNTID[0] > 0 {
+				exact, bound = ek.ReqNTID[0], ek.ReqNTID[0]
+			} else if ek.MaxNTID != ([3]int{}) {
+				bound = ek.MaxNTID[0] * max(ek.MaxNTID[1], 1) * max(ek.MaxNTID[2], 1)
+			}
+			if acc, serr := cudasass.CheckSharedBounds(fn, cudasass.SharedLimit{Bytes: minBytes, MaxBytes: maxBytes, BlockX: exact, MaxBlockX: bound}); serr == nil {
+				for _, a := range acc {
+					if a.Verdict == cudasass.SharedOutOfBounds {
+						return fmt.Errorf("kernel %s smembounds at %#x: %s touches %dB at shared offset %#x past %#x", kName, a.Address, a.Opcode, a.Width, a.Offset, maxBytes)
+					}
+				}
+			}
+		}
+		if issues, berr := cudasass.CheckBarriers(fn, ek.ReqNTID, ek.MaxNTID[0]*ek.MaxNTID[1]*ek.MaxNTID[2]); berr == nil {
+			for _, is := range issues {
+				if is.Proved {
+					return fmt.Errorf("kernel %s barrier at %#x: %s %s", kName, is.Address, is.Opcode, is.Reason)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// vecModuleCheckSASSDeterminism audits every bound kernel with cudasass.AuditDeterminism,
+// failing on any active floating-point global atomic (unless explicitly allowlisted)
+// or grid-size-tainted floating-point reduction.
+func vecModuleCheckSASSDeterminism(dis *cudasass.Disassembly, symbols []string) error {
+	if dis == nil || len(dis.Functions) == 0 {
+		return fmt.Errorf("empty SASS disassembly")
+	}
+	if len(symbols) != len(vecModuleKernels) {
+		return fmt.Errorf("got %d symbols, want %d", len(symbols), len(vecModuleKernels))
+	}
+	for i, sym := range symbols {
+		kName := vecModuleKernels[i].name
+		fn := dis.Function(sym)
+		if fn == nil {
+			return fmt.Errorf("SASS disassembly missing kernel %s (symbol %q)", kName, sym)
+		}
+		rep := cudasass.AuditDeterminism(fn)
+		for _, f := range rep.Findings {
+			if f.Kind == "fp-atomic" && vecModuleAllowFPAtomic[i] {
+				continue
+			}
+			return fmt.Errorf("kernel %s (%s): %s", kName, sym, f.String())
+		}
+	}
+	return nil
+}
+
+// TestVecModuleCubinVet compiles vec.cu to a physical CUBIN under CUDABIND_NATIVE=1
+// and verifies 0 error findings across cudavet cubin checks.
+func TestVecModuleCubinVet(t *testing.T) {
+	if os.Getenv("CUDABIND_NATIVE") != "1" {
+		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
+	}
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	dev := cudatest.Require(t)
+	t.Cleanup(func() {
+		if err := dev.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm, err := vecModuleCompileCubin(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cubin := cm.CUBIN()
+	symbols, err := vecModuleResolveCubinSymbols(cm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vecModuleCheckCubin(cubin, major, minor, symbols); err != nil {
+		t.Fatal(err)
+	}
+	cubinSum := fmt.Sprintf("%x", sha256.Sum256(cubin))
+	receipt, err := json.Marshal(struct {
+		Kind, CubinSHA256, ModuleSHA256 string
+		Kernels                         []string
+		ErrorCount                      int
+	}{"cudavet-cubin", cubinSum, (*vecModule)(nil).ModuleHash(), symbols, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("native-readback %s", receipt)
+}
+
+// TestVecModuleSASSDeterminism compiles vec.cu to a physical CUBIN under CUDABIND_NATIVE=1
+// and verifies 0 active floating-point atomics and 0 grid-tainted reductions in SASS.
+func TestVecModuleSASSDeterminism(t *testing.T) {
+	if os.Getenv("CUDABIND_NATIVE") != "1" {
+		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
+	}
+	lease, err := lock.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	dev := cudatest.Require(t)
+	t.Cleanup(func() {
+		if err := dev.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	cm, err := vecModuleCompileCubin(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cubin := cm.CUBIN()
+	symbols, err := vecModuleResolveCubinSymbols(cm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dis, err := vecModuleDisassembleCubin(cubin, symbols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vecModuleCheckSASSDeterminism(dis, symbols); err != nil {
+		t.Fatal(err)
+	}
+	allowlisted := 0
+	for _, sym := range symbols {
+		rep := cudasass.AuditDeterminism(dis.Function(sym))
+		for _, f := range rep.Findings {
+			if f.Kind == "fp-atomic" {
+				allowlisted++
+			}
+		}
+	}
+	cubinSum := fmt.Sprintf("%x", sha256.Sum256(cubin))
+	receipt, err := json.Marshal(struct {
+		Kind, CubinSHA256, ModuleSHA256       string
+		Kernels                               []string
+		ActiveFPAtomics, AllowlistedFPAtomics int
+	}{"sass-determinism", cubinSum, (*vecModule)(nil).ModuleHash(), symbols, 0, allowlisted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("native-readback %s", receipt)
 }
