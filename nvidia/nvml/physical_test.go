@@ -15,11 +15,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -425,4 +427,76 @@ func TestComputeCapability(t *testing.T) {
 		t.Fatalf("driver reports %d.%d, NVML reports %d.%d", dmajor, dminor, major, minor)
 	}
 	t.Logf("driver API agrees: %d.%d", dmajor, dminor)
+}
+
+// TestFieldValuesForPhysical checks the status of each returned field against
+// a direct call. Some drivers leave the switch count untouched on PCIe cards.
+func TestFieldValuesForPhysical(t *testing.T) {
+	d := device0(t)
+	ids := []uint32{nvml.FieldDevNvlinkLinkCount, nvml.FieldDevNvswitchConnectedLinkCount, nvml.FieldDevPerfPolicyThermal}
+	raw := make([]nvml.FieldValue, len(ids))
+	for i, id := range ids {
+		raw[i] = nvml.FieldValue{FieldId: id, NvmlReturn: nvml.ErrUnknown}
+	}
+	if err := d.FieldValues(int32(len(raw)), &raw[0]); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.FieldValuesFor(ids...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(raw) {
+		t.Fatalf("got %d fields, want %d", len(got), len(raw))
+	}
+	for i, f := range got {
+		t.Logf("field %d: %v", f.FieldId, f.NvmlReturn)
+		if f.FieldId != ids[i] || f.ScopeId != 0 || f.NvmlReturn != raw[i].NvmlReturn {
+			t.Errorf("field %d: got %+v, direct query %+v", ids[i], f, raw[i])
+		}
+		// Link counts are stable between these two calls. Thermal time can move.
+		if f.NvmlReturn == nvml.Success && f.FieldId != nvml.FieldDevPerfPolicyThermal &&
+			(f.ValueType != raw[i].ValueType || f.Value != raw[i].Value) {
+			t.Errorf("field %d: got %+v, direct query %+v", ids[i], f, raw[i])
+		}
+	}
+}
+
+// TestGpmMetricsPhysical exercises the per-metric statuses on a supported GPU.
+func TestGpmMetricsPhysical(t *testing.T) {
+	d := device0(t)
+	ok, err := d.GpmSupported()
+	if nvml.IsUnsupported(err) || err == nil && !ok {
+		t.Skip("GPM unavailable")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples [2]nvml.GpmSample
+	for i := range samples {
+		s, err := nvml.NewGpmSample()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if i > 0 {
+			time.Sleep(180 * time.Millisecond)
+		}
+		if err := s.Get(d); err != nil {
+			t.Fatal(err)
+		}
+		samples[i] = s
+	}
+	ids := []nvml.GpmMetricId{nvml.GpmMetricSmUtil, nvml.GpmMetricSmOccupancy, nvml.GpmMetricGraphicsUtil}
+	got, err := nvml.GpmMetrics(samples[0], samples[1], ids...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(ids) {
+		t.Fatalf("got %d metrics, want %d", len(got), len(ids))
+	}
+	for i, m := range got {
+		if m.MetricId != uint32(ids[i]) || m.NvmlReturn != nvml.Success || math.IsNaN(m.Value) || m.Value < 0 || m.Value > 100 {
+			t.Errorf("GPM metric %d: got id %d, status %v, value %g", ids[i], m.MetricId, m.NvmlReturn, m.Value)
+		}
+	}
 }

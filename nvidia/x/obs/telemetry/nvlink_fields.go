@@ -30,9 +30,11 @@ func (f *fieldSampler) sample(d fieldDevice, dst []Reading, caps CapabilitySet) 
 	next := 0
 	for start := 0; start < len(f.specs); {
 		end := min(start+64, len(f.specs))
+		// An untouched field is neither a measured zero nor proof that
+		// the field is unsupported. Keep it for the next sample.
 		values := f.values[start:end]
 		for i, spec := range f.specs[start:end] {
-			values[i] = nvml.FieldValue{FieldId: spec.id, ScopeId: spec.scope}
+			values[i] = nvml.FieldValue{FieldId: spec.id, ScopeId: spec.scope, NvmlReturn: nvml.ErrUnknown}
 		}
 		err := d.FieldValues(int32(len(values)), &values[0])
 		for i, spec := range f.specs[start:end] {

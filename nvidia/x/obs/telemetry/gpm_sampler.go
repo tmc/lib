@@ -77,7 +77,12 @@ func (g *gpmSampler) sample(now time.Time) ([]nvml.GpmMetric, error) {
 	if err := g.capture(g.params.Sample2); err != nil {
 		return nil, err
 	}
+	// A failed call can leave partial results. Reset every slot even
+	// when the previous sample was never consumed.
 	count := g.params.NumMetrics
+	for i := range count {
+		g.params.Metrics[i] = nvml.GpmMetric{MetricId: g.params.Metrics[i].MetricId, NvmlReturn: nvml.ErrUnknown}
+	}
 	err := g.measure(&g.params)
 	if g.params.NumMetrics != count && err == nil {
 		err = fmt.Errorf("gpm returned %d metrics for %d requested", g.params.NumMetrics, count)
@@ -95,7 +100,7 @@ func (g *gpmSampler) sample(now time.Time) ([]nvml.GpmMetric, error) {
 func (g *gpmSampler) discardUnsupported() {
 	n := 0
 	for _, metric := range g.params.Metrics[:g.params.NumMetrics] {
-		if metric.NvmlReturn != nvml.Success && nvmlUnsupported(metric.NvmlReturn) {
+		if metric.NvmlReturn == nvml.ErrNotSupported || metric.NvmlReturn == nvml.ErrFunctionNotFound {
 			continue
 		}
 		g.params.Metrics[n] = nvml.GpmMetric{MetricId: metric.MetricId}

@@ -111,7 +111,8 @@ func processesUtilization(lastSeen uint64, call func(*ProcessesUtilizationInfo, 
 }
 
 // FieldValuesFor queries fields in the given order and preserves each entry's
-// NvmlReturn. An empty list makes no call. At most 65536 fields may be requested.
+// NvmlReturn. Entries left untouched by the driver have status ErrUnknown.
+// An empty list makes no call. At most 65536 fields may be requested.
 func (d Device) FieldValuesFor(ids ...uint32) ([]FieldValue, error) {
 	return fieldValuesFor(ids, d.FieldValues)
 }
@@ -123,9 +124,11 @@ func fieldValuesFor(ids []uint32, call func(int32, *FieldValue) error) ([]FieldV
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	// Zero means Success. Some drivers skip supported NVLink fields
+	// if NvmlReturn is ErrNotSupported on input.
 	values := make([]FieldValue, len(ids))
 	for i, id := range ids {
-		values[i].FieldId = id
+		values[i] = FieldValue{FieldId: id, NvmlReturn: ErrUnknown}
 	}
 	err := call(int32(len(values)), &values[0])
 	runtime.KeepAlive(values)
@@ -138,7 +141,8 @@ func fieldValuesFor(ids []uint32, call func(int32, *FieldValue) error) ([]FieldV
 // GpmMetrics calculates the requested metrics from two caller-owned samples.
 // The caller must collect samples more than 100 ms apart as required by NVML.
 // Each metric retains its NvmlReturn; a nil query error does not mean every
-// metric succeeded. An empty list makes no call. At most 333 IDs are accepted.
+// metric succeeded. Entries left untouched by the driver have status ErrUnknown.
+// An empty list makes no call. At most 333 IDs are accepted.
 func GpmMetrics(sample1, sample2 GpmSample, ids ...GpmMetricId) ([]GpmMetric, error) {
 	return gpmMetrics(sample1, sample2, ids, GpmMetricsGet)
 }
@@ -158,7 +162,7 @@ func gpmMetrics(sample1, sample2 GpmSample, ids []GpmMetricId, call func(*GpmMet
 		if id <= 0 {
 			return nil, fmt.Errorf("query gpm metrics: invalid metric id %d", id)
 		}
-		info.Metrics[i].MetricId = uint32(id)
+		info.Metrics[i] = GpmMetric{MetricId: uint32(id), NvmlReturn: ErrUnknown}
 	}
 	if err := call(&info); err != nil {
 		return nil, fmt.Errorf("query gpm metrics: %w", err)

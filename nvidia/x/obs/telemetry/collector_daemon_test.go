@@ -45,6 +45,7 @@ func TestCollectorDaemon(t *testing.T) {
 						values[i].NvmlReturn = nvml.ErrNotSupported
 						continue
 					}
+					values[i].NvmlReturn = nvml.Success
 					values[i].ValueType = nvml.ValueTypeUnsignedInt
 					values[i].Value.Data[0] = 1
 				}
@@ -63,7 +64,7 @@ func TestCollectorDaemon(t *testing.T) {
 				g := &gpmSampler{
 					capture: func(nvml.GpmSample) error { return nil },
 					measure: func(p *nvml.GpmMetricsGetParams) error {
-						p.Metrics[0].Value = 33
+						p.Metrics[0].NvmlReturn, p.Metrics[0].Value = nvml.Success, 33
 						return nil
 					},
 				}

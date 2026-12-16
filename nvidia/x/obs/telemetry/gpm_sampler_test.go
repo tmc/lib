@@ -25,7 +25,7 @@ func TestGPMSampler(t *testing.T) {
 		if attempts == 1 {
 			return nvml.ErrUnknown
 		}
-		p.Metrics[0].Value = 19
+		p.Metrics[0].NvmlReturn, p.Metrics[0].Value = nvml.Success, 19
 		if p.NumMetrics > 1 {
 			p.Metrics[1].NvmlReturn = nvml.ErrNotSupported
 		}
@@ -72,5 +72,62 @@ func TestGPMSamplerSteadyStateAllocations(t *testing.T) {
 	})
 	if got != 0 {
 		t.Fatalf("allocations per sample = %g, want 0", got)
+	}
+}
+
+func TestGPMSamplerPartialReply(t *testing.T) {
+	g := &gpmSampler{capture: func(nvml.GpmSample) error { return nil }}
+	g.add(nvml.GpmMetricSmOccupancy)
+	g.add(nvml.GpmMetricSmUtil)
+	now := time.Unix(1, 0)
+	if got, err := g.sample(now); err != nil || len(got) != 0 {
+		t.Fatalf("warmup: %v, %v", got, err)
+	}
+	for i, tc := range []struct {
+		status nvml.Result
+		value  float64
+		err    error
+	}{
+		{nvml.Success, 42, nil},
+		{nvml.Success, 99, nvml.ErrGpuIsLost},
+		{nvml.ErrUnknown, 0, nil},
+		{nvml.Success, 0, nil},
+	} {
+		g.measure = func(p *nvml.GpmMetricsGetParams) error {
+			m := &p.Metrics[0]
+			if i == 0 {
+				m.NvmlReturn = nvml.ErrNotSupported
+				m = &p.Metrics[1]
+			}
+			if *m != (nvml.GpmMetric{MetricId: uint32(nvml.GpmMetricSmUtil), NvmlReturn: nvml.ErrUnknown}) {
+				t.Errorf("query %d: unexpected input %+v", i, *m)
+			}
+			if tc.status == nvml.Success {
+				m.NvmlReturn, m.Value = tc.status, tc.value
+				m.MetricInfo[0] = 1
+			}
+			return tc.err
+		}
+		now = now.Add(time.Second)
+		got, err := g.sample(now)
+		if !errors.Is(err, tc.err) {
+			t.Fatalf("query %d: got %v, want %v", i, err, tc.err)
+		}
+		if err != nil {
+			if len(got) != 0 {
+				t.Fatalf("query %d: results after failure: %v", i, got)
+			}
+			continue
+		}
+		if len(got) == 0 {
+			t.Fatalf("query %d: lost metric", i)
+		}
+		if m := got[len(got)-1]; m.NvmlReturn != tc.status || m.Value != tc.value {
+			t.Errorf("query %d: got %+v, want %v %g", i, m, tc.status, tc.value)
+		}
+		g.discardUnsupported()
+		if g.params.NumMetrics != 1 {
+			t.Fatalf("query %d: remaining metrics %d, want 1", i, g.params.NumMetrics)
+		}
 	}
 }

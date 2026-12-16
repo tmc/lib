@@ -165,10 +165,11 @@ func TestGpmMetricsHelper(t *testing.T) {
 		if info.Version != GpmMetricsGetVersion || info.Sample1 != 11 || info.Sample2 != 13 || info.NumMetrics != 2 || info.Metrics[0].MetricId != uint32(ids[0]) || info.Metrics[1].MetricId != uint32(ids[1]) {
 			t.Fatalf("request = %+v", info)
 		}
-		info.Metrics[0].NvmlReturn, info.Metrics[1].Value = ErrNotSupported, 43.5
+		info.Metrics[0].NvmlReturn = ErrNotSupported
+		info.Metrics[1].NvmlReturn, info.Metrics[1].Value = Success, 43.5
 		return nil
 	})
-	if err != nil || len(got) != 2 || got[0].NvmlReturn != ErrNotSupported || got[1].Value != 43.5 {
+	if err != nil || len(got) != 2 || got[0].NvmlReturn != ErrNotSupported || got[1].NvmlReturn != Success || got[1].Value != 43.5 {
 		t.Fatalf("metrics = %+v, %v", got, err)
 	}
 	for _, ids := range [][]GpmMetricId{nil, make([]GpmMetricId, 334), {-1}, {0}} {
@@ -241,5 +242,45 @@ func TestGpuInstanceList(t *testing.T) {
 				t.Fatal("profile error lost")
 			}
 		})
+	}
+}
+
+func TestFieldValuesForPartialReply(t *testing.T) {
+	ids := []uint32{FieldDevNvswitchConnectedLinkCount, FieldDevNvlinkThroughputDataTx, FieldDevMemoryTemp}
+	got, err := fieldValuesFor(ids, func(n int32, first *FieldValue) error {
+		v := unsafe.Slice(first, n)
+		// Field 147 can remain untouched in a successful batch. Driver
+		// 620 also skips supported NVLink fields marked NOT_SUPPORTED.
+		if v[1].NvmlReturn != ErrNotSupported {
+			v[1].NvmlReturn = Success
+			v[1].ValueType = ValueTypeUnsignedLongLong
+		}
+		v[2].NvmlReturn = ErrNotSupported
+		return nil
+	})
+	if err != nil || len(got) != len(ids) {
+		t.Fatalf("FieldValuesFor: got %d values, %v", len(got), err)
+	}
+	for i, want := range []Result{ErrUnknown, Success, ErrNotSupported} {
+		if got[i].FieldId != ids[i] || got[i].NvmlReturn != want || got[i].Value.Uint64() != 0 {
+			t.Errorf("field %d = %+v, want status %v and zero payload", ids[i], got[i], want)
+		}
+	}
+}
+
+func TestGpmMetricsPartialReply(t *testing.T) {
+	ids := []GpmMetricId{GpmMetricSmUtil, GpmMetricSmOccupancy, GpmMetricDramBwUtil}
+	got, err := gpmMetrics(1, 2, ids, func(p *GpmMetricsGetParams) error {
+		p.Metrics[1].NvmlReturn = Success
+		p.Metrics[2].NvmlReturn = ErrNoPermission
+		return nil
+	})
+	if err != nil || len(got) != len(ids) {
+		t.Fatalf("GpmMetrics: got %d metrics, %v", len(got), err)
+	}
+	for i, want := range []Result{ErrUnknown, Success, ErrNoPermission} {
+		if got[i].MetricId != uint32(ids[i]) || got[i].NvmlReturn != want || got[i].Value != 0 {
+			t.Errorf("metric %d = %+v, want status %v and zero payload", ids[i], got[i], want)
+		}
 	}
 }

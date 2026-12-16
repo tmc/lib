@@ -27,6 +27,7 @@ func TestNVLinkAndC2CFields(t *testing.T) {
 		for i := range fields {
 			v := &fields[i]
 			seen[[2]uint32{v.FieldId, v.ScopeId}]++
+			v.NvmlReturn = nvml.Success
 			v.ValueType = nvml.ValueTypeUnsignedLongLong
 			v.Value.Data[0] = math.MaxUint64
 			if v.FieldId == nvml.FieldDevNvlinkCountFecHistory15 {
@@ -57,6 +58,47 @@ func TestNVLinkAndC2CFields(t *testing.T) {
 	} {
 		if got := seen[[2]uint32{pair.id, pair.scope}]; got != pair.calls {
 			t.Fatalf("field %d/%d called %d times, want %d", pair.id, pair.scope, got, pair.calls)
+		}
+	}
+}
+
+func TestFieldSamplerPartialReply(t *testing.T) {
+	var f fieldSampler
+	f.add(nvml.FieldDevNvlinkThroughputDataTx, math.MaxUint32, "tx", "KiB")
+	f.add(nvml.FieldDevNvswitchConnectedLinkCount, 0, "switch", "links")
+	caps := make(CapabilitySet)
+	for i, tc := range []struct {
+		answer bool
+		value  uint64
+	}{
+		{true, 59}, {false, 0}, {true, 0},
+	} {
+		mock := fieldMock(func(fields []nvml.FieldValue) error {
+			if i == 0 {
+				fields[1].NvmlReturn = nvml.ErrNotSupported
+			}
+			v := &fields[0]
+			if v.ScopeId != math.MaxUint32 || v.FieldId != nvml.FieldDevNvlinkThroughputDataTx || v.Value.Uint64() != 0 {
+				t.Fatalf("query %d: stale payload or wrong field: %+v", i, v)
+			}
+			if tc.answer && v.NvmlReturn != nvml.ErrNotSupported {
+				v.NvmlReturn = nvml.Success
+				v.ValueType = nvml.ValueTypeUnsignedLongLong
+				v.Value.Data[0] = tc.value
+			}
+			return nil
+		})
+		got := f.sample(mock, nil, caps)
+		if len(got) == 0 || len(f.specs) != 1 || caps["switch"] != ReasonUnsupported {
+			t.Fatalf("query %d: readings %v, pending %v, caps %v", i, got, f.specs, caps)
+		}
+		r := got[0]
+		if tc.answer {
+			if r.Evidence != EvidenceMeasured || !r.IsInt || r.IntValue != tc.value || caps["tx"] != "available" {
+				t.Errorf("query %d: got %+v, want measured %d", i, r, tc.value)
+			}
+		} else if r.Evidence != EvidenceUnavailable || r.IsInt || r.UnavailableReason != ReasonQueryFailure || caps["tx"] != ReasonQueryFailure {
+			t.Errorf("query %d: unanswered field reported as %+v", i, r)
 		}
 	}
 }
