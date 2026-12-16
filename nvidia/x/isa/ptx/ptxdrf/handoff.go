@@ -518,7 +518,6 @@ type instCFG struct {
 	origins    []map[string]regOrigin // register origins at entry to each instruction
 	lanePreds  map[string]bool        // predicate registers derived from %tid/%laneid/elect
 	singleLane []bool                 // true if instruction runs only on a subset of lanes
-	params     map[string]bool        // declared kernel parameter names
 }
 
 func buildInstCFG(f *ptxast.Func) *instCFG {
@@ -526,14 +525,7 @@ func buildInstCFG(f *ptxast.Func) *instCFG {
 	ic := &instCFG{
 		f:         f,
 		lanePreds: make(map[string]bool),
-		params:    make(map[string]bool),
 	}
-	for _, p := range f.Params {
-		for _, d := range p.Declared {
-			ic.params[d.Name] = true
-		}
-	}
-
 	first := make([]int, len(g.Blocks))
 	for bi, b := range g.Blocks {
 		first[bi] = len(ic.ins)
