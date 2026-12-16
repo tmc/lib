@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,7 +20,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const parityBisectUsage = "usage: cudaprof parity-bisect -base-graph FILE -target-graph FILE [-rank-pattern RE] [-abs-tol N] [-rel-tol N] [-repro-out DIR] [-json] BASE TARGET"
+const (
+	parityBisectUsage = "usage: cudaprof parity-bisect -base-graph FILE -target-graph FILE [-target-repeat FILE]... [-rank-pattern RE] [-abs-tol N] [-rel-tol N] [-repro-out DIR] [-json] BASE TARGET"
+	reproOnlyHeader   = "// REPRO_ONLY — microscope, not PARITY_QUALIFIED\n"
+)
 
 type parityRankResult struct {
 	Rank       string                   `json:"rank"`
@@ -46,6 +51,14 @@ func runParityBisect(args []string, w io.Writer) error {
 	asJSON := fs.Bool("json", false, "write the per-rank report as JSON")
 	absTol := fs.Float64("abs-tol", 0, "absolute tolerance with typed snapshots")
 	relTol := fs.Float64("rel-tol", 0, "relative tolerance with typed snapshots")
+	var targetRepeats []string
+	fs.Func("target-repeat", "additional target eager capture for K>=2 repeatability-first check (repeatable)", func(v string) error {
+		if v = strings.TrimSpace(v); v == "" {
+			return errors.New("empty -target-repeat path")
+		}
+		targetRepeats = append(targetRepeats, v)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -76,6 +89,20 @@ func runParityBisect(args []string, w io.Writer) error {
 			return fmt.Errorf("capture %s has a different rank inventory", p)
 		}
 	}
+	repeatCaptures := make([]map[string]*cudaprof.Capture, len(targetRepeats))
+	for i, p := range targetRepeats {
+		cap, err := readCapturePathLimits(p, limits)
+		if err != nil {
+			return err
+		}
+		repeatCaptures[i], err = parityRanks(cap, pattern)
+		if err != nil {
+			return fmt.Errorf("rank capture %s: %w", p, err)
+		}
+		if !slices.Equal(slices.Sorted(maps.Keys(captures[0])), slices.Sorted(maps.Keys(repeatCaptures[i]))) {
+			return fmt.Errorf("capture %s has a different rank inventory", p)
+		}
+	}
 	var results []parityRankResult
 	first := -1
 	for _, rank := range slices.Sorted(maps.Keys(captures[0])) {
@@ -85,6 +112,22 @@ func runParityBisect(args []string, w io.Writer) error {
 			boundaries[i], err = verifiedParityBoundaries(eager, graph, rank)
 			if err != nil {
 				return fmt.Errorf("rank %s arm %d: %w", rank, i+1, err)
+			}
+		}
+		for i, repCap := range repeatCaptures {
+			trialN, err := verifiedParityBoundaries(repCap[rank], captures[3][rank], rank)
+			if err != nil {
+				return fmt.Errorf("rank %s repeat trial %d: %w", rank, i+2, err)
+			}
+			d, err := eval.CompareKernelBoundaries(boundaries[1], trialN, 0, 0)
+			if err != nil {
+				return fmt.Errorf("rank %s repeat trial %d: %w", rank, i+2, err)
+			}
+			if d != nil {
+				return &exitCodeError{
+					Code: 3,
+					Err:  fmt.Errorf("NONDETERMINISTIC: rank %s launch_idx %d %s differed between trial 1 and trial %d", rank, d.LaunchIndex, d.Kernel, i+2),
+				}
 			}
 		}
 		d, err := eval.CompareKernelBoundaries(boundaries[0], boundaries[1], *absTol, *relTol)
@@ -129,6 +172,9 @@ func runParityBisect(args []string, w io.Writer) error {
 		}
 		cfg.Source.Rank = r.Rank
 		if _, err := writeReproKernelHarness(*reproOut, cfg, image); err != nil {
+			return err
+		}
+		if err := writeParityReproGoTest(*reproOut, cfg, r.Rank, index); err != nil {
 			return err
 		}
 	}
@@ -275,4 +321,10 @@ func verifiedParityBoundaries(eager, graph *cudaprof.Capture, rank string) ([]ev
 		return nil, errors.New("boundary receipt has no described output buffers")
 	}
 	return data.Launches, nil
+}
+
+func writeParityReproGoTest(outDir string, cfg *ReproKernelConfig, rank string, launchIdx int) error {
+	msg := fmt.Sprintf("REPRO_ONLY microscope for rank=%s launch_idx=%d kernel=%s; inspect launch_config.json", rank, launchIdx, cfg.Kernel)
+	src := fmt.Sprintf("%spackage repro\n\nimport \"testing\"\n\nfunc TestReproMicroscope(t *testing.T) {\n\tt.Skip(%q)\n}\n", reproOnlyHeader, msg)
+	return os.WriteFile(filepath.Join(outDir, "repro_test.go"), []byte(src), 0o644)
 }

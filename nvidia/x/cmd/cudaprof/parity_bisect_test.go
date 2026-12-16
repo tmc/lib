@@ -97,6 +97,40 @@ func TestParityBisectTP4(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "eager and graph launch provenance differs") || out.Len() != 0 {
 		t.Fatalf("bisect mismatch error = %v, output %s", err, out.String())
 	}
+
+	// K>=2 repeatability-first guard: trial1 != trial2 aborts with NONDETERMINISTIC.
+	out.Reset()
+	err = runParityBisect([]string{"-base-graph", graph, "-target-graph", graph, "-target-repeat", base, base, target}, &out)
+	code = nil
+	if !errors.As(err, &code) || code.Code != 3 || !strings.Contains(err.Error(), "NONDETERMINISTIC") || out.Len() != 0 {
+		t.Fatalf("nondeterministic repeat error = %v, output %s", err, out.String())
+	}
+
+	// K>=2 repeatable target (trial1 == trial2) proceeds to bisect against base.
+	out.Reset()
+	err = runParityBisect([]string{"-base-graph", graph, "-target-graph", graph, "-target-repeat", target, base, target}, &out)
+	code = nil
+	if !errors.As(err, &code) || code.Code != 2 || !strings.Contains(err.Error(), "rank3 launch_idx 1") {
+		t.Fatalf("repeatable bisect error = %v, output %s", err, out.String())
+	}
+}
+
+func TestParityBisectReproOnlyTag(t *testing.T) {
+	reproDir := t.TempDir()
+	cfg := &ReproKernelConfig{Kernel: "kernel_1"}
+	if err := writeParityReproGoTest(reproDir, cfg, "rank3", 1); err != nil {
+		t.Fatalf("writeParityReproGoTest: %v", err)
+	}
+	reproTest, err := os.ReadFile(filepath.Join(reproDir, "repro_test.go"))
+	if err != nil {
+		t.Fatalf("read emitted repro_test.go: %v", err)
+	}
+	if !strings.HasPrefix(string(reproTest), "// REPRO_ONLY — microscope, not PARITY_QUALIFIED\n") {
+		t.Fatalf("repro_test.go missing REPRO_ONLY header:\n%s", string(reproTest))
+	}
+	if !strings.Contains(string(reproTest), "rank=rank3 launch_idx=1 kernel=kernel_1") {
+		t.Fatalf("repro_test.go missing launch metadata:\n%s", string(reproTest))
+	}
 }
 
 func TestParityCaptureRequestsEagerWorkloadReceipts(t *testing.T) {
