@@ -99,8 +99,9 @@
 //     by the issuing thread after the wait that happens before the
 //     write.
 //  6. Proxies: a generic-proxy access followed by a conflicting
-//     async-proxy access needs a fence.proxy.async by the thread of the
-//     generic access, after it, that happens before the async access.
+//     async-proxy access needs a fence.proxy.async on a happens-before
+//     path from the one to the other: by any thread, after the generic
+//     access and before the async access.
 //     This covers a generic read before an async-proxy write, such as a
 //     consumer reading a ring stage before arriving on the barrier that
 //     lets the stage be refilled. An async-proxy write followed by a
@@ -229,15 +230,18 @@
 //     store_read_wait_sibling_overwrite, store_read_wait_fence_overwrite,
 //     store_fence_before_read_wait_overwrite, store_full_wait_overwrite;
 //     TestCheck/store_tile, store_tile_fence_after_wait.
-//   - Rule 6, a generic write before an async access needs the writer's
-//     fence.proxy.async (8.6). Stricter: PTX lets a proxy fence anywhere
-//     on the causality path compose. Holds.
-//     TestCheck/store_tile_no_fence; litmus
-//     warp_restore_lane0_bulk_store_no_proxy_fence.
-//   - Rule 6, a generic read before an async write needs the reader's
-//     fence.proxy.async (8.6). Stricter in the same way. Fixed: it needed
-//     only happens-before. TestCheckOrdering/ring_reader_unfenced,
-//     TestCheck/ring_unroll3; litmus ring_reader_unfenced_arrive_refill.
+//   - Rule 6, a generic access before a conflicting async access needs
+//     a fence.proxy.async on the happens-before path between them, by
+//     any thread: a proxy fence's effect composes with the other
+//     synchronization (8.6, 9.7.15.4). Equal. Fixed twice: it needed
+//     only happens-before, then it needed the generic access's own
+//     thread to fence, which was stricter. TestCheck/store_tile_no_fence,
+//     TestCheckOrdering/ring_reader_unfenced, TestCheck/ring_unroll3;
+//     litmus warp_restore_lane0_bulk_store_no_proxy_fence,
+//     ring_reader_unfenced_arrive_refill,
+//     ring_issuer_proxy_fence_after_bar_sync (proved; race before),
+//     ring_issuer_proxy_fence_before_bar_sync,
+//     ring_reader_proxy_fence_before_read.
 //   - Rule 6, fence.proxy.async.global orders global memory only
 //     (9.7.15.4): it is no proxy fence for shared memory. Equal. Fixed:
 //     any fence.proxy.async counted. Litmus

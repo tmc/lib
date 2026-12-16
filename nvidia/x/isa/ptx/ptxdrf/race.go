@@ -219,7 +219,7 @@ func (o *order) fences() map[int][]int {
 
 // fenceMissing checks the proxy rule for a happens-before ordered pair:
 // a generic-proxy access followed by a conflicting async-proxy access
-// needs a proxy fence by the generic access's thread, after the access
+// needs a proxy fence by any thread, after the access
 // and ordered before the async access. An async access followed by a
 // generic one needs none when a full completion orders them, since a
 // completion carries an implicit proxy fence; a bulk copy's source read
@@ -232,18 +232,33 @@ func (o *order) fenceMissing(a, b *rec, fences map[int][]int) string {
 	if a.async || !b.async {
 		return ""
 	}
+	// The fence may be any thread's, on a happens-before path from a to
+	// b: a proxy fence's effect composes with the other synchronization
+	// (PTX 9.7.15.4).
 	c := o.clockAt(b)
-	for _, d := range fences[a.thr] {
-		if d > o.ev[a.ev].depth && c[a.thr] >= int32(d) {
-			return ""
+	ad := int32(o.ev[a.ev].depth)
+	for i := range o.ev {
+		f := &o.ev[i]
+		if f.kind != evFence || !o.alive[i] || f.maybe {
+			continue
+		}
+		var fc clock
+		if f.prev >= 0 {
+			fc = o.clockOf(f.prev)
+		}
+		for _, t := range f.members {
+			after := t == a.thr && f.depth > o.ev[a.ev].depth || t != a.thr && fc != nil && fc[a.thr] >= ad
+			if after && c != nil && c[t] >= int32(f.depth) {
+				return ""
+			}
 		}
 	}
 	what := "read"
 	if a.write {
 		what = "write"
 	}
-	return fmt.Sprintf("no fence.proxy.async by %s after its %s at line %d that happens before the async-proxy access at line %d (%s)",
-		o.who(a), what, o.ev[a.ev].line, o.ev[b.ev].line, o.who(b))
+	return fmt.Sprintf("no fence.proxy.async on a happens-before path from the %s at line %d (%s) to the async-proxy access at line %d (%s)",
+		what, o.ev[a.ev].line, o.who(a), o.ev[b.ev].line, o.who(b))
 }
 
 func (o *order) who(r *rec) string {

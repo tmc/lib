@@ -197,6 +197,41 @@ $T32:
 		want: Proved,
 	},
 	{
+		name:   "ring_issuer_proxy_fence_after_bar_sync",
+		file:   "proxies/ring-issuer-proxy-fence-after-bar-sync-holds-other-warp-reads.litmus",
+		expect: "expect forbidden, program clean",
+		src:    litmusIssuerFence("\tbarrier.sync 1, 64;\n\tfence.proxy.async.shared::cta;\n", "\tbarrier.sync 1, 64;\n"),
+		want:   Proved,
+	},
+	{
+		// Our negative: the issuer fences before the barrier that
+		// orders the read, so no fence is on the path from the read.
+		name:   "ring_issuer_proxy_fence_before_bar_sync",
+		file:   "proxies/ring-issuer-proxy-fence-after-bar-sync-holds-other-warp-reads.litmus (negative)",
+		expect: "negative, not a Lachesis file",
+		src:    litmusIssuerFence("\tfence.proxy.async.shared::cta;\n\tbarrier.sync 1, 64;\n", "\tbarrier.sync 1, 64;\n"),
+		want:   Racy,
+		race:   [2]string{"ld.shared.u32 %r1, [tile];", "cp.async.bulk.shared::cluster"},
+	},
+	{
+		// Our control: the reader's own fence after its read.
+		name:   "ring_reader_proxy_fence_after_read",
+		file:   "proxies/ring-issuer-proxy-fence-after-bar-sync-holds-other-warp-reads.litmus (control)",
+		expect: "control, not a Lachesis file",
+		src:    litmusIssuerFence("\tbarrier.sync 1, 64;\n", "\tfence.proxy.async.shared::cta;\n\tbarrier.sync 1, 64;\n"),
+		want:   Proved,
+	},
+	{
+		// Our negative: the reader's warp fences, but before its read.
+		name:   "ring_reader_proxy_fence_before_read",
+		file:   "proxies/ring-issuer-proxy-fence-after-bar-sync-holds-other-warp-reads.litmus (negative)",
+		expect: "negative, not a Lachesis file",
+		src: strings.Replace(litmusIssuerFence("\tbarrier.sync 1, 64;\n", "\tbarrier.sync 1, 64;\n"),
+			"\tld.shared.u32 %r1, [tile];", "\tfence.proxy.async.shared::cta;\n\tld.shared.u32 %r1, [tile];", 1),
+		want: Racy,
+		race: [2]string{"ld.shared.u32 %r1, [tile];", "cp.async.bulk.shared::cluster"},
+	},
+	{
 		name:   "warp_restore_lane0_bulk_store_no_proxy_fence",
 		file:   "async/warp-restore-then-lane-0-bulk-store-no-proxy-fence.litmus",
 		expect: "expect bad",
@@ -655,4 +690,28 @@ func TestLachesisLitmus(t *testing.T) {
 			t.Errorf("no race between %q and %q in %+v", tt.race[0], tt.race[1], r.Races)
 		})
 	}
+}
+
+// litmusIssuerFence is proxies/ring-issuer-proxy-fence-after-bar-sync-
+// holds-other-warp-reads: warp 1 reads the primed tile, then the two
+// warps meet at barrier 1 and warp 0 refills the tile with a bulk copy.
+// issuer and reader are the code at barrier 1 for each warp.
+func litmusIssuerFence(issuer, reader string) string {
+	return litmusKernel(64, `	.shared .align 8 .b64 full;
+	.shared .align 16 .b8 tile[16];`, roles(0, 32)+`
+$T0:
+	st.shared.u32 [tile], 3;
+	fence.proxy.async.shared::cta;
+	mbarrier.init.shared::cta.b64 [full], 1;
+	barrier.sync 0, 64;
+`+issuer+`	mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+	cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [%rd1], 16, [full];
+$LF:
+	mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+	@!%p1 bra $LF;
+	ret;
+$T32:
+	barrier.sync 0, 64;
+	ld.shared.u32 %r1, [tile];
+`+reader+`	ret;`)
 }
