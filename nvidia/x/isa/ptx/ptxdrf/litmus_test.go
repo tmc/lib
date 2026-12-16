@@ -149,9 +149,8 @@ $T32:
 		file:   "async/tensor-store-own-shared-write-no-proxy-fence-races.litmus",
 		expect: "expect bad",
 		src:    litmusTensorStore(""),
-		want:   Unknown,
-		gap: "a tensor copy's extent is unknown, so ptxdrf reports the unfenced pair " +
-			"as unknown (may overlap) rather than as a race",
+		want:   Racy,
+		race:   [2]string{"st.shared.v4.u32 [stage]", "cp.async.bulk.tensor.1d.global"},
 	},
 	{
 		// Our control: the proxy fence the bad test lacks.

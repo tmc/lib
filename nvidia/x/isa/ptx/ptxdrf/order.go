@@ -299,6 +299,13 @@ func (o *order) assign(seq []int) {
 							phase = lp
 						}
 						add(ob, u, 0, 0, phase)
+						// With the transaction count unknown, the
+						// phase completes on its arrivals, which
+						// may all have come before this copy.
+						if phase == len(ob.phases)-1 && ob.partial && pd.arr >= ob.count && ob.count > 0 {
+							*pd = pend{}
+							ob.partial = false
+						}
 						continue
 					}
 					pd.tx -= e.tx

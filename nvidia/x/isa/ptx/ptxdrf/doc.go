@@ -83,8 +83,11 @@
 //     copy's writes, which happen before its complete_tx on the named
 //     mbarrier. A wait that observes the complete_tx is ordered after the
 //     copy's writes only, not after what the issuing thread did before
-//     the issue. A tensor copy's extent is unknown; its transaction bytes
-//     are assumed to match the expect_tx of the issuing thread.
+//     the issue. A tensor copy's extent is its box in the tensor map,
+//     which the PTX does not hold: the copy surely writes its first
+//     byte, and a pair beyond it is unknown. Its transaction bytes are
+//     assumed to match the expect_tx of the issuing thread, so its
+//     phase completes on its arrivals.
 //  5. cp.async.bulk from shared memory (bulk_group): the copy's reads
 //     happen before the issuing thread's cp.async.bulk.wait_group that
 //     completes its group. A full wait_group carries a completion's
@@ -196,7 +199,16 @@
 //     Equal. Fixed: it carried the issuer's clock.
 //     TestCheckOrdering/carry_store_after_arrive.
 //   - Rule 4, a tensor copy's bytes equal the issuer's expect_tx. An
-//     assumption; open. No test.
+//     assumption; open. Fixed: with the bytes unknown, a phase whose
+//     arrivals all came before the copy never completed, so every
+//     wait on a tensor copy blocked and the waiter's later accesses
+//     were silently dropped. TestCheckOrdering/carry_tensor,
+//     carry_tensor_store_after_arrive.
+//   - Rule 4, a tensor copy's extent (its tensor-map box) is unknown
+//     beyond its first byte: unknown, with that reason. Fixed: a pair
+//     at the first byte was unknown too. TestCheckOrdering/
+//     carry_tensor_no_wait_first_byte, carry_tensor_no_wait_later_byte;
+//     litmus tensor_store_own_shared_write_no_proxy_fence (now race).
 //   - Rule 5, a bulk store's reads complete at the issuer's wait_group
 //     (9.7.10.28.6.2); after wait_group.read a generic write to the
 //     source needs the issuer's fence.proxy.async (9.7.10.28.1.2, 8.6).

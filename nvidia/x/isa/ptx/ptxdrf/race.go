@@ -79,6 +79,9 @@ func (o *order) races() (races []Race, pairs int) {
 			if !unknownPairs[k] {
 				unknownPairs[k] = true
 				reason := "may overlap"
+				if o.tensorCopy(a) || o.tensorCopy(b) {
+					reason = "may overlap: a tensor copy's extent is its box in the tensor map, which the PTX does not hold"
+				}
 				if p.memSync {
 					reason = "the kernel synchronizes through memory, which is not modeled"
 				}
@@ -122,7 +125,10 @@ func (o *order) races() (races []Race, pairs int) {
 				if recs[y].lo >= recs[x].hi {
 					break
 				}
-				sure := recs[x].hi != math.MaxInt64 && recs[y].hi != math.MaxInt64
+				// An access of unknown extent surely covers its
+				// first byte, the lowest of the pair.
+				sure := recs[x].hi != math.MaxInt64 && recs[y].hi != math.MaxInt64 ||
+					recs[x].lo == recs[y].lo
 				check(&recs[x], &recs[y], sure)
 			}
 		}
@@ -336,4 +342,10 @@ func (o *order) completions(a *rec) []int {
 		}
 	}
 	return ws
+}
+
+// tensorCopy reports whether r is a tensor copy's access of unknown
+// extent.
+func (o *order) tensorCopy(r *rec) bool {
+	return r.async && r.hi == math.MaxInt64 && o.p.ins[o.ev[r.ev].pc].HasMod("tensor")
 }

@@ -1,6 +1,7 @@
 package ptxdrf
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -143,6 +144,7 @@ func TestCheckOrdering(t *testing.T) {
 		old, new string // an edit to src, if old is set
 		want     Verdict
 		race     [2]string // substrings of the two racing lines, in either order
+		unknown  string    // for Unknown: a substring of some note
 	}{
 		{name: "publish", src: orderingPublish, want: Proved},
 		{name: "publish_no_wait", src: orderingPublish,
@@ -287,6 +289,23 @@ func TestCheckOrdering(t *testing.T) {
 			old:  "\tmbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;\n",
 			new:  "\tmbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 %rd0, [full], 16;\n\tfence.release.cta;\n",
 			want: Unknown},
+		// A tensor copy's box is in the tensor map, which the PTX does
+		// not hold, so its extent is unknown; it surely writes its first
+		// byte. The reader skips the wait.
+		{name: "carry_tensor_no_wait_first_byte", src: carryTensor(orderingCarry),
+			old: "\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n", new: "",
+			want: Racy, race: [2]string{"cp.async.bulk.tensor", "ld.shared.u32 %r3, [tile]"}},
+		{name: "carry_tensor_no_wait_later_byte", src: carryTensor(orderingCarry),
+			old:  "\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n\tld.shared.u32 %r2, [x];\n\tld.shared.u32 %r3, [tile];",
+			new:  "\tld.shared.u32 %r3, [tile+8];",
+			want: Unknown, unknown: "tensor map"},
+		{name: "carry_tensor", src: carryTensor(orderingCarry), want: Proved},
+		// The wait completes on its arrivals although the copy's
+		// transaction bytes are unknown, so the reader's accesses after
+		// it are checked.
+		{name: "carry_tensor_store_after_arrive", src: carryTensor(orderingCarry),
+			old: "\tbra.uni $L_done;\n$L_reader:", new: "\tst.shared.u32 [x], 2;\n\tbra.uni $L_done;\n$L_reader:",
+			want: Racy, race: [2]string{"st.shared.u32 [x], 2", "ld.shared.u32 %r2, [x]"}},
 		{name: "carry_no_wait", src: orderingCarry,
 			old: "mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;", new: "",
 			want: Racy, race: [2]string{"cp.async.bulk", "ld.shared.u32 %r3, [tile]"}},
@@ -334,6 +353,12 @@ func TestCheckOrdering(t *testing.T) {
 				}
 			}
 			checkOrdering(t, src, Options{Solver: solver(t)}, tt.want, tt.race)
+			if tt.unknown != "" {
+				rs, _ := Check([]byte(src), Options{Solver: solver(t)})
+				if !slices.ContainsFunc(rs[0].Unknown, func(n Note) bool { return strings.Contains(n.Reason, tt.unknown) }) {
+					t.Errorf("no unknown note %q in %v", tt.unknown, rs[0].Unknown)
+				}
+			}
 		})
 	}
 }
@@ -382,4 +407,11 @@ func lineOf(t *testing.T, src, s string) int {
 		t.Fatalf("%q not found", s)
 	}
 	return n
+}
+
+// carryTensor makes the carry kernel's bulk copy a 1-D tensor copy.
+func carryTensor(src string) string {
+	return strings.Replace(src,
+		"cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [tile], [%rd5], 16, [full];",
+		"cp.async.bulk.tensor.1d.shared::cta.global.mbarrier::complete_tx::bytes [tile], [%rd5, {%r1}], [full];", 1)
 }
