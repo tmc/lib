@@ -26,7 +26,7 @@ collectives/bar-sync-two-phases-then-hang-bad.litmus	vacuous	scope: no conflicti
 collectives/bar-sync-two-phases-then-race-before-hang-bad.litmus	race	
 collectives/bar-sync-two-phases-then-undefined-bad.litmus	vacuous	scope: no conflicting shared-memory pair
 collectives/bar-warp-sync-after-load-at-loaded-index-clean.litmus	vacuous	
-collectives/bar-warp-sync-mask-3-against-mask-7-same-live-lanes-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-warp-sync-mask-3-against-mask-7-same-live-lanes-hangs.litmus	race	
 collectives/bar-warp-sync-other-lane-store-seen.litmus	proved	
 collectives/bar-warp-sync-read-before-barrier-other-lane-store-races.litmus	race	
 collectives/exited-thread-store-not-ordered-by-bar-sync.litmus	vacuous	scope: no conflicting shared-memory pair

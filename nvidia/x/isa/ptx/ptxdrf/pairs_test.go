@@ -191,3 +191,104 @@ func waitGroup(wait string) string {
 	st.shared.u32 [tile], 2;
 `
 }
+
+// warpSync: lanes 0 to last run bar.warp.sync with mask; lane 0 stores
+// x before it and lane 1, if it runs, loads x after it.
+func warpSync(mask, last string) string {
+	return strings.Replace(twoThreads("", ""), "\tsetp.ne.u32 %p1, %r1, 0;\n", `	setp.gt.u32 %p6, %r1, `+last+`;
+	@%p6 bra $L_skip;
+	setp.ne.u32 %p7, %r1, 0;
+	@!%p7 st.shared.u32 [x], 1;
+	bar.warp.sync `+mask+`;
+	setp.ne.u32 %p7, %r1, 1;
+	@!%p7 ld.shared.u32 %r5, [x];
+$L_skip:
+	setp.ne.u32 %p1, %r1, 0;
+`, 1)
+}
+
+// loopProducer: thread 0 stores x and arrives on full eight times;
+// thread 32 runs WAIT.
+const loopProducer = orderingHead + `
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_noinit;
+	mbarrier.init.shared::cta.b64 [full], 1;
+$L_noinit:
+	bar.sync 0;
+	@%p1 bra $L_reader;
+	mov.u32 %r7, 0;
+$L_loop:
+	st.shared.u32 [x], %r7;
+	mbarrier.arrive.shared::cta.b64 %rd0, [full];
+	add.u32 %r7, %r7, 1;
+	setp.lt.u32 %p2, %r7, 8;
+	@%p2 bra $L_loop;
+	bra.uni $L_done;
+$L_reader:
+	setp.ne.u32 %p4, %r1, 32;
+	@%p4 bra $L_done;
+WAIT
+$L_done:
+	ret;
+}
+`
+
+// TestCheckBarrierDeadlock checks barriers and waits that never
+// complete. When every thread finishes its path in the unit, they are
+// deadlock faults; when the unit truncates a thread, a later iteration
+// may complete them, and they are not.
+func TestCheckBarrierDeadlock(t *testing.T) {
+	// Thread 32 waits for phases 0 and 1, then for phase 2.
+	const waits = "$L_wf0:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p5, [full], 0;\n\t@!%p5 bra $L_wf0;\n" +
+		"$L_wf1:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p5, [full], 1;\n\t@!%p5 bra $L_wf1;\n"
+	const waitP2 = waits + "$L_wf:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n\tld.shared.u32 %r2, [x];"
+	const oneshotP2 = waits + "\tmbarrier.test_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@%p3 ld.shared.u32 %r2, [x];"
+	tests := []struct {
+		name    string
+		src     string
+		unroll  int
+		want    Verdict
+		fault   string // a substring of some fault
+		unknown string // a substring of some note
+	}{
+		{name: "warp_sync", src: warpSync("0x3", "1"), want: Proved},
+		// Lane 1 is in the mask but never arrives (PTX 9.7.15.2).
+		{name: "warp_sync_lane_missing", src: warpSync("0x3", "0"), want: Racy, fault: "deadlock: bar.warp.sync"},
+		// Of 96 threads, barrier 1 expects 64; only warp 0 arrives.
+		{name: "named_barrier_short", src: strings.Replace(namedBarrier, "setp.ge.u32 %p6, %r1, 64;", "setp.ge.u32 %p6, %r1, 32;", 1),
+			want: Racy, fault: "deadlock: barrier 1"},
+		// Threads 0 and 32 arrive for warps 0 and 1: complete if PTX
+		// counts warps, so no fault.
+		{name: "named_barrier_two_lanes", src: strings.Replace(namedBarrier, "setp.ge.u32 %p6, %r1, 64;", "setp.ne.u32 %p6, %r1, 0;\n\tsetp.ne.u32 %p7, %r1, 32;\n\tand.pred %p6, %p6, %p7;", 1),
+			want: Vacuous},
+		// Thread 0 arrives eight times, so phase 2 completes. With
+		// unroll 1 the unit truncates thread 0 after two arrivals:
+		// phase 2 does not complete in the unit, which is no
+		// deadlock.
+		{name: "loop_wait", src: strings.Replace(loopProducer, "WAIT", waitP2, 1), unroll: 3, want: Racy},
+		{name: "loop_wait_truncated", src: strings.Replace(loopProducer, "WAIT", waitP2, 1), unroll: 1, want: Vacuous},
+		{name: "loop_oneshot_truncated", src: strings.Replace(loopProducer, "WAIT", oneshotP2, 1), unroll: 1,
+			want: Unknown, unknown: "one-shot wait assumed true observes a phase the unit does not complete"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rs, err := Check([]byte(tt.src), Options{Solver: solver(t), Unroll: tt.unroll})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := rs[0]
+			if r.Verdict != tt.want {
+				t.Fatalf("verdict %v, want %v; races %+v; faults %v; unknown %v", r.Verdict, tt.want, r.Races, r.Faults, r.Unknown)
+			}
+			if tt.fault == "" && len(r.Faults) > 0 {
+				t.Errorf("faults %v, want none", r.Faults)
+			}
+			if tt.fault != "" && !slices.ContainsFunc(r.Faults, func(n Note) bool { return strings.Contains(n.Reason, tt.fault) }) {
+				t.Errorf("no fault %q in %v", tt.fault, r.Faults)
+			}
+			if tt.unknown != "" && !slices.ContainsFunc(r.Unknown, func(n Note) bool { return strings.Contains(n.Reason, tt.unknown) }) {
+				t.Errorf("no unknown note %q in %v", tt.unknown, r.Unknown)
+			}
+		})
+	}
+}

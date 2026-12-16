@@ -126,7 +126,7 @@ func (o *order) computeAlive() {
 		for i := range o.ev {
 			e := &o.ev[i]
 			a := e.prev < 0 || o.alive[e.prev]
-			if a && e.kind == evBar && !o.instComplete(instKey(e)) {
+			if a && (e.kind == evBar || e.kind == evWarpSync) && !o.instComplete(instKey(e)) {
 				a = false
 			}
 			if a && e.kind == evWait && o.unres != nil && o.unres[i] {
@@ -160,7 +160,9 @@ func (o *order) instComplete(k string) bool {
 		return false
 	}
 	if strings.HasPrefix(k, "warp:") {
-		return int64(len(arrived)) == count
+		// Every lane of the mask arrives, with the same mask
+		// (PTX 9.7.15.2).
+		return o.warpMasks(k) == "" && len(arrived) == int(count) && o.maskArrived(k, arrived)
 	}
 	if count == int64(o.p.n) {
 		// A full barrier waits for every thread that has not exited.
@@ -172,6 +174,41 @@ func (o *order) instComplete(k string) bool {
 		return true
 	}
 	return int64(len(arrived)) >= count
+}
+
+// warpMasks returns the masks of a bar.warp.sync instance if its lanes
+// use different ones, or "".
+func (o *order) warpMasks(k string) string {
+	var masks []uint32
+	for _, i := range o.inst[k] {
+		if m := o.ev[i].mask; !slices.Contains(masks, m) {
+			masks = append(masks, m)
+		}
+	}
+	if len(masks) < 2 {
+		return ""
+	}
+	var b strings.Builder
+	for i, m := range masks {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "%#x", m)
+	}
+	return b.String()
+}
+
+// maskArrived reports whether every lane named by the mask of a
+// bar.warp.sync instance arrives.
+func (o *order) maskArrived(k string, arrived map[int]bool) bool {
+	e := &o.ev[o.inst[k][0]]
+	base := e.members[0] / 32 * 32
+	for l := range 32 {
+		if e.mask&(1<<l) != 0 && !arrived[base+l] {
+			return false
+		}
+	}
+	return true
 }
 
 // topo returns the alive events in an order consistent with program order,
@@ -192,7 +229,7 @@ func (o *order) topo() []int {
 	}
 	done := make([]bool, len(o.ev))
 	cand := slices.Clone(roots)
-	var out []int
+	out := []int{} // not nil: nil reports a cycle
 	ready := func(i int) bool {
 		e := &o.ev[i]
 		switch e.kind {
@@ -715,12 +752,52 @@ func (o *order) released(i int) clock {
 	return nil
 }
 
-// checkDeadlock reports the waits that block forever: when every thread
-// ends its path in the unit, no later arrival can complete the phase a
-// blocked wait observes.
+// checkDeadlock reports the barriers and waits that block forever: when
+// every thread ends its path in the unit, no later arrival can complete
+// a barrier instance or the phase a blocked wait observes.
 func (o *order) checkDeadlock() {
 	if slices.Contains(o.trunc, true) || o.unres == nil {
 		return
+	}
+	seen := map[string]bool{}
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind != evBar && e.kind != evWarpSync || e.prev >= 0 && !o.alive[e.prev] {
+			continue
+		}
+		k := instKey(e)
+		if seen[k] || o.instComplete(k) {
+			continue
+		}
+		seen[k] = true
+		if e.kind == evWarpSync {
+			w := strings.TrimPrefix(e.key, "warp:")
+			if ms := o.warpMasks(k); ms != "" {
+				o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
+					"bar.warp.sync of warp %s (instance %d): lanes use different masks %s", w, e.occ+1, ms)})
+				continue
+			}
+			o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
+				"deadlock: bar.warp.sync of warp %s (instance %d, mask %#x) is never reached by every lane of its mask", w, e.occ+1, e.mask)})
+			continue
+		}
+		// PTX counts a barrier's arrivals per thread, but executes
+		// barriers per warp (9.7.15.1); report only an instance that
+		// cannot complete even if each arriving warp counts as 32.
+		warps := map[int]bool{}
+		for _, j := range o.inst[k] {
+			if f := &o.ev[j]; f.prev < 0 || o.alive[f.prev] {
+				for _, t := range f.members {
+					warps[t/32] = true
+				}
+			}
+		}
+		if int64(32*len(warps)) >= e.count {
+			continue
+		}
+		o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
+			"deadlock: barrier %s (instance %d, %d threads) is reached by %d warps",
+			strings.TrimPrefix(e.key, "bar:"), e.occ+1, e.count, len(warps))})
 	}
 	for i := range o.ev {
 		e := &o.ev[i]

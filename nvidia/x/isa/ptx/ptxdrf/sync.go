@@ -118,7 +118,7 @@ func (p *prog) warpSync(w *world, g *group, in *ptxast.Instr, run []int) error {
 	for _, wp := range order {
 		key := "warp:" + strconv.Itoa(wp)
 		w.emit(g, event{kind: evWarpSync, pc: g.pc, line: in.Line, members: warps[wp], key: key, occ: g.occ[key],
-			count: int64(popcount(uint32(mk)))})
+			count: int64(popcount(uint32(mk))), mask: uint32(mk)})
 		g.occ[key]++
 	}
 	return nil
