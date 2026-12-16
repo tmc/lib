@@ -311,9 +311,29 @@ $T32:
 	bar.sync 0;
 	mbarrier.arrive.shared::cta.b64 _, [mb];
 	ret;`),
-		want: Unknown,
-		gap: "the race is between mbarrier.inval and mbarrier.arrive, which ptxdrf does not check; " +
-			"it reports unknown because the one-shot test_wait is not a retry loop",
+		want: Proved,
+		gap: "disputed: the litmus follows the project rule that a one-shot test_wait orders nothing; " +
+			"PTX 9.7.15.16.19 makes an acquire test_wait that returns true an acquire pattern, so the " +
+			"arrive happens before the guarded inval, as Lachesis's own D-Q1 also certifies; ptxdrf follows PTX",
+	},
+	{
+		name:   "mbarrier_inval_after_oneshot_relaxed_test_wait",
+		file:   "open-faults/mbarrier-inval-after-oneshot-test-wait-races.litmus",
+		expect: "expect bad",
+		src: litmusKernel(64, `	.shared .align 8 .b64 mb;`, roles(0, 32)+`
+$T0:
+	mbarrier.init.shared::cta.b64 [mb], 1;
+	bar.sync 0;
+	mbarrier.test_wait.parity.relaxed.cta.shared::cta.b64 %p0, [mb], 0;
+	@%p0 mbarrier.inval.shared::cta.b64 [mb];
+	ret;
+$T32:
+	bar.sync 0;
+	mbarrier.arrive.shared::cta.b64 _, [mb];
+	ret;`),
+		want: Racy,
+		race: [2]string{"mbarrier.arrive.shared::cta.b64 _, [mb];", "@%p0 mbarrier.inval.shared::cta.b64 [mb];"},
+		gap:  "variant: a relaxed test_wait acquires nothing, so the inval races with the arrive under PTX too",
 	},
 	{
 		name:   "ring_reader_unfenced_arrive_refill",

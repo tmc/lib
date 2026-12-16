@@ -234,18 +234,44 @@ func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
 			return p.abort(g.pc, "wait parity unknown")
 		}
 		dst, ok := in.Args[0].(*ptxast.Reg)
-		if !ok || !p.retryLoop(g.pc, dst.Name) {
-			return p.abort(g.pc, "%s result is not used as a retry loop", op)
+		if !ok {
+			return p.abort(g.pc, "%s result is not a register", op)
 		}
 		par := make([]int64, p.n)
 		for _, t := range run {
 			par[t] = pv.c[t] & 1
 		}
-		w.emit(g, event{kind: evWait, pc: g.pc, line: in.Line, members: run, key: key, parity: par,
-			relaxed: in.HasMod("relaxed")})
+		ev := event{kind: evWait, pc: g.pc, line: in.Line, members: run, key: key, parity: par,
+			relaxed: in.HasMod("relaxed")}
+		if !p.retryLoop(g.pc, dst.Name) {
+			// A one-shot test: the world forks on its result. True
+			// observes the phase as a blocking wait does; false
+			// observes nothing.
+			if len(run) != 1 {
+				return p.abort(g.pc, "%s result is not used as a retry loop, in more than one thread", op)
+			}
+			k := "oneshot:" + strconv.Itoa(g.pc)
+			cond := k + "#" + strconv.Itoa(g.occ[k])
+			b, ok := w.assume[cond]
+			if !ok {
+				return &errFork{cond}
+			}
+			g.occ[k]++
+			if !b {
+				p.setPred(g, dst.Name, p.constPred(false), run, nil)
+				return nil
+			}
+			ev.oneshot = true
+		}
+		w.emit(g, ev)
 		p.setPred(g, dst.Name, p.constPred(true), run, nil)
 		return nil
 	case "inval":
+		key, ok := p.objKey(g, in.Args[0], run)
+		if !ok {
+			return p.abort(g.pc, "mbarrier object unknown")
+		}
+		w.emit(g, event{kind: evInval, pc: g.pc, line: in.Line, members: run, key: key})
 		return nil
 	}
 	return p.abort(g.pc, "mbarrier.%s is not modeled", op)

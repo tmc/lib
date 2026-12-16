@@ -204,6 +204,7 @@ const (
 	evWaitGroup        // cp.async.bulk.wait_group
 	evFence            // fence.proxy.async
 	evMemFence         // fence.sc, fence.acq_rel, fence.acquire, fence.release, membar
+	evInval            // mbarrier.inval
 )
 
 // An event is one step of a group in program order. All members of the
@@ -242,6 +243,9 @@ type event struct {
 	relaxed bool
 	// acquire and release give an evMemFence's semantics.
 	acquire, release bool
+	// oneshot marks the wait of a one-shot test assumed true: a phase
+	// that never completes makes the world infeasible, not a deadlock.
+	oneshot bool
 }
 
 type gstate uint8

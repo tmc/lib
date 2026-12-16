@@ -49,6 +49,9 @@ type order struct {
 	state []uint8 // 0 new, 1 visiting, 2 done
 	instC map[string]clock
 	notes []Note
+	// faults are definite mbarrier misuses: a deadlock, or an init of
+	// a valid object.
+	faults []Note
 }
 
 // An object is one mbarrier and its phases.
@@ -58,7 +61,9 @@ type object struct {
 	count   int64
 	txKnown bool
 	phases  [][]update
-	partial bool // the last phase is incomplete in the unit
+	partial bool  // the last phase is incomplete in the unit
+	invals  []int // inval events
+	reused  bool  // initialized again after an inval
 }
 
 // An update is one arrival or transaction completion on an mbarrier:
@@ -259,10 +264,20 @@ func (o *order) assign(seq []int) {
 		switch e.kind {
 		case evInit:
 			ob := get(e.key)
-			if ob.init >= 0 {
-				o.note(e.line, "mbarrier %s initialized twice", e.key)
+			switch {
+			case ob.init >= 0 && len(ob.invals) == 0:
+				// PTX 9.7.15.16.12: init on a valid mbarrier is
+				// undefined.
+				o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
+					"mbarrier %s initialized at line %d is initialized again with no mbarrier.inval between", e.key, o.ev[ob.init].line)})
+			case ob.init >= 0:
+				ob.reused = true
+				o.note(e.line, "mbarrier %s initialized again after its inval: reuse is not modeled", e.key)
 			}
 			ob.init, ob.count = i, e.count
+		case evInval:
+			ob := get(e.key)
+			ob.invals = append(ob.invals, i)
 		case evArrive, evCopy:
 			ob := get(e.key)
 			pd := pending[e.key]
@@ -580,6 +595,7 @@ func (o *order) checkObjects() {
 			}
 		}
 	}
+	o.checkDeadlock()
 	for i := range o.ev {
 		e := &o.ev[i]
 		if e.kind == evWait && o.alive[i] {
@@ -659,4 +675,98 @@ func (o *order) released(i int) clock {
 		}
 	}
 	return nil
+}
+
+// checkDeadlock reports the waits that block forever: when every thread
+// ends its path in the unit, no later arrival can complete the phase a
+// blocked wait observes.
+func (o *order) checkDeadlock() {
+	if slices.Contains(o.trunc, true) || o.unres == nil {
+		return
+	}
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind != evWait || e.oneshot || !o.unres[i] || e.prev >= 0 && !o.alive[e.prev] {
+			continue
+		}
+		ob := o.obj[e.key]
+		count := int64(0)
+		if ob != nil {
+			count = ob.count
+		}
+		o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
+			"deadlock: the wait on mbarrier %s (expected count %d) observes a phase that the arrivals of the kernel never complete", e.key, count)})
+	}
+}
+
+// objectRaces checks each mbarrier.inval against the object's other
+// operations: each must happen before the inval (PTX 9.7.15.16.13).
+func (o *order) objectRaces() (races []Race, pairs int) {
+	for _, ob := range o.obj {
+		if ob.reused {
+			continue
+		}
+		for _, iv := range ob.invals {
+			if !o.alive[iv] {
+				continue
+			}
+			inv := &o.ev[iv]
+			var c clock
+			if inv.prev >= 0 {
+				c = o.clockOf(inv.prev)
+			}
+			var uses []update
+			if ob.init >= 0 && ob.init != iv {
+				uses = append(uses, update{ev: ob.init, thread: o.ev[ob.init].members[0], agent: -1})
+			}
+			for _, ph := range ob.phases {
+				uses = append(uses, ph...)
+			}
+			for j := range o.ev {
+				if f := &o.ev[j]; f.kind == evWait && f.key == ob.key && o.alive[j] {
+					for _, t := range f.members {
+						uses = append(uses, update{ev: j, thread: t, agent: -1})
+					}
+				}
+			}
+			for _, u := range uses {
+				pairs++
+				if o.updateBefore(u, iv, c) {
+					continue
+				}
+				f := &o.ev[u.ev]
+				first := Access{Line: f.line, Thread: u.thread, Iteration: f.iter + 1, Write: true}
+				if u.agent >= 0 {
+					first.Thread, first.Async = o.agThr[u.agent-o.p.n], true
+				}
+				races = append(races, Race{
+					First:   first,
+					Second:  Access{Line: inv.line, Thread: inv.members[0], Iteration: inv.iter + 1, Write: true},
+					Address: "mbarrier " + ob.key,
+					Missing: "mbarrier operation happens before the mbarrier.inval",
+					Path:    o.w.order,
+				})
+			}
+		}
+	}
+	return races, pairs
+}
+
+// oneshotInfeasible reports whether the world assumes a one-shot wait
+// true that observes a phase nothing completes. When some thread stops
+// at the unroll bound, a later arrival might complete it, so that is
+// noted as unknown instead.
+func (o *order) oneshotInfeasible() bool {
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind != evWait || !e.oneshot || o.unres == nil || !o.unres[i] || e.prev >= 0 && !o.alive[e.prev] {
+			continue
+		}
+		if slices.Contains(o.trunc, true) {
+			o.note(e.line, "one-shot wait assumed true observes a phase the unit does not complete")
+			continue
+		}
+		return true
+	}
+	return false
 }

@@ -21,7 +21,11 @@
 //   - race: a pair of accesses by different threads (or a thread and a
 //     bulk copy) touch the same byte, at least one writes, and neither
 //     happens before the other. The report names both accesses, the
-//     byte, the missing edge and the path's uniform conditions.
+//     byte, the missing edge and the path's uniform conditions. An
+//     mbarrier operation that does not happen before the object's
+//     mbarrier.inval is a race on the object. A wait that can never
+//     return, or an init of a valid mbarrier, is a fault
+//     (Report.Faults), also reported as race.
 //   - unknown: an address, guard, barrier or instruction the checker does
 //     not model, with the line and the reason.
 //
@@ -71,7 +75,10 @@
 //     every execution. A wait for parity p returns once a phase of
 //     parity p has completed: if the last phase known to complete
 //     before the wait has parity p, the wait may return at once and
-//     adds no edge; otherwise it observes the next phase.
+//     adds no edge; otherwise it observes the next phase. A
+//     test_wait or try_wait whose result is not a retry loop is a
+//     one-shot test, run by one thread: the path forks on its result,
+//     true observing the phase as a wait does, false observing nothing.
 //  4. cp.async.bulk into shared memory: the issue happens before the
 //     copy's writes, which happen before its complete_tx on the named
 //     mbarrier. A wait that observes the complete_tx is ordered after the
@@ -158,6 +165,22 @@
 //     is not modeled: unknown. A weak copy releases nothing: Equal.
 //     TestCheckOrdering/carry_fence_before_weak_copy,
 //     carry_fence_before_strong_copy.
+//   - mbarrier object: every operation on an mbarrier happens before
+//     its mbarrier.inval (9.7.15.16.13); an init of a valid object,
+//     with no inval between, is a fault (9.7.15.16.12); a wait whose
+//     phase the kernel's arrivals never complete, when every thread
+//     finishes its path, is a deadlock fault. Equal. Fixed: inval was
+//     ignored, re-init was unknown, and a blocked wait dropped its tail
+//     silently. TestCheckMbarrierObject. Re-init after an inval is not
+//     modeled: unknown.
+//   - One-shot test_wait (9.7.15.16.19): true with .acquire is an
+//     acquire pattern. Equal to PTX; looser than the Lachesis project
+//     rule that a one-shot test_wait orders nothing (open fault 6).
+//     The false branch is taken even when the phase has already
+//     completed: stricter. Fixed: such kernels were unknown.
+//     TestCheckMbarrierObject/oneshot_*; litmus
+//     mbarrier_inval_after_oneshot_test_wait (proved),
+//     mbarrier_inval_after_oneshot_relaxed_test_wait (race).
 //   - fence.mbarrier_init and fences restricted to .shared::cluster
 //     order nothing in one CTA (9.7.15.4). Stricter, at worst.
 //   - Rule 3, relaxed updates and waits in a kernel with more than one

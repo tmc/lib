@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/host/equiv"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
@@ -19,8 +20,8 @@ const (
 	// Proved means every conflicting pair of accesses in the bounded unit
 	// is ordered, under the package's assumptions.
 	Proved
-	// Racy means some conflicting pair is unordered on a path the
-	// checker explored.
+	// Racy means some conflicting pair is unordered, or an mbarrier is
+	// misused (Report.Faults), on a path the checker explored.
 	Racy
 	// Vacuous means the checker found nothing to order: the entry
 	// accesses memory, but no conflicting pair of shared-memory
@@ -117,7 +118,8 @@ type Report struct {
 	Pairs   int // conflicting pairs checked, summed over paths
 	Races   []Race
 	Unknown []Note
-	Dropped int // events beyond the unit: after a barrier or wait the unit does not complete
+	Faults  []Note // mbarrier misuse: a deadlock, or init of a valid object
+	Dropped int    // events beyond the unit: after a barrier or wait the unit does not complete
 
 	// Accesses counts the entry's memory-access instructions, and
 	// Excluded those of them that are in no checked pair, by reason.
@@ -177,28 +179,37 @@ func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) (r Report) {
 		o.notes = append(o.notes, w.unknown...)
 		// A path the explorer could not finish has no complete order.
 		if len(w.unknown) == 0 && o.run() {
+			if o.oneshotInfeasible() {
+				return
+			}
 			for i := range o.ev {
 				if k := o.ev[i].kind; o.alive[i] && (k == evAccess || k == evCopy || k == evBulkRead) {
 					den.executed[p.ins[o.ev[i].pc]] = true
 				}
 			}
 			races, pairs := o.races()
-			r.Pairs += pairs
+			oraces, opairs := o.objectRaces()
+			races = append(races, oraces...)
+			r.Pairs += pairs + opairs
+			faults := o.faults
 			for i := range o.alive {
 				if !o.alive[i] {
 					r.Dropped++
 				}
 			}
-			if len(races) > 0 {
+			if len(races) > 0 || len(faults) > 0 {
 				feasible := p.feasible(w)
-				for _, x := range races {
-					x.Feasible = feasible
-					if feasible != "unsat" {
-						r.Races = append(r.Races, x)
-					}
-				}
 				if feasible == "unsat" {
 					return
+				}
+				for _, x := range races {
+					x.Feasible = feasible
+					r.Races = append(r.Races, x)
+				}
+				for _, n := range faults {
+					if !slices.Contains(r.Faults, n) {
+						r.Faults = append(r.Faults, n)
+					}
 				}
 			}
 		}
@@ -213,7 +224,7 @@ func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) (r Report) {
 		r.Unknown = append(r.Unknown, Note{Line: f.Line, Reason: err.Error()})
 	}
 	switch {
-	case len(r.Races) > 0:
+	case len(r.Races) > 0 || len(r.Faults) > 0:
 		r.Verdict = Racy
 	case len(r.Unknown) > 0:
 	case r.Pairs == 0:
@@ -297,6 +308,10 @@ func (p *prog) feasible(w *world) string {
 	}
 	var q equiv.Query
 	for k, v := range w.assume {
+		if strings.HasPrefix(k, "oneshot:") {
+			// A one-shot wait's result is a fresh boolean.
+			continue
+		}
 		x := expr(k)
 		if x == nil {
 			return "unchecked"
