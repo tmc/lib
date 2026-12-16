@@ -58,7 +58,7 @@ $L_wait_full:
 	mbarrier.try_wait.parity.shared::cta.b64 %p5, [%r7], %r6;
 	@!%p5 bra $L_wait_full;
 	ld.shared.b32 %r11, [%r9];
-	mbarrier.arrive.shared::cta.b64 _, [%r8];
+	mbarrier.arrive.shared::cta.b64 _, [%r8]; // Intentionally no fence.proxy.async before this arrive: ptxdrf's ring_unroll3 needs the race (PTX 8.6), and ring_fenced_unroll3 adds the fence.
 $L_next:
 	add.u32 %r4, %r4, 1;
 	bra.uni $L_loop;
