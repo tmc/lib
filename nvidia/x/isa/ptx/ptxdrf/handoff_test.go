@@ -1,6 +1,7 @@
 package ptxdrf_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxdrf"
@@ -464,6 +465,10 @@ func TestCheckTileHandoffValid(t *testing.T) {
 		{name: "P1_C1", prod: prodP1, cons: consC1, opt: mtOpt},
 		{name: "P2_C2", prod: prodP2, cons: consC2, opt: mtOpt},
 		{name: "P2_membar_C2_membar", prod: prodP2Membar, cons: consC2Membar, opt: mtOpt},
+		// PTX 8.4.2: a volatile read is a relaxed read at system scope,
+		// so a volatile poll followed by an acquire fence is an acquire
+		// pattern (PTX 8.8).
+		{name: "P2_C2_volatile_poll", prod: prodP2, cons: strings.Replace(consC2, "ld.relaxed.gpu.global.u32", "ld.volatile.global.u32", 1), opt: mtOpt},
 		{name: "P3_cudamega_C1", prod: prodP3, cons: consC1, opt: mtOpt},
 		{name: "P1_C3_all_thread_spin", prod: prodP1, cons: consC3, opt: mtOpt},
 		{name: "P1_st_release_C1_atom_acquire", prod: prodStRelease, cons: consAtomAcquire, opt: mtOpt},
@@ -932,6 +937,8 @@ L_after:
 		{name: "M3_cons_missing_broadcast", prod: prodP1, cons: m3ConsNoBroadcast, opt: mtOpt, wantKind: ptxdrf.FindingMissingBroadcast},
 		{name: "M4_cons_volatile_poll", prod: prodP1, cons: m4Volatile, opt: mtOpt, wantKind: ptxdrf.FindingWeakConsumerPoll},
 		{name: "M4_cons_relaxed_no_fence", prod: prodP1, cons: m4RelaxedNoFence, opt: mtOpt, wantKind: ptxdrf.FindingWeakConsumerPoll},
+		{name: "M4_cons_volatile_poll_cta_fence", prod: prodP2, opt: mtOpt, wantKind: ptxdrf.FindingUnderscopedSync,
+			cons: strings.NewReplacer("ld.relaxed.gpu.global.u32", "ld.volatile.global.u32", "fence.acq_rel.gpu;", "fence.acq_rel.cta;").Replace(consC2)},
 		{name: "M5_prod_store_after_signal", prod: m5StoreAfterSignal, cons: consC1, opt: mtOpt, wantKind: ptxdrf.FindingStoreAfterSignal},
 		{name: "M6_cons_load_before_acquire", prod: prodP1, cons: m6LoadBeforeAcquire, opt: mtOpt, wantKind: ptxdrf.FindingLoadBeforeAcquire},
 		{name: "M6_cons_single_lane_hoisted_load", prod: prodP1, cons: m6SingleLaneHoistedLoad, opt: mtOpt, wantKind: ptxdrf.FindingLoadBeforeAcquire},

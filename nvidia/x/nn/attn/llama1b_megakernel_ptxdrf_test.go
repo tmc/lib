@@ -378,6 +378,15 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				wantScope: ptxdrf.ScopeGPU,
 			},
 			{
+				// A volatile poll is a relaxed system-scope read; the
+				// fence.acq_rel.gpu after it makes an acquire pattern.
+				name:      "rmsnorm_1_to_N_gpu_volatile_poll",
+				prod:      llamaRMSNormProdGPUPTX,
+				cons:      strings.Replace(llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.volatile.global.u64", 1),
+				opt:       gpuOpt,
+				wantScope: ptxdrf.ScopeGPU,
+			},
+			{
 				name:      "rmsnorm_1_to_N_gpu_rotated_spin",
 				prod:      llamaRMSNormProdGPUPTX,
 				cons:      llamaRMSNormConsRotatedGPUPTX,
@@ -496,9 +505,12 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				wantKind: ptxdrf.FindingWeakConsumerPoll,
 			},
 			{
-				name:     "rmsnorm_volatile_consumer_poll",
-				prod:     llamaRMSNormProdGPUPTX,
-				cons:     mustReplace(t, llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.volatile.global.u64"),
+				name: "rmsnorm_volatile_consumer_poll_no_fence",
+				prod: llamaRMSNormProdGPUPTX,
+				cons: mustReplace(t,
+					mustReplace(t, llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.volatile.global.u64"),
+					"fence.acq_rel.gpu;", "",
+				),
 				opt:      gpuOpt,
 				wantSide: "consumer",
 				wantKind: ptxdrf.FindingWeakConsumerPoll,

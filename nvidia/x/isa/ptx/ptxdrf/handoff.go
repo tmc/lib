@@ -1419,17 +1419,10 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 	minEffective := ScopeSys
 	for _, p := range polls {
 		in := ic.ins[p]
+		// A volatile poll is a relaxed read at system scope (PTX 8.4.2):
+		// not an acquire, but followed by an acquire fence it forms an
+		// acquire pattern (PTX 8.8), so it takes the fence checks below.
 		_, sem, scope := parseMemOp(in)
-		if sem == SemVolatile {
-			minEffective = ScopeNone
-			res.findings = append(res.findings, HandoffFinding{
-				Side:   "consumer",
-				Kind:   FindingWeakConsumerPoll,
-				Line:   in.Line,
-				Reason: fmt.Sprintf("consumer semaphore poll %s uses .volatile, which is not a PTX synchronization operation", in.Opcode()),
-			})
-			continue
-		}
 		if isAcquireSem(sem) && scope >= minScope {
 			if scope < minEffective {
 				minEffective = scope
@@ -1482,11 +1475,15 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			})
 		} else {
 			minEffective = ScopeNone
+			reason := fmt.Sprintf("consumer semaphore poll %s reaches tile load without a .%s acquire or fence", in.Opcode(), minScope)
+			if sem == SemVolatile {
+				reason = fmt.Sprintf("consumer semaphore poll %s is a volatile (relaxed) read and reaches tile load without a .%s acquire fence", in.Opcode(), minScope)
+			}
 			res.findings = append(res.findings, HandoffFinding{
 				Side:   "consumer",
 				Kind:   FindingWeakConsumerPoll,
 				Line:   in.Line,
-				Reason: fmt.Sprintf("consumer semaphore poll %s reaches tile load without a .%s acquire or fence", in.Opcode(), minScope),
+				Reason: reason,
 			})
 		}
 	}
