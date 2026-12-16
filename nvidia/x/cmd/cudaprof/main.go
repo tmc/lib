@@ -79,6 +79,9 @@ func run() error {
 	if isDispatchProofInvocation(os.Args[1:]) {
 		return runDispatchProofCLI(os.Args[1:], os.Stdout)
 	}
+	if isExpguardInvocation(os.Args[1:]) {
+		return runExpguardCLI(os.Args[1:], os.Stdout, os.Stderr)
+	}
 	if cmd, ok := lookupCommand(os.Args[1]); ok {
 		return cmd.invoke(os.Args[1:])
 	}
