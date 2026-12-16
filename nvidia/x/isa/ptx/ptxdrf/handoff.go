@@ -439,10 +439,10 @@ func isAsyncBulkGlobalWrite(in *ptxast.Instr) bool {
 	return false
 }
 
-// isAsyncBulkGlobalRead reports whether in is a cp.async.bulk (including
-// cp.async.bulk.tensor) reading from global memory into shared memory.
-func isAsyncBulkGlobalRead(in *ptxast.Instr) bool {
-	if in.Mnemonic != "cp" || !in.HasMod("async") || !in.HasMod("bulk") {
+// isAsyncGlobalRead reports whether in is a cp.async, cp.async.bulk or
+// cp.async.bulk.tensor reading from global memory into shared memory.
+func isAsyncGlobalRead(in *ptxast.Instr) bool {
+	if in.Mnemonic != "cp" || !in.HasMod("async") {
 		return false
 	}
 	if in.HasMod("commit_group") || in.HasMod("wait_group") || in.HasMod("prefetch") {
@@ -1299,7 +1299,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		if pollSet[i] {
 			continue
 		}
-		if isAsyncBulkGlobalRead(in) {
+		if isAsyncGlobalRead(in) {
 			tileLoads = append(tileLoads, i)
 			continue
 		}

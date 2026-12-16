@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxdrf"
 )
 
@@ -47,6 +48,9 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		opt        ptxdrf.HandoffOptions
 		want       ptxdrf.Verdict
 		kinds      []ptxdrf.HandoffFindingKind // every finding kind, sorted
+		scopes     []ptxdrf.MemScope           // if set, ProducerScope and ConsumerScope
+		reason     string                      // if set, a substring of some finding's reason
+		nfind      int                         // if set, the number of findings
 	}{
 		// CTA barriers (PTX 9.7.15.1): bar.sync and barrier.sync
 		// gather and broadcast; bar.warp.sync and bar.arrive do not,
@@ -189,6 +193,64 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}},
 		// A predicate on a loaded value is uniform: every thread polls,
 		// and the tile load must follow the poll on every path.
+		// A non-bulk cp.async reads the tile too (PTX 9.7.9.25).
+		{name: "cons_cp_async", prod: prodP1, cons: smem(edit(t, consC1, load, "cp.async.ca.shared.global [smem], [%rd1], 16;")), want: ptxdrf.Proved},
+		{name: "cons_cp_async_first", prod: prodP1, cons: smem(edit(t, consC1, "mov.u32 %r1, %tid.x;", "cp.async.ca.shared.global [smem], [%rd1], 16;\n\tmov.u32 %r1, %tid.x;")),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		// A generic access through a parameter pointer is global.
+		{name: "prod_generic_store", prod: edit(t, prodP1, store, "st.f32 [%rd1], %f1;"), cons: consC1, want: ptxdrf.Proved},
+		{name: "prod_generic_store_after_signal", prod: edit(t, prodP1, "L_done:", "st.f32 [%rd1], %f1;\nL_done:"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingStoreAfterSignal}},
+		// A semaphore in a .global variable, addressed by its symbol.
+		{name: "sem_symbol_offset_mismatch", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem+4], 1;"),
+			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem+8];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}},
+		{name: "sem_symbol_offset", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem+8], 1;"),
+			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem+8];"), want: ptxdrf.Proved},
+		// A signal through a pointer of unknown origin has no known
+		// offset to compare.
+		{name: "sem_unknown_pointer", prod: semAt(t, prodP1, "ld.global.u64 %rd3, [%rd2];", sig1), cons: semAt(t, consC1, "add.u64 %rd3, %rd2, 8;", poll), want: ptxdrf.Proved},
+		// Signals or polls at two offsets have no one offset.
+		{name: "sem_two_signal_offsets", prod: edit(t, semAt(t, prodP1, "add.u64 %rd3, %rd2, 8;", sig1), "L_done:", "atom.release.gpu.global.add.u32 %r2, [%rd2], 1;\nL_done:"),
+			cons: semAt(t, consC1, "add.u64 %rd3, %rd2, 8;", poll), opt: named, want: ptxdrf.Proved},
+		{name: "sem_two_poll_offsets", prod: prodP1, cons: edit(t, semAt(t, consC1, "add.u64 %rd3, %rd2, 8;", poll), "@%p2 bra L_spin;", "@%p2 bra L_spin;\n\tld.acquire.gpu.global.u32 %r2, [%rd2];"),
+			opt: named, want: ptxdrf.Proved},
+		// The semaphore pointer advances each iteration: no constant
+		// offset after the loop head.
+		{name: "sem_offset_loop", prod: edit(t, prodPersistentLoop, "L_next:", "L_next:\n\tadd.u64 %rd2, %rd2, 8;"),
+			cons: semAt(t, consC1, "add.u64 %rd3, %rd2, 8;", poll), opt: named, want: ptxdrf.Proved},
+		{name: "prod_red_signal_named", prod: edit(t, prodP2, "atom.relaxed.gpu.global.add.u32 %r2, [%rd2], 1;", "red.relaxed.gpu.global.add.u32 [%rd2], 1;"), cons: consC2, opt: named, want: ptxdrf.Proved},
+		{name: "cons_atom_poll_named", prod: prodP2, cons: edit(t, consC2, "ld.relaxed.gpu.global.u32 %r2, [%rd2];", "atom.global.add.u32 %r2, [%rd2], 0;"), opt: named, want: ptxdrf.Proved},
+		{name: "prod_no_signal_named", prod: edit(t, prodP1, "[%rd2], 1;", "[%rd1+64], 1;"), cons: consC1, opt: named,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}, reason: `on parameter "sem"`},
+		{name: "cons_no_poll_named", prod: prodP1, cons: edit(t, consC1, "[%rd2];", "[%rd1+64];"), opt: named,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}, reason: `on parameter "sem"`},
+		{name: "prod_no_store_named", prod: edit(t, prodP1, "[%rd1], %f1;", "[%rd1+64], %f1;", "ld.param.u64 %rd1, [data];", "ld.param.u64 %rd1, [sem];"), cons: consC1, opt: named,
+			want: ptxdrf.Vacuous, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoTileAccess}, reason: `on parameter "data"`},
+		{name: "cons_no_load_named", prod: prodP1, cons: edit(t, consC1, "ld.param.u64 %rd1, [data];", "ld.param.u64 %rd1, [sem];", load, "ld.global.f32 %f1, [%rd1+64];"), opt: named,
+			want: ptxdrf.Vacuous, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoTileAccess}, reason: `on parameter "data"`},
+		{name: "cons_volatile_poll_no_fence", prod: prodP1, cons: edit(t, consC1, poll, "ld.volatile.global.u32 %r2, [%rd2];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingWeakConsumerPoll}, reason: "volatile (relaxed) read"},
+		// A relaxed .cta access with no fence is a missing release or
+		// acquire; a release or acquire at .cta is under-scoped. The
+		// report carries the scope each side achieves.
+		{name: "prod_relaxed_cta_no_fence", prod: edit(t, prodP1, sig1, "atom.relaxed.cta.global.add.u32 %r2, [%rd2], 1;"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingRelease}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeNone, ptxdrf.ScopeGPU}},
+		{name: "cons_relaxed_cta_no_fence", prod: prodP1, cons: edit(t, consC1, poll, "ld.relaxed.cta.global.u32 %r2, [%rd2];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingWeakConsumerPoll}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeGPU, ptxdrf.ScopeNone}},
+		{name: "prod_release_cta", prod: edit(t, prodP1, sig1, "atom.release.cta.global.add.u32 %r2, [%rd2], 1;"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeCTA, ptxdrf.ScopeGPU}},
+		{name: "cons_acquire_cta", prod: prodP1, cons: edit(t, consC1, poll, "ld.acquire.cta.global.u32 %r2, [%rd2];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeGPU, ptxdrf.ScopeCTA}},
+		{name: "scopes_sys", prod: prodSys, cons: consSys, want: ptxdrf.Proved, scopes: []ptxdrf.MemScope{ptxdrf.ScopeSys, ptxdrf.ScopeSys}},
+		{name: "scopes_fenced", prod: prodP2, cons: consC2, want: ptxdrf.Proved, scopes: []ptxdrf.MemScope{ptxdrf.ScopeGPU, ptxdrf.ScopeGPU}},
+		{name: "scopes_membar_cta", prod: edit(t, prodP2, fence, "membar.cta;"), cons: edit(t, consC2, fence, "fence.acq_rel.cluster;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeCTA, ptxdrf.ScopeCluster}},
+		{name: "scopes_two_fences", prod: edit(t, prodP2, fence, "fence.acq_rel.cta;\n\tfence.acq_rel.cluster;"), cons: edit(t, consC2, fence, "fence.acq_rel.cluster;\n\tfence.acq_rel.cta;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeCluster, ptxdrf.ScopeCluster}},
+		// One broadcast finding however many loads miss the barrier.
+		{name: "cons_two_loads_no_bar", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:", load, load+"\n\tld.global.f32 %f1, [%rd1+4];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}, nfind: 1},
 		{name: "uniform_guard_load_bypasses", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "ld.global.u32 %r1, [%rd2+8];", "L_after:\n\t"+bar, "L_after:"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
 	}
@@ -212,6 +274,15 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			if rep.Verdict != tt.want || !slices.Equal(kinds, tt.kinds) {
 				t.Fatalf("verdict %v, kinds %v; want %v, %v; findings %+v", rep.Verdict, kinds, tt.want, tt.kinds, rep.Findings)
 			}
+			if tt.scopes != nil && (rep.ProducerScope != tt.scopes[0] || rep.ConsumerScope != tt.scopes[1]) {
+				t.Errorf("scopes %v, %v; want %v", rep.ProducerScope, rep.ConsumerScope, tt.scopes)
+			}
+			if tt.reason != "" && !slices.ContainsFunc(rep.Findings, func(f ptxdrf.HandoffFinding) bool { return strings.Contains(f.Reason, tt.reason) }) {
+				t.Errorf("no finding reason %q in %+v", tt.reason, rep.Findings)
+			}
+			if tt.nfind != 0 && len(rep.Findings) != tt.nfind {
+				t.Errorf("%d findings, want %d: %+v", len(rep.Findings), tt.nfind, rep.Findings)
+			}
 		})
 	}
 }
@@ -222,4 +293,66 @@ func semAt(t *testing.T, src, addr, op string) string {
 	t.Helper()
 	src = edit(t, src, "\t.reg .b64 %rd<4>;\n", "\t.reg .b64 %rd<8>;\n")
 	return edit(t, src, op, addr+"\n\t"+strings.Replace(op, "[%rd2]", "[%rd3]", 1))
+}
+
+// globalSem declares a .global semaphore gsem in src and replaces op
+// with op2, which addresses it.
+func globalSem(t *testing.T, src, op, op2 string) string {
+	t.Helper()
+	return edit(t, src, ".visible .entry", ".global .align 8 .b8 gsem[16];\n.visible .entry", op, op2)
+}
+
+// TestCheckTileHandoffEntries checks which entries CheckTileHandoff
+// takes when none is named.
+func TestCheckTileHandoffEntries(t *testing.T) {
+	mt := ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true}
+	// A consumer module with two entries: the first is the consumer.
+	second := strings.Replace(consC1, ".visible .entry cons(", ".visible .entry other(", 1)
+	second = second[strings.Index(second, ".visible"):]
+	rep, err := ptxdrf.CheckTileHandoff([]byte(prodP1), []byte(consC1+second), mt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ConsumerEntry != "cons" {
+		t.Errorf("consumer entry %q, want cons", rep.ConsumerEntry)
+	}
+	// A .func is not an entry.
+	helper := strings.Replace(prodP1, ".visible .entry prod(", ".func helper(\n\t.param .u64 data\n)\n{\n\tret;\n}\n.visible .entry prod(", 1)
+	rep, err = ptxdrf.CheckTileHandoff([]byte(helper), []byte(consC1), mt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ProducerEntry != "prod" || rep.Verdict != ptxdrf.Proved {
+		t.Errorf("producer entry %q, verdict %v; want prod, proved", rep.ProducerEntry, rep.Verdict)
+	}
+	// One module with one entry: it is both producer and consumer.
+	rep, err = ptxdrf.CheckTileHandoff([]byte(prodP1), nil, mt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ProducerEntry != "prod" || rep.ConsumerEntry != "prod" {
+		t.Errorf("entries %q, %q; want prod, prod", rep.ProducerEntry, rep.ConsumerEntry)
+	}
+	// A module with no entry is an error.
+	noEntry := strings.Replace(prodP1, ".visible .entry prod(", ".func prod(", 1)
+	if _, err := ptxdrf.CheckTileHandoff([]byte(noEntry), []byte(consC1), mt); err == nil {
+		t.Error("no error for a producer module with no entry")
+	}
+	// A missing function is unknown.
+	m, err := ptxast.ParseString(prodP1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prod *ptxast.Func
+	for _, d := range m.Decls {
+		if f, ok := d.(*ptxast.Func); ok {
+			prod = f
+		}
+	}
+	if rep := ptxdrf.CheckTileHandoffFuncs(prod, nil, mt); rep.Verdict != ptxdrf.Unknown {
+		t.Errorf("nil consumer: verdict %v, want unknown", rep.Verdict)
+	}
+	if rep := ptxdrf.CheckTileHandoffFuncs(nil, prod, mt); rep.Verdict != ptxdrf.Unknown {
+		t.Errorf("nil producer: verdict %v, want unknown", rep.Verdict)
+	}
 }
