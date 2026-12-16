@@ -1,6 +1,7 @@
 package cudacallgraph
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -101,19 +102,20 @@ type LaunchSite struct {
 	NVTX        []string    `json:"nvtx,omitempty"`
 	Attribution string      `json:"attribution,omitempty"`
 
-	ID          string       `json:"id"`
-	Pos         Position     `json:"position"`
-	Language    string       `json:"language"`
-	Caller      string       `json:"caller"`
-	Kind        string       `json:"kind"`
-	KernelID    string       `json:"kernel_id,omitempty"`
-	KernelName  string       `json:"kernel_name,omitempty"`
-	InClosure   bool         `json:"in_closure,omitempty"`
-	Grid        [3]ConstInt  `json:"grid"`
-	Block       [3]ConstInt  `json:"block"`
-	DynamicSmem ConstInt     `json:"dynamic_smem"`
-	Stream      string       `json:"stream,omitempty"`
-	Compile     *CompileFact `json:"compile,omitempty"`
+	ID           string       `json:"id"`
+	Pos          Position     `json:"position"`
+	Language     string       `json:"language"`
+	Caller       string       `json:"caller"`
+	Kind         string       `json:"kind"`
+	KernelID     string       `json:"kernel_id,omitempty"`
+	KernelName   string       `json:"kernel_name,omitempty"`
+	ModuleSHA256 string       `json:"module_sha256,omitempty"`
+	InClosure    bool         `json:"in_closure,omitempty"`
+	Grid         [3]ConstInt  `json:"grid"`
+	Block        [3]ConstInt  `json:"block"`
+	DynamicSmem  ConstInt     `json:"dynamic_smem"`
+	Stream       string       `json:"stream,omitempty"`
+	Compile      *CompileFact `json:"compile,omitempty"`
 }
 
 // HostFrame is a retained profile frame with its original and display symbols.
@@ -217,4 +219,38 @@ func (g *Graph) WriteJSON(w io.Writer) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(g)
+}
+
+// ReadJSON reads a call graph written by [Graph.WriteJSON].
+func ReadJSON(r io.Reader) (*Graph, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("read callgraph json: %w", err)
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, fmt.Errorf("read callgraph json: expected JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	var g Graph
+	if err := dec.Decode(&g); err != nil {
+		return nil, fmt.Errorf("read callgraph json: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("read callgraph json: trailing data after JSON object")
+		}
+		return nil, fmt.Errorf("read callgraph json: %w", err)
+	}
+	for _, k := range g.Kernels {
+		if k == nil || k.ID == "" {
+			return nil, fmt.Errorf("read callgraph json: kernel has no identity")
+		}
+		if k.SASS != nil && k.SASS.Function != nil && k.SASS.CFG == nil {
+			if cfg, err := sass.NewCFG(k.SASS.Function); err == nil {
+				k.SASS.CFG = cfg
+			}
+		}
+	}
+	return &g, nil
 }

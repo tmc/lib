@@ -19,6 +19,7 @@ import (
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 )
 
 // ContractSchemaVersion is the JSON schema version written by "cudainspect contract".
@@ -26,29 +27,39 @@ const ContractSchemaVersion = 1
 
 // ContractReport is the JSON output of "cudainspect contract".
 type ContractReport struct {
-	SchemaVersion     int              `json:"schema_version"`
-	CubinSHA256       string           `json:"cubin_sha256"`
-	SizeBytes         int64            `json:"size_bytes"`
-	Target            string           `json:"target,omitempty"`
-	EncodingsVerified bool             `json:"encodings_verified,omitempty"`
-	Complete          bool             `json:"complete"`
-	Kernels           []KernelContract `json:"kernels"`
+	SchemaVersion     int                         `json:"schema_version"`
+	CubinSHA256       string                      `json:"cubin_sha256"`
+	SizeBytes         int64                       `json:"size_bytes"`
+	Target            string                      `json:"target,omitempty"`
+	EncodingsVerified bool                        `json:"encodings_verified,omitempty"`
+	Complete          bool                        `json:"complete"`
+	ReachSummary      *cudacallgraph.ReachSummary `json:"reach_summary,omitempty"`
+	Kernels           []KernelContract            `json:"kernels"`
+}
+
+// ContractLaunch summarizes launch geometry propagated from a profile or call graph.
+type ContractLaunch struct {
+	Block      *[3]int `json:"block,omitempty"`
+	DynSmemMin *int64  `json:"dyn_smem_min,omitempty"`
+	DynSmemMax *int64  `json:"dyn_smem_max,omitempty"`
 }
 
 // KernelContract describes the derived SASS contract of one kernel in a cubin.
 type KernelContract struct {
-	Kernel      string            `json:"kernel"`
-	Target      string            `json:"target,omitempty"`
-	Registers   int               `json:"registers"`
-	SharedBytes int               `json:"shared_bytes"`
-	LocalOps    int               `json:"local_ops"`
-	MaxGPR      int               `json:"max_gpr"`
-	ParamBank   int               `json:"param_bank"`
-	ParamBytes  int               `json:"param_bytes"`
-	Complete    bool              `json:"complete"`
-	Clauses     map[string]string `json:"clauses"`
-	Params      []ContractParam   `json:"params,omitempty"`
-	Waits       []ContractWait    `json:"waits,omitempty"`
+	Kernel       string                       `json:"kernel"`
+	Target       string                       `json:"target,omitempty"`
+	Registers    int                          `json:"registers"`
+	SharedBytes  int                          `json:"shared_bytes"`
+	LocalOps     int                          `json:"local_ops"`
+	MaxGPR       int                          `json:"max_gpr"`
+	ParamBank    int                          `json:"param_bank"`
+	ParamBytes   int                          `json:"param_bytes"`
+	Complete     bool                         `json:"complete"`
+	Reachability *cudacallgraph.KernelContext `json:"reachability,omitempty"`
+	Launch       *ContractLaunch              `json:"launch,omitempty"`
+	Clauses      map[string]string            `json:"clauses"`
+	Params       []ContractParam              `json:"params,omitempty"`
+	Waits        []ContractWait               `json:"waits,omitempty"`
 }
 
 // ContractParam summarizes one parameter's global memory access and alignment contract.
@@ -85,6 +96,8 @@ func runContract(args []string, stdout, stderr io.Writer) int {
 	require := fs.String("require", "", "comma-separated required clauses (target,resources,alignment,access,async,waits or all)")
 	sassFile := fs.String("sass", "", "nvdisasm output for the image")
 	maxBytes := fs.Int64("max-bytes", 0, "image size bound (default and maximum 64 MiB)")
+	var reachOpts cudacallgraph.ReachOptions
+	cudacallgraph.RegisterReachFlags(fs, &reachOpts)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -104,12 +117,17 @@ func runContract(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "cudainspect: %v\n", err)
 		return exitRefused
 	}
+	reachIdx, err := cudacallgraph.LoadReachIndex(reachOpts)
+	if err != nil {
+		fmt.Fprintf(stderr, "cudainspect: %v\n", err)
+		return exitRefused
+	}
 
 	limit := *maxBytes
 	if limit == 0 {
 		limit = lineinfo.DefaultMaxInputBytes
 	}
-	rep, missing, err := buildContractReport(fs.Arg(0), *sassFile, *archFlag, *symbol, limit, reqClauses)
+	rep, missing, err := buildContractReport(fs.Arg(0), *sassFile, *archFlag, *symbol, limit, reqClauses, reachIdx, reachOpts.ActiveOnly)
 	if err != nil {
 		fmt.Fprintf(stderr, "cudainspect: %v\n", err)
 		return exitRefused
@@ -157,7 +175,7 @@ func parseRequiredClauses(list string) ([]string, error) {
 	return out, nil
 }
 
-func buildContractReport(cubinFile, sassFile, archFilter, symbol string, limit int64, reqClauses []string) (*ContractReport, []string, error) {
+func buildContractReport(cubinFile, sassFile, archFilter, symbol string, limit int64, reqClauses []string, reach *cudacallgraph.ReachIndex, activeOnly bool) (*ContractReport, []string, error) {
 	raw, err := readCubinBounded(cubinFile, limit)
 	if err != nil {
 		return nil, nil, err
@@ -211,6 +229,14 @@ func buildContractReport(cubinFile, sassFile, archFilter, symbol string, limit i
 	if t, err := sass.ReadTarget(bytes.NewReader(cubin)); err == nil && t.SM != 0 {
 		rep.Target = t.String()
 	}
+	if reach != nil {
+		allSyms := make([]string, len(ks))
+		for i, k := range ks {
+			allSyms[i] = k.Name
+		}
+		reach.ObserveModule(rep.CubinSHA256, allSyms)
+		rep.ReachSummary = &cudacallgraph.ReachSummary{}
+	}
 
 	allVerified := true
 	var missing []string
@@ -248,6 +274,37 @@ func buildContractReport(cubinFile, sassFile, archFilter, symbol string, limit i
 			_, why := c.Derived(cl)
 			kc.Clauses[cl.String()] = why
 		}
+
+		gated := true
+		if reach != nil {
+			rctx := reach.Lookup(rep.CubinSHA256, k.Name)
+			kc.Reachability = &rctx
+			kc.Launch = contractLaunchFromContext(rctx)
+			switch rctx.Status {
+			case cudacallgraph.ReachActive:
+				rep.ReachSummary.ActiveKernels++
+				if !kc.Complete {
+					rep.ReachSummary.ActiveFindings++
+				}
+			case cudacallgraph.ReachLinkedOnly:
+				rep.ReachSummary.LinkedOnlyKernels++
+				if !kc.Complete {
+					rep.ReachSummary.LinkedOnlyFindings++
+				}
+			case cudacallgraph.ReachUnknown:
+				rep.ReachSummary.UnknownKernels++
+				if !kc.Complete {
+					rep.ReachSummary.UnknownFindings++
+				}
+			}
+			if activeOnly && rctx.Status == cudacallgraph.ReachLinkedOnly {
+				gated = false
+			}
+		}
+		if !gated {
+			continue
+		}
+
 		for _, req := range reqClauses {
 			if why := kc.Clauses[req]; why != "" {
 				missing = append(missing, fmt.Sprintf("%s.%s (%s)", k.Name, req, why))
@@ -285,6 +342,30 @@ func buildContractReport(cubinFile, sassFile, archFilter, symbol string, limit i
 	}
 	rep.EncodingsVerified = allVerified
 	return rep, missing, nil
+}
+
+func contractLaunchFromContext(kc cudacallgraph.KernelContext) *ContractLaunch {
+	var out ContractLaunch
+	hasAny := false
+	if kc.Block[0].Known && kc.Block[1].Known && kc.Block[2].Known {
+		b := [3]int{int(kc.Block[0].Value), int(kc.Block[1].Value), int(kc.Block[2].Value)}
+		out.Block = &b
+		hasAny = true
+	}
+	if kc.DynSmemMin.Known {
+		v := kc.DynSmemMin.Value
+		out.DynSmemMin = &v
+		hasAny = true
+	}
+	if kc.DynSmemMax.Known {
+		v := kc.DynSmemMax.Value
+		out.DynSmemMax = &v
+		hasAny = true
+	}
+	if !hasAny {
+		return nil
+	}
+	return &out
 }
 
 func loadContractDisassembly(cubinFile, sassFile string, cubin []byte) (*sass.Disassembly, error) {

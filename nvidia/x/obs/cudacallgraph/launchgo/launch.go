@@ -43,15 +43,24 @@ type Target struct {
 	Provenance string
 }
 
+// ConstInt distinguishes a constant zero from an unknown value.
+type ConstInt struct {
+	Value int64
+	Known bool
+}
+
 // Site describes a launch and its directly visible argument packing.
 type Site struct {
-	Call      *ast.CallExpr
-	Pos       token.Pos
-	Form      Form
-	Target    Target
-	Reason    string
-	Caller    string
-	InClosure bool
+	Call        *ast.CallExpr
+	Pos         token.Pos
+	Form        Form
+	Target      Target
+	Reason      string
+	Caller      string
+	InClosure   bool
+	Grid        [3]ConstInt
+	Block       [3]ConstInt
+	DynamicSmem ConstInt
 }
 
 // Scan returns typed launch calls in source order. Files and info must be
@@ -375,6 +384,7 @@ func (r *Resolver) site(c *ast.CallExpr, form Form) Site {
 		e = c.Args[0]
 	}
 	s.Target, s.Reason = r.target(e, c.Pos(), 0)
+	s.Grid, s.Block, s.DynamicSmem = r.launchConfig(c, form)
 	return s
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +31,39 @@ func ReadProfileLimits(name string, r io.Reader, collapse bool, limits cudaprof.
 		return nil, err
 	}
 	in := Input{File: name, Format: "pprof", SHA256: hex.EncodeToString(hash.Sum(nil))}
+	return graphFromCapture(name, in, c, collapse)
+}
+
+func readProfilePath(path string, collapse bool) (*Graph, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		limits := cudaprof.Limits{Recorded: true}
+		if fi.Size() > cudaprof.MaxCaptureInputBytes {
+			limits.InputBytes = fi.Size()
+		}
+		return ReadProfileLimits(path, f, collapse, limits)
+	}
+	c, err := cudaprof.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	sha := digest([]byte(filepath.Clean(path)))
+	if pbytes, err := os.ReadFile(filepath.Join(path, "profile.pprof")); err == nil {
+		sha = digest(pbytes)
+	}
+	in := Input{File: path, Format: "pprof", SHA256: sha}
+	return graphFromCapture(path, in, c, collapse)
+}
+
+func graphFromCapture(name string, in Input, c *cudaprof.Capture, collapse bool) (*Graph, error) {
 	g := &Graph{Inputs: []Input{in}}
 	artifacts := make(map[string]map[string]*Kernel)
 	for _, m := range c.Modules {
@@ -65,7 +99,8 @@ func ReadProfileLimits(name string, r io.Reader, collapse bool, limits cudaprof.
 			continue
 		}
 		symbol := label("name")
-		l := &LaunchSite{ID: in.SHA256 + ":" + strconv.Itoa(i), Language: "profile", Kind: "observed", KernelName: symbol, Stream: label("stream"), Process: label("pid"), GraphNode: label("graph_node_id")}
+		modSHA := strings.ToLower(strings.TrimSpace(label("module_sha256")))
+		l := &LaunchSite{ID: in.SHA256 + ":" + strconv.Itoa(i), Language: "profile", Kind: "observed", KernelName: symbol, ModuleSHA256: modSHA, Stream: label("stream"), Process: label("pid"), GraphNode: label("graph_node_id")}
 		if n, err := strconv.ParseInt(label("smem"), 10, 64); err == nil && n >= 0 {
 			l.DynamicSmem = ConstInt{Value: n, Known: true}
 		}

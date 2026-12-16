@@ -9,6 +9,7 @@ import (
 
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 )
 
 // A cubinCheck is one check of a kernel in a cubin.
@@ -63,6 +64,7 @@ type kernelUnit struct {
 	sassErr error              // why fn is nil
 
 	kr       *CubinVetKernel
+	reach    *cudacallgraph.KernelContext
 	offsets  map[int]int64
 	contract *cudasass.Contract
 	cErr     error
@@ -78,6 +80,9 @@ func (u *kernelUnit) report(check, sev string, pc int64, format string, args ...
 		Severity: sev,
 		Kernel:   u.k.Name,
 		Message:  fmt.Sprintf(format, args...),
+	}
+	if u.reach != nil {
+		f.Reachability = u.reach.Status
 	}
 	if pc >= 0 {
 		f.PC = fmt.Sprintf("%#x", pc)
@@ -108,18 +113,58 @@ func (u *kernelUnit) getContract() (*cudasass.Contract, error) {
 	return u.contract, u.cErr
 }
 
-// threads returns the block's thread count when the launch fixes it: the
-// cubin's EIATTR_REQNTID, or else the host's -block. It is 0 otherwise.
-func (u *kernelUnit) threads() int {
-	d := u.k.ReqNTID
-	if d == [3]int{} {
-		d = u.opts.Spec.BlockDim
+// blockDim resolves the fixed 3D CTA dimensions with precedence:
+// cubin EIATTR_REQNTID > explicit -block > reachability launch Block.
+func (u *kernelUnit) blockDim() [3]int {
+	if u.k.ReqNTID != [3]int{} {
+		return u.k.ReqNTID
 	}
+	if u.opts != nil && u.opts.Spec.BlockDim != [3]int{} {
+		return u.opts.Spec.BlockDim
+	}
+	if u.reach != nil && u.reach.Block[0].Known && u.reach.Block[1].Known && u.reach.Block[2].Known {
+		return [3]int{int(u.reach.Block[0].Value), int(u.reach.Block[1].Value), int(u.reach.Block[2].Value)}
+	}
+	return [3]int{}
+}
+
+// dynSmemMin resolves the guaranteed lower bound on dynamic shared memory with
+// precedence: explicit -dyn-smem > reachability DynSmemMin.
+func (u *kernelUnit) dynSmemMin() (int64, bool) {
+	if u.opts != nil && u.opts.DynSmem >= 0 {
+		return u.opts.DynSmem, true
+	}
+	if u.reach != nil && u.reach.DynSmemMin.Known {
+		return u.reach.DynSmemMin.Value, true
+	}
+	return -1, false
+}
+
+// dynSmemMax resolves the maximum requested dynamic shared memory with
+// precedence: explicit -dyn-smem > reachability DynSmemMax.
+func (u *kernelUnit) dynSmemMax() (int64, bool) {
+	if u.opts != nil && u.opts.DynSmem >= 0 {
+		return u.opts.DynSmem, true
+	}
+	if u.reach != nil && u.reach.DynSmemMax.Known {
+		return u.reach.DynSmemMax.Value, true
+	}
+	return 0, false
+}
+
+// threads returns the block's thread count when the launch fixes it: the
+// cubin's EIATTR_REQNTID, explicit -block, or agreed reachability Block.
+// It is 0 otherwise.
+func (u *kernelUnit) threads() int {
+	d := u.blockDim()
 	return d[0] * d[1] * d[2]
 }
 
 func checkABI(u *kernelUnit) {
 	spec, k := u.opts.Spec, u.k
+	if spec.BlockDim == [3]int{} && u.reach != nil && u.reach.Block[0].Known && u.reach.Block[1].Known && u.reach.Block[2].Known {
+		spec.BlockDim = [3]int{int(u.reach.Block[0].Value), int(u.reach.Block[1].Value), int(u.reach.Block[2].Value)}
+	}
 	for _, msg := range CheckLaunchABI(spec, k) {
 		u.errorf("abi", -1, "%s", msg)
 	}
@@ -235,7 +280,8 @@ func checkHeadroom(u *kernelUnit) {
 	if u.sm >= 80 {
 		static = max(static-reservedShared, 0)
 	}
-	dyn := max(u.opts.DynSmem, 0)
+	dyn, _ := u.dynSmemMax()
+	dyn = max(dyn, 0)
 	if limit := int64(dev.MaxSharedMemoryOptin); limit > 0 && static+dyn > limit {
 		what := "static shared memory"
 		if dyn > 0 {
@@ -300,9 +346,8 @@ func (u *kernelUnit) sharedWindow() (minBytes, maxBytes int64, ok bool) {
 		// The older targets' reserved prefix is not confirmed.
 		maxBytes += reservedShared
 	}
-	dyn := u.opts.DynSmem
-	knownDyn := dyn >= 0
-	if dyn == 0 {
+	dyn, knownDyn := u.dynSmemMin()
+	if knownDyn && dyn == 0 {
 		return minBytes, maxBytes, true
 	}
 	if !knownDyn {
@@ -331,8 +376,11 @@ func (u *kernelUnit) blockX() (exact, bound int) {
 	switch {
 	case u.k.ReqNTID[0] > 0:
 		return u.k.ReqNTID[0], u.k.ReqNTID[0]
-	case u.opts.Spec.BlockDim[0] > 0:
+	case u.opts != nil && u.opts.Spec.BlockDim[0] > 0:
 		return u.opts.Spec.BlockDim[0], u.opts.Spec.BlockDim[0]
+	case u.reach != nil && u.reach.Block[0].Known && u.reach.Block[0].Value > 0:
+		bx := int(u.reach.Block[0].Value)
+		return bx, bx
 	case u.k.MaxNTID != [3]int{}:
 		return 0, u.k.MaxNTID[0] * max(u.k.MaxNTID[1], 1) * max(u.k.MaxNTID[2], 1)
 	}
@@ -373,10 +421,7 @@ func checkSharedBounds(u *kernelUnit) {
 }
 
 func checkBarriers(u *kernelUnit) {
-	block := u.k.ReqNTID
-	if block == [3]int{} {
-		block = u.opts.Spec.BlockDim
-	}
+	block := u.blockDim()
 	m := u.k.MaxNTID
 	issues, err := cudasass.CheckBarriers(u.fn, block, m[0]*m[1]*m[2])
 	if err != nil {
@@ -404,8 +449,8 @@ func checkFeatures(u *kernelUnit) {
 		return
 	}
 	smem := u.k.SharedBytes
-	if u.opts != nil && u.opts.DynSmem > 0 {
-		smem += int(u.opts.DynSmem)
+	if dyn, ok := u.dynSmemMax(); ok && dyn > 0 {
+		smem += int(dyn)
 	}
 	rep := cudasass.AuditFeatures(arch, u.fn, cudasass.FeatureAuditOptions{
 		SharedMemBytes: smem,

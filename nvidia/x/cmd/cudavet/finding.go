@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 )
 
 // Severities of a [Finding].
@@ -24,12 +26,13 @@ const (
 // for a kernel, or file for the whole cubin. In package mode the same
 // check names appear as the diagnostic category.
 type Finding struct {
-	Posn     string `json:"posn"`
-	Check    string `json:"check"`
-	Severity string `json:"severity"`
-	Kernel   string `json:"kernel,omitempty"`
-	PC       string `json:"pc,omitempty"`
-	Message  string `json:"message"`
+	Posn         string                    `json:"posn"`
+	Check        string                    `json:"check"`
+	Severity     string                    `json:"severity"`
+	Kernel       string                    `json:"kernel,omitempty"`
+	PC           string                    `json:"pc,omitempty"`
+	Reachability cudacallgraph.ReachStatus `json:"reachability,omitempty"`
+	Message      string                    `json:"message"`
 
 	// UndecidedShared lists the accesses represented by a shared-bounds
 	// unknown summary. The text report still prints one summary.

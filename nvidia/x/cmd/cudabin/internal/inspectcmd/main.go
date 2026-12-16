@@ -23,7 +23,7 @@ func Run(args []string) int {
 	return run(args, os.Stdout, os.Stderr)
 }
 
-const usage = "usage: cudainspect report -symbol NAME [-require a,b] [-optional c] [-sass FILE] [-max-bytes N] FILE.cubin\n       cudainspect contract [-arch ARCH] [-symbol NAME] [-require clauses] [-sass FILE] [-max-bytes N] FILE.cubin|FILE.fatbin"
+const usage = "usage: cudainspect report -symbol NAME [-require a,b] [-optional c] [-sass FILE] [-max-bytes N] FILE.cubin\n       cudainspect contract [-arch ARCH] [-symbol NAME] [-require clauses] [-sass FILE] [-max-bytes N] [-active-from FILE] [-callgraph FILE] [-entry ROOT] [-active-only] FILE.cubin|FILE.fatbin"
 
 // run executes the command line args and returns the exit status.
 func run(args []string, stdout, stderr io.Writer) int {

@@ -2,6 +2,8 @@ package inspectcmd
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,8 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/pprof/profile"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestContractCommand(t *testing.T) {
@@ -241,6 +245,7 @@ func TestContractCommand(t *testing.T) {
 			{"contract", "-symbol", "missing_kernel", tritonVec},
 			{"contract", "-max-bytes", "64", tritonVec},
 			{"contract", "-max-bytes", "-1", tritonVec},
+			{"contract", "-active-only", tritonVec},
 		} {
 			var stdout, stderr bytes.Buffer
 			if code := run(args, &stdout, &stderr); code != exitRefused {
@@ -248,4 +253,89 @@ func TestContractCommand(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestContractReachability(t *testing.T) {
+	asyncHex := "../../../../isa/sass/testdata/asyncbuf.sm121a.cubin.hex"
+	raw, err := readCubinBounded(asyncHex, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	sha := hex.EncodeToString(sum[:])
+
+	dir := t.TempDir()
+	writeCapture := func(name, kernel string) string {
+		p := &profile.Profile{
+			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+			Sample: []*profile.Sample{{
+				Value: []int64{1},
+				Label: map[string][]string{
+					"subtype":       {"kernel"},
+					"name":          {kernel},
+					"module_sha256": {sha},
+					"block":         {"128,1,1"},
+					"smem":          {"4096"},
+				},
+			}},
+		}
+		var buf bytes.Buffer
+		if err := cudaprof.Write(&buf, &cudaprof.Capture{
+			Profile:         p,
+			CodeUnavailable: map[string]string{"source": "unavailable", "ptx": "unavailable", "cubin": "unavailable", "sass": "unavailable"},
+			Files:           map[string][]byte{"fixture.txt": []byte("fixture")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, name)
+		if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	cleanProf := writeCapture("clean.pprof", "double_buffer")
+	brokenProf := writeCapture("broken.pprof", "double_buffer_same")
+
+	// 1. Without -active-only: annotates all kernels, still fails -require async due to linked-only incomplete kernels.
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"contract", "-active-from", cleanProf, "-require", "async", asyncHex}, &stdout, &stderr)
+	if code != exitRequired {
+		t.Fatalf("without -active-only: code=%d, want %d; stderr=%s", code, exitRequired, stderr.String())
+	}
+	var fullRep ContractReport
+	if err := json.Unmarshal(stdout.Bytes(), &fullRep); err != nil {
+		t.Fatal(err)
+	}
+	if fullRep.ReachSummary == nil || fullRep.ReachSummary.ActiveKernels != 1 || fullRep.ReachSummary.LinkedOnlyKernels == 0 {
+		t.Fatalf("unexpected reach summary: %+v", fullRep.ReachSummary)
+	}
+
+	// 2. With -active-only: passes -require async when only linked-only kernels are incomplete,
+	// and propagates launch block + dyn_smem_min/max.
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"contract", "-active-from", cleanProf, "-active-only", "-require", "async", asyncHex}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("with -active-only on clean active kernel: code=%d, want %d; stderr=%s", code, exitOK, stderr.String())
+	}
+	var activeRep ContractReport
+	if err := json.Unmarshal(stdout.Bytes(), &activeRep); err != nil {
+		t.Fatal(err)
+	}
+	if !activeRep.Complete || len(activeRep.Kernels) != 1 {
+		t.Fatalf("activeRep complete=%v kernels=%d, want true / 1", activeRep.Complete, len(activeRep.Kernels))
+	}
+	kc := activeRep.Kernels[0]
+	if kc.Reachability == nil || kc.Reachability.Status != "active" || kc.Launch == nil || kc.Launch.Block == nil || *kc.Launch.Block != [3]int{128, 1, 1} || kc.Launch.DynSmemMin == nil || *kc.Launch.DynSmemMin != 4096 {
+		t.Fatalf("unexpected active kernel contract: %+v launch=%+v", kc, kc.Launch)
+	}
+
+	// 3. With -active-only on an incomplete active kernel: fails -require async.
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"contract", "-active-from", brokenProf, "-active-only", "-require", "async", asyncHex}, &stdout, &stderr)
+	if code != exitRequired {
+		t.Fatalf("with -active-only on incomplete active kernel: code=%d, want %d; stderr=%s", code, exitRequired, stderr.String())
+	}
 }

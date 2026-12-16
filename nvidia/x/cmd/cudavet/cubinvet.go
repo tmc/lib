@@ -18,6 +18,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 )
 
 // thirdPartyHardwareVerdict reports whether live GPU execution of third-party
@@ -35,17 +36,18 @@ func thirdPartyHardwareVerdict(target string, getenv func(string) string) error 
 	return nil
 }
 
-const cubinVetUsage = "usage: cudavet cubin [-json] [-checks LIST] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-dyn-smem N] [-regs N] [-block X[,Y,Z]] [-device CC] [-base FILE] [-pdl] <file.cubin|file.fatbin>"
+const cubinVetUsage = "usage: cudavet cubin [-json] [-checks LIST] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-dyn-smem N] [-regs N] [-block X[,Y,Z]] [-device CC] [-base FILE] [-pdl] [-active-from FILE] [-callgraph FILE] [-entry ROOT] [-active-only] <file.cubin|file.fatbin>"
 
 // CubinVetReport is the JSON output of "cudavet cubin -json".
 type CubinVetReport struct {
-	File              string           `json:"file"`
-	SHA256            string           `json:"cubin_sha256"`
-	SM                int              `json:"sm"`
-	Target            string           `json:"target,omitempty"`
-	EncodingsVerified bool             `json:"encodings_verified,omitempty"`
-	OK                bool             `json:"ok"`
-	Kernels           []CubinVetKernel `json:"kernels"`
+	File              string                      `json:"file"`
+	SHA256            string                      `json:"cubin_sha256"`
+	SM                int                         `json:"sm"`
+	Target            string                      `json:"target,omitempty"`
+	EncodingsVerified bool                        `json:"encodings_verified,omitempty"`
+	OK                bool                        `json:"ok"`
+	ReachSummary      *cudacallgraph.ReachSummary `json:"reach_summary,omitempty"`
+	Kernels           []CubinVetKernel            `json:"kernels"`
 
 	// Findings lists every finding of every check, errors and unknowns,
 	// in kernel order.
@@ -55,15 +57,16 @@ type CubinVetReport struct {
 // CubinVetKernel summarizes launch-site checks for one kernel in a cubin.
 // Diagnostics holds the messages of the kernel's error findings.
 type CubinVetKernel struct {
-	Name        string          `json:"name"`
-	Registers   int             `json:"registers"`
-	SharedBytes int             `json:"shared_bytes"`
-	ParamBank   int             `json:"param_bank"`
-	ParamBytes  int             `json:"param_bytes"`
-	ReqNTID     [3]int          `json:"req_ntid"`
-	Params      []CubinVetParam `json:"params"`
-	OK          bool            `json:"ok"`
-	Diagnostics []string        `json:"diagnostics,omitempty"`
+	Name         string                       `json:"name"`
+	Registers    int                          `json:"registers"`
+	SharedBytes  int                          `json:"shared_bytes"`
+	ParamBank    int                          `json:"param_bank"`
+	ParamBytes   int                          `json:"param_bytes"`
+	ReqNTID      [3]int                       `json:"req_ntid"`
+	Params       []CubinVetParam              `json:"params"`
+	Reachability *cudacallgraph.KernelContext `json:"reachability,omitempty"`
+	OK           bool                         `json:"ok"`
+	Diagnostics  []string                     `json:"diagnostics,omitempty"`
 }
 
 // CubinVetParam describes one parameter in .nv.info and its derived SASS alignment.
@@ -79,14 +82,16 @@ type CubinVetParam struct {
 
 // cubinOptions are the flags of "cudavet cubin".
 type cubinOptions struct {
-	SASSPath string // nvdisasm listing, or "" for a sidecar or native decoding
-	Arch     string // target to select from a fatbin
-	Offsets  string // -offsets
-	Spec     HostLaunchSpec
-	Checks   checkSet
-	Device   string // compute capability the cubin must run on, or ""
-	DynSmem  int64  // dynamic shared memory bytes, or -1 when unknown
-	Base     string // listing or cubin to compare with, or ""
+	SASSPath   string // nvdisasm listing, or "" for a sidecar or native decoding
+	Arch       string // target to select from a fatbin
+	Offsets    string // -offsets
+	Spec       HostLaunchSpec
+	Checks     checkSet
+	Device     string // compute capability the cubin must run on, or ""
+	DynSmem    int64  // dynamic shared memory bytes, or -1 when unknown
+	Base       string // listing or cubin to compare with, or ""
+	Reach      *cudacallgraph.ReachIndex
+	ActiveOnly bool
 }
 
 func runCubinVet(args []string, stdout, stderr io.Writer) int {
@@ -107,6 +112,8 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	device := fs.String("device", "", "compute capability the cubin must run on (e.g. 12.1)")
 	base := fs.String("base", "", "listing or cubin to check SASS equivalence against")
 	pdlFlag := fs.Bool("pdl", false, "check that global loads are dominated by griddepcontrol.wait in SASS")
+	var reachOpts cudacallgraph.ReachOptions
+	cudacallgraph.RegisterReachFlags(fs, &reachOpts)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, cubinVetUsage)
 		fs.PrintDefaults()
@@ -134,22 +141,28 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	fs.Visit(func(f *flag.Flag) {
 		visited[f.Name] = true
 	})
-	for _, nonEmpty := range []string{"params", "offsets", "block", "sass", "arch", "kernel", "device", "base", "checks"} {
+	for _, nonEmpty := range []string{"params", "offsets", "block", "sass", "arch", "kernel", "device", "base", "checks", "active-from", "callgraph"} {
 		if visited[nonEmpty] && strings.TrimSpace(fs.Lookup(nonEmpty).Value.String()) == "" {
 			fmt.Fprintf(stderr, "cudavet cubin: -%s cannot be empty\n", nonEmpty)
 			return 2
 		}
 	}
+	reachIdx, err := cudacallgraph.LoadReachIndex(reachOpts)
+	if err != nil {
+		fmt.Fprintf(stderr, "cudavet cubin: %v\n", err)
+		return 2
+	}
 
 	opts := cubinOptions{
-		SASSPath: *sassFile,
-		Arch:     *archFlag,
-		Offsets:  *offsetsFlag,
-		Device:   *device,
-		DynSmem:  *dynSmem,
-		Base:     *base,
+		SASSPath:   *sassFile,
+		Arch:       *archFlag,
+		Offsets:    *offsetsFlag,
+		Device:     *device,
+		DynSmem:    *dynSmem,
+		Base:       *base,
+		Reach:      reachIdx,
+		ActiveOnly: reachOpts.ActiveOnly,
 	}
-	var err error
 	if opts.Checks, err = parseChecks(*checksFlag, cubinCheckNames()); err != nil {
 		fmt.Fprintf(stderr, "cudavet cubin: -checks: %v\n", err)
 		return 2
@@ -290,23 +303,50 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 	if target.SM != 0 {
 		rep.Target = target.String()
 	}
+	if opts.Reach != nil {
+		allSyms := make([]string, len(ks))
+		for i, k := range ks {
+			allSyms[i] = k.Name
+		}
+		opts.Reach.ObserveModule(rep.SHA256, allSyms)
+		rep.ReachSummary = &cudacallgraph.ReachSummary{}
+	}
 
 	encVerified := true
 	var after cudasass.Disassembly
+	var checked []elfinspect.Kernel
 	for _, k := range selected {
+		var reachPtr *cudacallgraph.KernelContext
+		if opts.Reach != nil {
+			kc := opts.Reach.Lookup(rep.SHA256, k.Name)
+			reachPtr = &kc
+			switch kc.Status {
+			case cudacallgraph.ReachActive:
+				rep.ReachSummary.ActiveKernels++
+			case cudacallgraph.ReachLinkedOnly:
+				rep.ReachSummary.LinkedOnlyKernels++
+			case cudacallgraph.ReachUnknown:
+				rep.ReachSummary.UnknownKernels++
+			}
+			if opts.ActiveOnly && kc.Status == cudacallgraph.ReachLinkedOnly {
+				continue
+			}
+		}
+		checked = append(checked, k)
 		kr := CubinVetKernel{
-			Name:        k.Name,
-			Registers:   k.Registers,
-			SharedBytes: k.SharedBytes,
-			ParamBank:   k.ParamBank,
-			ParamBytes:  k.ParamBytes,
-			ReqNTID:     k.ReqNTID,
-			OK:          true,
+			Name:         k.Name,
+			Registers:    k.Registers,
+			SharedBytes:  k.SharedBytes,
+			ParamBank:    k.ParamBank,
+			ParamBytes:   k.ParamBytes,
+			ReqNTID:      k.ReqNTID,
+			Reachability: reachPtr,
+			OK:           true,
 		}
 		for _, p := range k.Params {
 			kr.Params = append(kr.Params, CubinVetParam{Ordinal: p.Ordinal, Offset: p.Offset, Size: p.Size})
 		}
-		u := &kernelUnit{file: base, image: im, k: k, sm: sm, target: target, opts: &opts, kr: &kr, first: len(rep.Kernels) == 0}
+		u := &kernelUnit{file: base, image: im, k: k, sm: sm, target: target, opts: &opts, kr: &kr, reach: reachPtr, first: len(rep.Kernels) == 0}
 		if opts.Offsets != "" {
 			if u.offsets, err = parseLaunchOffsets(opts.Offsets, len(k.Params)); err != nil {
 				return nil, fmt.Errorf("-offsets: %w", err)
@@ -364,6 +404,16 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 			u.unknownf("sass", -1, "%s not run: %v", strings.Join(noSASS, ", "), u.sassErr)
 		}
 		for _, f := range u.findings {
+			if rep.ReachSummary != nil {
+				switch f.Reachability {
+				case cudacallgraph.ReachActive:
+					rep.ReachSummary.ActiveFindings++
+				case cudacallgraph.ReachLinkedOnly:
+					rep.ReachSummary.LinkedOnlyFindings++
+				case cudacallgraph.ReachUnknown:
+					rep.ReachSummary.UnknownFindings++
+				}
+			}
 			if f.Severity == SeverityError {
 				if f.Kernel == "" {
 					rep.OK = false
@@ -379,16 +429,37 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 		rep.Kernels = append(rep.Kernels, kr)
 		rep.Findings = append(rep.Findings, u.findings...)
 	}
+	if len(checked) == 0 && opts.Device != "" && opts.Checks.has("target") {
+		u := &kernelUnit{file: base, sm: sm, target: target, opts: &opts, first: true}
+		checkTarget(u)
+		for _, f := range u.findings {
+			if f.Severity == SeverityError {
+				rep.OK = false
+			}
+		}
+		rep.Findings = append(rep.Findings, u.findings...)
+	}
 	rep.EncodingsVerified = encVerified && len(after.Functions) > 0
 
-	if opts.Base != "" && opts.Checks.has("equiv") {
+	if opts.Base != "" && opts.Checks.has("equiv") && len(checked) > 0 {
 		after.Target = rep.Target
-		fs, err := checkEquiv(base, opts.Base, &after, selected)
+		fs, err := checkEquiv(base, opts.Base, &after, checked)
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range fs {
-			if f.Severity == SeverityError {
+		for i := range fs {
+			if opts.Reach != nil && fs[i].Kernel != "" {
+				fs[i].Reachability = opts.Reach.Lookup(rep.SHA256, fs[i].Kernel).Status
+				switch fs[i].Reachability {
+				case cudacallgraph.ReachActive:
+					rep.ReachSummary.ActiveFindings++
+				case cudacallgraph.ReachLinkedOnly:
+					rep.ReachSummary.LinkedOnlyFindings++
+				case cudacallgraph.ReachUnknown:
+					rep.ReachSummary.UnknownFindings++
+				}
+			}
+			if fs[i].Severity == SeverityError {
 				rep.OK = false
 			}
 		}
@@ -897,6 +968,17 @@ func parseLaunchOffsets(s string, numParams int) (map[int]int64, error) {
 }
 
 func printCubinVetText(w io.Writer, rep *CubinVetReport) {
+	if rs := rep.ReachSummary; rs != nil {
+		fmt.Fprintf(w, "Reachability: %d ACTIVE, %d LINKED-ONLY", rs.ActiveKernels, rs.LinkedOnlyKernels)
+		if rs.UnknownKernels > 0 {
+			fmt.Fprintf(w, ", %d UNKNOWN", rs.UnknownKernels)
+		}
+		fmt.Fprintf(w, " (findings: %d ACTIVE, %d LINKED-ONLY", rs.ActiveFindings, rs.LinkedOnlyFindings)
+		if rs.UnknownFindings > 0 {
+			fmt.Fprintf(w, ", %d UNKNOWN", rs.UnknownFindings)
+		}
+		fmt.Fprintln(w, ")")
+	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "KERNEL\tTARGET\tREGS\tSMEM\tPARAMS\tREQNTID\tSTATUS\tDETAILS")
 	target := rep.Target
@@ -909,6 +991,9 @@ func printCubinVetText(w io.Writer, rep *CubinVetReport) {
 		if !k.OK {
 			status = "FAIL"
 			details = strings.Join(k.Diagnostics, "; ")
+		}
+		if k.Reachability != nil && k.Reachability.Status != "" {
+			status += " [" + strings.ToUpper(string(k.Reachability.Status)) + "]"
 		}
 		unknown := 0
 		for _, f := range rep.Findings {

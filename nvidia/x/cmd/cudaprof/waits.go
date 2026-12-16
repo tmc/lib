@@ -15,10 +15,11 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-const waitsUsage = `usage: cudaprof waits [-json] [-library REGEXP] path...
+const waitsUsage = `usage: cudaprof waits [-json] [-library REGEXP] [-active-from FILE] [-callgraph FILE] [-entry ROOT] [-active-only] path...
 
 Waits lists the device-side wait loops in each module and classifies each
 as bounded (by a %globaltimer deadline), bounded without a cause code,
@@ -33,26 +34,29 @@ could not be read.`
 
 // A waitModule is the census of one module.
 type waitModule struct {
-	Name      string         `json:"name"`
-	SHA256    string         `json:"sha256,omitempty"`
-	Functions int            `json:"functions"`
-	Loops     int            `json:"loops"`
-	Unread    string         `json:"unread,omitempty"` // why the code could not be read
-	Waits     []waitRecord   `json:"waits"`
-	Counts    map[string]int `json:"counts"`         // our waits by class
-	Library   map[string]int `json:"library_counts"` // library waits by class
-	disasm    *sass.Disassembly
+	Name         string                      `json:"name"`
+	SHA256       string                      `json:"sha256,omitempty"`
+	Functions    int                         `json:"functions"`
+	Loops        int                         `json:"loops"`
+	Unread       string                      `json:"unread,omitempty"` // why the code could not be read
+	ReachSummary *cudacallgraph.ReachSummary `json:"reach_summary,omitempty"`
+	Waits        []waitRecord                `json:"waits"`
+	Counts       map[string]int              `json:"counts"`         // our waits by class
+	Library      map[string]int              `json:"library_counts"` // library waits by class
+	disasm       *sass.Disassembly
+	cubinSHA     string
 }
 
 type waitRecord struct {
-	Function string   `json:"function"`
-	Address  uint64   `json:"address"`
-	Class    string   `json:"class"`
-	Library  bool     `json:"library,omitempty"`
-	Reason   string   `json:"reason"`
-	Loads    []uint64 `json:"loads,omitempty"`
-	Timers   []uint64 `json:"timers,omitempty"`
-	Causes   []uint64 `json:"causes,omitempty"`
+	Function     string                       `json:"function"`
+	Address      uint64                       `json:"address"`
+	Class        string                       `json:"class"`
+	Library      bool                         `json:"library,omitempty"`
+	Reachability *cudacallgraph.KernelContext `json:"reachability,omitempty"`
+	Reason       string                       `json:"reason"`
+	Loads        []uint64                     `json:"loads,omitempty"`
+	Timers       []uint64                     `json:"timers,omitempty"`
+	Causes       []uint64                     `json:"causes,omitempty"`
 }
 
 func runWaitsCommand(args []string, w io.Writer) error {
@@ -60,6 +64,8 @@ func runWaitsCommand(args []string, w io.Writer) error {
 	fs.SetOutput(io.Discard)
 	jsonOut := fs.Bool("json", false, "write JSON")
 	library := fs.String("library", defaultLibrary, "regular expression matching library function names")
+	var reachOpts cudacallgraph.ReachOptions
+	cudacallgraph.RegisterReachFlags(fs, &reachOpts)
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w\n%s", err, waitsUsage)
 	}
@@ -70,6 +76,10 @@ func runWaitsCommand(args []string, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("-library: %w", err)
 	}
+	reach, err := cudacallgraph.LoadReachIndex(reachOpts)
+	if err != nil {
+		return err
+	}
 	var mods []*waitModule
 	for _, path := range fs.Args() {
 		m, err := readWaitModules(path, false)
@@ -79,7 +89,7 @@ func runWaitsCommand(args []string, w io.Writer) error {
 		mods = append(mods, m...)
 	}
 	for _, m := range mods {
-		censusWaits(m, lib)
+		censusWaitsReach(m, lib, reach, reachOpts.ActiveOnly)
 	}
 	if *jsonOut {
 		enc := json.NewEncoder(w)
@@ -154,6 +164,9 @@ func cubinWaitModule(name string, cubin, listing []byte) *waitModule {
 		sum = sha256.Sum256(listing)
 	}
 	m.SHA256 = hex.EncodeToString(sum[:])
+	if len(cubin) > 0 {
+		m.cubinSHA = m.SHA256
+	}
 	var err error
 	if len(listing) > 0 {
 		m.disasm, err = sass.ParseString(string(listing))
@@ -167,21 +180,64 @@ func cubinWaitModule(name string, cubin, listing []byte) *waitModule {
 }
 
 func censusWaits(m *waitModule, lib *regexp.Regexp) {
+	censusWaitsReach(m, lib, nil, false)
+}
+
+func censusWaitsReach(m *waitModule, lib *regexp.Regexp, reach *cudacallgraph.ReachIndex, activeOnly bool) {
 	m.Counts, m.Library = make(map[string]int), make(map[string]int)
 	if m.disasm == nil {
 		return
 	}
+	if reach != nil {
+		allNames := make([]string, len(m.disasm.Functions))
+		for i, fn := range m.disasm.Functions {
+			allNames[i] = fn.Name
+		}
+		reach.ObserveModule(m.cubinSHA, allNames)
+		m.ReachSummary = &cudacallgraph.ReachSummary{}
+	}
 	for _, fn := range m.disasm.Functions {
-		m.Functions++
 		isLib := lib.MatchString(fn.Name)
 		var waits []sass.Wait
+		var fnLoops int
 		g, err := sass.NewCFG(fn)
 		if err != nil {
-			waits = []sass.Wait{{Function: fn.Name, Reason: err.Error()}}
+			waits = []sass.Wait{{Function: fn.Name, Class: sass.WaitUnclassified, Reason: err.Error()}}
 		} else {
-			m.Loops += len(g.Loops())
+			fnLoops = len(g.Loops())
 			waits = g.Waits()
 		}
+
+		var reachPtr *cudacallgraph.KernelContext
+		if reach != nil {
+			kc := reach.Lookup(m.cubinSHA, fn.Name)
+			reachPtr = &kc
+			gatedFindings := 0
+			if !isLib {
+				for _, wt := range waits {
+					if wt.Class == sass.WaitUnbounded || wt.Class == sass.WaitUnclassified {
+						gatedFindings++
+					}
+				}
+			}
+			switch kc.Status {
+			case cudacallgraph.ReachActive:
+				m.ReachSummary.ActiveKernels++
+				m.ReachSummary.ActiveFindings += gatedFindings
+			case cudacallgraph.ReachLinkedOnly:
+				m.ReachSummary.LinkedOnlyKernels++
+				m.ReachSummary.LinkedOnlyFindings += gatedFindings
+			case cudacallgraph.ReachUnknown:
+				m.ReachSummary.UnknownKernels++
+				m.ReachSummary.UnknownFindings += gatedFindings
+			}
+			if activeOnly && kc.Status == cudacallgraph.ReachLinkedOnly {
+				continue
+			}
+		}
+
+		m.Functions++
+		m.Loops += fnLoops
 		for _, wt := range waits {
 			class := wt.Class.String()
 			if isLib {
@@ -190,7 +246,8 @@ func censusWaits(m *waitModule, lib *regexp.Regexp) {
 				m.Counts[class]++
 			}
 			m.Waits = append(m.Waits, waitRecord{
-				Function: wt.Function, Address: wt.Address, Class: class, Library: isLib, Reason: wt.Reason,
+				Function: wt.Function, Address: wt.Address, Class: class, Library: isLib,
+				Reachability: reachPtr, Reason: wt.Reason,
 				Loads: wt.Loads, Timers: wt.Timers, Causes: wt.Causes,
 			})
 		}
@@ -200,6 +257,21 @@ func censusWaits(m *waitModule, lib *regexp.Regexp) {
 var waitClasses = []sass.WaitClass{sass.WaitBounded, sass.WaitBoundedNoCause, sass.WaitCounted, sass.WaitUnbounded, sass.WaitUnclassified, sass.WaitLocal}
 
 func printWaits(w io.Writer, mods []*waitModule) {
+	hasReach := false
+	var activeKernels, linkedKernels, activeFindings, linkedFindings int
+	for _, m := range mods {
+		if rs := m.ReachSummary; rs != nil {
+			hasReach = true
+			activeKernels += rs.ActiveKernels
+			linkedKernels += rs.LinkedOnlyKernels
+			activeFindings += rs.ActiveFindings
+			linkedFindings += rs.LinkedOnlyFindings
+		}
+	}
+	if hasReach {
+		fmt.Fprintf(w, "Reachability: Active: %d, Linked-only: %d (kernels: %d ACTIVE, %d LINKED-ONLY)\n",
+			activeFindings, linkedFindings, activeKernels, linkedKernels)
+	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprint(tw, "MODULE\tSHA256\tFUNCS\tLOOPS")
 	for _, c := range waitClasses {
@@ -237,6 +309,9 @@ func printWaits(w io.Writer, mods []*waitModule) {
 			class := r.Class
 			if r.Library {
 				class = "library: unbounded by us (" + class + ")"
+			}
+			if r.Reachability != nil && r.Reachability.Status != "" {
+				class += " [" + strings.ToUpper(string(r.Reachability.Status)) + "]"
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%#x\t%s\t%s\n", m.Name, r.Function, r.Address, class, r.Reason)
 		}

@@ -95,3 +95,57 @@ func TestWaitsCommandJSON(t *testing.T) {
 		t.Fatalf("waits = %+v", w)
 	}
 }
+
+func TestWaitsReachability(t *testing.T) {
+	dir := t.TempDir()
+	twoKernelSASS := filepath.Join(dir, "two_waits.sass")
+	combined := spinListing("active_bounded", true) + "\n" + spinListing("linked_unbounded", false)
+	if err := os.WriteFile(twoKernelSASS, []byte(combined), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cleanProf := writeReachTestPprof(t, dir, "clean.pprof", "active_bounded", "")
+	badProf := writeReachTestPprof(t, dir, "bad.pprof", "linked_unbounded", "")
+
+	// 1. Without -active-only: fails on linked_unbounded, reports Active: 0, Linked-only: 1.
+	var out bytes.Buffer
+	err := runWaitsCommand([]string{"-active-from", cleanProf, twoKernelSASS}, &out)
+	if err == nil || !strings.Contains(err.Error(), "1 unbounded") {
+		t.Fatalf("without -active-only: err=%v, want 1 unbounded", err)
+	}
+	if !strings.Contains(out.String(), "Active: 0, Linked-only: 1") || !strings.Contains(out.String(), "[LINKED-ONLY]") {
+		t.Fatalf("text output missing reachability annotations:\n%s", out.String())
+	}
+
+	// 2. With -active-only when only linked-only kernel is unbounded: exits 0!
+	out.Reset()
+	if err := runWaitsCommand([]string{"-active-from", cleanProf, "-active-only", twoKernelSASS}, &out); err != nil {
+		t.Fatalf("with -active-only: unexpected error: %v\noutput:\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "Active: 0, Linked-only: 1") {
+		t.Fatalf("text output missing Active: 0, Linked-only: 1:\n%s", out.String())
+	}
+
+	// JSON output under -active-only preserves ReachSummary and omits linked-only waitRecord.
+	out.Reset()
+	if err := runWaitsCommand([]string{"-json", "-active-from", cleanProf, "-active-only", twoKernelSASS}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var mods []waitModule
+	if err := json.Unmarshal(out.Bytes(), &mods); err != nil {
+		t.Fatal(err)
+	}
+	if len(mods) != 1 || mods[0].ReachSummary == nil ||
+		mods[0].ReachSummary.ActiveKernels != 1 || mods[0].ReachSummary.LinkedOnlyKernels != 1 ||
+		mods[0].ReachSummary.ActiveFindings != 0 || mods[0].ReachSummary.LinkedOnlyFindings != 1 {
+		t.Fatalf("unexpected module reach summary: %+v", mods)
+	}
+	if len(mods[0].Waits) != 1 || mods[0].Waits[0].Function != "active_bounded" {
+		t.Fatalf("unexpected filtered waits: %+v", mods[0].Waits)
+	}
+
+	// 3. Negative control: when the ACTIVE kernel itself is unbounded, -active-only still fails!
+	out.Reset()
+	if err := runWaitsCommand([]string{"-active-from", badProf, "-active-only", twoKernelSASS}, &out); err == nil || !strings.Contains(err.Error(), "1 unbounded") {
+		t.Fatalf("active unbounded kernel under -active-only: err=%v, want 1 unbounded", err)
+	}
+}

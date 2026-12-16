@@ -35,7 +35,8 @@ func readCUDA(g *Graph, in Input, data []byte) error {
 		kind := string(data[m[2]:m[3]])
 		g.Kernels = append(g.Kernels, &Kernel{ID: kernelID(in, name+":"+strconv.Itoa(start)), Name: name, Entry: kind == "__global__", Pos: Position{File: in.File, Line: 1 + strings.Count(string(data[:start]), "\n")}, Source: &SourceFact{Language: "cuda", Text: string(data[start:end]), Includes: includes}})
 	}
-	if len(g.Kernels) == 0 {
+	readCUDALaunches(g, in, data, mask)
+	if len(g.Kernels) == 0 && len(g.Launches) == 0 {
 		return fmt.Errorf("no recognized CUDA functions")
 	}
 	return nil
