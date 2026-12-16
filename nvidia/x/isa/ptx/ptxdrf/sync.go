@@ -234,6 +234,9 @@ func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
 			return p.abort(g.pc, "wait parity unknown")
 		}
 		dst, ok := in.Args[0].(*ptxast.Reg)
+		if s, isSym := in.Args[0].(*ptxast.Sym); isSym && p.regNames[s.Name] && s.Offset == 0 {
+			dst, ok = &ptxast.Reg{Name: s.Name}, true
+		}
 		if !ok {
 			return p.abort(g.pc, "%s result is not a register", op)
 		}

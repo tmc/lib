@@ -242,6 +242,18 @@ func TestCheckOrdering(t *testing.T) {
 			"\tmbarrier.arrive.shared::cta", "\tmbarrier.arrive.relaxed.cta.shared::cta", 1),
 			old: "\tbar.sync 0;", new: "\tfence.acq_rel.cta;\n\tbar.sync 0;",
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		// CUTLASS's inline-asm wait: a block-scoped predicate without
+		// a % prefix, and the retry through an unconditional branch.
+		{name: "publish_cutlass_wait", src: orderingPublish,
+			old: "$L_wf:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n",
+			new: "\t{\n\t.reg .pred P1;\n\tLAB_WAIT:\n\tmbarrier.try_wait.parity.shared::cta.b64 P1, [full], 0, 10000000;\n" +
+				"\t@P1 bra DONE;\n\tbra LAB_WAIT;\n\tDONE:\n\t}\n",
+			want: Proved},
+		{name: "publish_cutlass_wait_no_retry", src: orderingPublish,
+			old: "$L_wf:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n",
+			new: "\t{\n\t.reg .pred P1;\n\tLAB_WAIT:\n\tmbarrier.try_wait.parity.shared::cta.b64 P1, [full], 0, 10000000;\n" +
+				"\t@P1 bra DONE;\n\tbra DONE;\n\tDONE:\n\t}\n",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
 		{name: "publish_fence_no_barrier", src: strings.Replace(orderingPublish,
 			"\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n", "\tfence.sc.cta;\n", 1),
 			old: "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];", new: "\tfence.sc.cta;",

@@ -28,6 +28,9 @@ type prog struct {
 	memSync bool // the entry synchronizes through memory, which is not modeled
 	conds   map[string]*cond
 	den     *denominator // nil outside Check
+	// regNames holds the declared registers, which inline assembly
+	// may name without a % prefix.
+	regNames map[string]bool
 }
 
 var errNoShape = errors.New("no .reqntid or .maxntid and no Options.Block")
@@ -41,10 +44,16 @@ func newProg(m *ptxast.Module, f *ptxast.Func, opt Options) (*prog, error) {
 			}
 		}
 	}
+	p.regNames = map[string]bool{}
 	ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
 		if v, ok := s.(*ptxast.Var); ok && v.Space == "shared" {
 			for _, dd := range v.Declared {
 				p.shared[dd.Name] = true
+			}
+		}
+		if v, ok := s.(*ptxast.Var); ok && v.Space == "reg" {
+			for _, dd := range v.Declared {
+				p.regNames[dd.Name] = true
 			}
 		}
 		return true
