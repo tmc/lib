@@ -161,6 +161,42 @@ $T32:
 		want:   Proved,
 	},
 	{
+		name:   "proxy_fence_global_misses_st_shared",
+		file:   "proxies/proxy-fence-global-misses-st-shared-to-bulk-store-races-bad.litmus",
+		expect: "expect bad",
+		src: litmusKernel(1, `	.shared .align 16 .u32 stage[4];`, `
+	mov.u32 %r2, 0;
+	st.shared.v4.u32 [stage], {%r2, %r2, %r2, %r2};
+	fence.proxy.async.shared::cta;
+	st.shared.u32 [stage], 1;
+	fence.proxy.async.global;
+	cp.async.bulk.global.shared::cta.bulk_group [%rd2], [stage], 16;
+	cp.async.bulk.commit_group;
+	cp.async.bulk.wait_group 0;
+	ld.global.u32 %r0, [%rd2];
+	ret;`),
+		want: Racy,
+		race: [2]string{"st.shared.u32 [stage], 1;", "cp.async.bulk.global.shared::cta"},
+	},
+	{
+		// Our control: the shared-memory fence the bad test lacks.
+		name:   "proxy_fence_shared_covers_st_shared",
+		file:   "proxies/proxy-fence-global-misses-st-shared-to-bulk-store-races-bad.litmus (control)",
+		expect: "control, not a Lachesis file",
+		src: litmusKernel(1, `	.shared .align 16 .u32 stage[4];`, `
+	mov.u32 %r2, 0;
+	st.shared.v4.u32 [stage], {%r2, %r2, %r2, %r2};
+	fence.proxy.async.shared::cta;
+	st.shared.u32 [stage], 1;
+	fence.proxy.async.shared::cta;
+	cp.async.bulk.global.shared::cta.bulk_group [%rd2], [stage], 16;
+	cp.async.bulk.commit_group;
+	cp.async.bulk.wait_group 0;
+	ld.global.u32 %r0, [%rd2];
+	ret;`),
+		want: Proved,
+	},
+	{
 		name:   "warp_restore_lane0_bulk_store_no_proxy_fence",
 		file:   "async/warp-restore-then-lane-0-bulk-store-no-proxy-fence.litmus",
 		expect: "expect bad",

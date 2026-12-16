@@ -71,7 +71,9 @@ func (p *prog) sync(w *world, g *group, in *ptxast.Instr, run, maybe []int) (boo
 		}
 		return true, p.bulk(w, g, in, run)
 	case "fence":
-		if in.HasMod("proxy") && in.HasMod("async") || in.HasMod("proxy") && in.HasMod("async::shared::cta") {
+		if in.HasMod("proxy") && (in.HasMod("async") || in.HasMod("async::shared::cta")) && !in.HasMod("global") {
+			// fence.proxy.async.global orders only global memory
+			// (PTX 9.7.15.4); the others cover shared memory.
 			w.emit(g, event{kind: evFence, pc: g.pc, line: in.Line, members: run, maybe: len(maybe) > 0})
 			return true, nil
 		}

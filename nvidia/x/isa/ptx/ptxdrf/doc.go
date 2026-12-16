@@ -238,6 +238,11 @@
 //     fence.proxy.async (8.6). Stricter in the same way. Fixed: it needed
 //     only happens-before. TestCheckOrdering/ring_reader_unfenced,
 //     TestCheck/ring_unroll3; litmus ring_reader_unfenced_arrive_refill.
+//   - Rule 6, fence.proxy.async.global orders global memory only
+//     (9.7.15.4): it is no proxy fence for shared memory. Equal. Fixed:
+//     any fence.proxy.async counted. Litmus
+//     proxy_fence_global_misses_st_shared,
+//     proxy_fence_shared_covers_st_shared.
 //   - Rule 6, an async write needs no proxy fence before a generic access
 //     after its observed completion (9.7.10.28.1.2). Equal. Holds. Litmus
 //     fill_other_warp_default_wait_loop.
