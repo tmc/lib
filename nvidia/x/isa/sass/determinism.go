@@ -66,11 +66,11 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 				switch {
 				case isFPReduction(inst.Opcode):
 					add("grid-tainted-reduction", "SR_NCTAID ("+gridSource+") taints floating-point reduction")
-				case atomic && !isFPAtomic(inst.Opcode) || BaseOpcode(inst.Opcode) == "STG":
+				case atomic && !(isFPAtomic(inst.Opcode) && input&gridSum != 0) || BaseOpcode(inst.Opcode) == "STG":
 					add("streamk-grid-taint", "SR_NCTAID ("+gridSource+") taints stream-k/split-k fixup atomic or store")
 				}
 			}
-			if atomic && !isFPAtomic(inst.Opcode) && input&(rowIndex|rowData) != 0 || isFPReduction(inst.Opcode) && input&rowIndex != 0 {
+			if atomic && input&(rowIndex|rowData) != 0 || isFPReduction(inst.Opcode) && input&rowIndex != 0 {
 				add("streamk-grid-taint", "SR_CTAID.Y ("+rowSource+") taints cross-CTA atomic or FP reduction")
 			}
 		}

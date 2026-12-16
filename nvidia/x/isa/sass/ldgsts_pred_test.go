@@ -83,4 +83,29 @@ func TestAuditDeterminism_StreamKGridTaint(t *testing.T) {
 	if !crep.Pass {
 		t.Fatalf("clean 2D kernel failed: %+v", crep.Findings)
 	}
+
+	// Regression test: SR_CTAID.Y + SR_NCTAID.X -> IADD3 -> ATOMG.E.ADD.F32.FTZ.RN
+	// must emit streamk-grid-taint in addition to fp-atomic.
+	const gridFPAtomic = `.section .text.streamk_fp_atomic
+.text.streamk_fp_atomic:
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ S2R R3, SR_NCTAID.X ;
+/*0020*/ IADD3 R4, R2, R3, RZ ;
+/*0030*/ ATOMG.E.ADD.F32.FTZ.RN [R4.64], R8 ;
+/*0040*/ EXIT ;
+`
+	dfp, err := ParseString(gridFPAtomic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fprep := AuditDeterminism(dfp.Functions[0])
+	hasStreamK := false
+	for _, f := range fprep.Findings {
+		if f.Kind == "streamk-grid-taint" {
+			hasStreamK = true
+		}
+	}
+	if !hasStreamK {
+		t.Fatalf("grid-tainted FP atomic findings = %+v, want streamk-grid-taint", fprep.Findings)
+	}
 }
