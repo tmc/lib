@@ -7,6 +7,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -92,17 +93,25 @@ func main() {
 		}
 	}
 	cacheDir := flag.String("cache", defaultCache, "path to sassgen cache/<toolkit> directory")
-	outDir := flag.String("out", ".", "output directory for isa_sm*.gen.go")
+	outDir := flag.String("out", ".", "output directory for isa_sm*.gen.go or isa_sm*.bin")
 	targetsFlag := flag.String("targets", "SM90,SM100,SM120", "comma-separated SM targets")
+	formatFlag := flag.String("format", "go", "output format: go or bin")
 	flag.Parse()
 
-	if err := run(*cacheDir, *outDir, strings.Split(*targetsFlag, ",")); err != nil {
+	if err := runWithFormat(*cacheDir, *outDir, *formatFlag, strings.Split(*targetsFlag, ",")); err != nil {
 		fmt.Fprintf(os.Stderr, "gensasstables: %v\n", err)
 		os.Exit(1)
 	}
 }
 
 func run(cacheDir, outDir string, targets []string) error {
+	return runWithFormat(cacheDir, outDir, "go", targets)
+}
+
+func runWithFormat(cacheDir, outDir, outFormat string, targets []string) error {
+	if outFormat != "go" && outFormat != "bin" {
+		return fmt.Errorf("unsupported -format %q (want go or bin)", outFormat)
+	}
 	mbytes, err := os.ReadFile(filepath.Join(cacheDir, "manifest.json"))
 	if err != nil {
 		return fmt.Errorf("read manifest: %w", err)
@@ -110,6 +119,9 @@ func run(cacheDir, outDir string, targets []string) error {
 	var man manifest
 	if err := json.Unmarshal(mbytes, &man); err != nil {
 		return fmt.Errorf("parse manifest: %w", err)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", outDir, err)
 	}
 	for _, sm := range targets {
 		sm = strings.TrimSpace(sm)
@@ -129,11 +141,14 @@ func run(cacheDir, outDir string, targets []string) error {
 		if err != nil {
 			return fmt.Errorf("parse %s: %w", fn, err)
 		}
-		src, err := generateArchGo(sm, man.Toolkit, man.NvdisasmSHA256, rf)
+		src, err := generateArch(sm, man.Toolkit, man.NvdisasmSHA256, outFormat, rf)
 		if err != nil {
 			return fmt.Errorf("compile %s: %w", sm, err)
 		}
 		outName := "isa_" + strings.ToLower(sm) + ".gen.go"
+		if outFormat == "bin" {
+			outName = "isa_" + strings.ToLower(sm) + ".bin"
+		}
 		if err := os.WriteFile(filepath.Join(outDir, outName), src, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", outName, err)
 		}
@@ -644,7 +659,7 @@ type genDispatch struct {
 	mnem     uint16
 }
 
-func generateArchGo(sm, toolkit, shaHex string, rf *rawFile) ([]byte, error) {
+func generateArch(sm, toolkit, shaHex, outFormat string, rf *rawFile) ([]byte, error) {
 	sp := newStrPool()
 	slp := newSlotPool()
 
@@ -952,6 +967,87 @@ func generateArchGo(sm, toolkit, shaHex string, rf *rawFile) ([]byte, error) {
 		strBlob.WriteString(s)
 	}
 	strOff[len(sp.list)] = uint32(strBlob.Len())
+
+	if outFormat == "bin" {
+		var b bytes.Buffer
+		var werr error
+		wr := func(vals ...any) {
+			for _, v := range vals {
+				if werr == nil {
+					werr = binary.Write(&b, binary.LittleEndian, v)
+				}
+			}
+		}
+		wStr := func(s string) { wr(uint32(len(s))); b.WriteString(s) }
+		b.WriteString("SASSISA1")
+		wr(uint32(1))
+		wStr(sm)
+		wr(uint32(len(slp.list)))
+		wStr(strBlob.String())
+		wr(uint32(len(strOff)), strOff, uint32(len(slotStr)), slotStr)
+		wr(uint32(len(enumEntries)))
+		for _, e := range enumEntries {
+			wr(e.val, e.sym)
+		}
+		wr(uint32(len(enums)))
+		for _, e := range enums {
+			wr(e.off, e.n, e.singleSym)
+		}
+		wr(uint32(len(tableAssigns)))
+		for _, a := range tableAssigns {
+			wr(a.slot, a.flag, a.raw, a.sym)
+		}
+		wr(uint32(len(tableRows)))
+		for _, r := range tableRows {
+			wr(r.out, r.off, r.n)
+		}
+		wr(uint32(len(tables)))
+		for _, t := range tables {
+			wr(t.off, t.n)
+		}
+		wr(uint32(len(ranges)))
+		for _, r := range ranges {
+			wr(uint8(r.hi), uint8(r.lo))
+		}
+		wr(uint32(len(convCases)))
+		for _, cc := range convCases {
+			wr(cc.slot, cc.rawVal, cc.vk)
+		}
+		wr(uint32(len(convFloats)))
+		for _, cf := range convFloats {
+			wr(cf.caseOff, cf.caseLen, cf.defaultVK)
+		}
+		wr(uint32(len(allFields)))
+		for _, f := range allFields {
+			wr(f.name, f.rangeOff, f.rangeLen, f.width, f.kind, f.flags, f.scale, f.slot, f.aux, f.enumID, f.constVal)
+		}
+		wr(uint32(len(allMods)))
+		for _, m := range allMods {
+			var fl uint8
+			if m.force {
+				fl = 1
+			}
+			wr(m.slot, m.enumID, m.omitSym, fl)
+		}
+		wr(uint32(len(allParts)))
+		for _, p := range allParts {
+			wr(p.slot, p.valKind, p.role, p.baseWidth, p.enumID, p.omitSym, p.reuseSlot, p.subModOff, p.subModLen, p.flags, p.defImm)
+		}
+		wr(uint32(len(allOps)))
+		for _, o := range allOps {
+			wr(o.kind, o.prefix, o.auxSlot, o.auxEnum, o.partOff, o.partLen)
+		}
+		wr(uint32(len(classes)))
+		for _, c := range classes {
+			wr(c.name, c.guardSlot, c.flags, c.fieldOff, c.fieldLen, c.modOff, c.modLen, c.opOff, c.opLen)
+		}
+		wr(uint32(len(dispatch)))
+		for _, d := range dispatch {
+			wr(d.classIdx, d.mnem)
+		}
+		wr(bucketOff)
+		return b.Bytes(), werr
+	}
 
 	dataName := varName + "Data"
 	fmt.Fprintf(&buf, "func init() {\n\t%s = %s\n}\n\n", varName, dataName)

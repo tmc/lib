@@ -10,7 +10,7 @@ import (
 // found in a SASS function.
 type DeterminismFinding struct {
 	PC     uint64
-	Kind   string // "fp-atomic" or "grid-tainted-reduction"
+	Kind   string // "fp-atomic", "grid-tainted-reduction", or "streamk-grid-taint"
 	Opcode string
 	Detail string
 }
@@ -27,43 +27,51 @@ type DeterminismReport struct {
 }
 
 // AuditDeterminism performs static taint analysis from grid-size reads
-// (SR_NCTAID) into floating-point reduction order and checks for
+// (SR_NCTAID) into floating-point reduction order and stream-k/split-k fixups,
+// checks SR_CTAID.Y taint into cross-CTA atomics/reductions, and checks for
 // non-associative floating-point atomics/reductions (REDG/RED/ATOMG/ATOM).
-//
-// Reads of SR_CTAID (block index) are not tainted, so kernels that use
-// blockIdx to index disjoint output rows pass cleanly.
 func AuditDeterminism(fn *Function) DeterminismReport {
 	rep := DeterminismReport{Pass: true}
 	if fn == nil {
 		return rep
 	}
-
 	rep.Function = fn.Name
-	var readsGrid bool
+	var grid, rows []string
 	for _, inst := range fn.Instructions {
 		if strings.Contains(inst.Operands, "SR_NCTAID") {
-			readsGrid = true
+			grid = append(grid, fmt.Sprintf("%#04x %s", inst.Address, inst.Operands))
+		}
+		if strings.Contains(inst.Operands, "SR_CTAID.Y") {
+			rows = append(rows, fmt.Sprintf("%#04x %s", inst.Address, inst.Operands))
 		}
 		if isFPAtomic(inst.Opcode) {
 			rep.Findings = append(rep.Findings, DeterminismFinding{
-				PC:     inst.Address,
-				Kind:   "fp-atomic",
-				Opcode: inst.Opcode,
+				PC: inst.Address, Kind: "fp-atomic", Opcode: inst.Opcode,
 				Detail: "non-associative floating-point atomic/reduction depends on thread/CTA schedule",
 			})
 		}
 	}
-
-	if readsGrid {
-		sources := gridReductions(fn)
+	if len(grid)+len(rows) != 0 {
+		gridSource, rowSource := strings.Join(grid, ", "), strings.Join(rows, ", ")
+		inputs := gridInputs(fn)
 		for _, inst := range fn.Instructions {
-			if src := sources[inst.Address]; src != nil && isFPReduction(inst.Opcode) {
+			input := inputs[inst.Address]
+			add := func(kind, detail string) {
 				rep.Findings = append(rep.Findings, DeterminismFinding{
-					PC:     inst.Address,
-					Kind:   "grid-tainted-reduction",
-					Opcode: inst.Opcode,
-					Detail: fmt.Sprintf("SR_NCTAID (%#04x %s) taints floating-point reduction", src.Address, src.Operands),
+					PC: inst.Address, Kind: kind, Opcode: inst.Opcode, Detail: detail,
 				})
+			}
+			atomic := isGlobalAtomic(inst.Opcode)
+			if input&gridSize != 0 {
+				switch {
+				case isFPReduction(inst.Opcode):
+					add("grid-tainted-reduction", "SR_NCTAID ("+gridSource+") taints floating-point reduction")
+				case atomic && !isFPAtomic(inst.Opcode) || BaseOpcode(inst.Opcode) == "STG":
+					add("streamk-grid-taint", "SR_NCTAID ("+gridSource+") taints stream-k/split-k fixup atomic or store")
+				}
+			}
+			if atomic && !isFPAtomic(inst.Opcode) && input&(rowIndex|rowData) != 0 || isFPReduction(inst.Opcode) && input&rowIndex != 0 {
+				add("streamk-grid-taint", "SR_CTAID.Y ("+rowSource+") taints cross-CTA atomic or FP reduction")
 			}
 		}
 	}
@@ -71,106 +79,140 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 	return rep
 }
 
-// gridReductions records one grid-size read reaching each dependent
-// reduction. A register reused elsewhere need not carry the same value.
-func gridReductions(fn *Function) map[uint64]*Instruction {
+type gridTaint uint8
+
+const (
+	gridSize gridTaint = 1 << iota
+	gridSum
+	rowIndex
+	rowData
+)
+
+// gridInputs reports the sources reaching each instruction. An unconditional
+// write replaces a register's old value. Guarded writes and control flow joins
+// must retain both alternatives.
+func gridInputs(fn *Function) map[uint64]gridTaint {
 	g, err := NewCFG(fn)
 	complete := err == nil && !g.IsDegenerate
 	if complete {
-		for _, b := range g.Blocks {
-			if BaseOpcode(b.Instructions[len(b.Instructions)-1].Opcode) == "CALL" {
-				// The CFG does not connect returns to call sites.
-				complete = false
-				break
+		// CALL has a fall-through edge, but RET doesn't name its
+		// continuation. Merge every callee exit at each possible
+		// return site, retaining the caller's state for external calls.
+		var returns, sites []int
+		for i, b := range g.Blocks {
+			switch BaseOpcode(b.Instructions[len(b.Instructions)-1].Opcode) {
+			case "RET":
+				returns = append(returns, i)
+			case "CALL":
+				if i+1 < len(g.Blocks) {
+					sites = append(sites, i+1)
+				}
+			}
+		}
+		for _, from := range returns {
+			for _, to := range sites {
+				g.Edges = append(g.Edges, FlowEdge{From: from, To: to, Kind: Taken})
 			}
 		}
 	}
 	if !complete {
-		// With missing edges, keep all definitions and allow a use
-		// to precede its definition in the listing.
+		// With incomplete edges, conservatively let every definition
+		// reach every use, even one earlier in the listing.
 		g = &CFG{Blocks: []BasicBlock{{Instructions: fn.Instructions}}, Edges: []FlowEdge{{From: 0, To: 0}}}
 	}
-
-	// At a join a register may depend on the grid size if it does
-	// on any incoming path. Each block input only grows.
-	type state map[Register]*Instruction
-	succ := make([][]int, len(g.Blocks))
-	for _, e := range g.Edges {
-		succ[e.From] = append(succ[e.From], e.To)
+	type state map[Register]gridTaint
+	type conditional struct {
+		guard string
+		value gridTaint
 	}
 	in := make([]state, len(g.Blocks))
 	in[0] = state{}
 	work := []int{0}
-	sources := make(map[uint64]*Instruction)
-	for len(work) > 0 {
+	inputs := make(map[uint64]gridTaint)
+	for len(work) != 0 {
 		b := work[0]
 		work = work[1:]
 		regs := maps.Clone(in[b])
-		cleared := make(map[Register]string)
-		insts := g.Blocks[b].Instructions
-		for i := range insts {
-			inst := &insts[i]
+		writes := make(map[Register]conditional)
+		for _, inst := range g.Blocks[b].Instructions {
 			always, never := guard(inst.Predicate)
 			if never {
 				continue
 			}
-			defs, uses, ok := DefsUses(*inst)
+			defs, uses, ok := DefsUses(inst)
 			if !ok {
-				clear(cleared)
+				clear(writes)
 				continue
 			}
-			var src *Instruction
+			var t gridTaint
 			for _, r := range uses {
-				if regs[r] != nil && (always || cleared[r] != inst.Predicate) {
-					src = regs[r]
-					break
+				// Two instructions guarded by the same unchanged
+				// predicate execute together within a basic block.
+				if w, ok := writes[r]; ok && inst.Predicate == w.guard {
+					t |= w.value
+				} else {
+					t |= regs[r]
 				}
 			}
-			if src != nil && isFPReduction(inst.Opcode) {
-				sources[inst.Address] = src
-			}
+			inputs[inst.Address] |= t
 			if strings.Contains(inst.Operands, "SR_NCTAID") {
-				src = inst
+				t |= gridSize
+			}
+			if strings.Contains(inst.Operands, "SR_CTAID.Y") {
+				t |= rowIndex
+			}
+			// Loading a row selected by blockIdx.y does not make an
+			// accumulator over that row a split-K reduction. Retain
+			// the dependency for atomics. A grid-size-dependent load
+			// can still change the reduction when the grid changes.
+			if c, _ := Classify(inst.Opcode); c.Loads && !c.Stores && t&rowIndex != 0 {
+				t = t&^rowIndex | rowData
+			}
+			if t&gridSize != 0 && isFPReduction(inst.Opcode) {
+				t |= gridSum
 			}
 			for _, r := range defs {
-				delete(cleared, r)
-				switch {
-				case src != nil:
-					regs[r] = src
-				case complete && always:
+				delete(writes, r)
+				if !always && complete {
+					writes[r] = conditional{inst.Predicate, t}
+				}
+				if always && complete {
 					delete(regs, r)
-				case complete && regs[r] != nil:
-					// A guarded write leaves the old value available
-					// except to a use under the same unchanged guard.
-					cleared[r] = inst.Predicate
+				}
+				if t != 0 {
+					regs[r] |= t
 				}
 			}
 			for _, r := range defs {
 				if r.Class == Pred || r.Class == UPred {
-					clear(cleared)
+					for k, w := range writes {
+						if p, ok := parseRegister(strings.TrimPrefix(w.guard, "@")); !ok || p == r {
+							delete(writes, k)
+						}
+					}
 				}
 			}
 		}
-		for _, next := range succ[b] {
-			changed := in[next] == nil
+		for _, succ := range g.Successors(b) {
+			changed := in[succ] == nil
 			if changed {
-				in[next] = state{}
+				in[succ] = state{}
 			}
-			for r, src := range regs {
-				if in[next][r] == nil {
-					in[next][r] = src
+			for r, t := range regs {
+				if t&^in[succ][r] != 0 {
+					in[succ][r] |= t
 					changed = true
 				}
 			}
 			if changed {
-				work = append(work, next)
+				work = append(work, succ)
 			}
 		}
 	}
-	return sources
+	return inputs
 }
 
-func isFPAtomic(opcode string) bool {
+func isGlobalAtomic(opcode string) bool {
 	parts := strings.Split(strings.ToUpper(opcode), ".")
 	switch parts[0] {
 	case "RED", "REDG", "ATOM", "ATOMG":
@@ -182,7 +224,14 @@ func isFPAtomic(opcode string) bool {
 			return false
 		}
 	}
-	for _, mod := range parts[1:] {
+	return true
+}
+
+func isFPAtomic(opcode string) bool {
+	if !isGlobalAtomic(opcode) {
+		return false
+	}
+	for _, mod := range strings.Split(strings.ToUpper(opcode), ".")[1:] {
 		switch mod {
 		case "F16", "F16X2", "BF16", "BF16X2", "F32", "F64", "FP16", "FP32", "FP64":
 			return true

@@ -218,18 +218,24 @@ func tableForTarget(sm string) (*isaArchTable, Target, error) {
 	if err != nil {
 		return nil, Target{}, fmt.Errorf("decode %q: %w", sm, cuda.ErrUnsupported)
 	}
-	var tbl *isaArchTable
+	var (
+		tbl  *isaArchTable
+		arch string
+	)
 	switch t.SM {
 	case 90:
-		tbl = &isaTableSM90
+		tbl, arch = &isaTableSM90, "SM90"
 	case 100, 103:
-		tbl = &isaTableSM100
+		tbl, arch = &isaTableSM100, "SM100"
 	case 120, 121:
-		tbl = &isaTableSM120
+		tbl, arch = &isaTableSM120, "SM120"
 	default:
 		return nil, Target{}, fmt.Errorf("decode %s: %w", sm, cuda.ErrUnsupported)
 	}
 	if len(tbl.dispatch) == 0 {
+		if cached := loadCachedISATable(arch); cached != nil {
+			return cached, t, nil
+		}
 		return nil, Target{}, fmt.Errorf("decode %s: %w", sm, ErrNoISATables)
 	}
 	return tbl, t, nil

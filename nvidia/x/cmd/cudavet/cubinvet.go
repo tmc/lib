@@ -36,7 +36,7 @@ func thirdPartyHardwareVerdict(target string, getenv func(string) string) error 
 	return nil
 }
 
-const cubinVetUsage = "usage: cudavet cubin [-json] [-checks LIST] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-dyn-smem N] [-regs N] [-block X[,Y,Z]] [-device CC] [-base FILE] [-pdl] [-active-from FILE] [-callgraph FILE] [-entry ROOT] [-active-only] <file.cubin|file.fatbin>"
+const cubinVetUsage = "usage: cudavet cubin [-json] [-checks LIST] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-dyn-smem N] [-regs N] [-block X[,Y,Z]] [-device CC] [-base FILE] [-pdl] [-allow-data-only] [-active-from FILE] [-callgraph FILE] [-entry ROOT] [-active-only] <file.cubin|file.fatbin>"
 
 // CubinVetReport is the JSON output of "cudavet cubin -json".
 type CubinVetReport struct {
@@ -82,16 +82,17 @@ type CubinVetParam struct {
 
 // cubinOptions are the flags of "cudavet cubin".
 type cubinOptions struct {
-	SASSPath   string // nvdisasm listing, or "" for a sidecar or native decoding
-	Arch       string // target to select from a fatbin
-	Offsets    string // -offsets
-	Spec       HostLaunchSpec
-	Checks     checkSet
-	Device     string // compute capability the cubin must run on, or ""
-	DynSmem    int64  // dynamic shared memory bytes, or -1 when unknown
-	Base       string // listing or cubin to compare with, or ""
-	Reach      *cudacallgraph.ReachIndex
-	ActiveOnly bool
+	SASSPath      string // nvdisasm listing, or "" for a sidecar or native decoding
+	Arch          string // target to select from a fatbin
+	Offsets       string // -offsets
+	Spec          HostLaunchSpec
+	Checks        checkSet
+	Device        string // compute capability the cubin must run on, or ""
+	DynSmem       int64  // dynamic shared memory bytes, or -1 when unknown
+	Base          string // listing or cubin to compare with, or ""
+	Reach         *cudacallgraph.ReachIndex
+	ActiveOnly    bool
+	AllowDataOnly bool
 }
 
 func runCubinVet(args []string, stdout, stderr io.Writer) int {
@@ -112,6 +113,7 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	device := fs.String("device", "", "compute capability the cubin must run on (e.g. 12.1)")
 	base := fs.String("base", "", "listing or cubin to check SASS equivalence against")
 	pdlFlag := fs.Bool("pdl", false, "check that global loads are dominated by griddepcontrol.wait in SASS")
+	allowDataOnly := fs.Bool("allow-data-only", false, "allow data-only cubins with no kernel entry points")
 	var reachOpts cudacallgraph.ReachOptions
 	cudacallgraph.RegisterReachFlags(fs, &reachOpts)
 	fs.Usage = func() {
@@ -154,14 +156,15 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	}
 
 	opts := cubinOptions{
-		SASSPath:   *sassFile,
-		Arch:       *archFlag,
-		Offsets:    *offsetsFlag,
-		Device:     *device,
-		DynSmem:    *dynSmem,
-		Base:       *base,
-		Reach:      reachIdx,
-		ActiveOnly: reachOpts.ActiveOnly,
+		SASSPath:      *sassFile,
+		Arch:          *archFlag,
+		Offsets:       *offsetsFlag,
+		Device:        *device,
+		DynSmem:       *dynSmem,
+		Base:          *base,
+		Reach:         reachIdx,
+		ActiveOnly:    reachOpts.ActiveOnly,
+		AllowDataOnly: *allowDataOnly,
 	}
 	if opts.Checks, err = parseChecks(*checksFlag, cubinCheckNames()); err != nil {
 		fmt.Fprintf(stderr, "cudavet cubin: -checks: %v\n", err)
@@ -245,7 +248,25 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 		return nil, fmt.Errorf("decode %s: %w", base, err)
 	}
 	if len(ks) == 0 {
-		return nil, fmt.Errorf("%s has no kernels", base)
+		if !opts.AllowDataOnly {
+			return nil, fmt.Errorf("%s has no kernels", base)
+		}
+		if opts.Spec.KernelName != "" {
+			return nil, fmt.Errorf("kernel %q not found in %s", opts.Spec.KernelName, base)
+		}
+		sum := sha256.Sum256(data)
+		rep := &CubinVetReport{
+			File:     base,
+			SHA256:   hex.EncodeToString(sum[:]),
+			SM:       sm,
+			OK:       true,
+			Kernels:  []CubinVetKernel{},
+			Findings: []Finding{},
+		}
+		if target, _ := cudasass.ReadTarget(bytes.NewReader(data)); target.SM != 0 {
+			rep.Target = target.String()
+		}
+		return rep, nil
 	}
 
 	var selected []elfinspect.Kernel

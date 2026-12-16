@@ -35,6 +35,9 @@ var cubinChecks = []*cubinCheck{
 	{name: "publish", doc: "a potential single-thread publication missing a CTA barrier before its fence", sass: true, run: checkPublish},
 	{name: "proxywait", doc: "potentially unordered accesses to bulk copy sources and destinations", sass: true, run: checkProxyWait},
 	{name: "features", doc: "unused target hardware features (TMA, tensor MMA, wide loads) in SASS", sass: true, run: checkFeatures},
+	{name: "ldgstspred", doc: "unpredicated LDGSTS (cp.async) tail-slack reads in SASS", sass: true, run: checkLDGSTSPred},
+	{name: "fp-atomic", doc: "non-associative floating-point atomics/reductions in SASS", sass: true, run: checkFPAtomic},
+	{name: "streamk-grid-taint", doc: "grid-size or blockIdx.y taint into FP reductions or fixup atomics in SASS", sass: true, run: checkStreamKGridTaint},
 	{name: "equiv", doc: "bounded SASS equivalence against the -base listing or cubin"},
 }
 
@@ -459,4 +462,32 @@ func checkFeatures(u *kernelUnit) {
 		u.warnf("features", -1, "kernel %s on %s does not use %s (%s)",
 			u.k.Name, rep.SM, entry.Feature.Name, entry.Evidence)
 	}
+}
+
+func checkLDGSTSPred(u *kernelUnit) {
+	if u.fn == nil {
+		return
+	}
+	for _, f := range cudasass.AuditLDGSTSPredication(u.fn).Findings {
+		u.errorf("ldgstspred", int64(f.PC), "%s: %s", f.Opcode, f.Detail)
+	}
+}
+
+func checkDeterminismKind(u *kernelUnit, check string, want ...string) {
+	if u.fn == nil {
+		return
+	}
+	for _, f := range cudasass.AuditDeterminism(u.fn).Findings {
+		for _, k := range want {
+			if f.Kind == k {
+				u.errorf(check, int64(f.PC), "%s: %s", f.Opcode, f.Detail)
+				break
+			}
+		}
+	}
+}
+
+func checkFPAtomic(u *kernelUnit) { checkDeterminismKind(u, "fp-atomic", "fp-atomic") }
+func checkStreamKGridTaint(u *kernelUnit) {
+	checkDeterminismKind(u, "streamk-grid-taint", "streamk-grid-taint", "grid-tainted-reduction")
 }

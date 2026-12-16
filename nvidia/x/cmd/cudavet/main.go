@@ -194,6 +194,8 @@ func main() {
 		switch os.Args[1] {
 		case "cubin":
 			os.Exit(runCubinVet(os.Args[2:], os.Stdout, os.Stderr))
+		case "cu":
+			os.Exit(runCuVet(os.Args[2:], os.Stdout, os.Stderr))
 		case "gate":
 			os.Exit(runGateVet(os.Args[2:], os.Stdout, os.Stderr))
 		case "oracle", "reduction-oracle":
