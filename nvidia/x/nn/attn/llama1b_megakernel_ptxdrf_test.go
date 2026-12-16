@@ -279,17 +279,20 @@ L_join:
 `
 )
 
+// promotePTXToSysScope turns a GPU-scope fixture into the PTX the kernel
+// emits with TileReadySysScope: system-scope fences and acquire polls, and
+// the signal's atomicMax_system and atomicAdd_system as .sys atomics.
 func promotePTXToSysScope(ptx string) string {
 	s := strings.ReplaceAll(ptx, "fence.acq_rel.gpu;", "fence.acq_rel.sys;")
-	return strings.ReplaceAll(s, "ld.acquire.gpu.global.u64", "ld.acquire.sys.global.u64")
+	s = strings.ReplaceAll(s, "ld.acquire.gpu.global.u64", "ld.acquire.sys.global.u64")
+	return strings.ReplaceAll(s, "atom.global.", "atom.sys.global.")
 }
 
-// promotePTXAtomicsToSysScope gives the producer's signal atomics system
-// scope, as atomicMax_system and atomicAdd_system would. mega_tile_signal
-// uses atomicMax and atomicAdd in both modes, which are .gpu atomics, so
-// the cases that use it check PTX the kernel does not emit today.
-func promotePTXAtomicsToSysScope(ptx string) string {
-	return strings.ReplaceAll(ptx, "atom.global.", "atom.sys.global.")
+// demotePTXAtomicsToGPUScope gives the signal atomics their default .gpu
+// scope, as atomicMax and atomicAdd did in TileReadySysScope mode before
+// it signalled with the _system atomics.
+func demotePTXAtomicsToGPUScope(ptx string) string {
+	return strings.ReplaceAll(ptx, "atom.sys.global.", "atom.global.")
 }
 
 func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
@@ -333,6 +336,8 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 					"#define MEGA_SPIN_LIMIT 2048ull",
 					"fence.acq_rel.sys;",
 					"ld.acquire.sys.global.u64",
+					"atomicMax_system(slot, (unsigned long long)epoch << 32);",
+					"atomicAdd_system(slot, (unsigned long long)n);",
 					"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u);",
 					"mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, norm_epoch, 1u, abort, where)",
 					"mega_tile_signal<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_LM_HEAD, 1u, 1u);",
@@ -402,8 +407,8 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				wantScope: ptxdrf.ScopeGPU,
 			},
 			{
-				name:      "rmsnorm_1_to_N_sys_atomics",
-				prod:      promotePTXAtomicsToSysScope(promotePTXToSysScope(llamaRMSNormProdGPUPTX)),
+				name:      "rmsnorm_1_to_N_sys",
+				prod:      promotePTXToSysScope(llamaRMSNormProdGPUPTX),
 				cons:      promotePTXToSysScope(llamaRMSNormConsRotatedGPUPTX),
 				opt:       sysOpt,
 				wantScope: ptxdrf.ScopeSys,
@@ -423,8 +428,8 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				wantScope: ptxdrf.ScopeGPU,
 			},
 			{
-				name:      "lmhead_N_to_1_sys_atomics",
-				prod:      promotePTXAtomicsToSysScope(promotePTXToSysScope(llamaLMHeadProdGPUPTX)),
+				name:      "lmhead_N_to_1_sys",
+				prod:      promotePTXToSysScope(llamaLMHeadProdGPUPTX),
 				cons:      promotePTXToSysScope(llamaLMHeadConsRotatedGPUPTX),
 				opt:       sysOpt,
 				wantScope: ptxdrf.ScopeSys,
@@ -569,16 +574,15 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 				wantSide: "consumer",
 				wantKind: ptxdrf.FindingWeakConsumerPoll,
 			},
-			// Finding: with MEGA_TILE_SYS, mega_tile_signal still signals
-			// with atomicMax and atomicAdd, .gpu atomics. Observation
-			// order needs the signal and the poll to be morally strong
-			// (PTX 8.7, 8.9.2), so after fence.acq_rel.sys the hand-off
-			// holds for a consumer on the same GPU but not for one
-			// outside it, which MinScope sys allows. The PTX is the
-			// hand-written representative fixture, not nvcc output.
+			// TileReadySysScope with the signal's .gpu atomics (atomicMax
+			// and atomicAdd), as the kernel had it. Observation order
+			// needs the signal and the poll to be morally strong (PTX
+			// 8.7, 8.9.2), so after fence.acq_rel.sys the hand-off holds
+			// for a consumer on the same GPU but not for one outside it,
+			// which MinScope sys allows.
 			{
 				name:     "rmsnorm_1_to_N_sys_gpu_signal_atomics",
-				prod:     promotePTXToSysScope(llamaRMSNormProdGPUPTX),
+				prod:     demotePTXAtomicsToGPUScope(promotePTXToSysScope(llamaRMSNormProdGPUPTX)),
 				cons:     promotePTXToSysScope(llamaRMSNormConsRotatedGPUPTX),
 				opt:      sysOpt,
 				wantSide: "producer",
@@ -586,7 +590,7 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 			},
 			{
 				name:     "lmhead_N_to_1_sys_gpu_signal_atomics",
-				prod:     promotePTXToSysScope(llamaLMHeadProdGPUPTX),
+				prod:     demotePTXAtomicsToGPUScope(promotePTXToSysScope(llamaLMHeadProdGPUPTX)),
 				cons:     promotePTXToSysScope(llamaLMHeadConsRotatedGPUPTX),
 				opt:      sysOpt,
 				wantSide: "producer",

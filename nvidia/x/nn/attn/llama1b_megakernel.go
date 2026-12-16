@@ -121,8 +121,10 @@ type LlamaDecodeConfig struct {
 	// fan-in) avoid waiting on CTAs with no dependent work.
 	TileReadySync bool
 
-	// TileReadySysScope promotes tile-ready release/acquire fencing from
-	// GPU scope (.gpu) to system scope (.sys). Requires TileReadySync.
+	// TileReadySysScope promotes tile-ready release/acquire fencing, the
+	// acquire polls and the signal atomics from GPU scope (.gpu) to system
+	// scope (.sys), for peers that may be outside the GPU. Requires
+	// TileReadySync.
 	TileReadySysScope bool
 
 	// SpinLimit bounds acquire-poll iterations per wait before aborting with
@@ -639,7 +641,9 @@ __device__ __forceinline__ void mega_tile_fence_acquire() {
 // mega_tile_signal publishes n producer arrivals to epoch-tagged counter *slot
 // ((epoch << 32) | count), matching nvidia/x/tile/mega/ready.cuh semantics:
 // CTA barrier, release fence at GPU or SYS scope, atomicMax to advance the
-// epoch without a reset, and atomicAdd to publish n arrivals.
+// epoch without a reset, and atomicAdd to publish n arrivals. The atomics
+// take the fence's scope: with SYS, a peer outside the GPU polls the slot,
+// and a .gpu atomic would not synchronize with it.
 template <bool SYS = false>
 __device__ __forceinline__ void mega_tile_signal(
     unsigned long long* slot,
@@ -652,8 +656,13 @@ __device__ __forceinline__ void mega_tile_signal(
         eg_emu_ready_signal(slot, epoch, n);
 #else
         mega_tile_fence_release<SYS>();
-        atomicMax(slot, (unsigned long long)epoch << 32);
-        atomicAdd(slot, (unsigned long long)n);
+        if (SYS) {
+            atomicMax_system(slot, (unsigned long long)epoch << 32);
+            atomicAdd_system(slot, (unsigned long long)n);
+        } else {
+            atomicMax(slot, (unsigned long long)epoch << 32);
+            atomicAdd(slot, (unsigned long long)n);
+        }
 #endif
     }
 }
