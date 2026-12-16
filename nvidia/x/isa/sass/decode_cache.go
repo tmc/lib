@@ -2,6 +2,7 @@ package sass
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -16,9 +17,15 @@ const (
 	isaBinVersion = 1
 )
 
+type cachedISATable struct {
+	table  *isaArchTable
+	digest string
+}
+
 var (
-	isaCacheMu    sync.RWMutex
-	isaCacheTable = make(map[string]*isaArchTable)
+	isaCacheMu      sync.RWMutex
+	isaCacheTable   = make(map[string]cachedISATable)
+	isaEmbedDigests sync.Map // arch string -> string (lowercase hex SHA-256)
 )
 
 func isaCacheDirs() []string {
@@ -37,30 +44,67 @@ func isaCacheDirs() []string {
 }
 
 func loadCachedISATable(arch string) *isaArchTable {
+	tbl, _ := loadCachedISATableWithDigest(arch)
+	return tbl
+}
+
+func loadCachedISATableWithDigest(arch string) (*isaArchTable, string) {
 	lower := strings.ToLower(arch)
 	for _, dir := range isaCacheDirs() {
 		for _, name := range []string{"isa_" + lower + ".bin", lower + ".bin"} {
 			p := filepath.Join(dir, name)
 			isaCacheMu.RLock()
-			tbl, ok := isaCacheTable[p]
+			entry, ok := isaCacheTable[p]
 			isaCacheMu.RUnlock()
 			if ok {
-				return tbl
+				return entry.table, entry.digest
 			}
 			data, err := os.ReadFile(p)
 			if err != nil {
 				continue
 			}
-			if tbl, err = decodeBinISATable(data); err != nil || len(tbl.dispatch) == 0 {
+			tbl, err := decodeBinISATable(data)
+			if err != nil || len(tbl.dispatch) == 0 {
 				continue
 			}
+			sum := sha256.Sum256(data)
+			digest := fmt.Sprintf("%x", sum)
 			isaCacheMu.Lock()
-			isaCacheTable[p] = tbl
+			isaCacheTable[p] = cachedISATable{table: tbl, digest: digest}
 			isaCacheMu.Unlock()
-			return tbl
+			return tbl, digest
 		}
 	}
-	return nil
+	return nil, ""
+}
+
+// ISATableDigest returns the lowercase hex SHA-256 digest and decoder backend
+// ("native-sass") for the native ISA table covering sm. When no native ISA
+// table is available for sm, it returns ("", "unavailable", err) with err
+// wrapping [ErrNoISATables] or [cuda.ErrUnsupported].
+func ISATableDigest(sm string) (digest, backend string, err error) {
+	tbl, _, err := tableForTarget(sm)
+	if err != nil {
+		return "", "unavailable", err
+	}
+	// If this table came from the binary cache, return its exact file SHA-256.
+	if _, d := loadCachedISATableWithDigest(tbl.arch); d != "" && tbl != &isaTableSM90 && tbl != &isaTableSM100 && tbl != &isaTableSM120 {
+		return d, "native-sass", nil
+	}
+	if v, ok := isaEmbedDigests.Load(tbl.arch); ok {
+		return v.(string), "native-sass", nil
+	}
+	h := sha256.New()
+	_, _ = io.WriteString(h, tbl.arch)
+	_, _ = io.WriteString(h, "\x00")
+	_, _ = io.WriteString(h, tbl.strBlob)
+	_ = binary.Write(h, binary.LittleEndian, uint32(tbl.numSlots))
+	_ = binary.Write(h, binary.LittleEndian, uint32(len(tbl.classes)))
+	_ = binary.Write(h, binary.LittleEndian, uint32(len(tbl.dispatch)))
+	_ = binary.Write(h, binary.LittleEndian, tbl.bucketOff)
+	d := fmt.Sprintf("%x", h.Sum(nil))
+	isaEmbedDigests.Store(tbl.arch, d)
+	return d, "native-sass", nil
 }
 
 func decodeBinISATable(data []byte) (*isaArchTable, error) {
