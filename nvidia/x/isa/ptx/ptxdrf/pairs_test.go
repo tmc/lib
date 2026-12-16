@@ -188,6 +188,25 @@ $L_noinit:
 			src: strings.Replace(orderingPublish, "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];",
 				"\tfence.mbarrier_init.release.cluster;\n\tmbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];", 1),
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		// A fence restricted to .shared::cluster orders nothing the
+		// checker models; one restricted to .shared::cta does.
+		{name: "relaxed_arrive_cluster_restricted_fence",
+			src: strings.Replace(orderingPublish, "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];",
+				"\tfence.acq_rel.sync_restrict::shared::cluster.cluster;\n\tmbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];", 1),
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "relaxed_wait_cluster_restricted_fence",
+			src: strings.NewReplacer("mbarrier.try_wait.parity.shared::cta.b64", "mbarrier.try_wait.parity.relaxed.cta.shared::cta.b64",
+				"\tld.shared.u32 %r2, [x];", "\tfence.acq_rel.sync_restrict::shared::cluster.cluster;\n\tld.shared.u32 %r2, [x];").Replace(orderingPublish),
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "relaxed_wait_cta_restricted_fence",
+			src: strings.NewReplacer("mbarrier.try_wait.parity.shared::cta.b64", "mbarrier.try_wait.parity.relaxed.cta.shared::cta.b64",
+				"\tld.shared.u32 %r2, [x];", "\tfence.acquire.sync_restrict::shared::cta.cluster;\n\tld.shared.u32 %r2, [x];").Replace(orderingPublish),
+			want: Proved},
+		// An arrive may count for several arrivals.
+		{name: "arrive_count",
+			src: strings.NewReplacer("[full], 1;", "[full], 2;",
+				"mbarrier.arrive.shared::cta.b64 %rd0, [full];", "mbarrier.arrive.shared::cta.b64 %rd0, [full], 2;").Replace(orderingPublish),
+			want: Proved},
 		// mbarrier operands the checker cannot pin down.
 		{name: "init_count_symbolic",
 			src:  strings.Replace(orderingPublish, "mbarrier.init.shared::cta.b64 [full], 1;", "ld.param.u32 %r6, [k_src];\n\tmbarrier.init.shared::cta.b64 [full], %r6;", 1),
