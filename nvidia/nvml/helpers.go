@@ -112,6 +112,7 @@ func processesUtilization(lastSeen uint64, call func(*ProcessesUtilizationInfo, 
 
 // FieldValuesFor queries fields in the given order and preserves each entry's
 // NvmlReturn. Entries left untouched by the driver have status ErrUnknown.
+// A reply with a different field ID or scope is an error.
 // An empty list makes no call. At most 65536 fields may be requested.
 func (d Device) FieldValuesFor(ids ...uint32) ([]FieldValue, error) {
 	return fieldValuesFor(ids, d.FieldValues)
@@ -134,6 +135,11 @@ func fieldValuesFor(ids []uint32, call func(int32, *FieldValue) error) ([]FieldV
 	runtime.KeepAlive(values)
 	if err != nil {
 		return nil, fmt.Errorf("query field values: %w", err)
+	}
+	for i, id := range ids {
+		if v := values[i]; v.FieldId != id || v.ScopeId != 0 {
+			return nil, fmt.Errorf("query field values: field %d scope %d at index %d, want field %d scope 0", v.FieldId, v.ScopeId, i, id)
+		}
 	}
 	return values, nil
 }

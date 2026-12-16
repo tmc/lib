@@ -102,3 +102,42 @@ func TestFieldSamplerPartialReply(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldSamplerResponseIdentity(t *testing.T) {
+	var f fieldSampler
+	f.add(nvml.FieldDevNvlinkThroughputDataTx, 0, "tx0", "KiB")
+	f.add(nvml.FieldDevNvlinkThroughputDataTx, 1, "tx1", "KiB")
+	f.add(nvml.FieldDevNvlinkThroughputDataRx, 1, "rx1", "KiB")
+	caps := make(CapabilitySet)
+	for i := range 2 {
+		mock := fieldMock(func(fields []nvml.FieldValue) error {
+			if len(fields) != 3 || fields[0].ScopeId != 0 || fields[1].FieldId != nvml.FieldDevNvlinkThroughputDataTx {
+				t.Fatalf("bad request on attempt %d: %v", i, fields)
+			}
+			for j := range fields {
+				fields[j].NvmlReturn = nvml.Success
+				fields[j].ValueType = nvml.ValueTypeUnsignedLongLong
+				fields[j].Value.Data[0] = uint64(5 + j)
+			}
+			if i == 0 {
+				fields[0].ScopeId = 1
+				fields[1].FieldId = nvml.FieldDevNvlinkThroughputDataRx
+				fields[1].NvmlReturn = nvml.ErrNotSupported
+			}
+			return nil
+		})
+		got := f.sample(mock, nil, caps)
+		if len(got) != 3 || len(f.specs) != 3 {
+			t.Fatalf("lost fields after changed identity: readings %v, pending %v", got, f.specs)
+		}
+		for j, r := range got {
+			if i == 0 && j < 2 {
+				if r.Evidence != EvidenceUnavailable || r.UnavailableReason != ReasonQueryFailure {
+					t.Errorf("mismatched reply: %+v", r)
+				}
+			} else if r.Evidence != EvidenceMeasured || r.IntValue != uint64(5+j) {
+				t.Errorf("valid reply: %+v", r)
+			}
+		}
+	}
+}

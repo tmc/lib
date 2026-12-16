@@ -317,3 +317,25 @@ func TestGpmMetricsCapacity(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldValuesForResponseIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*FieldValue)
+	}{
+		{"field", func(v *FieldValue) { v.FieldId++ }},
+		{"scope", func(v *FieldValue) { v.ScopeId++ }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := fieldValuesFor([]uint32{71, 83}, func(n int32, first *FieldValue) error {
+				v := unsafe.Slice(first, n)
+				v[0].NvmlReturn, v[1].NvmlReturn = Success, Success
+				tc.mutate(&v[1])
+				return nil
+			})
+			if err == nil || got != nil {
+				t.Errorf("accepted changed %s: %v", tc.name, got)
+			}
+		})
+	}
+}

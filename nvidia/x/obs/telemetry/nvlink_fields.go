@@ -39,8 +39,16 @@ func (f *fieldSampler) sample(d fieldDevice, dst []Reading, caps CapabilitySet) 
 		err := d.FieldValues(int32(len(values)), &values[0])
 		for i, spec := range f.specs[start:end] {
 			status := err
-			if status == nil && values[i].NvmlReturn != nvml.Success {
-				status = values[i].NvmlReturn
+			if status == nil {
+				// A reply for another port cannot establish either
+				// the value or support of the requested field.
+				v := &values[i]
+				switch {
+				case v.FieldId != spec.id || v.ScopeId != spec.scope:
+					status = nvml.ErrUnknown
+				case v.NvmlReturn != nvml.Success:
+					status = v.NvmlReturn
+				}
 			}
 			caps.record(spec.name, status)
 			dst = append(dst, fieldReading(spec, values[i], status))
