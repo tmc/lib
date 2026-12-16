@@ -1,0 +1,23 @@
+name A relaxed try_wait loop then ld.shared of the releaser's word: the load stale after the loop's true answer
+records T534 (V4), T399b, R28; hardware/index/query-gates.md:7, :9
+status HW+ (V4 as compiled: ptxas 13.2, 13.3 hoist the LDS) · B only
+note A relaxed wait loop's exit does not order a later weak load (S:29946–29947; ledger qy10's exception, R28). PTX: the true acquiring answer performs the releaser's earlier store for the thread (S:29940–29942, S:29955–29962). One warp, so the CTA barrier is barrier.sync 0; the releaser is a weak st.shared then a default arrive.
+expect allowed
+program bad
+note Program bad (PTX): a .relaxed wait gives no ordering (S:29946-29947) and nothing after it forms an acquire pattern (S:7174-7194), so thread 0's weak store of 1 (after barrier.sync) and thread 1's weak load are not related in causality order (S:7319-7365) nor morally strong (S:7097-7108): they race in every run (S:7116-7119). a check: aimed at a model that lets a relaxed query order the thread's later accesses by itself.
+block 2
+local .shared .align 8 .b64 bar;
+local .shared .align 4 .u32 data;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  st.shared.u32 [data], 0;
+  barrier.sync 0;
+  st.shared.u32 [data], 1;
+  mbarrier.arrive.shared::cta.b64 _, [bar];
+thread 0 1
+  barrier.sync 0;
+  LW:
+  mbarrier.try_wait.parity.relaxed.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [data];
+reads 1 0

@@ -1,0 +1,21 @@
+name One thread stores x = 1 and reads x back: CoWR gives 1 (S:7404-7408), so the spin path and y = 0 are unreachable
+records PTX S:7404-7408 (Coherence), S:7569-7578 (Causality)
+status PTX
+note Kept as the witness of a finding against relchk: RelCheck.search judges the program bad [hang] through the spin path coherence forbids (the twin of RelDefects.faultInfeasible).
+expect forbidden
+program clean
+block 1
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  st.global.u32 [x], 1;
+  ld.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 1;
+  @%p1 bra DONE;
+  SPIN:
+  ld.acquire.gpu.global.u32 %r2, [y];
+  setp.ne.u32 %p2, %r2, 1;
+  @%p2 bra SPIN;
+  DONE:
+  st.global.u32 [y], %r1;
+final y = 0

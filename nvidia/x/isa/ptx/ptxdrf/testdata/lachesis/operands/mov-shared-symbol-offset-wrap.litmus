@@ -1,0 +1,10 @@
+name A shared symbol's offset in mov is a signed 32-bit displacement, as in an address operand
+records PTX S:5592-5595 (var+immOff: a constant integer byte offset, signed, 32-bit), S:17009 (mov.type d, avar+imm), S:5616-5618 (a shared address truncated to its 32 bits)
+status PTX
+note From a collaborator's need-dup1 check, the mov twin of shared-symbol-offset-wrap.litmus. At ba0b3e745 the model judged it clean, outcome admitted (FAIL): the displacement bound sat in addrOf alone, mov's s+k went through varAddr unbounded, and the shared lookup truncated 0x400 + 2^32 to s. a check states the bound once (Front.dispOf), which varAddr, register addresses and Tensor Memory addresses all pass through, so the decode refuses it by name. Accepted side: mov-shared-symbol-offset-in-range.litmus.
+expect bad
+local .shared .align 4 .u32 s;
+thread 0 0
+  mov.u64 %rd0, s+4294967296;
+  st.shared.u32 [%rd0], 7;
+final s = 7

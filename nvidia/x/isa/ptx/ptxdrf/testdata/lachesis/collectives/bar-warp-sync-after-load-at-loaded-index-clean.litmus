@@ -1,0 +1,19 @@
+name A lane loads an index, loads the array at it and arrives at bar.warp.sync 0x3, where the other lane waits: clean, the load returns a[1]
+records PTX S:6873-6876 (a variable's initial value), S:26852-26853 (bar.warp.sync waits until all threads of membermask have executed it)
+status PTX
+note Every run reads idx = 1 and a[1] = 6: a run that reads another index, whose load may name no declared bytes, is no run of the program, so no thread stops early and the other lane's wait ends.
+expect allowed
+program clean
+block 2
+decl .global .u32 idx = 1;
+decl .global .u32 a[4] = {5, 6, 7, 8};
+thread 0 0
+  mov.u64 %rd1, a;
+  ld.global.u32 %r0, [idx];
+  mul.wide.u32 %rd0, %r0, 4;
+  add.u64 %rd2, %rd1, %rd0;
+  ld.global.u32 %r1, [%rd2];
+  bar.warp.sync 0x3;
+thread 0 1
+  bar.warp.sync 0x3;
+reads 0 1 6

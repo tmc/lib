@@ -54,11 +54,15 @@ Version 2.0.
 
 Files:
   - x/isa/ptx/ptxdrf/litmus_test.go
+  - x/isa/ptx/ptxdrf/testdata/lachesis/ (except verdicts.tsv)
 
-The test kernels transcribe litmus tests from Lachesis
+The test kernels in litmus_test.go transcribe litmus tests from Lachesis
 (https://github.com/builtin-pb/lachesis, commit
 bff6b9f7802ff73a7f4776241f99f93f0fa5f50b), changed from the litmus format
-to PTX entry kernels. Each kernel names its source file.
+to PTX entry kernels. Each kernel names its source file. The .litmus
+files under testdata/lachesis are copied unchanged from the litmus
+directory at the same commit, with the licence in
+testdata/lachesis/LICENSE.
 
   Copyright 2026 the Lachesis authors
   Licensed under the Apache License, Version 2.0.

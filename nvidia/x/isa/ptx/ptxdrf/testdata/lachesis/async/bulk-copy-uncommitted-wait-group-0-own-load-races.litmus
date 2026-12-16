@@ -1,0 +1,15 @@
+name cp.async.bulk.wait_group 0 without cp.async.bulk.commit_group does not wait for an uncommitted bulk copy, so the thread's own ld.global races
+records PTX S:23033-23040 (commit_group batches the thread's uncommitted bulk copies into a group), S:23078-23081 (wait_group waits on the groups committed), S:7116-7119
+status PTX racy
+note Refutes the wrong reading that cp.async.bulk.wait_group 0 drains uncommitted bulk copies; the bulk twin of async/cpasync-uncommitted-wait-group-0-own-load-races.
+expect bad
+block 1
+decl .global .align 16 .u32 g[4] = {0, 0, 0, 0};
+local .shared .align 16 .u32 s[4];
+thread 0 0
+  st.shared.v4.u32 [s], {1, 1, 1, 1};
+  fence.proxy.async.shared::cta;
+  cp.async.bulk.global.shared::cta.bulk_group [g], [s], 16;
+  cp.async.bulk.wait_group 0;
+  ld.global.u32 %r1, [g];
+reads 0 0

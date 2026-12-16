@@ -1,0 +1,30 @@
+name Shipped pt-tma-scatter-add-bulk-reduce wait loop without E-quiet-wait: cvta.to.shared::cta, and, braced try_wait+selp, setp.eq and @%p bra L recognized as acquiring waitLoop
+records PTX S:26278-26280, S:29884-29905, S:29944-29973; Front/Loop.lean (K:pt-tma-scatter-add-bulk-reduce:153-165)
+status PTX (shipped wait loop shape of K:pt-tma-scatter-add-bulk-reduce:153-165 with E-quiet-wait dropped)
+note Kernel-edits-drop proving pair (family 5, clean shipped shape): thread 0 0 initializes [bar] (count 1), arrives with expect_tx 16, issues cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [stage], [src], 16, [bar], and then runs K:pt-tma-scatter-add-bulk-reduce:153-165's exact shipped retry loop — label L_WAIT, cvta.to.shared::cta.u64 %rd6, %rd5, and.b32 %r8, %r7, 1, braced { .reg .pred p; mbarrier.try_wait.parity.shared::cta.b64 p, [%rd6], %r8; selp.b32 %r9, 1, 0, p; }, setp.eq.s32 %p1, %r9, 0, @%p1 bra L_WAIT — before reading [stage] via cp.async.bulk.global.shared::cta.bulk_group [out], [stage], 16. Front.bodyLoops flattens the inner block and recognizes pre + try_wait + selp + setp + @%p1 bra L_WAIT as Instr.waitLoop .acquire .cta, ordering the bulk fill before the bulk read: clean, out[0] = 0x12345678 admitted. Pair: queries/try-wait-braced-selp-setp-no-retry-loop-bulk-read-bad.
+expect allowed
+program clean
+decl .global .align 16 .u32 src[4] = {0x12345678, 0x12345678, 0x12345678, 0x12345678};
+decl .global .align 16 .u32 out[4];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .u32 stage[4];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [stage], [src], 16, [bar];
+  cvta.shared.u64 %rd5, bar;
+  mov.u32 %r7, 0;
+  L_WAIT:
+  cvta.to.shared::cta.u64 %rd6, %rd5;
+  and.b32 %r8, %r7, 1;
+  {
+    .reg .pred p;
+    mbarrier.try_wait.parity.shared::cta.b64 p, [%rd6], %r8;
+    selp.b32 %r9, 1, 0, p;
+  }
+  setp.eq.s32 %p1, %r9, 0;
+  @%p1 bra L_WAIT;
+  cp.async.bulk.global.shared::cta.bulk_group [out], [stage], 16;
+  cp.async.bulk.commit_group;
+final out = 0x12345678
+values 0 1 0x12345678

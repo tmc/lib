@@ -1,0 +1,17 @@
+name Repaired twin: release/acquire CTA barrier orders single 64-bit store of 0x100000002 before 64-bit load cleanly
+records PTX S:26712-26716
+status PTX
+expect allowed
+program clean
+block 64
+decl .global .align 8 .u64 x;
+decl .global .align 8 .u64 out;
+thread 0 0
+  mov.u64 %rd0, 0x100000002;
+  st.global.u64 [x], %rd0;
+  bar.sync 0;
+thread 0 32
+  bar.sync 0;
+  ld.global.u64 %rd2, [x];
+  st.global.u64 [out], %rd2;
+final out:8 = 0x100000002

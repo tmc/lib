@@ -1,0 +1,25 @@
+name The writer's fence.proxy.async.shared::cta before bar.sync: another warp's later bulk store copies the store
+records R12 R36; hardware/index/proxies-writes.md:5-6; ledger px3; PTX S:26712-26716, S:27092-27102; kernel K:c70-blackwell-gemm:3115-3125,3131,3136 and K:gluon-blocked-matmul:350-377
+status PTX (px3); HW0 cal. B on the fenced arm (beyond matched delay for ptxas 13.3 under the shared-store flood); HW+ B on unfenced calibration
+note Placement kept: the writer lane (warp 0) stores a 16-byte stage of 1s, both warps meet at the non-aligned barrier.sync 1, 64 in place of the record's bar.sync (S:26734-26737, S:26754-26758), the issuer lane (warp 1) bulk-stores the stage to global. The writer primes the stage and proxy-fences the zero before writing ones, representing the record's older round. Floods and repetitions dropped. Outcome: dst word 0 is stale (0).
+note The kernels use a named CTA barrier between the writers' shared proxy fence and the bulk-store issuer. Plain shared stores and a 16-byte bulk store stand in for the epilogue tile stores and the tensor bulk store. The block keeps the two participating warps, with one active lane each at the non-aligned barrier.sync. Calibration: proxies/writes-st-shared-bar-sync-issuer-acq-rel-cta-bulk-store-stale.
+expect forbidden
+program clean
+note Program clean (PTX): on the composing reading of S:27092-27096, the writer's shared proxy fence and the synchronizing named barrier (S:26712-26716) order its stores before the other warp's async read. The prime precedes the later store by program order; only the copy writes dst.
+block 64
+decl .global .align 16 .u32 dst[4];
+local .shared .align 16 .b8 stage[16];
+thread 0 0
+  mov.u32 %r2, 0;
+  st.shared.v4.u32 [stage], {%r2, %r2, %r2, %r2};
+  fence.proxy.async.shared::cta;
+  mov.u32 %r2, 1;
+  st.shared.v4.u32 [stage], {%r2, %r2, %r2, %r2};
+  fence.proxy.async.shared::cta;
+  barrier.sync 1, 64;
+thread 0 32
+  barrier.sync 1, 64;
+  cp.async.bulk.global.shared::cta.bulk_group [dst], [stage], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+final dst = 0

@@ -1,0 +1,10 @@
+name barrier.sync 1 with the count omitted and barrier.sync 1, 64 in one phase of a 64-thread CTA: an illegal instruction
+records PTX S:26693-26694 S:26739-26740; T1509 (hardware/b300-2026-12-11/T1509/README.md, rows ord_eo_w2, ord_oe_w2, m_so_w2_g)
+status HW+ · B300 (sm_103), ptxas 12.9-13.3 and the JIT: cudaErrorIllegalInstruction in the first launch, either line first by 20,000 cycles in every CTA
+note Lane 0 stands for warp 0, lane 32 for warp 1 (T895). Both forms count the CTA's 64 threads, yet they are two thread counts (S:26739-26740): bad (BarState.arrive).
+expect bad
+block 64
+thread 0 0
+  barrier.sync 1;
+thread 0 32
+  barrier.sync 1, 64;

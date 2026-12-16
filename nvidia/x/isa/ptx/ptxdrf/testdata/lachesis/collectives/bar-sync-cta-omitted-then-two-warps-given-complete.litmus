@@ -1,0 +1,21 @@
+name Four warps at barrier.sync 1 with the count omitted, then warps 0 and 1 at barrier.sync 1, 64: the two phases complete
+records PTX S:26709-26710 S:26739-26740; T1509 (hardware/b300-2026-12-11/T1509/README.md, row seq4_w4); shape K:triton-descriptor-sm100:40,161
+status HW+ · B300 (sm_103), ptxas 12.9-13.3 and the JIT: seq4_w4 completed 19,398,656 of 19,398,656 rounds
+note Lane 32k stands for warp k (T895). Simplified: the record's closing barrier.sync 3, 128 is dropped (the checker takes over 90 s with it); lane 0's store witnesses the second phase. The central kernel's pattern: the CTA at the omitted count, then a given count, in separate phases.
+note Program clean: no access races and every barrier completes (S:26702-26710).
+expect allowed
+program clean
+block 128
+decl .global .u32 y;
+thread 0 0
+  barrier.sync 1;
+  barrier.sync 1, 64;
+  st.global.u32 [y], 1;
+thread 0 32
+  barrier.sync 1;
+  barrier.sync 1, 64;
+thread 0 64
+  barrier.sync 1;
+thread 0 96
+  barrier.sync 1;
+final y = 1

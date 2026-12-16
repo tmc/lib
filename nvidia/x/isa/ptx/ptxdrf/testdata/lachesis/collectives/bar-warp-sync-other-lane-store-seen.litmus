@@ -1,0 +1,22 @@
+name Lanes 0 and 1, the whole warp of a two-thread CTA, store their own shared words, meet at bar.warp.sync 0x3, and read each other's word: lane 0's read is never stale
+records PTX: S:26852-26857 (each thread waits until all threads of membermask, by lane id, have executed bar.warp.sync with that mask), S:26861-26863 ("bar.warp.sync also guarantee memory ordering among threads participating in barrier. Thus, threads within warp that wish to communicate via memory can store to memory, execute bar.warp.sync, and then safely read values stored by other threads in warp"), causality (S:7576-7577); T230 (hardware/index/collectives-warp.md:8: a read after a diverged bar.warp.sync never stale; <hw-outputs>/b4/T230/out.txt, B300: SHARED trials 39728447488 stale 0, SHARED-NONE stale 9931722903); kernel K:d11-cub-scan-lookback:79-103 (each lane's st.shared of its items, then bar.warp.sync -1), :104-107 (each lane's ld.shared.v4 of items other lanes stored), the same at :449-459, :989-999, :1300-1313; K:m1-lookback-scan:103
+status PTX · T230: HW0 cal. B (its no-barrier calibration fired)
+note The warp-striped transpose of cub's block load and store (d11): every lane stores its items to shared memory, the warp meets at bar.warp.sync, and every lane loads items other lanes stored. Here a two-thread CTA, whose one warp is lanes 0 and 1: each writes 0 then 1 to its own word, both meet at bar.warp.sync 0x3, which names the whole warp as the kernel's -1 names its 32 lanes, and each reads the other's word. Outcome: lane 0 reads lane 1's word as 0.
+note Lane 1's stores precede its bar.warp.sync in program order and lane 0's load follows its own; the barrier orders memory among its participants (S:26861-26863), so lane 1's store of 1 happens before lane 0's load, which cannot read the 0 it overwrote (S:7576-7577). Forbidden.
+note Simplifications: one u32 word per lane for the kernel's 24 items; each lane has its own body, so the two lanes meet at two different bar.warp.sync sites, as T230's lanes do (test.cu), where the kernel's lanes meet at one convergent site (S:26867-26870 restricts diverged sites only for sm_6x); a two-lane warp for the kernel's 32 (a 32-lane form, lanes 2-31 only meeting at the barrier, is beyond both runners: 105 events in lowering). Pair: collectives/bar-warp-sync-read-before-barrier-other-lane-store-races moves lane 1's load before its bar.warp.sync; collectives/no-barrier-neighbour-store-stale (T230's calibration, observed stale) drops the barrier.
+expect forbidden
+program clean
+note Program clean (PTX): each lane's stores and the other lane's load are ordered by the barrier as above; no two conflicting accesses are unordered (S:7116-7119).
+block 2
+local .shared .align 4 .u32 w[2];
+thread 0 0
+  st.shared.u32 [w], 0;
+  st.shared.u32 [w], 1;
+  bar.warp.sync 0x3;
+  ld.shared.u32 %r1, [w+4];
+thread 0 1
+  st.shared.u32 [w+4], 0;
+  st.shared.u32 [w+4], 1;
+  bar.warp.sync 0x3;
+  ld.shared.u32 %r1, [w];
+reads 0 0

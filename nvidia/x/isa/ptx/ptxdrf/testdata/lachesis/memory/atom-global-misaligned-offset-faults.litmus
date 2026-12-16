@@ -1,0 +1,8 @@
+name 4-byte atom.global.add.u32 at 2-byte misaligned offset [x+2] is undefined in PTX (S:5611-5614)
+records PTX S:5605-5614 (access size; "The address must be naturally aligned to a multiple of the access size. If an address is not properly aligned, the resulting behavior is undefined.")
+status PTX: a 4-byte atomic at a 2-byte-aligned address is undefined (S:5611-5614)
+note Separates naturally aligned [x] / [x+4] from misaligned [x+2].
+expect bad
+decl .global .u32 x[2];
+thread 0 0
+  atom.relaxed.gpu.global.add.u32 %r0, [x+2], 1;

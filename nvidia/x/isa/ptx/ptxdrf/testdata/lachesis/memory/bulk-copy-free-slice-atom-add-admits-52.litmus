@@ -1,0 +1,20 @@
+name Bulk copy of a 16-byte shared block with only its first word written, then atom.add on a copied word nothing wrote: its result may be any value
+records PTX S:4177-4179 (uninitialized shared bytes), S:6873-6876 (initial byte values), S:21244-21328 (cp.async.bulk), S:27533-27543 (atom semantics)
+status PTX
+note Thread 0 writes 7 to tile[0..3] and leaves tile[4..15] unwritten: only constant and global variables without an initializer start at zero (S:4177-4179), so the copy's read returns some value v at g[4..7] (Exec.Returns), while reading it is undefined (Exec.ReadsLeftover: program bad). The atom.add after the group's wait reads v and writes v + 1, so final g+4 = 52 (v = 51) is admitted. Twins: litmus/memory/bulk-copy-known-slice-atom-add-forbids-99 (an update of a given word: its result fixed) and litmus/memory/bulk-copy-free-slice-atom-exch-forbids-52 (an update whose result no old value changes).
+note Open, kept as a witness: the checker finds the outcome only by a run that leaves the leftover bytes' value unchosen, and the proved check (Tools/Cert.lean) refuses that run, so the verdict is undecided; it flips when the search chooses the value it hands over. `leftover` stays a checked fault.
+expect allowed
+program bad
+block 1
+decl .global .align 16 .b8 g[16];
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mov.u32 %r0, 7;
+  st.shared.u32 [tile], %r0;
+  fence.proxy.async.shared::cta;
+  cp.async.bulk.global.shared::cta.bulk_group [g], [tile], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+  atom.relaxed.gpu.global.add.u32 %r1, [g+4], 1;
+values 51 52
+final g+4 = 52

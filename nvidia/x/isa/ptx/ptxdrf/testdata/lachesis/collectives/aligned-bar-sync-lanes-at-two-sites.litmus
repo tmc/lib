@@ -1,0 +1,13 @@
+name Lanes 0 and 1 of one warp reach bar.sync 0 (aligned) at two different sites: the program is bad
+records T025 T047 T088 T089 T155 T178; hardware/index/collectives-aligned.md:5; L1062
+status HW+ (hangs) · B A: lanes at two aligned sites hang. PTX: an .aligned barrier must be executed by all threads of the warp at the same instruction (S:26734-26737: all threads in the CTA execute the same barrier instruction; otherwise behavior is undefined)
+note Each lane's body has its own bar.sync 0, so the two lanes meet at different sites.
+note Two lanes stand for the records' warps (block 2); the hang the records saw is not a finished run, so the file tests only the program verdict PTX's text gives.
+expect bad
+block 2
+decl .global .u32 y;
+thread 0 0
+  bar.sync 0;
+  st.global.u32 [y], 1;
+thread 0 1
+  bar.sync 0;

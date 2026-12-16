@@ -1,0 +1,14 @@
+name Re-initializing a live barrier without inval (after its observed phase)
+records T845; hardware/index/mbarrier-lifetime.md:7
+status HW+ · B H (a fresh object, but the reused word lost to the old state in 32–55%)
+note PTX: mbarrier.init on an initialized object is undefined (S:28749–28750), so the program is bad.
+note A PTX precondition witness: the record's live object first tracked a 512-byte transfer and its word was reused and read back after the re-init; here the first phase is one plain arrive and nothing is read back.
+expect bad
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.shared::cta.b64 _, [bar];
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  mbarrier.init.shared::cta.b64 [bar], 1;

@@ -1,0 +1,10 @@
+name Two arrivals straddling an unobserved phase of a count-1 mbarrier violate PTX's per-phase observation rule
+records T1037; hardware/index/mbarrier.md:18; PTX S:28896-28899
+status PTX (refused as undefined: question rows break the per-phase rule S:28896-28899 by design)
+note Single thread initializes bar to count 1 and executes two back-to-back mbarrier.arrive.shared::cta.b64 instructions with no wait observing phase 0 complete between them. PTX requires a thread arriving in phase p+1 to first observe phase p complete (S:28896-28899), so the program is bad.
+expect bad
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.shared::cta.b64 _, [bar];
+  mbarrier.arrive.shared::cta.b64 _, [bar];

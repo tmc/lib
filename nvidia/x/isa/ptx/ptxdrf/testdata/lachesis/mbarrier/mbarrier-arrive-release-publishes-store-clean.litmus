@@ -1,0 +1,25 @@
+name Repaired twin: mbarrier.arrive.release.cta publishes a prior plain shared store to an acquiring try_wait
+records PTX S:7116-7119, S:29488-29491, S:29956-29961; twin of mbarrier/empty-cp-async-mbarrier-arrive-after-release-fence-hides-race-bad.litmus; open-fault list item 27 (origin/, notes/open-faults.md)
+status PTX
+note Replacing empty cp.async.mbarrier.arrive.noinc with mbarrier.arrive.release.cta, the one change (the fence.acq_rel.cta before it kept), publishes [x] = 1 to thread 32's acquiring wait.
+expect forbidden
+program clean
+block 64
+local .shared .align 4 .u32 x;
+local .shared .align 8 .b64 bar;
+decl .global .u32 out;
+thread 0 0
+  st.shared.u32 [x], 0;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  bar.sync 0, 64;
+  st.shared.u32 [x], 1;
+  fence.acq_rel.cta;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [bar];
+thread 0 32
+  bar.sync 0, 64;
+  WAIT:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p0, [bar], 0;
+  @!%p0 bra WAIT;
+  ld.shared.u32 %r0, [x];
+  st.global.u32 [out], %r0;
+final out = 0

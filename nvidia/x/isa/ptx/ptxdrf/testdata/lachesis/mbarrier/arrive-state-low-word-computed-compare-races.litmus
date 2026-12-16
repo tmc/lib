@@ -1,0 +1,21 @@
+name An mbarrier.arrive's returned state (implementation specific) compared with a computed 7 gates a store racing another warp's: the search tries that value only where the file gives it
+records PTX S:29480-29484 (the state's contents are implementation specific), S:7116-7119; D-TK (Model/Step.lean Phase.state: bit 63 the parity, the other bits the step's choice)
+status PTX
+note Thread 0 initializes M (count 2), arrives and keeps the returned state, and if its low 32 bits equal 7 stores z = 1; thread 1 (warp 1) stores z = 2. The state's other bits are unspecified (S:29482-29483; the model admits any), so the stores may race. Here 7 is computed (5 + 2), not written in the program, so the file gives it (`values 7`): the model calls the program bad [race]. Without that line the search, which tries the state's open bits only as a program value shifted by a byte or a program value (`Tools/Search.lean`, `choices`, the `.arrive` arm), says clean and does not mark the verdict open (`Found.opened`).
+expect bad
+values 7
+block 64
+decl .global .u32 z;
+local .shared .align 8 .b64 M;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [M], 2;
+  mbarrier.arrive.shared::cta.b64 %rd1, [M];
+  cvt.u32.u64 %r1, %rd1;
+  mov.u32 %r2, 5;
+  add.u32 %r2, %r2, 2;
+  setp.ne.u32 %p2, %r1, %r2;
+  @%p2 bra END;
+  st.global.u32 [z], 1;
+  END:
+thread 0 32
+  st.global.u32 [z], 2;

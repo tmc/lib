@@ -1,0 +1,15 @@
+name Warp 0 stores data, runs fence.release.cta and exits; warp 1's barrier.sync 0 completes on the exit, then loads data: no release pattern, so the store and the load race
+records PTX S:26586-26588, S:26702-26706, S:7157-7160, S:7273-7274, S:7116-7119
+status PTX (S:26586-26588: exit ends the thread and only releases barriers waiting on it; S:7157-7160: a fence forms a release pattern only with a strong write after it in program order, and none follows; S:7273-7274: only a barrier instruction synchronizes with barrier.sync; S:7116-7119: a data race)
+note Witness of must-fix 3: the explicit-exit twin of collectives/fence-release-as-last-instruction-bar-sync-load-races.litmus. EVT before a check lowered the exit to a strong relaxed arrival at barrier 0's round (Step.exitEvs), which Exec.RelPattern took as the fence's strong write: a check 2d4fbb73c and a check ce3cf80a3 give FAIL, "clean, outcome forbidden". Fixed (an exit performs no access): 058007247 and merge 3 give PASS, "bad [race], outcome admitted". Twins: collectives/fence-acq-rel-then-exit-bar-sync-load-races.litmus (fence.acq_rel.cta, bar.sync 0).
+note PTX lets the exit release the barrier and the accesses then race; the model stops earlier, at the barrier (D-EX, stricter).
+expect bad
+block 64
+decl .global .u32 data;
+thread 0 0
+  st.global.u32 [data], 1;
+  fence.release.cta;
+  exit;
+thread 0 32
+  barrier.sync 0;
+  ld.global.u32 %r1, [data];

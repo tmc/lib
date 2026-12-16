@@ -1,0 +1,13 @@
+name A uniformly disabled aligned CTA barrier has no effect
+records PTX S:7741-7744 (guarded execution), S:26734-26737 (identical condition for all threads)
+status PTX
+note The one thread evaluates the guard false (S:7741-7744). Every lane of the CTA evaluates the same condition (S:26734-26737), and the guarded instruction does not execute, so st.global stores out = 1.
+note Kept from probe The model at merged head: MISS: bad [undefined], outcome admitted. It was the witness of D-AG (a failed guard on an .aligned instruction undefined even where every thread's guard fails), which a check removed: a lane whose guard fails skips the instruction and arrives nowhere (MeetOk, Model/Syntax.lean), so a guard false for every lane skips the barrier; at merge: PASS: clean, outcome admitted.
+expect unseen
+program clean
+decl .global .u32 out;
+thread 0 0
+  mov.pred %p0, 0;
+  @%p0 barrier.sync.aligned 0;
+  st.global.u32 [out], 1;
+final out = 1

@@ -1,0 +1,20 @@
+name A thread's spill and vector reload through a .local depot frame pointer cannot read stale zero instead of the spilled words
+records PTX S:2911-2919, S:3066-3077, S:5607-5614, S:6873-6876, S:7327-7366
+status PTX
+note Twin of local-spill-reload-depot-v2-u64: program order orders the thread's st.local.v2.u64 before its ld.local.v2.u64 on each byte of [%rd1+16..31], and no other thread can write the thread's private .local bytes, so reading 0 is forbidden.
+note Program clean (PTX): all bytes read at [%rd1+16..31] are 16-byte aligned and written earlier in program order by the same thread (S:3066-3069, S:5607-5614, S:6873-6876).
+expect forbidden
+program clean
+block 1
+decl .global .u32 y;
+local .local .align 16 .b8 __local_depot0[32];
+thread 0 0
+  mov.u64 %rd1, __local_depot0;
+  mov.u64 %rd2, 14;
+  mov.u64 %rd3, 23;
+  st.local.v2.u64 [%rd1+16], {%rd2, %rd3};
+  ld.local.v2.u64 {%rd4, %rd5}, [%rd1+16];
+  add.u64 %rd6, %rd4, %rd5;
+  cvt.u32.u64 %r1, %rd6;
+  st.global.u32 [y], %r1;
+final y = 0

@@ -1,0 +1,22 @@
+name An own-rank shared-to-shared bulk copy faults without cluster dimensions
+records T158; hardware/index/async-transfers.md:18
+status HW+ (the launch faults) · B
+note T158: one CTA's thread copies 16 bytes between two of its own shared buffers by cp.async.bulk.shared::cluster.shared::cta completing on its barrier, waits and reads. The record's launch faults, so the expectation is bad (judged on the program); the reads line names the run a non-faulting copy would finish.
+note Without cluster dimensions (an ordinary launch).
+expect bad
+
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 a[16];
+local .shared .align 16 .b8 b[16];
+thread 0 0
+  mov.u32 %r0, 1;
+  st.shared.v4.u32 [a], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  cp.async.bulk.shared::cluster.shared::cta.mbarrier::complete_tx::bytes [b], [a], 16, [bar];
+  LW:
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [b];
+reads 0 1

@@ -1,0 +1,13 @@
+name cvt.rn.pred.f32 into an 8-bit register is ill-formed in PTX
+records PTX S:19677-19679 (cvt's types: integers and floats, no .pred), S:17802-17806 (ld's types, no .pred), S:8053-8060 (the relaxed operand-size rule covers bit-size and integer types only)
+status PTX
+note From a collaborator's need-dup1 check (issue #908, M3;, cvt-pred-f32-ill-formed.litmus). At ba0b3e745 DataTy.fitsReg compared ScalarTy.width, which states .pred as 8 bits, with the register's width, so cvt.rn.pred.f32 into a .b8 register was well formed and decoded to an 8-bit havoc, judged clean. a check: fitsReg compares the register's kind (ScalarTy.regKind: a .pred type, a predicate register), so a .pred type fits no bit-size register and the parser refuses the program as ill-formed (REFUSED). Accepted side: Tests/FrontWellFormed.lean's cvt.u32.u8 and cvt.u8.u32 through an 8-bit register.
+expect bad
+decl .global .align 4 .u32 out;
+local .reg .b8 %rb0;
+thread 0 0
+  mov.b32 %f0, 0;
+  cvt.rn.pred.f32 %rb0, %f0;
+  cvt.u32.u8 %r0, %rb0;
+  st.global.u32 [out], %r0;
+final out = 0

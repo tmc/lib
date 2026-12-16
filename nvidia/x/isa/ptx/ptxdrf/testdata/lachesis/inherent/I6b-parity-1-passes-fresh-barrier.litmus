@@ -1,0 +1,21 @@
+name a check I6b (phase identity by parity relative to the current phase): the consumer's parity-1 wait on a fresh barrier passes at once (as if phase -1 had completed), so its load races with the producer's store
+records T772; hardware/ledger/decided.md (mbarrier objects: a fresh barrier answers parity 1 true, HW B H; RS-a-40); D30; PTX S:29895-29912 (silent on a fresh word)
+status HW+ B H (parity 1 true on a fresh barrier); PTX racy
+note Census I6. Pair: the wait's parity operand (0 in I6a, 1 in I6b) and, here, its single query. Kernel: K:c70-blackwell-gemm:661 (parity register starts at 1) and :727 (the producer's first empty wait passes on the fresh barrier), parity flipped at :747.
+note Basis of bad: PTX makes a wait valid only on the current incomplete phase or the immediately preceding one (S:29908-29914), and a fresh word has no preceding phase, so the text leaves this wait undefined; the race needs the wait to pass, which T772 shows for a single parity-1 query of a fresh object, not for this two-thread program.
+note The consumer's parity-1 query is one test_wait, as T772's (b4/T772/test.cu:30–31), and guards the load, in place of a retry loop: in a loop, once the producer's arrive completes phase 0, parity 1 names the current incomplete phase and the wait never passes (S:29908–29914), a hang that would make the program bad even where a fresh barrier answered parity 1 false; with one query, the load and its race happen only if the fresh barrier answers true.
+expect bad
+block 64
+local .shared .b64 bar;
+local .shared .u32 data;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  st.shared.u32 [data], 0;
+  barrier.sync 0;
+  st.shared.u32 [data], 1;
+  mbarrier.arrive.release.cta.shared::cta.b64 %rd0, [bar];
+thread 0 32
+  barrier.sync 0;
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 1;
+  @%p1 ld.shared.u32 %r1, [data];
+reads 1 0

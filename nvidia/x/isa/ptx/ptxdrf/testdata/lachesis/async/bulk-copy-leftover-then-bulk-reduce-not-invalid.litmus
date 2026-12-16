@@ -1,0 +1,19 @@
+name Bulk copy of unwritten shared bytes into global memory followed by a bulk reduction onto that global block faults on leftover contents, not invalid
+records PTX S:4177-4179 (uninitialized shared memory), S:21285-21328 (cp.async.bulk), S:21586-21608 (cp.reduce.async.bulk), S:28747-28750
+status PTX
+note Thread 0 stores 1s to ones, runs fence.proxy.async.shared::cta, bulk-copies 16 unwritten shared bytes from raw into global g, commits and waits for the bulk group, then runs cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 [g], [ones], 16 and waits again. In the model, Exec.Returns resolves leftover bytes to numbers, on which the data update .add.u32 is defined (Exec.Invalid is false), so the execution has no invalid-access fault.
+expect bad
+block 1
+decl .global .align 16 .u32 g[4];
+local .shared .align 16 .b8 raw[16];
+local .shared .align 16 .u32 ones[4];
+thread 0 0
+  mov.u32 %r0, 1;
+  st.shared.v4.u32 [ones], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  cp.async.bulk.global.shared::cta.bulk_group [g], [raw], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 [g], [ones], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;

@@ -1,0 +1,23 @@
+name Repaired twin: fence.proxy.async.shared::cta after cp.async.bulk.wait_group.read 0 orders generic shared overwrite
+records PTX S:23095-23100, S:27099-27101; open-fault list item 18 (origin/, notes/open-faults.md; litmus/open-faults/bulk-store-wait-group-read-unfenced-overwrite-races-repaired.litmus)
+status PTX
+expect forbidden
+program clean
+block 1
+decl .global .align 16 .u32 g[4];
+local .shared .align 16 .u64 s[2];
+thread 0 0
+  mov.u64 %rd0, 1;
+  st.shared.u64 [s], %rd0;
+  mov.u32 %r3, s;
+  add.u32 %r3, %r3, 8;
+  st.shared.u64 [%r3], %rd0;
+  fence.proxy.async.shared::cta;
+  cp.async.bulk.global.shared::cta.bulk_group [g], [s], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group.read 0;
+  fence.proxy.async.shared::cta;
+  mov.u32 %r1, 2;
+  st.shared.u32 [s], %r1;
+  cp.async.bulk.wait_group 0;
+final g = 2

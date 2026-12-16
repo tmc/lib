@@ -1,0 +1,20 @@
+name A waiter for phase 0 by parity can be lapped: once phases 0 and 1 complete, parity 0 names the incomplete phase 2
+records PTX S:29895-29905 (phaseParity denotes the current or the immediately preceding phase), S:28895-28899
+status PTX
+note M has count 1. Thread 1 (warp 1) arrives, waits phase 0 by parity 0 (true query), arrives again (phase 1 completes). Thread 0 (warp 0) waits by parity 0 with a try_wait loop. If thread 0 looks only after phase 1 completed, parity 0 denotes the current phase 2, which never completes: thread 0 hangs. Its twin, thread 1 arriving only once, is clean (evtchk at ccab04622).
+expect bad
+block 64
+local .shared .align 8 .b64 M;
+thread 0 0
+  bar.sync 0;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [M], 0;
+  @!%p1 bra LW;
+thread 0 32
+  mbarrier.init.shared::cta.b64 [M], 1;
+  bar.sync 0;
+  mbarrier.arrive.shared::cta.b64 _, [M];
+  LV:
+  mbarrier.try_wait.parity.shared::cta.b64 %p2, [M], 0;
+  @!%p2 bra LV;
+  mbarrier.arrive.shared::cta.b64 _, [M];

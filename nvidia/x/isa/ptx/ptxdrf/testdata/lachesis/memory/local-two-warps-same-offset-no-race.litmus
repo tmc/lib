@@ -1,0 +1,21 @@
+name Threads of two warps, in the same lane, writing and reloading the same .local variable offset do not race and each reads its own word
+records PTX S:2840-2842, S:2911-2919, S:3066-3069
+status PTX
+note Threads 0 and 32 of one CTA, lane 0 of warps 0 and 1, store 11 and 29 with weak st.local.u32 to [a], reload [a] and store what they read to distinct globals: .local memory is a thread's, not a lane's.
+note Program clean (PTX): each thread has its own private copy of .local variable a (Table 7, S:2911-2919, S:3066-3069).
+expect allowed
+program clean
+block 64
+decl .global .u32 y0;
+decl .global .u32 y1;
+local .local .align 4 .u32 a;
+thread 0 0
+  st.local.u32 [a], 11;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y0], %r1;
+thread 0 32
+  st.local.u32 [a], 29;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y1], %r1;
+final y0 = 11
+final y1 = 29

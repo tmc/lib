@@ -1,0 +1,17 @@
+name barrier.sync 1, 64 by both warps, then barrier.sync 1 with the count omitted by both: the two phases complete
+records PTX S:26709-26710 S:26739-26740; T1509 (hardware/b300-2026-12-11/T1509/README.md, row seq_w2)
+status HW+ · B300 (sm_103), ptxas 12.9-13.3 and the JIT: seq_w2 completed 19,398,656 of 19,398,656 rounds
+note Lane 0 stands for warp 0, lane 32 for warp 1 (T895). Each phase's arrivals name one count; the reset lets the next name another (S:26709-26710). Lane 32's store is the completion witness.
+note Program clean: no access races and every barrier completes (S:26702-26710).
+expect allowed
+program clean
+block 64
+decl .global .u32 y;
+thread 0 0
+  barrier.sync 1, 64;
+  barrier.sync 1;
+thread 0 32
+  barrier.sync 1, 64;
+  barrier.sync 1;
+  st.global.u32 [y], 1;
+final y = 1

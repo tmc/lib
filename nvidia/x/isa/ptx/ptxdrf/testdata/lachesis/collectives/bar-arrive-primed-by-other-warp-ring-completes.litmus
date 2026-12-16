@@ -1,0 +1,28 @@
+name Two-warpgroup scheduler ring on named barriers, primed by the last warpgroup: warp 1 arrives on warp 0's barrier first, warp 0 syncs on it, then each signals the other's barrier and syncs on its own; the hand-offs publish
+records Dao-AILab/flash-attention#3010 (the fix: the priming NamedBarrier::arrive(2 * 128, WarpSchedulerWG1) moves from warpgroup 1 to the last MMA warpgroup, which signals WG1 in the ring anyway); PTX S:26739-26746 (warps may mix .sync and .arrive on one barrier, the producer/consumer use), S:26700-26716, S:7273-7274; twin of collectives/bar-arrive-then-sync-own-barrier-one-phase-ring-completes
+status PTX clean · named-barrier producer/consumer hand-offs complete and publish on B300 (T894, T1509)
+note Placement: FA3's two MMA warpgroups (NumMmaWarpGroups = 2) cut to one warp each, warp 0 for warpgroup 1 and warp 1 for warpgroup 2, each warp cut to its lane 0 (lanes 0 and 32), its other lanes unlisted, so not launched (Tools/Runner.lean's format doc): the lane counts its warp's 32 at each barrier (`weight`, as collectives/bar-sync-omitted-count-twin-publishes); with full warps the search stopped undecided at 300 s; the barrier count 64 (two warps) stands for 2 x 128; barriers 1 and 2 stand for WarpSchedulerWG1 and WarpSchedulerWG2. Each warpgroup's turn: warp_scheduler_barrier_sync() (bar.sync on its own barrier), its GEMM (here lane 0 stores x, lane 32 stores y), warp_scheduler_barrier_arrive() (bar.arrive on the next warpgroup's barrier, wrapping to WG1). One round each, then warp 0's next sync and a load of y; lane 32 loads x after its sync. AppendKV's extra syncs are not modelled.
+note The only difference from the twin: the priming bar.arrive 1, 64 is warp 1's (the last warpgroup's), before its bar.sync 2, 64, instead of warp 0's own before its first bar.sync 1, 64. Phase 0 of barrier 1 then holds warp 1's priming arrival and warp 0's first sync; warp 1's second arrival on barrier 1 follows its sync on barrier 2, which completes only after warp 0's first sync, so it falls in phase 1, with warp 0's second sync. No warp executes two barrier instructions on one barrier in one phase (S:26746-26749).
+note Program clean (PTX): x's store precedes warp 0's arrive on barrier 2, whose phase warp 1's sync waits for, before its load of x; y's store precedes warp 1's arrive on barrier 1, whose phase warp 0's second sync waits for, before its load of y (S:26712-26716, S:7273-7274); the conflicting pairs are these two; every other access is by one thread (S:7116-7119).
+expect allowed
+program clean
+block 64
+local .shared .align 4 .u32 x;
+local .shared .align 4 .u32 y;
+thread 0 0
+  mov.u32 %r1, 1;
+  bar.sync 1, 64;
+  st.shared.u32 [x], %r1;
+  bar.arrive 2, 64;
+  bar.sync 1, 64;
+  ld.shared.u32 %r2, [y];
+thread 0 32
+  mov.u32 %r1, 1;
+  bar.arrive 1, 64;
+  bar.sync 2, 64;
+  ld.shared.u32 %r2, [x];
+  st.shared.u32 [y], %r1;
+  bar.arrive 1, 64;
+reads 0 1
+reads 1 1
+values 0 1

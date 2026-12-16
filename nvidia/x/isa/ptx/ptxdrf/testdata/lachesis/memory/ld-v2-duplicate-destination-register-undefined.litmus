@@ -1,0 +1,9 @@
+name ld.global.v2.u32 {%r1, %r1}: a destination vector naming a register twice is undefined (S:5683-5685)
+status PTX S:5683-5685; ptxas 13.3 sm_100a compiles it (ptxas), so PTX's text alone makes it undefined
+note Undefined, so bad: the model must judge it bad or refuse it. Witness kept from
+expect bad
+block 1
+decl .global .align 8 .u32 x[2] = { 1, 2 };
+thread 0 0
+  ld.global.v2.u32 {%r1, %r1}, [x];
+reads 0 0x0000000200000001

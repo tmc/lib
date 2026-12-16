@@ -1,0 +1,9 @@
+name An expect_tx operand of 2M − 1 (M = 2^20 − 1) lies outside the tx-count's range
+records T1144; hardware/index/mbarrier.md:13; D505
+status HW+ · B H (the rows failed the launch: Xid 43, and Xid 13 for complete_tx)
+note PTX bounds the tx-count to [−(2^20 − 1), 2^20 − 1] (S:28840–28844); the design reads the range as binding the operand (the model's D180). Simplification: the record's row Q8 (init 1, complete_tx M, arrive, expect_tx 2M − 1 = 2097149, complete_tx M − 1) takes the expectation from a debt of M, so its result M − 1 stays in range; here from a fresh word, so the result 2M − 1 is out of range as well as the operand.
+expect bad
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.expect_tx.relaxed.cta.shared::cta.b64 [bar], 2097149;

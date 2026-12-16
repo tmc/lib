@@ -1,0 +1,29 @@
+name Issuer's fence.proxy.async.shared::cta after barrier.sync 1, 64 keeps another warp's pending generic shared reads ahead of its bulk refill
+records T550; hardware/index/proxies.md:9; PTX S:7342-7352, S:27092-27096
+status HW0 cal. · B H: 0 of 296,000 tiles on B300 (ptxas 13.3 and 12.9; bare handback 99.9%) and 0 of 264,000 on H200
+note Placement kept: producer lane (warp 0) and consumer lane (warp 1) of one CTA. T550's 64 bank-conflicted ld.shared per lane and multi-round ring are cut to one primed word (3) and one 16-byte bulk refill of 1s. Outcome: the consumer's read returns the refill's 1.
+expect forbidden
+program clean
+note Program clean (PTX): tile's prime (3) precedes warp 1's load through barrier.sync 0, 64 and precedes warp 0's refill through warp 0's proxy fence; warp 1's ld.shared precedes warp 0's cp.async.bulk through barrier.sync 1, 64 and warp 0's fence.proxy.async.shared::cta on the causality path (S:7342-7352, S:27092-27096, S:7118-7120).
+block 64
+decl .global .align 16 .u32 src1[4] = {1, 1, 1, 1};
+local .shared .align 8 .b64 full;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  st.shared.u32 [tile], 3;
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [full], 1;
+  barrier.sync 0, 64;
+  barrier.sync 1, 64;
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [src1], 16, [full];
+  LF:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LF;
+thread 0 32
+  barrier.sync 0, 64;
+  ld.shared.u32 %r1, [tile];
+  barrier.sync 1, 64;
+reads 1 1
+values 1 3

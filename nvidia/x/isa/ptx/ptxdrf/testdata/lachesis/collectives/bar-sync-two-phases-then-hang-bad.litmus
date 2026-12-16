@@ -1,0 +1,11 @@
+name Warp 1 exits after phase 0 of bar.sync 0; warp 0's second bar.sync 0 waits for phase 1 forever
+records T289 (bar-sync-0-whole-warp-exited.litmus), D-EX; PTX S:26702-26710
+status PTX (under D-EX an exited warp arrives nowhere, so phase 1 of barrier 0 counts 32 of 64 and never completes)
+note From our digest (need-reg1). A wait waits for the phase its own arrival joined (Cond.past), so the second wait is for phase 1: the checker finds the hang only where a run's second wait carries phase 1 although no execution completes.
+expect bad
+block 64
+thread 0 0
+  bar.sync 0;
+  bar.sync 0;
+thread 0 32
+  bar.sync 0;

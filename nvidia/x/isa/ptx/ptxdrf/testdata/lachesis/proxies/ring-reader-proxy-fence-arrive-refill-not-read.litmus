@@ -1,0 +1,36 @@
+name Ring slot reuse, generic reader proxy-fenced: warp 1's lane reads the tile, runs fence.proxy.async.shared::cta and arrives (default) on EMPTY; warp 0's lane waits on EMPTY (default) and bulk-refills the tile: the read never returns the refill
+records PTX S:7051-7053 (a proxy fence is required to synchronize memory operations across proxies), S:27067-27104 (fence.proxy.async), S:29970-29973 (accesses after an acquiring wait are not visible to accesses before the participants' releasing arrive), S:29488-29490, S:29944-29946 (default arrive releases, default try_wait acquires), S:7230-7231 (the refill follows its issuer's earlier instructions); hardware/index/proxies.md:8 (four reader warps behind fence.proxy.async.shared::cta and a default arrive on EMPTY: none of about 48.5 billion words overtaken by the next refill, 10.1-11.5% unfenced: HW0 cal., delay?, T520), :5 (unfenced: HW+, T125 T142 T164 T216 T274 R18)
+status PTX; HW0 cal., delay? B (T520)
+note Coverage map: the forbidden direction of the ring's write-after-read hand-back with a generic consumer, which the kernels rely on wherever a consumer reads a slot generically and frees it for an async-proxy refill: the CLC response slot, read by ld.shared.b128, then fence.proxy.async.shared::cta and the mapa arrive, before the next clusterlaunchcontrol.try_cancel writes it (K:c70-blackwell-gemm:1398, :1407, :1414-1415; K:c76-conv-clc:894-896; K:fa4-clc-causal:349-364, :398). A bulk copy stands in for try_cancel. The suite had only allowed (unfenced) files of this hand-back, all undecided (proxies/ring-*: SKIPPED or NOTCOV). Simplifications: T520's four consumer warps reading with 16 ldmatrix.x4 each are one lane's ld.shared of one word; the slot's first content is warp 0's generic store (behind its proxy fence and the barrier) instead of a first fill, so one fill is enough. Pair: proxies/ring-reader-unfenced-arrive-refill-read drops only the reader's proxy fence.
+note Warp 0's lane primes the tile with 3, fences, initializes EMPTY and FULL (count 1 each) and joins the barrier, then waits on EMPTY parity 0, arrives on FULL with expect_tx 16, refills the tile from src1 (four 1s) and waits on FULL; warp 1's lane joins the barrier, loads word 0 of the tile, fences and arrives on EMPTY. Outcome: the load returns 1.
+note Lone lanes: no instruction here is .aligned or warp-wide, so each warp keeps only its lane 0; barrier.sync 0 (no count) stands for the kernels' bar.sync 0 after the inits, the other lanes unlisted and not launched (Prog.Launch; in PTX, non-participating once exited, S:26702-26704, S:26588).
+expect forbidden
+program clean
+note Program clean and the expectation rest on one reading, stated here: S:7343-7354 has no proxy-preserved clause for a generic access followed by another thread's async-proxy access, while S:27092-27096 lets the reader's bi-directional proxy fence compose with the arrive's synchronization. Taking the composing reading (the liberal one, within one CTA, as proxies/writes-fa4-epilogue-writer-fence-acquiring-loop-bulk-store does for the writer-side form; T520, HW0 cal., backs it), the load precedes the refill in causality order and cannot read it (S:7574); the prime precedes the refill through warp 0's own fence.proxy.async and precedes the load through the barrier, so no two conflicting accesses are unordered (S:7118-7119). question 4 asks the reading across CTAs; this job's question.md item 1 records the choice.
+block 64
+decl .global .align 16 .u32 src1[4] = {1, 1, 1, 1};
+local .shared .align 8 .b64 full;
+local .shared .align 8 .b64 empty;
+local .shared .align 16 .b8 tile[16];
+values 1 3
+thread 0 0
+  mov.u32 %r0, 3;
+  st.shared.v4.u32 [tile], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [full], 1;
+  mbarrier.init.shared::cta.b64 [empty], 1;
+  barrier.sync 0;
+  LE:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [empty], 0;
+  @!%p1 bra LE;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+  cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [tile], [src1], 16, [full];
+  LF:
+  mbarrier.try_wait.parity.shared::cta.b64 %p2, [full], 0;
+  @!%p2 bra LF;
+thread 0 32
+  barrier.sync 0;
+  ld.shared.u32 %r1, [tile];
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.shared::cta.b64 %rd1, [empty];
+reads 1 1

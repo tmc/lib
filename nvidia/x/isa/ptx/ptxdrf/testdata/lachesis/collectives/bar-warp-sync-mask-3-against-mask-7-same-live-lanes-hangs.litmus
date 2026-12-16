@@ -1,0 +1,14 @@
+name After lane 2 exits, lane 0 runs bar.warp.sync 0x3 while lane 1 runs bar.warp.sync 0x7 naming the same live lanes: mask-value mismatch hangs
+records PTX S:26852-26854; hardware/index/collectives.md:8 (T887, the shfl.sync analogue)
+status PTX (S:26852-26854: each thread waits until all threads of membermask have executed bar.warp.sync with the same membermask value). No hardware record ran mismatched bar.warp.sync masks; T887 (HW+ H A) hung the shfl.sync analogue
+note Block 3 (lane 2 exits at once, leaving live lanes 0 and 1). Lane 0 waits at bar.warp.sync 0x3 while lane 1 waits at bar.warp.sync 0x7, a deadlock.
+expect bad
+block 3
+decl .global .u32 y;
+thread 0 0
+  bar.warp.sync 0x3;
+  st.global.u32 [y], 1;
+thread 0 1
+  bar.warp.sync 0x7;
+thread 0 2
+  exit;

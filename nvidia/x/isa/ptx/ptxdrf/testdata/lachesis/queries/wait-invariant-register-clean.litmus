@@ -1,0 +1,20 @@
+name Wait on the true answer using an invariant register
+records PTX S:29882-29891, S:29939-29950
+status PTX
+note A model control for a retry loop that acquires. The post lines compare the answer with a register initialized before the loop.
+expect allowed
+program clean
+block 1
+local .shared .align 8 .b64 gate;
+decl .global .u32 g = 0;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [gate], 1;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [gate];
+  mov.u32 %r1, 1;
+  L:
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p0, [gate], 0;
+  selp.u32 %r2, 1, 0, %p0;
+  setp.ne.u32 %p1, %r2, %r1;
+  @%p1 bra L;
+  st.global.u32 [g], %r2;
+final g = 1

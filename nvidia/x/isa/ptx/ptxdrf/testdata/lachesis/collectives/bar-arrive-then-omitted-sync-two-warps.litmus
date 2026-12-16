@@ -1,0 +1,12 @@
+name One warp's barrier.arrive 1, 64 then barrier.sync 1 with the count omitted, a second warp held elsewhere: an illegal instruction
+records PTX S:26693-26694 S:26739-26740; T1509 (hardware/b300-2026-12-11/T1509/README.md, rows lit_mix_w2, q_mix_w2)
+status HW+ · B300 (sm_103), ptxas 12.9-13.3 and the JIT: cudaErrorIllegalInstruction in the first launch, every build; in the same runs lit_both_w2 (both counts given) completed and hang_lone_w2 hung
+note Lane 0 stands for warp 0, lane 32 for warp 1 (T895). An omitted count and a given one in one phase are two thread counts (S:26739-26740), so the machine faults: bad (BarState.arrive).
+expect bad
+block 64
+thread 0 0
+  barrier.arrive 1, 64;
+  barrier.sync 1;
+  barrier.sync 2, 64;
+thread 0 32
+  barrier.sync 2, 64;

@@ -1,0 +1,27 @@
+name A bulk fill issued by warp 0's lane after the CTA barrier, read by warp 1's lane before its wait on the fill's barrier: the read races with the fill
+records PTX S:20642-20652 (the destination may be read only after the operation's completion is observed), S:7230-7240 (the copy's accesses are ordered with no later instruction of its issuer, nor by the barrier before it), S:7118-7119 (conflicting operations not related in causality order race); hardware/index/async-relays-fills.md:15 (a fill reaches other warps' reads behind a barrier only when that barrier follows a wait loop's exit)
+status PTX (racy)
+note Coverage map: the bad side of async/fill-other-warp-default-wait-loop-reads-fill, which differs only in the consumer's load, moved before its wait loop (the wait stays so every run finishes with the phase observed). A model that let the barrier before the copy's issue order its write before the consumer's read would call this clean.
+note Outcome: the load returns 3; the expectation is the program's (bad), not the outcome's.
+note Lone lanes: no instruction here is .aligned or warp-wide (mbarrier, cp.async.bulk, ld/st and the non-aligned barrier.sync), so each warp keeps only its lane 0; barrier.sync 0 (no count) stands for the kernels' bar.sync 0 after the init (K:gluon-blocked-matmul:68, :75, :97), the other lanes unlisted and not launched (Prog.Launch; in PTX, non-participating once exited, S:26702-26704, S:26588).
+expect bad
+block 64
+decl .global .align 16 .u32 src[4] = {7, 7, 7, 7};
+local .shared .align 8 .b64 full;
+local .shared .align 16 .b8 tile[16];
+values 3 7
+thread 0 0
+  mov.u32 %r0, 3;
+  st.shared.v4.u32 [tile], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [full], 1;
+  barrier.sync 0;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+  cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [tile], [src], 16, [full];
+thread 0 32
+  barrier.sync 0;
+  ld.shared.u32 %r1, [tile];
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LW;
+reads 1 3

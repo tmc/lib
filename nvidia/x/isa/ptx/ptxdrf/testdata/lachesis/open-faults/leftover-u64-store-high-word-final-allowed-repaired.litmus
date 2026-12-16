@@ -1,0 +1,13 @@
+name Repaired twin: initialized 64-bit shared store places 7 in high word out+4 cleanly
+records T651; PTX S:4177-4179
+status PTX
+expect allowed
+program clean
+decl .global .align 8 .u64 out;
+local .shared .align 8 .u64 s;
+thread 0 0
+  mov.u64 %rd0, 0x700000000;
+  st.shared.u64 [s], %rd0;
+  ld.shared.u64 %rd1, [s];
+  st.global.u64 [out], %rd1;
+final out+4 = 7

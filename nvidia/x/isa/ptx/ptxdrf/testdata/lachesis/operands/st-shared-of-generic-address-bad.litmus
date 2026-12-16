@@ -1,0 +1,10 @@
+name A .shared store given a generic shared address is a state-space mismatch
+records PTX S:5626-5627 (state-space mismatch is undefined), S:19560-19564 (cvta.shared produces a generic address)
+status PTX
+note Separating witness for Vars.locateIn not truncating .shared addresses modulo 2^32: cvta.shared.u64 places s at 2^40 + 0x400, which would write 1 to s at 0x400 under 32-bit truncation (clean, outcome admitted); without truncation st.shared [%rd0] names no shared byte (bad [undefined]).
+expect bad
+local .shared .align 4 .u32 s;
+thread 0 0
+  cvta.shared.u64 %rd0, s;
+  st.shared.u32 [%rd0], 1;
+final s = 1

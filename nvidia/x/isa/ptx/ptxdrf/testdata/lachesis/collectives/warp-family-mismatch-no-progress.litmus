@@ -1,0 +1,17 @@
+name Lane 0 runs vote.sync.ballot.b32 (mask 0x3) and lane 1 shfl.sync.idx.b32 (mask 0x3), neither completing the other's round, so lane 0's store after its vote never runs
+records T885 T886; hardware/index/collectives.md:8; F-collectives-1 L1879 L1887; PTX S:17324-17326, S:28382-28384
+status HW+ · H A (T885 row 4 and T886 row 6 hung with either lane arriving first: vote.sync and shfl.sync do not complete each other's round)
+note Witness of must-fix 3: collectives/vote-ballot-against-shfl-idx-family-mismatch-hangs.litmus with a store marking that lane 0's vote returned, the store independent of the vote's result. Both live lanes name each other in their masks and neither exits before its collective returns, so the store never runs: the outcome is forbidden and the program bad (a hang).
+note Closed (a meeting no longer blocks; the wait is a read of the instance's word, and Enables has no such conjunct): at merge PASS, "bad [hang], outcome forbidden". Before, open, a verdict lost (kept): from 058007247, and at merge 3, evtchk gives MISS, "bad [hang], outcome admitted": Enables's first arm asks `G.Reads a ∨ ¬G.blocks a`, which a meeting (blocking, reading nothing) fails, so the store does not wait for lane 0's vote (JoinPremise.lean: `¬meetingThenExit.Enables false true`). Before a check it gave PASS, "bad [hang], outcome forbidden". The hang is still found, so the program's verdict holds.
+expect forbidden
+program bad
+block 2
+decl .global .u8 done;
+thread 0 0
+  setp.eq.u32 %p0, 0, 0;
+  vote.sync.ballot.b32 %r0, %p0, 3;
+  st.global.u8 [done], 1;
+thread 0 1
+  mov.u32 %r0, 2;
+  shfl.sync.idx.b32 %r1, %r0, 1, 31, 3;
+final done:1 = 1

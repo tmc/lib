@@ -1,0 +1,22 @@
+name a check I7a (an asynchronous operation is its own performer, between its issue and its observed completion): a store to the copy's source after the issuer observed the copy's completion never feeds the copy
+records PTX S:7240-7244, S:20688-20691, S:21281-21285 (the copy's complete-tx on the barrier; the observed completion orders the copy's own accesses); ledger ac13 (PTX; HW0 B H cal., T650, T695)
+status PTX; HW0 B H cal.
+note Census I7. Pair: the source store sits after the wait loop (I7a) or between the issue and the wait loop (I7b); otherwise identical. One thread; the record's storing thread is another warp after a barrier, here the issuer itself (simplification). Outcome: the copy delivered the store's 1. Kernel: K:fa4-1cta:269-272 and K:c70-blackwell-gemm:3157 (a buffer an async operation reads is reused only after its completion is observed).
+expect forbidden
+program clean
+note Program clean (PTX): the store to the source slot and the ld.shared of tile both follow the copy's completion, observed by the default-.acquire wait loop (S:20644-20647, S:20689-20691, S:20841-20843, S:29944-29946).
+block 1
+decl .global .align 16 .b8 slot[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [slot], 16, [bar];
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  mov.u32 %r0, 1;
+  st.global.u32 [slot], %r0;
+  ld.shared.u32 %r1, [tile];
+reads 0 1

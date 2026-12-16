@@ -1,0 +1,10 @@
+name An ordinary ld.volatile load of a live count-2 mbarrier word while awaiting its second arrival is undefined in PTX
+records T855; hardware/index/mbarrier-lifetime.md:7; PTX S:28749-28750
+status HW+ (non-interfering on B H A: 0 early or stalled phases in 4.85M phases / 1.24G loads on B, 4.33M on H, 3.54M on A; undefined by PTX) · B H A
+note Warp 0 initializes count-2 bar, makes one of its two arrivals, and executes ld.volatile.shared.b64 of [bar] while the barrier is live. PTX makes any non-mbarrier memory access to an initialized mbarrier word undefined before mbarrier.inval (S:28749-28750), so the program is bad even though B300, H200 and A100 preserve the barrier's counting across live loads.
+expect bad
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared.b64 [bar], 2;
+  mbarrier.arrive.shared.b64 _, [bar];
+  ld.volatile.shared.b64 %rd1, [bar];

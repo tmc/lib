@@ -1,0 +1,13 @@
+name Repaired twin: 64-bit bfe.u64 with in-range pos = 64 reads past bit 63 and returns 0 cleanly
+records T1110; PTX S:10504-10509; open-fault list item 40 (origin/, notes/open-faults.md)
+status PTX
+expect allowed
+program clean
+decl .global .u64 out;
+thread 0 0
+  mov.u64 %rd1, 1;
+  mov.u32 %r1, 64;
+  mov.u32 %r2, 8;
+  bfe.u64 %rd2, %rd1, %r1, %r2;
+  st.global.u64 [out], %rd2;
+final out = 0

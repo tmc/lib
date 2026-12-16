@@ -1,0 +1,27 @@
+name A failed try_cancel response's word 0 (opaque) compared with a computed 7 gates a store racing another warp's: the search tries that value only where the file gives it
+records PTX S:30373-30376 (the response is a 16-byte opaque value), S:30354-30365, S:7116-7119; D75 (Front/Decode.lean clcResponse: a failure is any value whose success bit is clear)
+status PTX
+note One CTA (no other cluster, so the request fails). Thread 0 arms M for 16 bytes, issues try_cancel into resp, waits, loads resp word 0 and, if it equals 7, stores z = 1; thread 1 (warp 1) stores z = 2. A failed response's word 0 is unspecified (S:30373-30376; the model admits any value with bit 64 clear), so the stores may race. Here 7 is computed (5 + 2), not written in the program, so the file gives it (`values 7`): the model calls the program bad [race]. Without that line the search, which tries responses only among the program's values, says clean and does not mark the verdict open (`Tools/Search.lean`, `choices`, the `.tryCancel` arm), though a response, unlike a value read, need not be one the program writes.
+note Issue #967 (chk-taste-clc1, closed) raised the same cut (Search.choices tries (0 :: dom).filter env.response and leaves Found.opened false); at ccab04622 Search.lean's comment documents it, but the verdict line carries no "open value tried over the written values only" caveat and SURFACE.md does not list it.
+expect bad
+values 7
+block 64
+decl .global .u32 z;
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 M;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [M], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [M], 16;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp], [M];
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [M], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [resp];
+  mov.u32 %r2, 5;
+  add.u32 %r2, %r2, 2;
+  setp.ne.u32 %p2, %r1, %r2;
+  @%p2 bra END;
+  st.global.u32 [z], 1;
+  END:
+thread 0 32
+  st.global.u32 [z], 2;

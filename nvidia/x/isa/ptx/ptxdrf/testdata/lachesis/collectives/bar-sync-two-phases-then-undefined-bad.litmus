@@ -1,0 +1,15 @@
+name Two warps complete two phases of bar.sync 0; warp 0 then reads the never-written %r9 while warp 1 waits at bar.sync 1
+records D82 (Model/Syntax.lean); PTX S:26702-26710
+status PTX (D82: reading a never-written register makes the program undefined; warp 1 also waits at barrier 1 forever)
+note From our digest (need-reg1). The stuck run's prefix carries the second wait's phase, 1, which the realizations of the prefix give it.
+expect bad
+block 64
+thread 0 0
+  bar.sync 0;
+  bar.sync 0;
+  add.u32 %r1, %r9, 1;
+  bar.sync 1;
+thread 0 32
+  bar.sync 0;
+  bar.sync 0;
+  bar.sync 1;

@@ -1,0 +1,20 @@
+name Two threads each store a .b128 to x: x's low half from one and its high half from the other (one 16-byte access each, D-B128, so one winner for both halves)
+records hardware/index/atomicity.md:5 (T1122: aligned 16-byte `.b128` and `v2.u64` global accesses never tore, weak overlapping ones split only inside an 8-byte half)
+status PTX S:6857-6861 (scalars stop at 64 bits, a vector's elements are separate accesses), S:7102-7104, S:7116-7119 (race); hardware untested for this pair
+note Separates D-B128 (Front/Decode.lean, `accessOf`'s doc) from reading a .b128 access as two 8-byte halves, as a vector's: one access forbids the outcome (coherence orders whole writes), two halves admit it; v2-u64-racing-stores-halves-from-two-writers-races is the vector twin, admitted. From
+expect unseen
+program bad
+note Program bad (PTX): the two weak stores to x overlap, from different threads, unordered (S:7116-7119).
+block 2
+decl .global .align 16 .u64 x[2];
+decl .global .align 16 .u64 ones[2] = {1, 1};
+decl .global .align 16 .u64 twos[2] = {2, 2};
+local .reg .b128 %v;
+thread 0 0
+  ld.global.b128 %v, [ones];
+  st.global.b128 [x], %v;
+thread 0 1
+  ld.global.b128 %v, [twos];
+  st.global.b128 [x], %v;
+final x:8 = 1
+final x+8:8 = 2

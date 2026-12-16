@@ -1,0 +1,13 @@
+name An arrive token on a fresh count-1 barrier is nonzero on hardware (high word 0x7ffff800; T1404, T1417), so a read of a never-written register guarded by token != 0 runs (D82)
+records T1404, T1417; hardware/index/mbarrier.md:15
+status HW+ · B (arrive token high word is 0x7ffff800 on fresh count-1 mbarrier); D82
+note On hardware (T1404, T1417; litmus/mbarrier/token-high-word-one-pending.litmus), mbarrier.arrive on a fresh count-1 mbarrier writes a token with high word 0x7ffff800 != 0 into %rd1. Hence %p1 is true and @%p1 reads never-written %r9. Expectation bad from D82, not PTX's text: PTX gives a register no initial value (S:2979-2998) and calls no such read a fault; the model makes a never-written register's read a fault (D82, Lachesis/Model/Fault.lean:58-60; the project's rules, Typed: "a never-written register's read a fault (D82)", approved).
+note Kept as the witness of a finding against relchk: RelCheck.choices proposes only 0 for the token, certifying the program clean.
+expect bad
+local .shared .align 8 .b64 bar;
+decl .global .u32 out;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.shared::cta.b64 %rd1, [bar];
+  setp.ne.u64 %p1, %rd1, 0;
+  @%p1 st.global.u32 [out], %r9;

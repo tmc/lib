@@ -1,0 +1,15 @@
+name An arrival past zero while the phase still awaits its transaction count: arrive.expect_tx 16 on a count-1 barrier, then the same thread's second arrive; twin with fence.acq_rel.cluster in place of fence.mbarrier_init.release.cluster
+records T348 (test-b.cu V == 1); hardware/index/mbarrier.md:9
+status PTX: the second arrive on the count-1 barrier takes its pending arrival count below 0, outside the range Table 43 gives it (S:28813-28838), the program the record's fault rests on (T348); the edit changes no instruction of that phase.
+note Original status (arrive-past-zero-awaiting-tx-same-thread.litmus): HW+ · B only (the launch faulted, 256/256)
+note The record's later 16-byte bulk copy and try_wait loop are dropped: the fault is at the second arrive. The record's fence.proxy.async.shared::cta after the init is kept.
+note Twin of mbarrier/arrive-past-zero-awaiting-tx-same-thread.litmus with the kernels' prologue edit: each of its 1 fence.mbarrier_init.release.cluster becomes fence.acq_rel.cluster (edit, as first --edit lowered it), nothing else changed. PTX: fence.acq_rel orders every access of its thread in acquire and release patterns (S:27030-27039), fence.mbarrier_init only the thread's prior mbarrier.init operations (S:27046-27049), so the edit only adds order.
+note Expectation bad as the original's, by PTX's text: the second arrive on the count-1 barrier takes its pending arrival count below 0, outside the range Table 43 gives it (S:28813-28838), the program the record's fault rests on (T348); the edit changes no instruction of that phase. The fencing thread's only memory operations before the fence are its mbarrier.init operations, which both fences order.
+expect bad
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.acq_rel.cluster;
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  mbarrier.arrive.shared::cta.b64 _, [bar];

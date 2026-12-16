@@ -1,0 +1,10 @@
+name mbarrier.test_wait.parity.b64 on a generic address that is a .shared offset (mov of the variable, no cvta): outside the .shared::cta window, undefined (S:29932-29934, S:5625-5627)
+status PTX S:29932-29934 (generic addressing: an address outside the .shared::cta window is undefined), S:5625-5627 (mov gives an offset in the variable's state space; a mismatched space is undefined)
+note Undefined, so bad: the model must judge it bad or refuse it. The typed front end has no generic mbarrier form and refuses every one, its well-defined cvta twin too, so this file guards that refusal, not the undefinedness it names. Witness kept from
+expect bad
+block 1
+local .shared .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mov.u64 %rd1, bar;
+  mbarrier.test_wait.parity.b64 %p1, [%rd1], 0;

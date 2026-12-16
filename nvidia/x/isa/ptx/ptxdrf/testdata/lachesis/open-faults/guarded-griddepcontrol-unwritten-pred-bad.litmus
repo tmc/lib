@@ -1,0 +1,12 @@
+name Guarded griddepcontrol.wait with never-written guard predicate is refused by name
+records PTX S:7742-7745, S:28645-28647; D82 (approved: reading a never-written register faults); open-fault list item 15 (origin/, notes/open-faults.md)
+status PTX + D82
+note griddepcontrol.wait lowers to no instruction (Front/Table.lean griddep). The front end refuses it under a guard by name (Front/Kit.lean readStmt), since no line would read the guard's predicate (S:7742-7745), here the never-written %p_uninit, whose read faults (D82). The refusal meets bad.
+expect bad
+block 1
+decl .global .u32 out;
+local .reg .pred %p_uninit;
+thread 0 0
+  @%p_uninit griddepcontrol.wait;
+  st.global.u32 [out], 1;
+final out = 1

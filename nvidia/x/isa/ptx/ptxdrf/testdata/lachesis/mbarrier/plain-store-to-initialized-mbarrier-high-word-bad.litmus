@@ -1,0 +1,12 @@
+name A plain st.shared.u32 to the high 4 bytes of an initialized mbarrier object is bad
+records PTX S:28749-28750 (a non-mbarrier operation on an initialized mbarrier object: undefined), S:28760-28775 (.b64, 8 bytes)
+status PTX (S:28749-28750: "Performing any non-mbarrier or mbarrier.init operations on an initialized mbarrier object results in undefined behavior"; the object is the 8-byte .b64 at bar, S:28760-28775, so a store to bar+4 touches it)
+note Kept as a soundness witness from a reviewer's check (a check helper review, December 7, never committed before): a model must not read the store to bar+4 as missing the object.
+note Open cause (marks, December 8): relchk 966d9788c judges the program clean (`bad clean, outcome admitted`): its model does not take a plain store into an initialized mbarrier object's 8 bytes as the undefined behavior S:28749-28750 gives; relchk d6a50b1c2 judges it `bad [invalid]`.
+expect bad
+block 1
+local .shared .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  st.shared.u32 [bar+4], 0;
+  mbarrier.arrive.release.cta.shared::cta.b64 %rd0, [bar];

@@ -1,0 +1,12 @@
+name A .shared store given a global address is a state-space mismatch
+records PTX S:5626-5627 (state-space mismatch is undefined)
+status PTX
+note Separating witness for Vars.locateIn not truncating .shared addresses modulo 2^32: g's base is 2^32 and ld.shared places s at 0x400, so [%rd0+1024] would write 1 to s under 32-bit truncation (clean, outcome admitted); without truncation it names no shared byte (bad [undefined]).
+expect bad
+decl .global .align 4 .u32 g;
+local .shared .align 4 .u32 s;
+thread 0 0
+  mov.u64 %rd0, g;
+  st.shared.u32 [%rd0+1024], 1;
+  ld.shared.u32 %r0, [s];
+reads 0 1

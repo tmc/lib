@@ -1,0 +1,19 @@
+name Repaired twin: bfe.u64 and bfi.b64 with in-range length 64 (0..255) extract and insert all 64 bits
+records T1478, T1110; PTX S:10494-10588; twin of numerics/bfe-bfi-64-length-past-255-full-value.litmus; open-fault list item 39 (origin/, notes/open-faults.md)
+status PTX (in PTX's operand range its & 0xff semantics decide the values; hardware/index/numerics-integers.md:10: the full-value rule, which agrees with & 0xff below 256, reproduces T1110's mismatches exactly)
+note With length %r3 = 64 inside PTX's 0..255 operand range (S:10504-10505, S:10571-10572), PTX's & 0xff semantics and ptxas 12.9-13.3 agree.
+expect allowed
+program clean
+decl .global .u64 d[2];
+thread 0 0
+  mov.u64 %rd1, 0xffff;
+  mov.u32 %r2, 0;
+  mov.u32 %r3, 64;
+  bfe.u64 %rd5, %rd1, %r2, %r3;
+  st.global.u64 [d], %rd5;
+  mov.u64 %rd1, 0x7fffffff;
+  mov.u64 %rd2, 3;
+  bfi.b64 %rd5, %rd1, %rd2, %r2, %r3;
+  st.global.u64 [d+8], %rd5;
+final d:8 = 0xffff
+final d+8:8 = 0x7fffffff

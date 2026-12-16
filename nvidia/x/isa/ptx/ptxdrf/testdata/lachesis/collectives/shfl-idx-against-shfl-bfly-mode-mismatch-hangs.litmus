@@ -1,0 +1,14 @@
+name Lane 0 runs shfl.sync.idx.b32 (mask 0x3) while lane 1 runs shfl.sync.bfly.b32 (mask 0x3) at another site: mode mismatch hangs
+records T885 T886; hardware/index/collectives.md:8; F-collectives-1 L1879 L1887; PTX S:17324-17326
+status HW+ · H A (T885 row 3 and T886 row 5 hung with either lane arriving first: each waits for non-exited mask members to execute shfl.sync with the same qualifiers and same membermask value, S:17324-17326)
+note Lanes 2-31 exited first in T885/T886; here block 2 launches lanes 0 and 1. Neither collective completes with the other because their modes (.idx vs .bfly) differ, and neither lane reaches exit before its own collective completes.
+expect bad
+block 2
+decl .global .u32 y;
+thread 0 0
+  mov.u32 %r1, 0x10;
+  shfl.sync.idx.b32 %r2|%p1, %r1, 1, 0x1f, 0x3;
+  st.global.u32 [y], %r2;
+thread 0 1
+  mov.u32 %r1, 0x20;
+  shfl.sync.bfly.b32 %r2|%p1, %r1, 1, 0x1f, 0x3;

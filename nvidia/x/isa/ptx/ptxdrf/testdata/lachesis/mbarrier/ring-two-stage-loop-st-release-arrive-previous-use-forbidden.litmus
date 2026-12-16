@@ -1,0 +1,66 @@
+name A two-stage FULL/EMPTY mbarrier ring run by one loop, its wait parity flipping at each wrap: the producer waits on EMPTY[s] with parity ph^1, stores the iteration's value to DATA[s] and arrives (release) on FULL[s]; the consumer waits on FULL[s] with parity ph, loads DATA[s] and arrives on EMPTY[s]; the third iteration's load returning stage 0's previous use (the first iteration's value) is forbidden
+records T1473 (hardware/b300-2026-12-09/T1473, arm st, row q); hardware/index/mbarrier.md:17 (main, December 9); T1411 (a fresh barrier's parity-1 wait passes)
+status PTX S:7265-7280 (the consumer's acquiring wait observes the producer's releasing arrive on FULL[s], ordering the store before the load), S:29935-29947; T1473 HW0 cal. (B only: 0 previous-use loads in 38,797,312 iterations per row, while the FULL arrive before the store was missed in 83.2-99.7% of iterations)
+note Simplification: the record's 2,048 iterations, read from a global word, are three counted in a register (iteration k uses stage s = k & 1 in phase ph = (k >> 1) & 1, so the third reuses stage 0 in phase 1); one producer lane (warp 0's lane 0) and one consumer lane (warp 1's lane 0), the record's other lanes exiting; DATA[s] is one word per stage, holding k + 1 with no epoch; the producer initializes the four count-1 barriers and zeroes DATA before fence.mbarrier_init.release.cluster and bar.sync 0 (the record's fence.proxy.async is for its bulk arm only).
+expect forbidden
+program clean
+block 64
+local .shared .align 8 .b64 full[2];
+local .shared .align 8 .b64 empty[2];
+local .shared .align 4 .u32 data[2];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [full], 1;
+  mbarrier.init.shared::cta.b64 [full+8], 1;
+  mbarrier.init.shared::cta.b64 [empty], 1;
+  mbarrier.init.shared::cta.b64 [empty+8], 1;
+  st.shared.u32 [data], 0;
+  st.shared.u32 [data+4], 0;
+  fence.mbarrier_init.release.cluster;
+  bar.sync 0;
+  mov.u32 %r10, full;
+  mov.u32 %r11, empty;
+  mov.u32 %r12, data;
+  mov.u32 %r0, 0;
+  LP:
+  and.b32 %r1, %r0, 1;
+  shr.u32 %r2, %r0, 1;
+  and.b32 %r2, %r2, 1;
+  xor.b32 %r3, %r2, 1;
+  shl.b32 %r4, %r1, 3;
+  add.u32 %r5, %r11, %r4;
+  LWE:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [%r5], %r3;
+  @!%p1 bra LWE;
+  shl.b32 %r6, %r1, 2;
+  add.u32 %r7, %r12, %r6;
+  add.u32 %r8, %r0, 1;
+  st.shared.u32 [%r7], %r8;
+  add.u32 %r9, %r10, %r4;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [%r9];
+  add.u32 %r0, %r0, 1;
+  setp.lt.u32 %p2, %r0, 3;
+  @%p2 bra LP;
+thread 0 32
+  bar.sync 0;
+  mov.u32 %r10, full;
+  mov.u32 %r11, empty;
+  mov.u32 %r12, data;
+  mov.u32 %r0, 0;
+  LC:
+  and.b32 %r1, %r0, 1;
+  shr.u32 %r2, %r0, 1;
+  and.b32 %r2, %r2, 1;
+  shl.b32 %r4, %r1, 3;
+  add.u32 %r5, %r10, %r4;
+  LWF:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [%r5], %r2;
+  @!%p1 bra LWF;
+  shl.b32 %r6, %r1, 2;
+  add.u32 %r7, %r12, %r6;
+  ld.shared.u32 %r13, [%r7];
+  add.u32 %r9, %r11, %r4;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [%r9];
+  add.u32 %r0, %r0, 1;
+  setp.lt.u32 %p2, %r0, 3;
+  @%p2 bra LC;
+reads 1 1 2 1

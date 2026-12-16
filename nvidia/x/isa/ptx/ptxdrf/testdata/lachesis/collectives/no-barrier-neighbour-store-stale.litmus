@@ -1,0 +1,21 @@
+name Lanes 0 and 1 each store their own shared word and, with no barrier, read the other's word: lane 0's read is stale
+records T230; hardware/index/collectives-warp.md:8; L1106 br3
+status HW+ (the calibration) · B A H: 9.93G stale without the barrier. The weak accesses are a data race without the barrier (S:7118-7120) Expectation by the brief's first applicable rule: observed (HW+), so allowed, though PTX calls the program racy.
+note T230 arm 2, SHARED-NONE (test.cu:13), the positive control: the record's 32 lanes each store the iteration number to their own word and read lane (l+1) mod 32's with no barrier between (9,931,722,903 stale of 39,728,447,488 reads, out.txt); here lanes 0 and 1. The stale value is the previous iteration's number: here each lane stores 0 and then 1 to its word, a prime and store per word in place of the earlier iteration (a read of what nothing wrote faults, D82), so a stale read returns the 0.
+note Put back T230's publication of iteration 0's value: each lane's store of 0 is followed by a full-warp bar.warp.sync (b4/T230/test.cu:53–54, mask 0xffffffff there, 0x3 for this two-lane warp) before the barrier-free store and read, so a stale read returns the 0 rather than the word's unknown initial value (S:6873–6876). The record's pre-read (:57), which serves its global arms, is not kept. The record's converged bar.warp.sync ending each iteration (:73), after the read, is not kept: nothing follows the read here.
+expect allowed
+program bad
+note Program bad (PTX): with no barrier between them, lane 1's weak store of 1 and lane 0's weak load of that word are unordered and conflict: a data race (S:7116-7119).
+block 2
+local .shared .align 4 .u32 w[2];
+thread 0 0
+  st.shared.u32 [w], 0;
+  bar.warp.sync 0x3;
+  st.shared.u32 [w], 1;
+  ld.shared.u32 %r1, [w+4];
+thread 0 1
+  st.shared.u32 [w+4], 0;
+  bar.warp.sync 0x3;
+  st.shared.u32 [w+4], 1;
+  ld.shared.u32 %r1, [w];
+reads 0 0

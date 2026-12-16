@@ -1,0 +1,23 @@
+name A loaded selector (1) branches to the spin waiting for [x] == 2, which nothing writes: the program hangs in every run, though the other branch's spin (on [x] == 1) would exit
+status PTX S:26343-26353; ptxas 13.3 sm_103a exit=0
+note [sel] = 1 and [x] = 1 at launch. Thread 0 reads %r0 = 1 from [sel] and branches to L2, which spins until [x] == 2; nobody writes 2 to [x], so the program hangs in every run (bad).
+note Kept as the witness of a finding against relchk: Because RelCheck.sameShape maps every Op.spin to Op.nop and fnAgree returns true on spins, shape 0 (from %r0 = 0, spinning on [x] == 1) swallows the %r0 = 1 run and relchk certifies the hanging program clean.
+expect bad
+decl .global .u32 sel = 1;
+decl .global .u32 x = 1;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [sel];
+  setp.eq.u32 %p0, %r0, 1;
+  @%p0 bra B2;
+  L1:
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 1;
+  @!%p1 bra L1;
+  bra DONE;
+  B2:
+  L2:
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 2;
+  @!%p1 bra L2;
+  mov.u32 %r2, 0;
+  DONE:

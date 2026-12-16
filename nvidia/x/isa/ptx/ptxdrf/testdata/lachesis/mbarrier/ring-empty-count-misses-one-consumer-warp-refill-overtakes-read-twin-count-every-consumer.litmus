@@ -1,0 +1,46 @@
+name A response ring whose empty barrier counts every consumer warp, the epilogue-load warp included: the scheduler's next response waits until every consumer has read the slot
+records NVIDIA/cutlass#3781, NVIDIA/cutlass#3782 (the scheduler pipeline's consumer_arv_count leaves out the epilogue-load warp); S:28897-28899 (a true wait in each phase before an arrive-on in the next), S:29034-29038 (an arrive-on decrements the pending count), S:7118-7119 (data race); K:c92-moe-grouped-gemm:575-602 (the empty barriers' count), 2056-2090 (the scheduler warp), 2549-2572 (the epilogue-load warp's read and release)
+status HW+ B300 (the reports: example 92 grouped at beta = 1 hung in 10 of 10 runs, beta = 0, where the warp takes no part, passed 3 of 3); PTX: the program breaks the per-phase rule (S:28897-28899)
+note The SM100 mixed TMA + cp.async GEMM's scheduler pipeline, static branch (the shipped c92 kernel before its E-sched-count edit): the scheduler warp waits on a stage's EMPTY barrier, stores the next response with st.shared.v4.u32, executes fence.proxy.async.shared::cta and arrives on FULL; each consumer warp waits on FULL, loads the response with ld.shared.v4.u32, executes fence.proxy.async.shared::cta and arrives on EMPTY. EMPTY's count leaves out the epilogue-load warp, which also consumes every response when C is loaded (320 counted arrivals, 352 made).
+note Placement: one CTA, three warps with one live lane each: warp 0 the scheduler (its elect.sync dropped, lane 0 standing for the elected lane), warp 1 a counted consumer, warp 2 the uncounted epilogue-load warp. Simplifications: one stage and two responses (the second is the stage's refill); EMPTY's count is 1 for the one counted consumer lane (the kernel's 320 for ten warps), so the extra lane's arrive is the kernel's 32 extra; the consumers' mapa and .shared::cluster arrive on their own CTA's barrier are written as the local .shared::cta arrive (a one-CTA cluster); the scheduler's first wait on EMPTY, which passes at once, is dropped. The response words are {n, 0, 0, 0} so a load's answer is n.
+note Twin of mbarrier/ring-empty-count-misses-one-consumer-warp-refill-overtakes-read, differing only in EMPTY's count, 2 in place of 1: the fix of NVIDIA/cutlass#3781 (consumer_arv_count += NumEpilogueLoadThreads when the epilogue loads C), the central kernel's E-sched-count edit (selp.b32 %r466, 320, 352, %p286, K:c92-moe-grouped-gemm:575).
+note Program clean (PTX): EMPTY's phase 0 completes only after both consumers' arrives, each after its read and in program order (S:29034-29038, the default arrive releasing at .cta), so the scheduler's acquiring wait orders both reads before its second store; each consumer's wait on FULL returns in phase 0 before the scheduler's phase-1 arrive on FULL, which follows its wait on EMPTY, and no thread arrives on EMPTY in phase 1 (S:28897-28899); the first response's store precedes both reads through FULL. The outcome (warp 2 reads the second response) is forbidden: the order is the ring hand-back every central kernel's pipelines use.
+expect forbidden
+program clean
+block 96
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 full;
+local .shared .align 8 .b64 empty;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [full], 1;
+  mbarrier.init.shared::cta.b64 [empty], 2;
+  barrier.sync 0;
+  mov.u32 %r0, 0;
+  mov.u32 %r1, 1;
+  st.shared.v4.u32 [resp], {%r1, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.shared::cta.b64 _, [full];
+  LE:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [empty], 0;
+  @!%p1 bra LE;
+  mov.u32 %r2, 2;
+  st.shared.v4.u32 [resp], {%r2, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.shared::cta.b64 _, [full];
+thread 0 32
+  barrier.sync 0;
+  LF1:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LF1;
+  ld.shared.v4.u32 {%r4, %r5, %r6, %r7}, [resp];
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.shared::cta.b64 _, [empty];
+thread 0 64
+  barrier.sync 0;
+  LF2:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LF2;
+  ld.shared.v4.u32 {%r4, %r5, %r6, %r7}, [resp];
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.shared::cta.b64 _, [empty];
+reads 2 2

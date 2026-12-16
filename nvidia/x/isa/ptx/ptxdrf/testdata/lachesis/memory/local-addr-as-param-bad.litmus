@@ -1,0 +1,17 @@
+name Loading a .local variable's address in the .param state space is undefined
+records PTX S:5624-5627
+status PTX
+note Thread 0 takes .local variable a's state-space address with mov.u64 and accesses it through ld.param.u32, while two .param variables p and q are also declared (so an address placed as if .local began anew, or after one parameter, would name one of them).
+note Program bad (PTX S:5624-5627): a variable's address is an offset in its declared state space; if an instruction's state space does not match the address's space, behavior is undefined.
+expect bad
+block 1
+decl .global .u32 y = 99;
+decl .param .align 4 .u32 p;
+decl .param .align 4 .u32 q;
+local .local .align 4 .u32 a;
+thread 0 0
+  st.local.u32 [a], 5;
+  mov.u64 %rd1, a;
+  ld.param.u32 %r1, [%rd1];
+  st.global.u32 [y], %r1;
+final y = 0

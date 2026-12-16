@@ -1,0 +1,23 @@
+name a check I7b (an asynchronous operation is its own performer, between its issue and its observed completion): a store to the copy's source after its issue but before its completion is observed can feed the copy
+records T650 (test-b.cu, R65); hardware/index/async-transfers.md:8; ledger RS-a-30 (source reads done at issue: refuted HW B), ac13; from async/bulk-copy-source-store-without-wait-feeds-copy.litmus
+status HW+ B H
+note Census I7. Pair: the source store sits after the wait loop (I7a) or between the issue and the wait loop (I7b); otherwise identical. One thread; the record's storing thread is another warp after a barrier, here the issuer itself (simplification). Outcome: the copy delivered the store's 1. Kernel: K:fa4-1cta:269-272 and K:c70-blackwell-gemm:3157 (a buffer an async operation reads is reused only after its completion is observed).
+note Reductions from T650 test-b: there warp 1 stores NEW behind 128 KiB of bulk copies queued ahead of the 16-byte copy, which fed it in every B300 trial; here the issuer stores with no queue, a geometry whose unqueued calibration fired on the H200 only (R65), never on the B300.
+expect allowed
+program bad
+note Program bad (PTX): the store to the source slot sits between the copy's issue and the wait that observes its completion, so in a run where the copy has not completed it modifies the source of an initiated asynchronous copy, undefined behavior (S:20644-20647); it also conflicts with the copy's async read with no proxy fence or causality order (S:7343-7354, S:7116-7119).
+block 1
+decl .global .align 16 .b8 slot[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [slot], 16, [bar];
+  mov.u32 %r0, 1;
+  st.global.u32 [slot], %r0;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [tile];
+reads 0 1

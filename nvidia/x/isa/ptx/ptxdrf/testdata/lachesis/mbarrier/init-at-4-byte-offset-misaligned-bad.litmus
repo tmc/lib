@@ -1,0 +1,7 @@
+name Misaligned mbarrier.init at 4-byte offset into an 8-byte aligned shared buffer is undefined
+records PTX ISA 9.4 S:5611-5614, S:28760-28775
+status PTX: an mbarrier object in .shared::cta is an aligned 64-bit b64 object; accessing an improperly aligned multi-byte address is undefined behavior
+expect bad
+local .shared .align 8 .b8 buf[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [buf+4], 1;

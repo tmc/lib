@@ -1,0 +1,16 @@
+name After lane 2 exits, lane 0 runs shfl.sync.idx.b32 with mask 0x3 while lane 1 runs shfl.sync.idx.b32 with full mask 0xffffffff naming the same live lanes: mask-value mismatch hangs
+records T887; hardware/index/collectives.md:8; F-collectives-1 L1887; PTX S:17324-17326
+status HW+ · H A (T887 row 8 hung: masks 0x3 and 0xffffffff name the same live lanes {0, 1} after higher lanes exit, but differ in membermask value, S:17324-17326)
+note Block 3 (lane 2 exits at once; lanes 3-31 absent). Separates literal membermask-value rendezvous (K1: hangs) from live-set rendezvous (K3: completes).
+expect bad
+block 3
+decl .global .u32 y;
+thread 0 0
+  mov.u32 %r1, 0x10;
+  shfl.sync.idx.b32 %r2|%p1, %r1, 1, 0x1f, 0x3;
+  st.global.u32 [y], %r2;
+thread 0 1
+  mov.u32 %r1, 0x20;
+  shfl.sync.idx.b32 %r2|%p1, %r1, 0, 0x1f, 0xffffffff;
+thread 0 2
+  exit;

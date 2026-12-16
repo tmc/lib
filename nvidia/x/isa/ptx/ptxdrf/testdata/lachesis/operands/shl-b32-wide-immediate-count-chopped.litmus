@@ -1,0 +1,12 @@
+name shl.b32 with shift count 0x100000000: the 32-bit count is chopped to 0 (S:2407-2412, S:16699-16708; ptxas), so out = 1
+status PTX S:2407-2412, S:16699-16708; ptxas 13.3 sm_103a exit=0
+note In shl.b32 d, a, b, operand b is an unsigned 32-bit value (S:16699, S:16707); ptxas 13.3 truncates 0x100000000 to 0 and stores %r2 = 1 to [out] (allowed, program clean). PTX converts the constant to 32 bits without saying how (S:2407-2412); the expectation rests on ptxas's truncation, the machine's reading where the text is open.
+note Kept as the witness of a finding against relchk: Rel.AluOp.apply evaluates 1 <<< 2^32 unchopped and unclamped, aborting relchk with INTERNAL PANIC: Nat.shiftl exponent is too big.
+expect allowed
+program clean
+decl .global .u32 out;
+thread 0 0
+  mov.u32 %r0, 1;
+  shl.b32 %r2, %r0, 0x100000000;
+  st.global.u32 [out], %r2;
+final out = 1

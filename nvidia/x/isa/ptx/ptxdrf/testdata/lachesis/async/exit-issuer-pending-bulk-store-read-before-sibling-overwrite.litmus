@@ -1,0 +1,25 @@
+name An issuing warp's exit orders its pending bulk store's source reads before a sibling warp released by bar.sync 0 overwrites them?
+records T1018 (test-b.cu), T1036; hardware/index/async-service.md:8
+status HW0 cal., as compiled (mechanism not isolated) · B H (PTX's race reading is not refuted: modifying a copy's source before it completes is undefined, S:20644-20647, and only the issuer's wait, .read included, observes a bulk group's source reads complete, S:23074-23100)
+note T1018: lane 0 of warp 0 queues a flood copy and the measured 16-byte bulk store of its shared stage (1s) to global in one bulk group (cp.async.bulk.global.shared::cta.bulk_group); warp 1, released by bar.sync 0, overwrites the stage with 2s. One flood copy for eight, 16 bytes for 16 KiB. Outcome: the stored copy holds the overwrite's 2.
+note The question: the issuer's warp exits right after the commit (no wait); exited threads do not join bar.sync 0, written barrier.sync 0.
+expect unseen
+program bad
+note Program bad (PTX): nothing orders the bulk store's source reads, which only the issuer's cp.async.bulk.wait_group.read observes complete (S:23074-23100), before warp 1's st.shared to the stage; modifying a copy's source before it completes is undefined (S:20644-20647), so every run races.
+block 64
+decl .global .align 16 .b8 pad[16];
+decl .global .align 16 .b8 out[16];
+local .shared .align 16 .b8 stage[16];
+thread 0 0
+  mov.u32 %r0, 1;
+  st.shared.v4.u32 [stage], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  cp.async.bulk.global.shared::cta.bulk_group [pad], [stage], 16;
+  cp.async.bulk.global.shared::cta.bulk_group [out], [stage], 16;
+  cp.async.bulk.commit_group;
+  exit;
+thread 0 32
+  barrier.sync 0;
+  mov.u32 %r0, 2;
+  st.shared.v4.u32 [stage], {%r0, %r0, %r0, %r0};
+final out = 2

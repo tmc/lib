@@ -1,0 +1,7 @@
+name fence.proxy.tensormap::generic.acquire on a .shared address is undefined behavior in PTX (S:27071-27072)
+records PTX S:26996, S:27071-27072, S:5626-5627 (the state space of a memory instruction must match its address operand's, otherwise undefined)
+status PTX undefined behavior: the address operand addr of fence.proxy.tensormap::generic.acquire must fall within .global state space
+expect bad
+local .shared .align 128 .b8 smap[128];
+thread 0 0
+  fence.proxy.tensormap::generic.acquire.cta [smap], 128;

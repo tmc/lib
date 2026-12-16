@@ -1,0 +1,19 @@
+name a check I9a (completion stages: source reads done vs writes done and visible): after cp.async.bulk.wait_group 0 the thread's own load of the destination sees the reduction's write
+records PTX S:23076-23093 (the default wait covers the destination writes being made visible to the executing thread)
+status PTX
+note Census I9. Values are f32 bits: the source holds 1.0 (0x3f800000), the overwrite 2.0 (0x40000000). I9a and I9b differ only in .read on the wait (the outcome: the thread's own later load of the destination reads 0); I9c is the stage the kernels use (.read, then reuse of the source). A bulk reduction stands for the bulk store (a tensor store needs a host-encoded map). Kernel: K:c70-blackwell-gemm:3154-3157 (commit_group; wait_group.read 1 before the staging buffer is rewritten), K:fa4-1cta:269.
+expect forbidden
+program clean
+note Program clean (PTX): the stores to s precede the reduction's async read through fence.proxy.async.shared::cta (S:27081-27097); wait_group 0 waits for the reduction's writes and their visibility to the thread (S:23083-23093, S:20841-20843), so the ld of g follows them.
+block 1
+decl .global .align 16 .b8 g[16];
+local .shared .align 16 .b8 s[16];
+thread 0 0
+  mov.u32 %r0, 0x3f800000;
+  st.shared.v4.u32 [s], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [g], [s], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+  ld.global.u32 %r1, [g];
+reads 0 0

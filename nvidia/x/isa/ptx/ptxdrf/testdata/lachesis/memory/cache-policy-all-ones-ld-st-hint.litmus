@@ -1,0 +1,11 @@
+name A 64-bit cache_policy of 0xFFFFFFFFFFFFFFFF on ld.global.L2::cache_hint and st.global.L2::cache_hint traps on the machine: the model must judge the program bad or refuse it
+records T971; hardware/index/accesses.md:6; DSS3197
+status HW+ · B A H: the all-ones policy made ld/st.global.L2::cache_hint trap (an illegal instruction) in every build. PTX calls cache_policy a performance hint that does not change memory consistency (S:17929-17930) and is silent on invalid policies; the machine faults, so the model must judge the program bad or refuse it
+note The record copies 16M words per row with a hinted load and a hinted store per word; here one thread copies one word from x to y. No outcome is asserted: the machine never completed the copy, and the verdict is the program's.
+expect bad
+decl .global .u32 x = {7};
+decl .global .u32 y;
+thread 0 0
+  mov.u64 %rd1, 0xFFFFFFFFFFFFFFFF;
+  ld.global.L2::cache_hint.u32 %r1, [x], %rd1;
+  st.global.L2::cache_hint.u32 [y], %r1, %rd1;

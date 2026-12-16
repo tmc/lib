@@ -1,0 +1,36 @@
+name mbarrier/ring-one-stage-loop-parity-flips-each-wrap-load-not-previous-use unrolled to its two iterations: the producer stores 1 and arrives on FULL, waits EMPTY parity 0, stores 2 and arrives; the consumer waits FULL parity 0, loads, arrives on EMPTY, waits FULL parity 1, loads: the second load does not return 1
+records T1473 (hardware/b300-2026-12-09/T1473/README.md, as the loop form); PTX S:29899-29906, S:29489-29491, S:29944-29946, S:7278-7280; kernel K:c70-blackwell-gemm:715-791, :1455-1646; loop form mbarrier/ring-one-stage-loop-parity-flips-each-wrap-load-not-previous-use
+status HW0 cal. · B (T1473: 0 stale and 0 newer of 38,797,312 iterations in each question row, st_q, st_q_pd2000, st_qr_d2000, bulk_q, bulk_q_pd2000 and bulk_qr_d2000, a two-stage ring, under ptxas 13.3, ptxas 12.9 and the driver JIT; in the same run st_late_d2000, bulk_split and the early_pd2000 rows read stale in all but at most 284 iterations). The order program clean also rests on, the EMPTY arrive holding the refill behind the load, is HW0 cal., delay? in T1473: st_war_d2000 and bulk_war_d2000, the EMPTY block moved before the consumer's 2,000-cycle delay, read newer in all but 38,191-38,957, but in every question row the load issues before the arrive, and with the arrive before the load and no delay, st_war_d0, none was newer: the refill's round trip alone may explain the zero
+note The loop form's program at n = 2 with its parities written out. Dropped as ordering nothing: the producer's first EMPTY wait (on a fresh barrier its parity-1 wait passes at once), and the consumer's last EMPTY arrive (no wait reads it). The argument is the loop form's: the second load cannot read 1. Forbidden. The wrong reading this file separates: the consumer's parity-1 wait answered by phase 0's completion (a wait matched to a phase by the barrier's state at some earlier point, not the parity it names).
+note Simplifications as in the loop form.
+expect forbidden
+program clean
+note Program clean (PTX): as the loop form.
+block 64
+local .shared .align 8 .b64 full;
+local .shared .align 8 .b64 empty;
+local .shared .align 4 .u32 slot;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [full], 1;
+  mbarrier.init.shared::cta.b64 [empty], 1;
+  barrier.sync 0;
+  st.shared.u32 [slot], 1;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [full];
+  E1:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [empty], 0;
+  @!%p1 bra E1;
+  st.shared.u32 [slot], 2;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [full];
+thread 0 32
+  barrier.sync 0;
+  F0:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra F0;
+  ld.shared.u32 %r0, [slot];
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [empty];
+  F1:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 1;
+  @!%p1 bra F1;
+  ld.shared.u32 %r1, [slot];
+reads 1 1 1
+values 1 2

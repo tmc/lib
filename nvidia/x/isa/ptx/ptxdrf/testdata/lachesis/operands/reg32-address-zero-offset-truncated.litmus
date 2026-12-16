@@ -1,0 +1,10 @@
+name A 32-bit register address without an offset is read at the register's width, as one with an offset is
+records PTX S:5584-5590 ([reg], [reg+immOff]), S:5616-5618 (addresses zero-extended or truncated to the width), S:17028-17031 (mov of a global's address)
+status PTX
+note From a collaborator's need-dup1 check. The decode places g at 2^32 (Vars.of), and mov.u32 of g's address leaves 2^32 in %r0 (the model's mov does not chop a variable's address to the instruction's width). At ba0b3e745 [%r0] read the register's whole value and named g (clean, outcome admitted: FAIL), where [%r0+4] read its sum at 32 bits and named nothing. a check decodes [r] as [r+0] (Front.addrOf, one rule), so the store's address is 0, which names nothing: bad [undefined]. Accepted side: any store through a 64-bit register holding a variable's address, such as cvta-shared-symbol-offset-in-range.litmus.
+expect bad
+decl .global .align 4 .u32 g;
+thread 0 0
+  mov.u32 %r0, g;
+  st.global.u32 [%r0], 7;
+final g = 7

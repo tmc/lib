@@ -1,0 +1,19 @@
+name One thread stores x = 1, loads it, waits for another word to be 0 and then stores the negated load there
+records PTX S:7569-7579 (causality); T1201 (a plain store may be issued before an earlier relaxed wait returns)
+status PTX
+note The load of x reads 1, the thread's own store, so the last store writes w = 0 and the wait, on w = 0, returns: no hang. A stall with the last store done before the wait (T1201) holds the negation of the value the done load gave, 0; a search that keeps a guessed value for that load (x = 0, so w = 1) reports a hang no execution has.
+expect unseen
+program clean
+block 1
+decl .global .u32 x;
+decl .global .u32 w;
+thread 0 0
+  st.global.u32 [x], 1;
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  P:
+  ld.relaxed.gpu.global.u32 %r1, [w];
+  setp.ne.u32 %p1, %r1, 0;
+  @%p1 bra P;
+  xor.b32 %r2, %r0, 1;
+  st.global.u32 [w], %r2;
+final w = 0

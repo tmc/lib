@@ -1,0 +1,12 @@
+name CoWW in one thread: two weak stores finish with the first
+records PTX S:7404-7407, S:7536-7542; Lachesis/Tests/MemoryLitmus.lean coherence_shapes; K:moe-align-small:209-211,225-227
+status PTX
+expect forbidden
+program clean
+note Program clean (PTX): the two weak stores in one thread are morally strong and overlap (S:7097-7108). Their program order fixes coherence order (S:7404-7407, S:7536-7542). This is the write order of two successive local bin updates in moe-align-small when the two inputs select the same bin.
+note The kernel uses shared memory for its bins. This test uses global memory so the initial value is defined (S:4179-4181).
+decl .global .u32 x;
+thread 0 0
+  st.global.u32 [x], 1;
+  st.global.u32 [x], 2;
+final x = 1

@@ -1,0 +1,30 @@
+name Braced try_wait+selp+setp bad neighbour: branching forward on false instead of retrying back to L_WAIT orders nothing even on the true path
+records PTX S:29884-29905; approved (an mbarrier query outside a retry loop orders nothing); T1153, T1201
+status Model premise (approved; bad neighbour of queries/try-wait-braced-selp-setp-retry-loop-bulk-read-clean)
+note Kernel-edits-drop proving pair (family 5, bad neighbour): identical to queries/try-wait-braced-selp-setp-retry-loop-bulk-read-clean except @%p1 bra L_WAIT becomes @%p1 bra DONE, so the bulk read runs only when mbarrier.try_wait answered true, yet the query stands outside a retry loop and grants no acquire synchronization, leaving the bulk fill of [stage] and the bulk read of [stage] in a data race.
+expect bad
+decl .global .align 16 .u32 src[4] = {0x12345678, 0x12345678, 0x12345678, 0x12345678};
+decl .global .align 16 .u32 out[4];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .u32 stage[4];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [stage], [src], 16, [bar];
+  cvta.shared.u64 %rd5, bar;
+  mov.u32 %r7, 0;
+  L_WAIT:
+  cvta.to.shared::cta.u64 %rd6, %rd5;
+  and.b32 %r8, %r7, 1;
+  {
+    .reg .pred p;
+    mbarrier.try_wait.parity.shared::cta.b64 p, [%rd6], %r8;
+    selp.b32 %r9, 1, 0, p;
+  }
+  setp.eq.s32 %p1, %r9, 0;
+  @%p1 bra DONE;
+  cp.async.bulk.global.shared::cta.bulk_group [out], [stage], 16;
+  cp.async.bulk.commit_group;
+  DONE:
+final out = 0x12345678
+values 0 1 0x12345678

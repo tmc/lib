@@ -1,0 +1,15 @@
+name A spin for flag = 1 may miss a pulse: the producer writes 1 then 0, and the poller may read 0 before and after
+records PTX S:7371-7392 (coherence order: the poller's reads may each return the initial 0 or the second store's 0, skipping the 1)
+status PTX
+note Thread 0 (warp 0) stores flag = 1 then flag = 0 (both st.relaxed.gpu); thread 1 (warp 1) polls ld.relaxed.gpu until it reads 1. An execution where every poll reads 0 (the initial value or the second store) never exits: the program may hang. Its twin, the producer writing 2 then 1, is clean (evtchk at ccab04622).
+expect bad
+block 64
+decl .global .u32 flag;
+thread 0 0
+  st.relaxed.gpu.global.u32 [flag], 1;
+  st.relaxed.gpu.global.u32 [flag], 0;
+thread 0 32
+  LS:
+  ld.relaxed.gpu.global.u32 %r1, [flag];
+  setp.ne.u32 %p1, %r1, 1;
+  @%p1 bra LS;

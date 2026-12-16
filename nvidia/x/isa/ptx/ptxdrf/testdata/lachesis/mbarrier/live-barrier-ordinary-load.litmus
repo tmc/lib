@@ -1,0 +1,10 @@
+name An ordinary load of a live barrier's word (after init, before inval)
+records T795, T833 (R144); hardware/index/mbarrier-lifetime.md:5
+status HW+ · B A H (B: init's encoding, frozen; H: the bytes from before init; A: the current state)
+note PTX: a non-mbarrier operation on an initialized mbarrier object is undefined (S:28749–28750), so the program is bad.
+note A PTX precondition witness, not a check of the measured encodings: one thread loads the word right after its init; T833's sentinel data, its placements and its advanced phases are not reproduced.
+expect bad
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  ld.volatile.shared.b64 %rd2, [bar];

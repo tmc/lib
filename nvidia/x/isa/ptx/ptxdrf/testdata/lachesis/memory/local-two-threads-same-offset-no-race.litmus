@@ -1,0 +1,21 @@
+name Two threads writing and reloading the same .local variable offset without synchronization do not race and each reads its own word
+records T966 T982; hardware/index/accesses.md:5; PTX S:2840-2842, S:2911-2919, S:3066-3069
+status PTX
+note Threads 0 and 1 of one CTA store 11 and 29 with weak st.local.u32 to [a] with no barrier or fence between them, reload [a] with weak ld.local.u32 and store what they read to distinct globals y0 and y1.
+note Program clean (PTX): each thread has its own private copy of .local variable a (Table 7, S:2911-2919, S:3066-3069), so the two weak stores touch disjoint locations and cannot conflict (S:7116-7119).
+expect allowed
+program clean
+block 2
+decl .global .u32 y0;
+decl .global .u32 y1;
+local .local .align 4 .u32 a;
+thread 0 0
+  st.local.u32 [a], 11;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y0], %r1;
+thread 0 1
+  st.local.u32 [a], 29;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y1], %r1;
+final y0 = 11
+final y1 = 29

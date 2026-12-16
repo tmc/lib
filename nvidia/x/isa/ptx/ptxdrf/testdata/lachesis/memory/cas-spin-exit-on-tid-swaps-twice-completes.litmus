@@ -1,0 +1,28 @@
+name A CAS loop in tid 2 exiting when the old value equals %tid.x swaps 0 to 1 twice before reading 2, while thread 0 resets the word and finally writes 2: the program completes with out = 1
+records PTX S:27537-27543 (atom.cas), S:26343-26353 (bra)
+status PTX
+note Kept as the witness of a finding against relchk: RelFront evaluates the casSpin premise at tid = 0 and collapses the mutating loop to one casSpin record.
+expect allowed
+program clean
+block 3
+decl .global .u32 x;
+decl .global .u32 out;
+thread 0 0
+  L1:
+  ld.acquire.gpu.global.u32 %r0, [x];
+  setp.ne.u32 %p0, %r0, 1;
+  @%p0 bra L1;
+  st.release.gpu.global.u32 [x], 0;
+  L2:
+  ld.acquire.gpu.global.u32 %r1, [x];
+  setp.ne.u32 %p1, %r1, 1;
+  @%p1 bra L2;
+  st.release.gpu.global.u32 [x], 2;
+  st.relaxed.gpu.global.u32 [out], 1;
+thread 0 2
+  L:
+  atom.cas.acq_rel.gpu.global.b32 %r1, [x], 0, 1;
+  mov.u32 %r2, %tid.x;
+  setp.eq.u32 %p1, %r1, %r2;
+  @!%p1 bra L;
+final out = 1

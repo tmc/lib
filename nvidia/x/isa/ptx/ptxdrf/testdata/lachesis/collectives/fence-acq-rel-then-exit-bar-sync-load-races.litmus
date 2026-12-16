@@ -1,0 +1,15 @@
+name A fence then an explicit exit forms no release pattern: warp 0 stores data, runs fence.acq_rel.cta and exits; warp 1's bar.sync 0 completes on the exit, then loads data: the store and the load race
+records PTX S:26586-26588, S:26702-26706, S:7157-7160, S:7273-7276, S:7116-7119
+status PTX (S:26586-26588: exit ends the thread and only releases barriers waiting on it; S:26702-26706: bar.sync waits for the non-exited threads; S:7157-7160: a fence forms a release pattern only with a strong write after it in program order; S:7116-7119: a data race)
+note Variant of collectives/fence-release-as-last-instruction-bar-sync-load-races.litmus with the explicit exit and the fence.acq_rel and bar.sync spellings (job a check, exitFence_certified). No hardware record; the expectation is PTX's text.
+note PTX lets the exit release the barrier and the accesses then race; the model stops earlier, at the barrier (D-EX, stricter).
+expect bad
+block 64
+decl .global .u32 data;
+thread 0 0
+  st.global.u32 [data], 1;
+  fence.acq_rel.cta;
+  exit;
+thread 0 32
+  bar.sync 0;
+  ld.global.u32 %r1, [data];

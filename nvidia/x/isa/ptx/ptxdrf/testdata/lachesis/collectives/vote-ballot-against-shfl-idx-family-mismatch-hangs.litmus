@@ -1,0 +1,14 @@
+name Lane 0 runs vote.sync.ballot.b32 (mask 0x3) while lane 1 runs shfl.sync.idx.b32 (mask 0x3) at another site: family mismatch hangs
+records T885 T886; hardware/index/collectives.md:8; F-collectives-1 L1879 L1887; PTX S:17324-17326, S:28382-28384
+status HW+ · H A (T885 row 4 and T886 row 6 hung with either lane arriving first: vote.sync and shfl.sync do not complete each other's round)
+note Block 2 (lanes 0 and 1; lanes 2-31 exited first in T885/T886). Lane 0 waits for lane 1 to execute vote.sync.ballot with mask 0x3 while lane 1 waits for lane 0 to execute shfl.sync.idx with mask 0x3, a deadlock.
+expect bad
+block 2
+decl .global .u32 y;
+thread 0 0
+  setp.eq.u32 %p1, 0, 0;
+  vote.sync.ballot.b32 %r1, %p1, 0x3;
+  st.global.u32 [y], %r1;
+thread 0 1
+  mov.u32 %r1, 0x20;
+  shfl.sync.idx.b32 %r2|%p2, %r1, 0, 0x1f, 0x3;

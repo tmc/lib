@@ -1,0 +1,17 @@
+name Reusing an mbarrier's 8-byte shared word as ordinary data without mbarrier.inval after an observed bulk-copy phase is undefined and loses the store to late barrier write-back
+records T825 (mode SELFN: own wait, store, no inval; mode NOINV has another warp store after bar.sync); hardware/index/mbarrier-lifetime.md:7; PTX S:28749-28750
+status HW+ · B H (SELFN: the reusing store lost to 0xfffff800001ffffe in 11.35% of 775,946,240 word-trials on B, 52.4-52.5% on H (R138); 0 with mbarrier.inval)
+note Warp 0 arms count-1 bar with arrive.expect_tx 16, issues a 16-byte cp.async.bulk completing phase 0, waits in an acquiring try_wait loop until phase 0 completes, and WITHOUT running mbarrier.inval stores 64-bit data into [bar]. PTX forbids non-mbarrier access to a live mbarrier before mbarrier.inval (S:28749-28750), and B300/H200 barrier units write back 0xfffff800001ffffe over the word.
+note Simplification of T825 (test.cu, SELFN): one trial and a 16-byte copy (the record's copies are larger); the copy is spelled .shared::cluster.global as the record ran it.
+expect bad
+decl .global .align 16 .u32 src[4] = {1, 1, 1, 1};
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 dst[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [dst], [src], 16, [bar];
+  LW:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  st.shared.u64 [bar], 42;

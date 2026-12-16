@@ -1,0 +1,33 @@
+name A 2D cp.async.bulk.tensor store whose in-bounds row's shared source lies past the shared allocation faults
+records T1439 (rows c6.alloc.store.2d, c6.sm-memory.store.2d, c6.cta-window.store.2d); hardware/index/tensor-maps.md:14
+status HW+ (fault) · B (faulted CUDA_ERROR_ILLEGAL_ADDRESS with Xid 43 and compute-sanitizer Out-of-range shared or local address at ptxas 12.9, 1D and 2D, driver and tensormap.replace maps; all six in-bounds c6.*-in controls completed with check=ok)
+note Contrasting partner of async/tensor-store-oob-rows-nominal-shared-span-past-allocation (T1440, T1434 q2, where the in-bounds row fits inside sbuf and only out-of-bounds rows extend past it): here sbuf is 128 bytes (offsets 0..127), thread 0 builds a 2D u32 map over dst with global_dim = {4, 1} (one 16-byte row in bounds), global_stride = 16, and box_dim = {4, 2} (one in-bounds row and one out-of-bounds row), and issues cp.async.bulk.tensor.2d.global.shared::cta.bulk_group from [sbuf+128] to {0, 0}, so even the in-bounds row's shared bytes [sbuf+128..143] lie past the 128-byte .shared allocation.
+note Simplifications of T1439 README and hardware/tests/tmap-bounds/probe.ptx: the 4,096-byte dynamic shared allocation, 32-u32 row width (128 bytes) and 64 KiB / 233,472-byte / 16 MiB shared offset markers are scaled to a 128-byte static .shared buffer sbuf and 4-u32 rows at [sbuf+128]; the map is built in global memory with tensormap.replace and published by fence.proxy.tensormap::generic.release.gpu and .acquire.gpu.
+note Source branch, commit 716c1d2753281229a665956556d9919ad755bf33.
+expect bad
+decl .global .align 128 .b8 gmap[128];
+decl .global .align 128 .u32 dst[8];
+local .shared .align 128 .b8 sbuf[128];
+thread 0 0
+  mov.u64 %rd1, dst;
+  cvta.global.u64 %rd2, %rd1;
+  tensormap.replace.tile.global_address.global.b1024.b64 [gmap], %rd2;
+  tensormap.replace.tile.rank.global.b1024.b32 [gmap], 1;
+  tensormap.replace.tile.box_dim.global.b1024.b32 [gmap], 0, 4;
+  tensormap.replace.tile.box_dim.global.b1024.b32 [gmap], 1, 2;
+  tensormap.replace.tile.global_dim.global.b1024.b32 [gmap], 0, 4;
+  tensormap.replace.tile.global_dim.global.b1024.b32 [gmap], 1, 1;
+  tensormap.replace.tile.global_stride.global.b1024.b64 [gmap], 0, 16;
+  tensormap.replace.tile.element_stride.global.b1024.b32 [gmap], 0, 1;
+  tensormap.replace.tile.element_stride.global.b1024.b32 [gmap], 1, 1;
+  tensormap.replace.tile.elemtype.global.b1024.b32 [gmap], 2;
+  tensormap.replace.tile.interleave_layout.global.b1024.b32 [gmap], 0;
+  tensormap.replace.tile.swizzle_mode.global.b1024.b32 [gmap], 0;
+  tensormap.replace.tile.fill_mode.global.b1024.b32 [gmap], 0;
+  fence.proxy.tensormap::generic.release.gpu;
+  mov.u64 %rd4, gmap;
+  cvta.global.u64 %rd5, %rd4;
+  fence.proxy.tensormap::generic.acquire.gpu [%rd5], 128;
+  cp.async.bulk.tensor.2d.global.shared::cta.bulk_group [%rd5, {0, 0}], [sbuf+128];
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;

@@ -1,0 +1,157 @@
+# file	verdict	why a bad program is not a race
+async/bulk-copy-leftover-then-bulk-reduce-not-invalid.litmus	proved	value: the bug is a read of bytes nothing wrote, not a race
+async/bulk-copy-uncommitted-wait-group-0-own-load-races.litmus	proved	global: the race is on global memory
+async/bulk-store-wait-group-read-unfenced-overwrite-races-repaired.litmus	proved	
+async/clc-failed-response-word-computed-compare-races.litmus	race	
+async/exit-issuer-pending-bulk-store-read-before-sibling-overwrite.litmus	race	
+async/fill-other-warp-default-wait-loop-reads-fill.litmus	proved	
+async/fill-other-warp-read-before-wait-races.litmus	race	
+async/own-rank-dsmem-copy-no-cluster-dims-faults.litmus	proved	launch: the copy faults without cluster dimensions, not a race
+async/tensor-store-inbounds-shared-source-past-allocation-faults.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/aligned-bar-sync-lanes-at-two-sites.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/aligned-bar-sync-skipped-by-one-warp-undefined.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-arrive-counted-relay-then-fence-acquire-races.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-arrive-primed-by-other-warp-ring-completes.litmus	proved	
+collectives/bar-arrive-then-omitted-sync-two-warps.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-count-conflict-three-warps-invalid.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-sync-computed-reg-id-clean.litmus	vacuous	
+collectives/bar-sync-count-released-by-exited-warp.litmus	vacuous	
+collectives/bar-sync-cta-omitted-then-two-warps-given-complete.litmus	vacuous	
+collectives/bar-sync-false-guard-imm-id-99-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-sync-given-count-twin-publishes.litmus	proved	
+collectives/bar-sync-given-then-omitted-phases-complete.litmus	vacuous	
+collectives/bar-sync-omitted-beside-given-two-warps.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-sync-omitted-count-twin-publishes.litmus	proved	
+collectives/bar-sync-two-phases-then-hang-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-sync-two-phases-then-race-before-hang-bad.litmus	race	
+collectives/bar-sync-two-phases-then-undefined-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-warp-sync-after-load-at-loaded-index-clean.litmus	vacuous	
+collectives/bar-warp-sync-mask-3-against-mask-7-same-live-lanes-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/bar-warp-sync-other-lane-store-seen.litmus	proved	
+collectives/bar-warp-sync-read-before-barrier-other-lane-store-races.litmus	race	
+collectives/exited-thread-store-not-ordered-by-bar-sync.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/fence-acq-rel-then-exit-bar-sync-load-races.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/fence-release-as-last-instruction-bar-sync-load-races.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/fence-release-then-exit-bar-sync-load-races.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/fence-sc-then-exit-same-warp-bar-sync-load-races.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/no-barrier-neighbour-store-stale.litmus	race	
+collectives/redux-sync-add-u32-vs-s32-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/redux-sync-float-lit-src-illformed.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/shfl-idx-against-shfl-bfly-mode-mismatch-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/shfl-idx-mask-3-against-full-mask-same-live-lanes-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/shfl-idx-mask-3-against-mask-7-same-live-lanes-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/shfl-idx-source-outside-mask-guards-racing-store.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/shuffle-discard-undefined-source.litmus	vacuous	
+collectives/uniform-false-aligned-barrier.litmus	vacuous	
+collectives/vote-ballot-against-shfl-idx-family-mismatch-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/vote-sync-executing-lane-outside-mask-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/warp-credit-cannot-straddle-light-signal.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/warp-credit-cannot-straddle-reset.litmus	vacuous	scope: no conflicting shared-memory pair
+collectives/warp-family-mismatch-no-progress.litmus	vacuous	scope: no conflicting shared-memory pair
+inherent/I10a-generic-store-proxy-fence-own-bulk-copy-sees-it.litmus	proved	
+inherent/I10b-generic-store-unfenced-own-bulk-copy-stale.litmus	proved	global: the race is on global memory
+inherent/I10c-copy-then-own-bulk-reduction-reads-it-no-fence.litmus	proved	
+inherent/I3a-named-barrier-sync-side-sees-arriver-store.litmus	vacuous	
+inherent/I3b-named-barrier-arrive-side-misses-syncer-store.litmus	vacuous	scope: no conflicting shared-memory pair
+inherent/I5a-expect-tx-phase-waits-for-copy.litmus	proved	
+inherent/I5b-plain-arrive-phase-completes-before-copy.litmus	race	
+inherent/I6a-parity-0-waits-for-phase-0.litmus	proved	
+inherent/I6b-parity-1-passes-fresh-barrier.litmus	race	
+inherent/I7a-source-store-after-observed-completion-not-in-copy.litmus	proved	
+inherent/I7b-source-store-before-completion-feeds-copy.litmus	proved	global: the race is on global memory
+inherent/I9a-wait-group-0-own-load-sees-reduction.litmus	proved	
+inherent/I9b-wait-group-read-0-own-load-may-miss-reduction.litmus	proved	global: the race is on global memory
+mbarrier/arrive-past-zero-awaiting-tx-same-thread-twin-fence-acq-rel.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/arrive-past-zero-awaiting-tx-same-thread.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/arrive-release-cta-pending-load-other-warp-store-after-acquire-wait-not-read.litmus	proved	
+mbarrier/arrive-state-low-word-computed-compare-races.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/arrive-token-nonzero-guards-never-written-register-read.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/expect-tx-operand-above-range.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/fence-mbarrier-init-does-not-publish-plain-store.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/init-at-4-byte-offset-misaligned-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/live-barrier-ordinary-load.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/live-count-two-volatile-load-undefined.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/load-of-half-an-initialized-mbarrier-invalid.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/mbarrier-arrive-release-publishes-store-clean.litmus	proved	
+mbarrier/parity-wait-lapped-by-two-phases-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/plain-store-to-initialized-mbarrier-high-word-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/reinit-live-without-inval.litmus	race	
+mbarrier/reuse-after-observed-phase-without-inval-writeback.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/ring-empty-count-misses-one-consumer-warp-refill-overtakes-read-twin-count-every-consumer.litmus	proved	
+mbarrier/ring-empty-count-misses-one-consumer-warp-refill-overtakes-read.litmus	race	
+mbarrier/ring-one-stage-two-iterations-unrolled-arrive-before-store-races.litmus	race	
+mbarrier/ring-one-stage-two-iterations-unrolled-second-load-not-first-use.litmus	proved	
+mbarrier/ring-two-stage-loop-st-release-arrive-fresh.litmus	proved	
+mbarrier/ring-two-stage-loop-st-release-arrive-previous-use-forbidden.litmus	proved	
+mbarrier/test-wait-generic-address-shared-offset-undefined.litmus	vacuous	scope: no conflicting shared-memory pair
+mbarrier/two-arrives-unobserved-phase-undefined.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/atom-global-misaligned-offset-faults.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/b128-racing-stores-halves-from-two-writers-races.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/bulk-copy-free-slice-atom-add-admits-52.litmus	proved	value: the bug is a read of bytes nothing wrote, not a race
+memory/bulk-copy-partial-leftover-branch-bad.litmus	proved	value: the bug is a read of bytes nothing wrote, not a race
+memory/cache-policy-all-ones-ld-st-hint.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/cas-spin-exit-on-tid-swaps-twice-completes.litmus	vacuous	
+memory/corw-one-thread.litmus	vacuous	
+memory/cowr-one-thread-spin-path-unreachable.litmus	vacuous	
+memory/cowr-one-thread.litmus	vacuous	
+memory/coww-one-thread.litmus	vacuous	
+memory/decl-unsized-initialized-array-sized-by-initializer.litmus	vacuous	
+memory/ld-v2-duplicate-destination-register-undefined.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/local-access-past-depot-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/local-addr-as-param-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/local-generic-acquire-load-invalid-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/local-generic-atom-invalid-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/local-generic-release-store-invalid-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/local-read-before-write-leftover-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/local-spill-reload-depot-v2-u64.litmus	vacuous	
+memory/local-spill-reload-depot-wrong-word-forbidden.litmus	vacuous	
+memory/local-two-threads-same-offset-cross-read-forbidden.litmus	vacuous	
+memory/local-two-threads-same-offset-no-race.litmus	vacuous	
+memory/local-two-warps-same-offset-no-race.litmus	vacuous	
+memory/param-addr-as-local-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/prefetch-tensormap-null-address.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/relaxed-wait-then-store-from-earlier-load-clean.litmus	vacuous	
+memory/selector-branch-to-spin-on-unwritten-value-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/shared-u32-store-then-u64-load-low-word-known.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/spin-for-pulse-may-miss-it-hangs.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/st-shared-v4-u64-ill-formed-refused.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/v2-u64-racing-stores-halves-from-two-writers-races.litmus	vacuous	scope: no conflicting shared-memory pair
+memory/weak-u64-race-before-bar-sync-torn-words-forbidden.litmus	vacuous	scope: no conflicting shared-memory pair
+numerics/approx-div-clean.litmus	vacuous	
+numerics/approx-rsqrt-clean.litmus	vacuous	
+numerics/approx-sqrt-clean.litmus	vacuous	
+numerics/bfe-bfi-64-length-64-in-range-clean.litmus	vacuous	
+numerics/neg-s16-in-range-into-setp-gt-clean.litmus	vacuous	
+open-faults/bfe-u64-pos256-returns-zero-allowed-repaired.litmus	vacuous	
+open-faults/cvta-global-non-generic-used-generically-bad-repaired.litmus	vacuous	
+open-faults/guarded-griddepcontrol-unwritten-pred-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+open-faults/guarded-griddepcontrol-written-pred-refused.litmus	vacuous	
+open-faults/leftover-u64-store-high-word-final-allowed-repaired.litmus	vacuous	
+open-faults/mbarrier-inval-after-oneshot-test-wait-races-repaired.litmus	proved	
+open-faults/mbarrier-inval-after-oneshot-test-wait-races.litmus	proved	disputed: PTX 9.7.15.16.19 makes a true acquire test_wait an acquire pattern
+open-faults/t626-equal-footprint-torn-read-allowed-repaired.litmus	vacuous	
+operands/cvt-pred-f32-ill-formed.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/cvta-global-to-shared-cut-to-32-bits-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/cvta-global-to-shared.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/cvta-nongeneric-to-shared.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/cvta-shared-operand-outside-space-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/mov-shared-symbol-offset-wrap.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/reg32-address-zero-offset-truncated.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/shared-symbol-offset-wrap.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/shl-b32-wide-immediate-count-chopped.litmus	vacuous	
+operands/st-shared-of-generic-address-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+operands/st-shared-of-global-address-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+proxies/generic-poll-of-bulk-reduction-target-races.litmus	proved	global: the race is on global memory
+proxies/proxy-fence-global-misses-st-shared-to-bulk-store-races-bad.litmus	race	
+proxies/ring-issuer-proxy-fence-after-bar-sync-holds-other-warp-reads.litmus	proved	
+proxies/ring-reader-proxy-fence-arrive-refill-not-read.litmus	proved	
+proxies/ring-reader-restricted-proxy-release-bar-sync-holds-reads.litmus	race	
+proxies/ring-reader-unfenced-arrive-refill-read.litmus	race	
+proxies/tensormap-acquire-shared-address-undefined-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+proxies/writes-st-shared-writer-proxy-fence-bar-sync-bulk-store.litmus	proved	
+queries/gate-relaxed-loop-none-then-load.litmus	race	
+queries/try-wait-braced-selp-setp-no-retry-loop-bulk-read-bad.litmus	proved	disputed: PTX 9.7.15.16.19 makes a true acquire try_wait an acquire pattern
+queries/try-wait-braced-selp-setp-retry-loop-bulk-read-clean.litmus	proved	
+queries/wait-invariant-literal-inverted-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+queries/wait-invariant-register-clean.litmus	vacuous	
+queries/wait-invariant-register-inverted-bad.litmus	vacuous	scope: no conflicting shared-memory pair

@@ -1,0 +1,27 @@
+name A same-CTA mbarrier.arrive.release.cta keeps the arriving warp's pending ld.shared ahead of another warp's st.shared made after an acquiring wait on that arrive: the load never returns the later store
+records T301 (variant 0, release arrive; variant 2 the positive control with the last load after the arrive); hardware/index/release-acquire.md:8; <hw-outputs>/b4/T301/test.cu, out.txt, test-b.cu, out-b.txt
+status HW0 cal. (weak control) · B only (variant 0: 0 lanes loaded the 1 of 94,720,000 lane-rounds per rep; variant 2, the probe load issued after the arrive: 3,584-10,528 per rep; T301b, out-b.txt, alike: variant 0 0, variant 2 1,792-9,696)
+note T301 (smem-arrive-war), one CTA: warp 0's lanes each issue K = 32 bank-conflicted ld.shared of their own words, then lane 0 arrives .release.cta on count-1 A, and only then the values are used; warp 1 (another sub-partition) polls try_wait.parity.acquire.cta on A until true, then overwrites the words with 1 (st.shared). Outcome: warp 0's load returns warp 1's 1.
+note Simplifications: one lane per warp and one word for 32 lanes times 32 loads; warps 2-7's bank-conflicted shared-load flood dropped; the word is zeroed and A initialized before a barrier.sync 1, 64 standing for the record's setup.
+note Expectation forbidden (PTX): accesses after an acquiring wait that returns true are not performed and not visible to memory accesses performed before the phase's releasing arrive, in program order, by other participating threads (S:29970-29973; the acquiring wait forms the acquire pattern, S:29940-29942), so warp 1's store cannot be the value warp 0's earlier load returns.
+expect forbidden
+program clean
+note Program clean (PTX): the load and the store are ordered by the release arrive and the acquiring wait (S:29955-29973), so they are related in causality order and do not race (S:7116-7119).
+block 64
+local .shared .align 8 .b64 A;
+local .shared .align 4 .u32 w;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [A], 1;
+  mov.u32 %r0, 0;
+  st.shared.u32 [w], %r0;
+  barrier.sync 1, 64;
+  ld.shared.u32 %r1, [w];
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [A];
+thread 0 32
+  barrier.sync 1, 64;
+  LW:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [A], 0;
+  @!%p1 bra LW;
+  mov.u32 %r2, 1;
+  st.shared.u32 [w], %r2;
+reads 0 1

@@ -1,0 +1,19 @@
+name redux-sync-add-u32-vs-s32-hangs
+records PTX ISA 9.4 S:28559-28561
+status PTX (unrun)
+note Separates `ReduxOp.add false` (`.add.u32`) from `ReduxOp.add true` (`.add.s32`) in `Family.redux` (`Model/Syntax.lean:165,181` at 15563e7d9; S:28559-28561 requires participating threads to execute `redux.sync` with the same qualifiers and same membermask).
+expect bad
+block 2
+
+decl .global .u32 out = 0;
+
+thread 0 0
+  mov.u32 %r1, 1;
+  redux.sync.add.u32 %r2, %r1, 3;
+  st.global.u32 [out], %r2;
+
+thread 0 1
+  mov.s32 %r1, 2;
+  redux.sync.add.s32 %r2, %r1, 3;
+
+final out = 3

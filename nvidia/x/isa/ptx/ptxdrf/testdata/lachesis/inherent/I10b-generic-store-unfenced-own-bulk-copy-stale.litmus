@@ -1,0 +1,21 @@
+name a check I10b (generic and async proxies: a generic write reaches an async read only through a proxy fence): without a proxy fence, a thread's own later bulk copy may read the old value of its earlier generic global store
+records T375; hardware/index/proxies-global.md:14; ledger RS-B17 (a cross-proxy order credited to issue order: refuted HW B H); from proxies/global-own-st-global-own-bulk-copy-unfenced-stale.litmus
+status HW+ B H (5-24% under a store flood)
+note Census I10. Pair: the fence only. The converse crossing, an async write read generically after its observed completion, needs no fence (I8a). The store flood is dropped. Kernel: K:c70-blackwell-gemm:3125-3136 (st.shared, fence.proxy.async.shared::cta, bar.sync, TMA store), K:c92-moe-grouped-gemm:2279.
+expect allowed
+program bad
+note Program bad (PTX): in every run the generic st.global to x and the bulk copy's async-proxy read of x conflict, are not morally strong (different proxies, S:7097-7108) and, with no proxy fence, are not in proxy-preserved causality order (S:7343-7354, S:20837-20839): a data race (S:7116-7119).
+block 1
+decl .global .align 16 .u32 x[4];
+local .shared .align 8 .b64 bfull;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bfull], 1;
+  st.global.u32 [x], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bfull], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [x], 16, [bfull];
+  LB:
+  mbarrier.try_wait.parity.shared::cta.b64 %p2, [bfull], 0;
+  @!%p2 bra LB;
+  ld.shared.u32 %r1, [tile];
+reads 0 0

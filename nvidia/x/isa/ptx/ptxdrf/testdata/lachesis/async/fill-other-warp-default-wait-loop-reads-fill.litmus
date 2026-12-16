@@ -1,0 +1,29 @@
+name A bulk fill issued by warp 0's lane after its arrive.expect_tx, observed by warp 1's default try_wait loop on the same barrier: warp 1's later ld.shared of the tile never reads the word from before the fill
+records PTX S:20689-20692 (a complete phase implies its tracked asynchronous operations are complete and every participating thread can access their results), S:21326-21328 (the copy's complete-tx releases at cluster scope), S:29944-29946 (a default try_wait acquires), S:7230-7231 (the copy follows its issuer's earlier instructions); hardware/index/async.md:9 (a completion observed by any wait made a peer's bulk copy into shared memory visible to generic reads: HW0 cal., T012 T070 T109); hardware/ledger/orders-async.md ac5 (PTX)
+status PTX (ac5); HW0 cal. B H for the cross-CTA form (async.md:9)
+note Coverage map: the fill hand-off of every TMA kernel, a producer lane in one warp and a consumer warp of the same CTA (K:tma-scale:43, :44, :47; K:fa3-dq-postprocess:99, :103, :117; with an MMA consumer K:c70-blackwell-gemm:739, :780, :1444). The suite's decided forbidden fills had one thread (inherent/I5a, async/bulk-fill-wait-then-generic-load-reads-fill) or two CTAs (inherent/I8a's twin). A non-tensor bulk copy stands in for the kernels' cp.async.bulk.tensor (the runner has no tensor maps). Pair: async/fill-other-warp-read-before-wait-races moves only the consumer's load before its wait loop.
+note Warp 0's lane primes the tile with 3 behind a proxy fence, initializes the barrier (count 1), joins the barrier, arrives with expect_tx 16 and copies src (four 7s) into the tile; warp 1's lane joins the barrier, waits on parity 0 and loads word 0 of the tile. Outcome: the load returns 3.
+note Lone lanes: no instruction here is .aligned or warp-wide (mbarrier, cp.async.bulk, ld/st and the non-aligned barrier.sync), so each warp keeps only its lane 0; barrier.sync 0 (no count) stands for the kernels' bar.sync 0 after the init (K:gluon-blocked-matmul:68, :75, :97), the other lanes unlisted and not launched (Prog.Launch; in PTX, non-participating once exited, S:26702-26704, S:26588).
+expect forbidden
+program clean
+note Program clean (PTX): the prime precedes the copy's writes in the issuing thread through its fence.proxy.async (S:27078-27083) and the copy following its issuer's earlier instructions (S:7230-7231); the copy's writes precede warp 1's load through the barrier's complete phase observed by the default try_wait (S:20689-20692, S:29944-29946); the prime precedes the load through barrier.sync 0 (S:26702-26722). No two conflicting accesses are unordered (S:7116-7119).
+block 64
+decl .global .align 16 .u32 src[4] = {7, 7, 7, 7};
+local .shared .align 8 .b64 full;
+local .shared .align 16 .b8 tile[16];
+values 3 7
+thread 0 0
+  mov.u32 %r0, 3;
+  st.shared.v4.u32 [tile], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [full], 1;
+  barrier.sync 0;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+  cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [tile], [src], 16, [full];
+thread 0 32
+  barrier.sync 0;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [tile];
+reads 1 3

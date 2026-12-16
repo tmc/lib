@@ -1,0 +1,13 @@
+name Reading a .local variable before any write reads uninitialized leftover contents
+records PTX S:2915, S:4177-4179, S:6873-6876
+status PTX
+note Thread 0 loads [a] from an uninitialized .local word before any write and stores the result to y.
+note Program bad (PTX): .local variables are not initializable (Table 7, S:2915; S:4177-4179), so reading [a] before any write reads leftover uninitialized contents (D-LO).
+expect bad
+block 1
+decl .global .u32 y;
+local .local .align 4 .u32 a;
+thread 0 0
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y], %r1;
+final y = 0

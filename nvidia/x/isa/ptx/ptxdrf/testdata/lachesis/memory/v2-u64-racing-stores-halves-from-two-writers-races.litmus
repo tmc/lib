@@ -1,0 +1,17 @@
+name Two threads each store a .v2.u64 to x: x's low half from one and its high half from the other (two 8-byte accesses each, S:6859-6861)
+records hardware/index/atomicity.md:5 (T1122: aligned strong `v2.u64` global accesses never tore; weak overlapping ones split only inside an 8-byte half)
+status PTX S:6859-6861 (a vector's elements are separate accesses), S:7116-7119 (race); hardware untested for this pair
+note The vector twin of b128-racing-stores-halves-from-two-writers-races, which D-B128 reads as one 16-byte access: each element is its own write, so the halves may take different winners. From
+expect unseen
+program bad
+note Program bad (PTX): the two weak stores to x overlap, from different threads, unordered (S:7116-7119).
+block 2
+decl .global .align 16 .u64 x[2];
+thread 0 0
+  mov.u64 %rd0, 1;
+  st.global.v2.u64 [x], {%rd0, %rd0};
+thread 0 1
+  mov.u64 %rd0, 2;
+  st.global.v2.u64 [x], {%rd0, %rd0};
+final x:8 = 1
+final x+8:8 = 2

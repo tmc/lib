@@ -1,0 +1,14 @@
+name A thread stores x and exits; another warp passes bar.sync 0 (released by the exit, S:26587) and loads x: the exited thread executed no barrier, so its store and the load race (S:26712-26714, S:7116-7119)
+records PTX S:26587-26588, S:26712-26714, S:7116-7119
+status PTX
+note Kept as the witness of a finding against relchk: relchk gives the exiting thread's implicit barrier arrival a release (exitParts), certifying the race clean.
+note PTX lets the exit release the barrier and the accesses then race; the model stops earlier, at the barrier (D-EX, stricter).
+expect bad
+block 64
+decl .global .u32 x;
+thread 0 0
+  st.global.u32 [x], 1;
+  ret;
+thread 0 32
+  bar.sync 0;
+  ld.global.u32 %r1, [x];

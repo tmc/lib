@@ -1,0 +1,20 @@
+name A thread's spill and vector reload through a .local depot frame pointer (mov.u64 + .v2.u64 at byte offset +16) is race-free and reloads the written words
+records PTX S:2911-2919, S:3066-3077, S:5607-5614, S:5624-5633; K:pt-tma-scatter-add-bulk-reduce:27, :55, :124
+status PTX
+note A thread takes the .local address of a 32-byte .align 16 spill depot in a 64-bit register, spills two 64-bit words at offset +16 with st.local.v2.u64, reloads them with ld.local.v2.u64 and stores their sum to y.
+note Program clean (PTX): .local memory is private to the executing thread (S:2840-2842, S:3066-3069), the 16-byte vector access at +16 is 16-byte aligned within the 32-byte .align 16 depot (S:5607-5614, S:6859-6861), and both 8-byte slots are written before they are read (S:6873-6876).
+expect allowed
+program clean
+block 1
+decl .global .u32 y;
+local .local .align 16 .b8 __local_depot0[32];
+thread 0 0
+  mov.u64 %rd1, __local_depot0;
+  mov.u64 %rd2, 14;
+  mov.u64 %rd3, 23;
+  st.local.v2.u64 [%rd1+16], {%rd2, %rd3};
+  ld.local.v2.u64 {%rd4, %rd5}, [%rd1+16];
+  add.u64 %rd6, %rd4, %rd5;
+  cvt.u32.u64 %r1, %rd6;
+  st.global.u32 [y], %r1;
+final y = 37

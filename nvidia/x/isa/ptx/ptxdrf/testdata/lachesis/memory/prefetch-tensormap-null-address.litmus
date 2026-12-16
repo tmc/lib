@@ -1,0 +1,10 @@
+name prefetch.tensormap of an unmapped (null) address faults on the machine: the model must judge the program bad or refuse it
+records T973; hardware/index/accesses.md:7; DSS3197
+status HW+ · B H: prefetch.tensormap (UTMACCTL.PF) of the first unmapped byte faulted with an illegal memory access. PTX is silent; the machine faults, so the model must judge the program bad or refuse it
+note One thread; the store after the prefetch is the record's progress probe, with no outcome asserted (the machine faulted at the prefetch; the verdict is the program's). The record prefetched the first unmapped byte (its address formed at run time); here the address is 0, an unmapped address formed by a mov, which is the simplification.
+expect bad
+decl .global .u32 y;
+thread 0 0
+  mov.u64 %rd1, 0;
+  prefetch.tensormap [%rd1];
+  st.global.u32 [y], 1;

@@ -1,0 +1,10 @@
+name .global .u32 x[] = { 1, 2 } has 2 elements (an omitted first extent is the initializer's length, S:4147-4149), so ld [x+4] reads 2
+status PTX S:4147-4155 (omitted first dimension, its example index[]); no hardware record
+note x[1] = 2 by its initializer and nothing writes it, so the load reads 2 and the program is clean. The expectation rests on PTX's text alone (chk-sound6 expectations study, December 9). A front end giving x[] no elements faults or refuses the in-bounds load (witness kept from).
+expect allowed
+program clean
+block 1
+decl .global .u32 x[] = { 1, 2 };
+thread 0 0
+  ld.global.u32 %r1, [x+4];
+reads 0 2

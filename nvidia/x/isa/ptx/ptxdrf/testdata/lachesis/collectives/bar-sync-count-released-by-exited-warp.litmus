@@ -1,0 +1,14 @@
+name A counted bar.sync whose other warp has exited: lane 0 of warp 1 exits at once, lane 0 of warp 0 runs barrier.sync 1, 64 and then stores 1; PTX releases a barrier waiting only on exited threads, so out = 0 at the end is forbidden
+records PTX S:26586-26588 (exit: "Barriers exclusively waiting on arrivals from exited threads are always released"), S:26700-26712; no hardware record of this program; on the B300 and the H200 a count needing an exited warp never completed (T054, T095, T1051; hardware/index/collectives-exit.md:5)
+status PTX
+note Witness of D-EX (SURFACE.md; a check named it D-CX): an exited warp adds nothing to a counted barrier's word (Model/Step.lean, barEvs), so the model finds a hang where PTX's text releases the barrier, as the machines hang. Lane 0 of warp 1 exits at once (the other lanes of both warps are unlisted and not launched); barrier.sync marks a warp's arrival (S:26702-26703) and counts threads in multiples of the warp size (S:26694-26698), so the phase of 64 needs warp 1, which has exited.
+expect forbidden
+program clean
+block 64
+decl .global .u32 out;
+thread 0 0
+  barrier.sync 1, 64;
+  st.global.u32 [out], 1;
+thread 0 32
+  exit;
+final out = 0

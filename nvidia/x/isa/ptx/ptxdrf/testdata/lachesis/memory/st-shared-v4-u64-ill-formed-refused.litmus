@@ -1,0 +1,8 @@
+name st.shared.v4.u64: a 256-bit store is supported only on .global or a generic address pointing into .global (S:18387-18389), so the program is ill-formed and must be refused
+status PTX S:18387-18389 (st), S:17886-17889 (ld); ptxas 13.3 sm_100a rejects it: "global state space expected for feature '256 bit wide load/store'" (ptxas)
+note Ill-formed, not racy: ptxas does not compile it, so no execution exists to judge. Expectation bad only so that a clean verdict fails; the model must refuse the program (chk-sound6 expectations study, December 9). Witness kept from
+expect bad
+block 1
+decl .shared .align 32 .u64 x[4];
+thread 0 0
+  st.shared.v4.u64 [x], {1, 2, 3, 4};

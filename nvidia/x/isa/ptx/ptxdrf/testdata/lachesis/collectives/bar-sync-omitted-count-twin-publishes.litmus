@@ -1,0 +1,20 @@
+name barrier.sync 1 with the count omitted by both warps in one phase: each warp's load after it reads the other's store
+records PTX S:26693-26694 S:26702-26716; T1509 (hardware/b300-2026-12-11/T1509/README.md, row cnt_n64); T894 (hardware/index/collectives.md:5); T1472 (row bar_q)
+status HW+ · B300 (sm_103): T1509's cnt_n64 (two warps at barrier.sync 1, a 64-thread launch) completed every round, ptxas 12.9-13.3 and the JIT; T894 (a runtime count of 0) and T1472 (bar.sync 0) never read a store stale
+note Lane 0 stands for warp 0, lane 32 for warp 1 (T895). The twin of bar-sync-omitted-beside-given-two-warps with both counts omitted.
+note Program clean: each warp's store precedes its arrival, and its partner's load follows its wait (S:26712-26716).
+expect allowed
+program clean
+block 64
+local .shared .u32 a;
+local .shared .u32 b;
+thread 0 0
+  st.shared.u32 [a], 1;
+  barrier.sync 1;
+  ld.shared.u32 %r0, [b];
+thread 0 32
+  st.shared.u32 [b], 1;
+  barrier.sync 1;
+  ld.shared.u32 %r0, [a];
+reads 0 1
+reads 1 1

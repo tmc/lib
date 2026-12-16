@@ -1,0 +1,13 @@
+name An out-of-window cvta.to.shared result becomes a shared address after truncation
+records PTX S:19565-19568 (out-of-window converted address is undefined), S:19571-19573 (shared sub-window)
+status PTX
+note g's generic address lies outside the shared window, so PTX leaves the result of cvta.to.shared undefined (S:19565-19568). Separates cutting a .shared address to 32 bits, under which the subtracted base leaves s's address, from a number above 2^32 naming nothing (Vars.locateIn in Front/Decode.lean).
+expect bad
+decl .global .align 4 .b8 g[1028];
+local .shared .align 4 .u32 s;
+thread 0 0
+  mov.u64 %rd0, g+1024;
+  cvta.to.shared.u64 %rd1, %rd0;
+  st.shared.u32 [%rd1], %rd0;
+  ld.shared.u32 %r0, [s];
+reads 0 1024

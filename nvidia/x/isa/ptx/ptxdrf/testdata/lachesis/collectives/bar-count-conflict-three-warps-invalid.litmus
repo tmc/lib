@@ -1,0 +1,21 @@
+name bar-count-conflict-three-warps-invalid
+records PTX ISA 9.4 S:26739-26740; T1521
+status PTX · this program unrun; on the B300 a register count 32 beside a literal 64 in one phase, both at barrier.sync, raises an illegal instruction in every build (T1521)
+note Separates BarState.arrive's `else none` from wrong reading `else some s` at Model/Event.lean:106-109. Corrects need-mrg5's witness by omitting thread 32's extra `barrier.sync 1, 64`, which left 96 credits at count 64 and hung the third warp (`execs = 0`) under both readings.
+note Here warps 0 and 2 complete barrier 1 at count 64 (`execs >= 1`), while warp 1's `barrier.arrive 1, 32` conflicts with count 64 in coherence order `[init, a0(64,32), a1(32,32), a2(64,32)]`, yielding `bad [invalid]` (`Op.defined = false`, S:26739-26740) under `else none` vs `clean` under `else some s`.
+expect bad
+block 96
+
+decl .global .u32 out = 0;
+
+thread 0 0
+  barrier.arrive 1, 64;
+
+thread 0 32
+  barrier.arrive 1, 32;
+
+thread 0 64
+  barrier.sync 1, 64;
+  st.global.u32 [out], 9;
+
+final out = 9

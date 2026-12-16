@@ -1,0 +1,13 @@
+name rsqrt.approx.ftz.f32 of 4 admits one half and the program is clean
+records PTX S:13026-13035, T549 (<hw-outputs>/b4/T549/test.cu:9, out-test.txt:17, out-test-129.txt:17, hardware/index/numerics.md:13)
+status HW+ · B (arithmetic result, ptxas 13.3 and 12.9) · PTX clean
+note T549 takes the input from a runtime array and stores all eight results. This file supplies 4 directly and stores the rsqrt.approx.ftz result alone.
+expect allowed
+program clean
+block 1
+decl .global .u32 x;
+thread 0 0
+  mov.b32 %f1, 0x40800000;
+  rsqrt.approx.ftz.f32 %f2, %f1;
+  st.global.u32 [x], %f2;
+final x = 0x3f000000

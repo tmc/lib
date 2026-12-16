@@ -1,0 +1,9 @@
+name An immediate barrier id of 99 under a false guard: ptxas rejects the program, so the decode refuses it
+records PTX S:26692-26693 ("with value 0 through 15"); ptxas 13.3 on this node: "Barrier number '99' out of range" for bar.sync 99
+status PTX (no step takes id 99; ptxas rejects the immediate whatever the guard holds)
+note From our digest (need-reg1). A false guard skips the step, so only the decode's check of an immediate id against the step's own (TState.barId) refuses it.
+expect bad
+block 32
+thread 0 0
+  setp.eq.u32 %p0, 0, 1;
+  @%p0 bar.sync 99;

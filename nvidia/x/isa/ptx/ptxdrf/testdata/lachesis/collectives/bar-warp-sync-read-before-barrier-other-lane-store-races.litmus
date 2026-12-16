@@ -1,0 +1,22 @@
+name Lanes 0 and 1, the whole warp of a two-thread CTA, store their own shared words and meet at bar.warp.sync 0x3, but lane 1 reads lane 0's word before its bar.warp.sync: the read races with lane 0's stores
+records PTX: S:26861-26863 (bar.warp.sync orders its participants' accesses around it: store, execute bar.warp.sync, then read), data race (S:7116-7119); twin of collectives/bar-warp-sync-other-lane-store-seen (K:d11-cub-scan-lookback:79-107)
+status PTX
+note As the twin, except that lane 1's load of lane 0's word precedes its own bar.warp.sync in program order. The barrier orders what precedes it in one participant before what follows it in another (S:26861-26863); nothing orders lane 0's weak stores before lane 1's earlier load. They conflict, are weak and unordered: a data race (S:7116-7119). The wrong reading this file separates: a warp barrier orders all its participants' accesses wherever they lie. Bad.
+note Simplifications as in the twin (one word per lane, two lanes at two bar.warp.sync sites); lane 0 still reads lane 1's word after the barrier, which is ordered.
+note Each lane's first store (0) is published by a first bar.warp.sync 0x3, as T230's lanes publish iteration 0's value before the tested accesses (b4/T230/test.cu:53–54), so lane 1's early load races with lane 0's store of 1 and cannot take the word's unknown initial value (S:6873–6876).
+expect bad
+block 2
+local .shared .align 4 .u32 w[2];
+thread 0 0
+  st.shared.u32 [w], 0;
+  bar.warp.sync 0x3;
+  st.shared.u32 [w], 1;
+  bar.warp.sync 0x3;
+  ld.shared.u32 %r1, [w+4];
+thread 0 1
+  st.shared.u32 [w+4], 0;
+  bar.warp.sync 0x3;
+  st.shared.u32 [w+4], 1;
+  ld.shared.u32 %r1, [w];
+  bar.warp.sync 0x3;
+reads 1 _

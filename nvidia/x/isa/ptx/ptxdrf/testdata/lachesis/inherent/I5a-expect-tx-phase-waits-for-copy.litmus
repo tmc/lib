@@ -1,0 +1,23 @@
+name a check I5a (arrival count and tx-count): arrive.expect_tx 16 then a 16-byte bulk copy: the phase completes only after the copy's complete_tx, so the wait's later load sees the copy
+records PTX S:28987-28994 (a phase completes when the pending count and the tx-count are both zero), S:20688-20691 (a completed phase makes its tracked copy's result accessible), S:20841-20844 (the completion's implicit generic-async proxy fence); cf. mbarrier/bulk-copy-early-then-arrive-expect.litmus
+status PTX
+note Census I5. Pair: I5a's arrive carries expect_tx 16, I5b's does not; otherwise identical. The tile's first word holds a sentinel 5 (generic store, then fence.proxy.async.shared::cta); the copy writes src's zeros. Outcome: the load after the wait reads the sentinel 5. Kernel: K:c70-blackwell-gemm:739 (arrive.expect_tx 32768) and :780 (tensor copy completing on that barrier), consumer at :1466.
+expect forbidden
+program clean
+note Program clean (PTX): the sentinel store precedes the copy's async write through fence.proxy.async.shared::cta (S:7229-7230, S:27081-27097); the expect-tx 16 keeps the phase open until the copy's complete-tx, so the default-.acquire wait loop observes the copy's completion before the ld.shared (S:20689-20691, S:20841-20843, S:29944-29946).
+block 1
+decl .global .align 16 .b8 src[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mov.u32 %r0, 5;
+  st.shared.u32 [tile], %r0;
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [src], 16, [bar];
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [tile];
+reads 0 5

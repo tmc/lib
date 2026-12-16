@@ -1,0 +1,14 @@
+name Guarded bar.sync 0 skipped by warp 0 while warp 1 executes it: a divergent aligned CTA barrier is undefined (S:26734-26737, S:26755)
+status PTX S:26734-26737, S:26755; ptxas 13.3 sm_103a exit=0
+note bar.sync 0 is barrier.sync.aligned 0 (S:26755). S:26734-26737 states that in conditionally executed code an aligned barrier{.cta} instruction is undefined unless all threads in the CTA evaluate the condition identically. Here warp 0 (thread 0 0) evaluates %p0 = false, skips @%p0 bar.sync 0, stores [x] = 1, and exits, while warp 1 (thread 0 32) evaluates %p0 = true and executes @%p0 bar.sync 0.
+note Kept as the witness of a finding against relchk: RelFront checks .aligned only when one warp has >=2 listed threads, and Rel.exitParts supplies warp 0's arrival on exit, certifying the undefined program clean.
+expect bad
+block 64
+decl .global .u32 x;
+thread 0 0
+  setp.eq.u32 %p0, 0, 1;
+  @%p0 bar.sync 0;
+  st.global.u32 [x], 1;
+thread 0 32
+  setp.eq.u32 %p0, 1, 1;
+  @%p0 bar.sync 0;

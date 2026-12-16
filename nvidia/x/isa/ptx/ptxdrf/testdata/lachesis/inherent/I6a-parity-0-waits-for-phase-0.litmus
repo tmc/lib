@@ -1,0 +1,23 @@
+name a check I6a (phase identity by parity relative to the current phase): the consumer's parity-0 wait on a fresh barrier returns only after phase 0 completes, so it sees the producer's released store
+records PTX S:29895-29912 (parity names the current or the immediately preceding phase), S:29940-29961; from mbarrier/mp-arrive-release-wait-acquire-cta.litmus
+status PTX
+note Census I6. Pair: the wait's parity operand only (0 in I6a, 1 in I6b). Kernel: K:c70-blackwell-gemm:661 (parity register starts at 1) and :727 (the producer's first empty wait passes on the fresh barrier), parity flipped at :747.
+expect forbidden
+program clean
+note Program clean (PTX): the init and the zero store reach thread 1 through barrier.sync (S:7273-7274); the store of 1 precedes the .release.cta arrive whose phase thread 1's .acquire.cta wait loop observes, so it precedes the load (S:7278-7280, S:29959-29961).
+block 64
+local .shared .b64 bar;
+local .shared .u32 data;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  st.shared.u32 [data], 0;
+  barrier.sync 0;
+  st.shared.u32 [data], 1;
+  mbarrier.arrive.release.cta.shared::cta.b64 %rd0, [bar];
+thread 0 32
+  barrier.sync 0;
+  LW:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [data];
+reads 1 0

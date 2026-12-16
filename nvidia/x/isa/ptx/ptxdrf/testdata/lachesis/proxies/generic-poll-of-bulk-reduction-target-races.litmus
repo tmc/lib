@@ -1,0 +1,20 @@
+name A generic relaxed polling loop on a global word that a bulk reduction (async proxy) updates, with no completion observed
+records PTX S:7343-7354 (proxy-preserved base causality), S:7116-7119 (data race), S:21425-21460 (cp.reduce.async.bulk), S:20841-20843
+status PTX
+note Thread 0 stores 1s to its shared buffer, fences the proxy, and issues cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 of 16 bytes into out (out[0] becomes 1). Thread 1 (another warp) polls out[0] with ld.relaxed.gpu until it reads 1. The generic polling reads and the async-proxy update of out[0] are of different proxies and no completion or proxy fence orders them: a data race. Its twin, the reducer waiting for the bulk group and releasing a flag the reader acquires before loading out, is clean (evtchk at ccab04622).
+expect bad
+block 64
+decl .global .align 16 .u32 out[4];
+local .shared .align 16 .b8 buf[16];
+thread 0 0
+  mov.u32 %r1, 1;
+  st.shared.v4.u32 [buf], {%r1, %r1, %r1, %r1};
+  fence.proxy.async.shared::cta;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 [out], [buf], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+thread 0 32
+  LS:
+  ld.relaxed.gpu.global.u32 %r3, [out];
+  setp.ne.u32 %p1, %r3, 1;
+  @%p1 bra LS;

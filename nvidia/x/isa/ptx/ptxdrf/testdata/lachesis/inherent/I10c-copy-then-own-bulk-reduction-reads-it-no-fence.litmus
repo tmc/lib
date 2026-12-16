@@ -1,0 +1,29 @@
+name a check I10c (one proxy within one thread block is preserved): a bulk copy's write, its completion observed, then the same thread's bulk reduction reads the tile with no proxy fence and gets the copy's value
+records PTX S:7349-7350 (proxy-preserved base causality: same address, same proxy, same thread block), S:20688-20691 and S:21281-21285 (the copy's complete-tx on the barrier; the phase's completion implies the tracked copy complete and its result accessible); ledger ac2 (a completion observed in the receiving CTA before its later async reads of the copy's bytes, no proxy fence: PTX; HW0 B H)
+status PTX
+note Census I10 (its third case, the kernels' commonest): an async write read by an async operation of the same CTA after the completion needs no fence. The copy brings 1.0 (0x3f800000) over the tile's 2.0 sentinel; the reduction adds the tile's first word into g. Outcome: g holds the sentinel 2.0. Kernel: K:c70-blackwell-gemm:780 (TMA into the stage), :1466 (wait), :1519-1520 (after-fence, MMA reading the stage through its descriptor: async proxy, no proxy fence).
+expect forbidden
+program clean
+note Program clean (PTX): the generic stores to src and tile precede the copy's async read and write through the thread's fence.proxy.async (S:7229-7230, S:27081-27097); the copy's async write to tile precedes the same thread's bulk reduction read of it through the observed completion, same proxy and thread block (S:20689-20691, S:7349-7350); the reduction's write to g follows only g's zero initializer (S:4179-4181, S:7313-7315).
+block 1
+decl .global .align 16 .b8 src[16];
+decl .global .align 16 .b8 g[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mov.u32 %r0, 0x3f800000;
+  st.global.v4.u32 [src], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.global;
+  mov.u32 %r5, 0x40000000;
+  st.shared.u32 [tile], %r5;
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [src], 16, [bar];
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [g], [tile], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+final g = 0x40000000

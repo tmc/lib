@@ -1,0 +1,18 @@
+name Repaired twin: the same query in a retry loop orders the peer warp's arrive before mbarrier.inval
+records T622, T1039; PTX S:7099-7119, S:7278-7280, S:29197-29209, S:29488-29491, S:29944-29947; the project's rules; twin of open-faults/mbarrier-inval-after-oneshot-test-wait-races.litmus; open-fault list item 6 (origin/, notes/open-faults.md)
+status PTX
+note The one change: the test_wait is retried until it returns true, removing the fault the project's rules states: "an mbarrier query outside a retry loop orders nothing". The query's default .acquire (S:29944-29947) then reads the phase warp 1's arrive completes, whose default is .release (S:29488-29491), so the arrive synchronizes with the wait (S:7278-7280) and is ordered before the inval, and the two do not race (S:7116-7119).
+expect allowed
+program clean
+block 64
+local .shared .align 8 .b64 mb;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mb], 1;
+  bar.sync 0;
+  LW:
+  mbarrier.test_wait.parity.shared::cta.b64 %p0, [mb], 0;
+  @!%p0 bra LW;
+  @%p0 mbarrier.inval.shared::cta.b64 [mb];
+thread 0 32
+  bar.sync 0;
+  mbarrier.arrive.shared::cta.b64 _, [mb];

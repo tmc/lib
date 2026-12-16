@@ -1,0 +1,9 @@
+name A shared symbol displacement must be signed 32-bit
+records PTX S:5592-5595 (symbol displacement), S:5616-5618 (state space address width)
+status PTX
+note Kept from (its final.md). At 08efb0ccc the model judged it clean, outcome admitted (FAIL): the decode bounded only a register's displacement (S:5590), and the shared lookup truncated s+2^32 to s. a check states the bound once for [reg+immOff] and [var+immOff] (S:5588-5595, Front.addrOf), so the decode refuses it by name.
+expect bad
+local .shared .align 4 .u32 s;
+thread 0 0
+  st.shared.u32 [s+4294967296], 7;
+final s = 7

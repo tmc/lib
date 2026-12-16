@@ -1,0 +1,20 @@
+name Repeat on the true answer using an invariant register
+records PTX S:26343-26353, S:29882-29891
+status PTX
+note With an already completed phase, the branch repeats when the poll answers true. Instr.waitLoop has no step. The literal twin has the same exit condition.
+expect bad
+program bad
+block 1
+local .shared .align 8 .b64 gate;
+decl .global .u32 g = 0;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [gate], 1;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [gate];
+  mov.u32 %r1, 0;
+  L:
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p0, [gate], 0;
+  selp.u32 %r2, 1, 0, %p0;
+  setp.ne.u32 %p1, %r2, %r1;
+  @%p1 bra L;
+  st.global.u32 [g], %r2;
+final g = 1

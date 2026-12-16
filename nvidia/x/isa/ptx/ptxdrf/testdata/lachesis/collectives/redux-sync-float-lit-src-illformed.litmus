@@ -1,0 +1,10 @@
+name redux-sync-float-lit-src-illformed
+records PTX S:7952-8015 (Table 26), S:28547-28552, S:28566
+status PTX (unrun)
+note `redux.sync.add.u32`'s source is of its type (S:28566), on which a `0f` float literal is ill-formed (Table 26): `Instr.typeWellFormed`'s `.reduxSync` arm refuses it (`Refusal.illFormed`), where the decode would read its bits as 0x3f800000. From our reader on a check 35b74f488.
+expect bad
+block 1
+decl .global .u32 out;
+thread 0 0
+  redux.sync.add.u32 %r1, 0f3f800000, 1;
+  st.global.u32 [out], %r1;

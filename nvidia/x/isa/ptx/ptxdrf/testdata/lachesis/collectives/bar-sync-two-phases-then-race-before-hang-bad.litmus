@@ -1,0 +1,18 @@
+name Two warps complete two phases of bar.sync 0, then race on x and wait at different barriers, 1 and 2
+records PTX S:7116-7119 (data race), S:26702-26710 (barrier hang); cf. race-on-stalling-branch-beside-bar-sync.litmus
+status PTX (conflicting shared accesses no barrier orders, before a deadlock)
+note From our digest (need-reg1). No execution completes, so only the stall search, on runs whose second waits wait for phase 1, finds it bad; the race is on a run that never completes and is not reported.
+expect bad
+block 64
+local .shared .u32 x;
+thread 0 0
+  st.shared.u32 [x], 0;
+  bar.sync 0;
+  bar.sync 0;
+  st.shared.u32 [x], 1;
+  bar.sync 1;
+thread 0 32
+  bar.sync 0;
+  bar.sync 0;
+  ld.shared.u32 %r1, [x];
+  bar.sync 2;

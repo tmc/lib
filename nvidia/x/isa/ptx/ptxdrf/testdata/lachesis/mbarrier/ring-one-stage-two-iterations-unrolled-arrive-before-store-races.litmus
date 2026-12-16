@@ -1,0 +1,34 @@
+name As mbarrier/ring-one-stage-two-iterations-unrolled-second-load-not-first-use, with the producer's second FULL arrive before its store of 2: the store races with the consumer's second load, which can return 1
+records T1473 (hardware/b300-2026-12-09/T1473/README.md: calibration rows st_late_d0 and st_late_d2000); PTX S:29489-29491, S:7278-7280, data race (S:7116-7119); twin of mbarrier/ring-one-stage-two-iterations-unrolled-second-load-not-first-use; loop form mbarrier/ring-one-stage-loop-arrive-before-store-races-load
+status HW+ · B (T1473 st_late_d0 and st_late_d2000: with the FULL arrive before the store, the consumer read the stage's previous use in 32,260,920-38,667,759 and 38,797,028-38,797,174 of 38,797,312 iterations per toolchain, ptxas 13.3, ptxas 12.9 and the driver JIT; two stages, the litmus file one)
+note The loop form's race at n = 2, written out for the second iteration: the consumer's parity-1 wait observes an arrive that precedes the store of 2, so the store and the second load are unordered, a data race (S:7116-7119). Bad. The outcome shown: the second load returns 1.
+note Simplifications as in the loop form.
+expect bad
+block 64
+local .shared .align 8 .b64 full;
+local .shared .align 8 .b64 empty;
+local .shared .align 4 .u32 slot;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [full], 1;
+  mbarrier.init.shared::cta.b64 [empty], 1;
+  barrier.sync 0;
+  st.shared.u32 [slot], 1;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [full];
+  E1:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [empty], 0;
+  @!%p1 bra E1;
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [full];
+  st.shared.u32 [slot], 2;
+thread 0 32
+  barrier.sync 0;
+  F0:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra F0;
+  ld.shared.u32 %r0, [slot];
+  mbarrier.arrive.release.cta.shared::cta.b64 _, [empty];
+  F1:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 1;
+  @!%p1 bra F1;
+  ld.shared.u32 %r1, [slot];
+reads 1 1 1
+values 1 2

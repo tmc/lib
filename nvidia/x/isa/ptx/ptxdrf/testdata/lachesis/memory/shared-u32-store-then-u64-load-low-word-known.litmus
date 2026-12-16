@@ -1,0 +1,14 @@
+name A thread stores u32 1 to shared s, then loads u64 from s: its low word is the store's 1, so the load never returns 0, whatever the high word held
+records PTX S:4177-4179, S:7131-7134, S:7404-7407; a check defect 2 (job report, December 10)
+status PTX
+note Shared variables take no initializer (S:4177-4179), so each byte of s's high word holds an unknown but constant value (S:7131-7134). The load's low four bytes come from the thread's own store before it (coherence, S:7404-7407), so it returns 1 + 2^32 h for some h, never 0.
+note The checker used to treat a value with any leftover byte as wholly free and admitted 0; it now asks the bytes read from numbers to agree (Wit.meets, as Exec.Returns states).
+expect forbidden
+program bad
+note Program bad (the model, D-LO): the load reads leftover contents, a fault.
+block 1
+local .shared .align 8 .b64 s;
+thread 0 0
+  st.shared.u32 [s], 1;
+  ld.shared.u64 %rd0, [s];
+reads 0 0
