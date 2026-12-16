@@ -145,16 +145,18 @@
 //     bar_sync_copy_after_barrier_read_by_other_warp,
 //     bar_sync_two_iterations_without_second_head_barrier,
 //     bar_warp_sync_read_before_barrier and their controls.
-//   - Rule 2, a barrier that never completes when every thread
-//     finishes its path is a deadlock fault: a bar.warp.sync some lane
-//     of its mask never reaches, or whose lanes use different masks
-//     (9.7.15.2), and a counted barrier reached by too few warps to
+//   - Rule 2, a bar.warp.sync instance (each lane's kth execution)
+//     completes when every lane of its mask has arrived or exited, all
+//     with the same mask (9.7.15.2); lanes that use different masks
+//     are a fault. A counted barrier reached by too few warps to
 //     complete even if each arriving warp counts as 32 threads
-//     (9.7.15.1). Equal for bar.warp.sync; for counted barriers,
-//     looser than a per-thread count, which leaves an instance that
-//     only per-warp counting completes silently dropping its tail.
-//     Fixed: an incomplete bar.warp.sync was taken as complete, and
-//     an incomplete barrier dropped its tail with no fault.
+//     (9.7.15.1) is a deadlock fault when every thread finishes its
+//     path. Equal for bar.warp.sync. For counted barriers, looser than
+//     a per-thread count: an instance that only per-warp counting
+//     completes still drops its tail with no fault. Fixed: an
+//     incomplete bar.warp.sync was taken as complete, lanes running
+//     guarded syncs in turn were counted as one lane, and an
+//     incomplete barrier dropped its tail with no fault.
 //     TestCheckBarrierDeadlock; Lachesis
 //     bar-warp-sync-mask-3-against-mask-7-same-live-lanes-hangs (race).
 //   - Rule 3, a default arrive releases and a default wait acquires

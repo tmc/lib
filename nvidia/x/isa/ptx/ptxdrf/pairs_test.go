@@ -261,8 +261,14 @@ func TestCheckBarrierDeadlock(t *testing.T) {
 		unknown string // a substring of some note
 	}{
 		{name: "warp_sync", src: warpSync("0x3", "1"), want: Proved},
-		// Lane 1 is in the mask but never arrives (PTX 9.7.15.2).
-		{name: "warp_sync_lane_missing", src: warpSync("0x3", "0"), want: Racy, fault: "deadlock: bar.warp.sync"},
+		// A lane of the mask that exits, or that the CTA does not
+		// have, does not hold the others.
+		{name: "warp_sync_lane_exits", src: warpSync("0x3", "0"), want: Vacuous},
+		{name: "warp_sync_partial_warp", src: strings.Replace(warpSync("-1", "1"), ".reqntid 64", ".reqntid 48", 1), want: Proved},
+		// Lanes that wait on one another with different masks
+		// (PTX 9.7.15.2).
+		{name: "warp_sync_masks_differ", src: strings.Replace(warpSync("0x3", "1"), "\tbar.warp.sync 0x3;\n",
+			"\t@!%p7 bar.warp.sync 0x3;\n\t@%p7 bar.warp.sync 0x7;\n", 1), want: Racy, fault: "different masks 0x3, 0x7"},
 		// Of 96 threads, barrier 1 expects 64; only warp 0 arrives.
 		{name: "named_barrier_short", src: strings.Replace(namedBarrier, "setp.ge.u32 %p6, %r1, 64;", "setp.ge.u32 %p6, %r1, 32;", 1),
 			want: Racy, fault: "deadlock: barrier 1"},

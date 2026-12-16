@@ -161,8 +161,8 @@ func (o *order) instComplete(k string) bool {
 	}
 	if strings.HasPrefix(k, "warp:") {
 		// Every lane of the mask arrives, with the same mask
-		// (PTX 9.7.15.2).
-		return o.warpMasks(k) == "" && len(arrived) == int(count) && o.maskArrived(k, arrived)
+		// (PTX 9.7.15.2); an exited lane does not hold the others.
+		return o.warpMasks(k) == "" && o.maskArrived(k, arrived)
 	}
 	if count == int64(o.p.n) {
 		// A full barrier waits for every thread that has not exited.
@@ -199,12 +199,14 @@ func (o *order) warpMasks(k string) string {
 }
 
 // maskArrived reports whether every lane named by the mask of a
-// bar.warp.sync instance arrives.
+// bar.warp.sync instance arrives, other than lanes that have exited or
+// that the CTA does not have.
 func (o *order) maskArrived(k string, arrived map[int]bool) bool {
 	e := &o.ev[o.inst[k][0]]
 	base := e.members[0] / 32 * 32
 	for l := range 32 {
-		if e.mask&(1<<l) != 0 && !arrived[base+l] {
+		t := base + l
+		if e.mask&(1<<l) != 0 && !arrived[t] && t < o.p.n && !o.exit[t] {
 			return false
 		}
 	}
@@ -771,14 +773,11 @@ func (o *order) checkDeadlock() {
 		}
 		seen[k] = true
 		if e.kind == evWarpSync {
-			w := strings.TrimPrefix(e.key, "warp:")
-			if ms := o.warpMasks(k); ms != "" {
-				o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
-					"bar.warp.sync of warp %s (instance %d): lanes use different masks %s", w, e.occ+1, ms)})
-				continue
-			}
+			// With every thread finished, each lane of the mask
+			// arrived or exited; only the masks can differ.
 			o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
-				"deadlock: bar.warp.sync of warp %s (instance %d, mask %#x) is never reached by every lane of its mask", w, e.occ+1, e.mask)})
+				"bar.warp.sync of warp %s (instance %d): lanes use different masks %s",
+				strings.TrimPrefix(e.key, "warp:"), e.occ+1, o.warpMasks(k))})
 			continue
 		}
 		// PTX counts a barrier's arrivals per thread, but executes

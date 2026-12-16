@@ -115,11 +115,25 @@ func (p *prog) warpSync(w *world, g *group, in *ptxast.Instr, run []int) error {
 		}
 		warps[t/32] = append(warps[t/32], t)
 	}
+	// A lane's kth bar.warp.sync meets the other lanes' kth, so count
+	// per lane: lanes of one group may run guarded syncs in turn.
 	for _, wp := range order {
 		key := "warp:" + strconv.Itoa(wp)
-		w.emit(g, event{kind: evWarpSync, pc: g.pc, line: in.Line, members: warps[wp], key: key, occ: g.occ[key],
-			count: int64(popcount(uint32(mk))), mask: uint32(mk)})
-		g.occ[key]++
+		byOcc := map[int][]int{}
+		var occs []int
+		for _, t := range warps[wp] {
+			tk := key + "@" + strconv.Itoa(t)
+			k := g.occ[tk]
+			if _, ok := byOcc[k]; !ok {
+				occs = append(occs, k)
+			}
+			byOcc[k] = append(byOcc[k], t)
+			g.occ[tk]++
+		}
+		for _, k := range occs {
+			w.emit(g, event{kind: evWarpSync, pc: g.pc, line: in.Line, members: byOcc[k], key: key, occ: k,
+				count: int64(popcount(uint32(mk))), mask: uint32(mk)})
+		}
 	}
 	return nil
 }
