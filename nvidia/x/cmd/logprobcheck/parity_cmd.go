@@ -174,24 +174,26 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 	start := time.Now()
 	fs := flag.NewFlagSet("tensor", flag.ContinueOnError)
 	var (
-		dtypeStr    = fs.String("dtype", "f32", "candidate tensor dtype: f32|bf16|f16|fp8e4m3fn|q8_1")
-		refDTypeStr = fs.String("ref-dtype", "", "reference tensor dtype (defaults to -dtype)")
-		shapeStr    = fs.String("shape", "", "tensor shape R,C or RxC (or C for 1,C)")
-		logits      = fs.Bool("logits", false, "enable logit top-k, margin, rank, and FP64 KL(ref || cand)")
-		topK        = fs.Int("topk", 5, "top-k tokens to compare in -logits mode")
-		atol        = fs.Float64("atol", 1e-3, "elementwise absolute tolerance")
-		rtol        = fs.Float64("rtol", 1e-3, "elementwise relative tolerance")
-		relTol      = fs.Float64("rel-tol", 0, "optional aggregate/non-BOS rel-RMSE pass threshold")
-		cosMin      = fs.Float64("cos-min", 0, "optional per-row minimum cosine pass threshold")
-		maxAbs      = fs.Float64("max-abs", 0, "optional maximum absolute diff pass threshold")
-		maxKL       = fs.Float64("max-kl", 0, "optional maximum KL(ref || cand) pass threshold (-logits)")
-		bosWarn     = fs.Float64("bos-warn", 0.80, "Frobenius energy share threshold for BOS/single-row outlier warning")
-		svdTop      = fs.Int("svd-top", 5, "top dims and rank-1 SVD loadings to report")
-		ropeTail    = fs.String("rope-tail", "", "optional complex RoPE channel range start:end (e.g. 448:512)")
-		tapDir      = fs.Bool("tap-dir", false, "walk P<pos>.L<layer>.<tap>.<dtype> directories")
-		tapCols     = fs.Int("tap-cols", 0, "optional column width for -tap-dir dumps")
-		excludeIDs  intSliceFlag
-		rf          receiptFlags
+		dtypeStr     = fs.String("dtype", "f32", "candidate tensor dtype: f32|bf16|f16|fp8e4m3fn|q8_1")
+		refDTypeStr  = fs.String("ref-dtype", "", "reference tensor dtype (defaults to -dtype)")
+		shapeStr     = fs.String("shape", "", "tensor shape R,C or RxC (or C for 1,C)")
+		logits       = fs.Bool("logits", false, "enable logit top-k, margin, rank, and FP64 KL(ref || cand)")
+		topK         = fs.Int("topk", 5, "top-k tokens to compare in -logits mode")
+		atol         = fs.Float64("atol", 1e-3, "elementwise absolute tolerance")
+		rtol         = fs.Float64("rtol", 1e-3, "elementwise relative tolerance")
+		relTol       = fs.Float64("rel-tol", 0, "optional aggregate/non-BOS rel-RMSE pass threshold")
+		cosMin       = fs.Float64("cos-min", 0, "optional per-row minimum cosine pass threshold")
+		maxAbs       = fs.Float64("max-abs", 0, "optional maximum absolute diff pass threshold")
+		maxKL        = fs.Float64("max-kl", 0, "optional maximum KL(ref || cand) pass threshold (-logits)")
+		bosWarn      = fs.Float64("bos-warn", 0.80, "Frobenius energy share threshold for BOS/single-row outlier warning")
+		svdTop       = fs.Int("svd-top", 5, "top dims and rank-1 SVD loadings to report")
+		ropeTail     = fs.String("rope-tail", "", "optional complex RoPE channel range start:end (e.g. 448:512)")
+		tapDir       = fs.Bool("tap-dir", false, "walk P<pos>.L<layer>.<tap>.<dtype> directories")
+		tapCols      = fs.Int("tap-cols", 0, "optional column width for -tap-dir dumps")
+		tapMapPath   = fs.String("tap-map", "", "optional JSON file mapping tap filenames to {position,layer,tap,dtype} (-tap-dir)")
+		allowPartial = fs.Bool("allow-partial", false, "opt-in partial comparison when ref taps are missing on cand (non-qualifying, -tap-dir)")
+		excludeIDs   intSliceFlag
+		rf           receiptFlags
 	)
 	fs.Var(&excludeIDs, "exclude-id", "token ID(s) to mask out in -logits mode (repeatable or comma-separated)")
 	rf.register(fs)
@@ -202,15 +204,49 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 	if len(files) != 2 {
 		return diff.ExitUsage, errors.New(usage)
 	}
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	if *atol < 0 || *rtol < 0 || *relTol < 0 || *maxAbs < 0 || *maxKL < 0 || *cosMin < 0 || *cosMin > 1 || *tapCols < 0 {
+		return diff.ExitUsage, errors.New("threshold flags must be non-negative (and -cos-min <= 1)")
+	}
 	ropeStart, ropeEnd, err := parseRoPETailFlag(*ropeTail)
 	if err != nil {
 		return diff.ExitUsage, err
 	}
 
 	if *tapDir {
-		rep, err := nnparity.CompareTapDirs(files[0], files[1], nnparity.TapBisectOpts{
-			Cols: *tapCols, RelTol: *relTol, RoPETailStart: ropeStart, RoPETailEnd: ropeEnd,
-		})
+		for _, unsupported := range []string{"bos-warn", "dtype", "exclude-id", "logits", "max-kl", "ref-dtype", "shape", "svd-top", "topk"} {
+			if visited[unsupported] {
+				return diff.ExitUsage, fmt.Errorf("flag -%s is not supported with -tap-dir", unsupported)
+			}
+		}
+		var tapMap *nnparity.TapDirMap
+		if *tapMapPath != "" {
+			tapMap, err = nnparity.LoadTapDirMap(*tapMapPath)
+			if err != nil {
+				return diff.ExitUsage, err
+			}
+		}
+		opts := nnparity.TapBisectOpts{
+			Cols:          *tapCols,
+			RelTol:        *relTol,
+			CosineMin:     *cosMin,
+			MaxAbsMax:     *maxAbs,
+			RoPETailStart: ropeStart,
+			RoPETailEnd:   ropeEnd,
+			AllowPartial:  *allowPartial,
+			TapMap:        tapMap,
+		}
+		if visited["atol"] || visited["rtol"] {
+			opts.CheckElemTol = true
+			if visited["atol"] {
+				opts.Atol = *atol
+			}
+			if visited["rtol"] {
+				opts.Rtol = *rtol
+			}
+		}
+		rep, err := nnparity.CompareTapDirs(files[0], files[1], opts)
 		if err != nil {
 			return diff.ExitUsage, err
 		}
@@ -221,6 +257,15 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 			return diff.ExitError, err
 		}
 		return rf.exitCode(rep.Passed), nil
+	}
+
+	for _, tapOnly := range []string{"allow-partial", "tap-cols", "tap-map"} {
+		if visited[tapOnly] {
+			return diff.ExitUsage, fmt.Errorf("flag -%s requires -tap-dir", tapOnly)
+		}
+	}
+	if visited["max-kl"] && !*logits {
+		return diff.ExitUsage, errors.New("flag -max-kl requires -logits")
 	}
 
 	rows, cols, err := parseShapeFlag(*shapeStr)
@@ -270,34 +315,7 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 }
 
 func buildTapReceipt(rep *nnparity.TapBisectReport, meta nnparity.ReceiptMeta) (*cudaprofparity.Receipt, error) {
-	binSHA, err := nnparity.ResolveDigest(meta.Binary)
-	if err != nil {
-		return nil, err
-	}
-	promptSHA, err := nnparity.ResolveDigest(meta.Prompt)
-	if err != nil {
-		return nil, err
-	}
-	capSHA, err := nnparity.ResolveDigest(meta.Capture)
-	if err != nil {
-		return nil, err
-	}
-	allFinite, minCos, maxAbs := true, 1.0, 0.0
-	for _, e := range rep.Entries {
-		minCos, maxAbs = min(minCos, e.MinCosine), max(maxAbs, e.MaxAbsDiff)
-	}
-	detail := fmt.Sprintf("taps=%d; chain_verified=%v", len(rep.Entries), rep.ChainVerified)
-	if rep.FirstBadLayer >= 0 {
-		detail += fmt.Sprintf("; first_bad=L%02d.%s", rep.FirstBadLayer, rep.FirstBadTap)
-	}
-	return &cudaprofparity.Receipt{
-		ParityInput: diff.ParityInput{
-			Status: diff.StatusMeasured, Passed: rep.Passed,
-			BinarySHA256: binSHA, PromptSHA256: promptSHA, CaptureSHA256: capSHA,
-			FirstDiffPos: rep.FirstBadLayer, MaxAbsDiff: &maxAbs, CosineSim: &minCos, AllFinite: &allFinite, Detail: detail,
-		},
-		GitSHA: meta.GitSHA, GitDirty: meta.GitDirty, OverrideFlags: meta.OverrideFlags, ProcessWallMS: meta.ProcessWallMS,
-	}, nil
+	return nnparity.BuildTapReceipt(rep, meta)
 }
 
 func runRouterCmd(args []string, stdout io.Writer) (int, error) {

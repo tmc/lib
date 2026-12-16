@@ -205,4 +205,172 @@ func TestParitySubcommands(t *testing.T) {
 			t.Fatalf("unexpected binflip report: %+v", rep)
 		}
 	})
+
+	t.Run("tap_dir_p0_gates_receipt_and_tap_map", func(t *testing.T) {
+		writeF32 := func(dir, name string, vals []float64) {
+			t.Helper()
+			b, err := nnparity.Encode(vals, nnparity.DTypeF32, 1, len(vals))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		refDir := filepath.Join(t.TempDir(), "ref")
+		candDir := filepath.Join(t.TempDir(), "cand")
+		if err := os.MkdirAll(refDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(candDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeF32(refDir, "P31.L0.ffn_norm.f32", []float64{1, 2})
+		writeF32(candDir, "P31.L0.ffn_norm.f32", []float64{1, 2})
+		writeF32(refDir, "P31.L0.ffn_shexp.f32", []float64{1, 2})
+
+		// (a) Missing reference tap fails closed by default.
+		var out bytes.Buffer
+		code, err := runCLI([]string{"tensor", "-tap-dir", "-rel-tol", "0.001", refDir, candDir}, &out)
+		if err != nil {
+			t.Fatalf("missing tap err = %v", err)
+		}
+		if code != diff.ExitError {
+			t.Fatalf("missing tap code = %d, want %d\n%s", code, diff.ExitError, out.String())
+		}
+		var rep nnparity.TapBisectReport
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Passed || rep.ChainVerified || rep.VerifiedEdgeCount != 0 || len(rep.MissingRefKeys) != 1 || rep.MissingRefKeys[0] != "P0031.L00.ffn_shexp" {
+			t.Fatalf("missing tap rep = %+v", rep)
+		}
+
+		// (b) Opt-in -allow-partial reports partial=true, chain_verified=false, and non-qualifying receipt.
+		out.Reset()
+		partRecPath := filepath.Join(td, "tap_partial_receipt.json")
+		code, err = runCLI([]string{
+			"tensor", "-tap-dir", "-allow-partial", "-rel-tol", "0.001",
+			"-receipt-out", partRecPath, "-binary", binDigest, "-prompt", promptDigest, "-capture", capDigest,
+			refDir, candDir,
+		}, &out)
+		if err != nil || code != diff.ExitOK {
+			t.Fatalf("allow-partial code=%d err=%v\n%s", code, err, out.String())
+		}
+		var partRep nnparity.TapBisectReport
+		if err := json.Unmarshal(out.Bytes(), &partRep); err != nil {
+			t.Fatal(err)
+		}
+		if !partRep.Partial || partRep.ChainVerified || partRep.VerifiedEdgeCount != 0 {
+			t.Fatalf("allow-partial rep = %+v, want Partial=true ChainVerified=false", partRep)
+		}
+		partRecRaw, err := os.ReadFile(partRecPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var partRec cudaprofparity.Receipt
+		if err := json.Unmarshal(partRecRaw, &partRec); err != nil {
+			t.Fatal(err)
+		}
+		if partRec.Passed {
+			t.Fatalf("allow-partial receipt must be non-qualifying (Passed=false): %+v", partRec)
+		}
+
+		// (c) Combined -rel-tol 0.5 -max-abs 0.05 must reject [1,3] vs [1,2].
+		writeF32(candDir, "P31.L0.ffn_shexp.f32", []float64{1, 3})
+		out.Reset()
+		code, err = runCLI([]string{"tensor", "-tap-dir", "-rel-tol", "0.5", "-max-abs", "0.05", refDir, candDir}, &out)
+		if err != nil {
+			t.Fatalf("combined thresholds err = %v", err)
+		}
+		if code != diff.ExitError {
+			t.Fatalf("combined thresholds code = %d, want %d\n%s", code, diff.ExitError, out.String())
+		}
+		var combRep nnparity.TapBisectReport
+		if err := json.Unmarshal(out.Bytes(), &combRep); err != nil {
+			t.Fatal(err)
+		}
+		if combRep.Passed || combRep.FirstBadPos != 31 || combRep.FirstBadLayer != 0 || combRep.FirstBadTap != "ffn_shexp" {
+			t.Fatalf("combined thresholds rep = %+v", combRep)
+		}
+
+		// Unsupported flag on -tap-dir must exit 2 (ExitUsage), never silently ignored.
+		for _, badArgs := range [][]string{
+			{"tensor", "-tap-dir", "-max-kl", "0.1", refDir, candDir},
+			{"tensor", "-tap-dir", "-logits", refDir, candDir},
+			{"tensor", "-tap-dir", "-shape", "1,2", refDir, candDir},
+			{"tensor", "-tap-dir", "-dtype", "bf16", refDir, candDir},
+		} {
+			out.Reset()
+			code, err = runCLI(badArgs, &out)
+			if code != diff.ExitUsage || err == nil {
+				t.Fatalf("args %v => code=%d err=%v, want ExitUsage (2) + error", badArgs, code, err)
+			}
+		}
+
+		// (d) Receipt FirstDiffPos must record token position (31), NEVER layer (2).
+		posRefDir := filepath.Join(t.TempDir(), "pos_ref")
+		posCandDir := filepath.Join(t.TempDir(), "pos_cand")
+		if err := os.MkdirAll(posRefDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(posCandDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeF32(posRefDir, "P31.L2.ffn_shexp.f32", []float64{1, 2})
+		writeF32(posCandDir, "P31.L2.ffn_shexp.f32", []float64{1, 3})
+		tapRecPath := filepath.Join(td, "tap_coord_receipt.json")
+		out.Reset()
+		code, err = runCLI([]string{
+			"tensor", "-tap-dir", "-max-abs", "0.05",
+			"-receipt-out", tapRecPath, "-binary", binDigest, "-prompt", promptDigest, "-capture", capDigest,
+			posRefDir, posCandDir,
+		}, &out)
+		if err != nil || code != diff.ExitError {
+			t.Fatalf("coord test code=%d err=%v", code, err)
+		}
+		tapRecRaw, err := os.ReadFile(tapRecPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tapRec cudaprofparity.Receipt
+		if err := json.Unmarshal(tapRecRaw, &tapRec); err != nil {
+			t.Fatal(err)
+		}
+		if tapRec.FirstDiffPos != 31 {
+			t.Fatalf("tap receipt FirstDiffPos = %d, want 31 (never FirstBadLayer=2)", tapRec.FirstDiffPos)
+		}
+
+		// (e) -tap-map maps DS4 producer filenames cleanly.
+		ds4Ref := filepath.Join(t.TempDir(), "ds4_ref")
+		ds4Cand := filepath.Join(t.TempDir(), "ds4_cand")
+		if err := os.MkdirAll(ds4Ref, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(ds4Cand, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeF32(ds4Ref, "c_ffn_norm-0_pos31.bin", []float64{1, 2})
+		writeF32(ds4Cand, "go-L00-ffn_norm-pos31.f32le", []float64{1, 2})
+		tapMapFile := filepath.Join(t.TempDir(), "tap_map.json")
+		if err := os.WriteFile(tapMapFile, []byte(`{
+			"c_ffn_norm-0_pos31.bin":      {"position": 31, "layer": 0, "tap": "ffn_norm", "dtype": "f32"},
+			"go-L00-ffn_norm-pos31.f32le": {"position": 31, "layer": 0, "tap": "ffn_norm", "dtype": "f32le"}
+		}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		code, err = runCLI([]string{"tensor", "-tap-dir", "-tap-map", tapMapFile, "-rel-tol", "0.001", ds4Ref, ds4Cand}, &out)
+		if err != nil || code != diff.ExitOK {
+			t.Fatalf("tap-map code=%d err=%v\n%s", code, err, out.String())
+		}
+		var mapRep nnparity.TapBisectReport
+		if err := json.Unmarshal(out.Bytes(), &mapRep); err != nil {
+			t.Fatal(err)
+		}
+		if !mapRep.Passed || mapRep.MatchedCount != 1 || mapRep.RefCount != 1 || mapRep.CandCount != 1 {
+			t.Fatalf("tap-map rep = %+v", mapRep)
+		}
+	})
 }

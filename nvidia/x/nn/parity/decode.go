@@ -30,11 +30,11 @@ var ErrNonFinite = errors.New("parity: non-finite value in tensor")
 // ParseDType parses a tensor storage dtype string into its canonical DType.
 func ParseDType(s string) (DType, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "f32", "fp32", "float32":
+	case "f32", "f32le", "fp32", "float32":
 		return DTypeF32, nil
-	case "bf16", "bfloat16":
+	case "bf16", "bf16le", "bfloat16":
 		return DTypeBF16, nil
-	case "f16", "fp16", "float16":
+	case "f16", "f16le", "fp16", "float16":
 		return DTypeF16, nil
 	case "fp8e4m3fn", "e4m3", "fp8_e4m3fn", "float8_e4m3fn":
 		return DTypeFP8E4M3FN, nil

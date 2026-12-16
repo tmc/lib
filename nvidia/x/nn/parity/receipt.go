@@ -136,6 +136,61 @@ func BuildTensorReceipt(rep *TensorReport, meta ReceiptMeta) (*cudaprofparity.Re
 		parts = append(parts, fmt.Sprintf("top1=%d/%d", rep.Logits.TokenAgree, rep.Logits.TokenTotal))
 		parts = append(parts, fmt.Sprintf("kl=%.3e", rep.Logits.MaxKL))
 	}
+	if rep.FirstThresholdBreachRow >= 0 {
+		parts = append(parts, fmt.Sprintf("first_threshold_breach_row=%d", rep.FirstThresholdBreachRow))
+	}
+	if rep.FirstArgmaxChangeRow >= 0 {
+		parts = append(parts, fmt.Sprintf("first_argmax_change_row=%d", rep.FirstArgmaxChangeRow))
+	}
+	r.Detail = strings.Join(parts, "; ")
+	return r, nil
+}
+
+// BuildTapReceipt constructs a hash-bound [cudaprofparity.Receipt] from a [TapBisectReport].
+// Partial tap-dir comparisons are always recorded as non-qualifying (Passed=false).
+// FirstDiffPos records only token position (rep.FirstBadPos), never a layer index.
+func BuildTapReceipt(rep *TapBisectReport, meta ReceiptMeta) (*cudaprofparity.Receipt, error) {
+	if rep == nil {
+		return nil, fmt.Errorf("parity: nil tap bisect report")
+	}
+	qualifyingPass := rep.Passed && !rep.Partial && len(rep.MissingRefKeys) == 0
+	r, err := meta.resolveBase(qualifyingPass)
+	if err != nil {
+		return nil, err
+	}
+	allFinite := true
+	minCos, maxAbs := 1.0, 0.0
+	for _, e := range rep.Entries {
+		minCos, maxAbs = min(minCos, e.MinCosine), max(maxAbs, e.MaxAbsDiff)
+	}
+	r.AllFinite = &allFinite
+	r.MaxAbsDiff = &maxAbs
+	r.CosineSim = &minCos
+	r.FirstDiffPos = rep.FirstBadPos
+
+	parts := []string{
+		fmt.Sprintf("taps=%d", len(rep.Entries)),
+		fmt.Sprintf("ref=%d", rep.RefCount),
+		fmt.Sprintf("cand=%d", rep.CandCount),
+		fmt.Sprintf("matched=%d", rep.MatchedCount),
+		fmt.Sprintf("verified_edges=%d", rep.VerifiedEdgeCount),
+		fmt.Sprintf("chain_verified=%v", rep.ChainVerified),
+	}
+	if rep.Partial {
+		parts = append(parts, "partial=true", "non_qualifying=true")
+	}
+	if len(rep.MissingRefKeys) > 0 {
+		parts = append(parts, fmt.Sprintf("missing_ref=%d", len(rep.MissingRefKeys)))
+	}
+	if rep.FirstBadPos >= 0 {
+		parts = append(parts, fmt.Sprintf("first_bad_pos=%d", rep.FirstBadPos))
+	}
+	if rep.FirstBadLayer >= 0 {
+		parts = append(parts, fmt.Sprintf("first_bad_layer=%d", rep.FirstBadLayer))
+	}
+	if rep.FirstBadTap != "" {
+		parts = append(parts, fmt.Sprintf("first_bad_tap=%s", rep.FirstBadTap))
+	}
 	r.Detail = strings.Join(parts, "; ")
 	return r, nil
 }
@@ -153,7 +208,6 @@ func BuildRouterReceipt(rep *RouterReport, meta ReceiptMeta) (*cudaprofparity.Re
 	r.AllFinite = &allFinite
 	r.TokenAgree = rep.Counts[string(RouterExactMatch)]
 	r.TokenTotal = rep.NumLayers
-	r.FirstDiffPos = rep.FirstDifferingLayer
 
 	parts := []string{
 		fmt.Sprintf("router=%s", rep.Verdict),
@@ -161,6 +215,12 @@ func BuildRouterReceipt(rep *RouterReport, meta ReceiptMeta) (*cudaprofparity.Re
 	}
 	if rep.FirstDifferingLayer >= 0 {
 		parts = append(parts, fmt.Sprintf("first_diff_layer=%d", rep.FirstDifferingLayer))
+	}
+	if rep.FirstOrderMismatchLayer >= 0 {
+		parts = append(parts, fmt.Sprintf("first_order_layer=%d", rep.FirstOrderMismatchLayer))
+	}
+	if rep.FirstSetMismatchLayer >= 0 {
+		parts = append(parts, fmt.Sprintf("first_set_layer=%d", rep.FirstSetMismatchLayer))
 	}
 	if len(rep.ScoreLayers) > 0 {
 		parts = append(parts, fmt.Sprintf("min_margin=%.3e", rep.MinScoreMargin))

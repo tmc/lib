@@ -432,14 +432,252 @@ func TestCompareTapDirsAndRoPEPhase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompareTapDirs: %v", err)
 	}
-	if tbRep.Passed || !tbRep.ChainVerified || tbRep.FirstBadLayer != 1 || tbRep.FirstBadTap != "ffn_norm" {
-		t.Fatalf("CompareTapDirs = %+v, want FirstBad=(1, ffn_norm)", tbRep)
+	if tbRep.Passed || tbRep.ChainVerified || tbRep.VerifiedEdgeCount != 1 || tbRep.FirstBadPos != 64 || tbRep.FirstBadLayer != 1 || tbRep.FirstBadTap != "ffn_norm" {
+		t.Fatalf("CompareTapDirs = %+v, want Passed=false ChainVerified=false VerifiedEdgeCount=1 FirstBad=(pos=64, layer=1, tap=ffn_norm)", tbRep)
+	}
+
+	// When all taps match and a continuity edge (L00.out == L01.in) is verified on both sides, ChainVerified must be true.
+	writeTap(candDir, "P0064.L01.ffn_norm.f32", v2Ref)
+	writeTap(candDir, "P0064.L01.out.f32", v2Ref)
+	tbPass, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 1e-3})
+	if err != nil {
+		t.Fatalf("CompareTapDirs(pass): %v", err)
+	}
+	if !tbPass.Passed || !tbPass.ChainVerified || tbPass.VerifiedEdgeCount != 1 || tbPass.FirstBadPos != -1 || tbPass.FirstBadLayer != -1 {
+		t.Fatalf("CompareTapDirs(pass) = %+v, want Passed=true ChainVerified=true VerifiedEdgeCount=1", tbPass)
 	}
 
 	// Break L01.in != L00.out chain invariant in candDir and confirm rejection.
 	writeTap(candDir, "P0064.L01.in.f32", []float64{2, 3, 4, 99})
 	if _, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 1e-3}); err == nil || !strings.Contains(err.Error(), "chain broken") {
 		t.Fatalf("broken chain err = %v, want chain broken error", err)
+	}
+}
+
+func TestCompareTapDirsP0Controls(t *testing.T) {
+	writeF32 := func(t *testing.T, dir, name string, vals []float64) {
+		t.Helper()
+		b, err := parity.Encode(vals, parity.DTypeF32, 1, len(vals))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("missing_ref_tap_fails_closed_and_allow_partial_non_qualifying", func(t *testing.T) {
+		refDir := filepath.Join(t.TempDir(), "ref")
+		candDir := filepath.Join(t.TempDir(), "cand")
+		if err := os.MkdirAll(refDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(candDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeF32(t, refDir, "P31.L0.ffn_norm.f32", []float64{1, 2})
+		writeF32(t, candDir, "P31.L0.ffn_norm.f32", []float64{1, 2})
+		writeF32(t, refDir, "P31.L0.ffn_shexp.f32", []float64{1, 2})
+		writeF32(t, candDir, "P31.L0.extra_tap.f32", []float64{1, 2})
+
+		rep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 0.001})
+		if err != nil {
+			t.Fatalf("CompareTapDirs: %v", err)
+		}
+		if rep.Passed || rep.Partial || rep.ChainVerified {
+			t.Fatalf("default missing-ref rep = %+v, want Passed=false Partial=false ChainVerified=false", rep)
+		}
+		if rep.RefCount != 2 || rep.CandCount != 2 || rep.MatchedCount != 1 || rep.VerifiedEdgeCount != 0 {
+			t.Fatalf("counts = (ref=%d cand=%d matched=%d edges=%d), want (2,2,1,0)",
+				rep.RefCount, rep.CandCount, rep.MatchedCount, rep.VerifiedEdgeCount)
+		}
+		if !slices.Equal(rep.MissingRefKeys, []string{"P0031.L00.ffn_shexp"}) {
+			t.Fatalf("MissingRefKeys = %v, want [P0031.L00.ffn_shexp]", rep.MissingRefKeys)
+		}
+		if !slices.Equal(rep.ExtraCandKeys, []string{"P0031.L00.extra_tap"}) {
+			t.Fatalf("ExtraCandKeys = %v, want [P0031.L00.extra_tap]", rep.ExtraCandKeys)
+		}
+
+		// Opt-in partial mode marks Partial=true and keeps ChainVerified=false (non-qualifying).
+		partRep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 0.001, AllowPartial: true})
+		if err != nil {
+			t.Fatalf("CompareTapDirs(AllowPartial): %v", err)
+		}
+		if !partRep.Passed || !partRep.Partial || partRep.ChainVerified || partRep.VerifiedEdgeCount != 0 {
+			t.Fatalf("partial rep = %+v, want Passed=true Partial=true ChainVerified=false VerifiedEdgeCount=0", partRep)
+		}
+		rec, err := parity.BuildTapReceipt(partRep, parity.ReceiptMeta{})
+		if err != nil {
+			t.Fatalf("BuildTapReceipt(partial): %v", err)
+		}
+		if rec.Passed || !strings.Contains(rec.Detail, "partial=true") || !strings.Contains(rec.Detail, "non_qualifying=true") {
+			t.Fatalf("partial receipt must be non-qualifying: %+v", rec)
+		}
+	})
+
+	t.Run("combined_thresholds_enforce_max_abs_and_cos_min", func(t *testing.T) {
+		refDir := filepath.Join(t.TempDir(), "ref")
+		candDir := filepath.Join(t.TempDir(), "cand")
+		if err := os.MkdirAll(refDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(candDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeF32(t, refDir, "P31.L0.ffn_norm.f32", []float64{1, 2})
+		writeF32(t, candDir, "P31.L0.ffn_norm.f32", []float64{1, 2})
+		writeF32(t, refDir, "P31.L0.ffn_shexp.f32", []float64{1, 2})
+		writeF32(t, candDir, "P31.L0.ffn_shexp.f32", []float64{1, 3})
+
+		// rel_rmse = 1/sqrt(5) = 0.4472 <= 0.5, but max_abs_diff = 1.0 > 0.05 => MUST fail!
+		rep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 0.5, MaxAbsMax: 0.05})
+		if err != nil {
+			t.Fatalf("CompareTapDirs: %v", err)
+		}
+		if rep.Passed || rep.ChainVerified || rep.FirstBadPos != 31 || rep.FirstBadLayer != 0 || rep.FirstBadTap != "ffn_shexp" {
+			t.Fatalf("combined threshold rep = %+v, want Passed=false FirstBad=(pos=31, layer=0, tap=ffn_shexp)", rep)
+		}
+		// CosineMin gate (actual cosine ~0.98995 < 0.995 => MUST fail!).
+		cosRep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 0.5, CosineMin: 0.995})
+		if err != nil {
+			t.Fatalf("CompareTapDirs(CosineMin): %v", err)
+		}
+		if cosRep.Passed || cosRep.FirstBadPos != 31 || cosRep.FirstBadLayer != 0 {
+			t.Fatalf("CosineMin rep = %+v, want Passed=false", cosRep)
+		}
+		// Even when all gates pass, zero verified edges must keep ChainVerified=false!
+		passRep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 0.5, MaxAbsMax: 2.0})
+		if err != nil {
+			t.Fatalf("CompareTapDirs(pass no edges): %v", err)
+		}
+		if !passRep.Passed || passRep.ChainVerified || passRep.VerifiedEdgeCount != 0 {
+			t.Fatalf("zero-edge passing rep = %+v, want Passed=true ChainVerified=false VerifiedEdgeCount=0", passRep)
+		}
+	})
+
+	t.Run("tap_receipt_keeps_pos_and_layer_separate", func(t *testing.T) {
+		refDir := filepath.Join(t.TempDir(), "ref")
+		candDir := filepath.Join(t.TempDir(), "cand")
+		if err := os.MkdirAll(refDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(candDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeF32(t, refDir, "P31.L2.ffn_shexp.f32", []float64{1, 2})
+		writeF32(t, candDir, "P31.L2.ffn_shexp.f32", []float64{1, 3})
+
+		rep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{MaxAbsMax: 0.05})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.FirstBadPos != 31 || rep.FirstBadLayer != 2 || rep.FirstBadTap != "ffn_shexp" {
+			t.Fatalf("coords = (pos=%d layer=%d tap=%s), want (31, 2, ffn_shexp)", rep.FirstBadPos, rep.FirstBadLayer, rep.FirstBadTap)
+		}
+		rec, err := parity.BuildTapReceipt(rep, parity.ReceiptMeta{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.FirstDiffPos != 31 {
+			t.Fatalf("receipt FirstDiffPos = %d, want 31 (token pos, NOT layer 2)", rec.FirstDiffPos)
+		}
+		if !strings.Contains(rec.Detail, "first_bad_pos=31") || !strings.Contains(rec.Detail, "first_bad_layer=2") || !strings.Contains(rec.Detail, "first_bad_tap=ffn_shexp") {
+			t.Fatalf("receipt Detail = %q, want separate pos/layer/tap fields", rec.Detail)
+		}
+	})
+
+	t.Run("tap_map_ds4_native_names", func(t *testing.T) {
+		refDir := filepath.Join(t.TempDir(), "ref")
+		candDir := filepath.Join(t.TempDir(), "cand")
+		if err := os.MkdirAll(refDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(candDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeF32(t, refDir, "c_ffn_norm-0_pos31.bin", []float64{1, 2})
+		writeF32(t, candDir, "go-L00-ffn_norm-pos31.f32le", []float64{1, 2})
+		writeF32(t, refDir, "c_ffn_shexp-0_pos31.bin", []float64{1, 2})
+		writeF32(t, candDir, "go-L00-ffn_shexp-pos31.f32le", []float64{1, 3})
+
+		flatJSON := `{
+			"c_ffn_norm-0_pos31.bin":       {"position": 31, "layer": 0, "tap": "ffn_norm", "dtype": "f32"},
+			"go-L00-ffn_norm-pos31.f32le":  {"position": 31, "layer": 0, "tap": "ffn_norm", "dtype": "f32le"},
+			"c_ffn_shexp-0_pos31.bin":      {"position": 31, "layer": 0, "tap": "ffn_shexp", "dtype": "f32"},
+			"go-L00-ffn_shexp-pos31.f32le": {"position": 31, "layer": 0, "tap": "ffn_shexp", "dtype": "f32le"}
+		}`
+		tm, err := parity.ParseTapDirMap([]byte(flatJSON))
+		if err != nil {
+			t.Fatalf("ParseTapDirMap(flat): %v", err)
+		}
+		rep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{MaxAbsMax: 0.05, TapMap: tm})
+		if err != nil {
+			t.Fatalf("CompareTapDirs(TapMap): %v", err)
+		}
+		if rep.Passed || rep.RefCount != 2 || rep.CandCount != 2 || rep.MatchedCount != 2 ||
+			rep.FirstBadPos != 31 || rep.FirstBadLayer != 0 || rep.FirstBadTap != "ffn_shexp" {
+			t.Fatalf("TapMap rep = %+v", rep)
+		}
+
+		// Split ref/cand map JSON also works.
+		splitJSON := `{
+			"ref":  {"c_ffn_norm-0_pos31.bin":      {"position": 31, "layer": 0, "tap": "ffn_norm", "dtype": "f32"}},
+			"cand": {"go-L00-ffn_norm-pos31.f32le": {"position": 31, "layer": 0, "tap": "ffn_norm", "dtype": "f32"}}
+		}`
+		splitMap, err := parity.ParseTapDirMap([]byte(splitJSON))
+		if err != nil {
+			t.Fatalf("ParseTapDirMap(split): %v", err)
+		}
+		splitRep, err := parity.CompareTapDirs(refDir, candDir, parity.TapBisectOpts{RelTol: 0.001, TapMap: splitMap})
+		if err != nil {
+			t.Fatalf("CompareTapDirs(split): %v", err)
+		}
+		if !splitRep.Passed || splitRep.MatchedCount != 1 {
+			t.Fatalf("split TapMap rep = %+v", splitRep)
+		}
+
+		// Unknown JSON fields in tap map must fail closed.
+		if _, err := parity.ParseTapDirMap([]byte(`{"a.bin":{"position":0,"layer":0,"tap":"in","dtype":"f32","bogus":1}}`)); err == nil {
+			t.Fatal("ParseTapDirMap accepted unknown JSON field")
+		}
+	})
+}
+
+func TestTensorDistinguishesThresholdBreachFromArgmaxChange(t *testing.T) {
+	// Models GB10 decode_logits cases:
+	// Case A (bc2c): every row breaches max_abs=0.05, zero argmax changes.
+	refA := []float64{
+		5.0, 1.0, 0.0,
+		4.0, 1.0, 0.0,
+	}
+	candA := []float64{
+		5.2, 1.0, 0.0, // max_abs=0.2 > 0.05, argmax still 0
+		4.2, 1.0, 0.0, // max_abs=0.2 > 0.05, argmax still 0
+	}
+	opts := parity.DefaultTensorOpts()
+	opts.Logits = true
+	opts.MaxAbsMax = 0.05
+	repA, err := parity.CompareTensors(refA, candA, 2, 3, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repA.Passed || repA.Logits.TokenAgree != 2 || repA.FirstThresholdBreachRow != 0 || repA.FirstArgmaxChangeRow != -1 {
+		t.Fatalf("Case A rep = (passed=%v agree=%d breach=%d argmax=%d), want (false, 2, 0, -1)",
+			repA.Passed, repA.Logits.TokenAgree, repA.FirstThresholdBreachRow, repA.FirstArgmaxChangeRow)
+	}
+
+	// Case B (7280): row 0 breaches max_abs=0.05 with same argmax; row 1 flips argmax.
+	candB := []float64{
+		5.2, 1.0, 0.0, // row 0: breach 0.05, argmax still 0
+		0.5, 4.0, 0.0, // row 1: argmax changes 0 -> 1
+	}
+	repB, err := parity.CompareTensors(refA, candB, 2, 3, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repB.Passed || repB.FirstThresholdBreachRow != 0 || repB.FirstArgmaxChangeRow != 1 {
+		t.Fatalf("Case B rep = (passed=%v breach=%d argmax=%d), want (false, 0, 1)",
+			repB.Passed, repB.FirstThresholdBreachRow, repB.FirstArgmaxChangeRow)
 	}
 }
 
