@@ -899,12 +899,30 @@ var pureOp = map[string]bool{
 }
 
 // eval returns the value in writes to its first operand, or unknown.
+// floatType reports whether in has a floating-point type modifier.
+func floatType(in *ptxast.Instr) bool {
+	for _, m := range in.Mods {
+		if m == "bf16" || m == "bf16x2" || m == "tf32" || len(m) >= 3 && m[0] == 'f' && m[1] >= '0' && m[1] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *prog) eval(g *group, in *ptxast.Instr) *val {
 	arg := func(i int) *val {
 		if i >= len(in.Args) {
 			return unknownVal
 		}
 		return p.operand(g, in.Args[i])
+	}
+	switch in.Mnemonic {
+	case "mov", "cvta", "cvt", "ld", "selp":
+		// These copy bits, or check their types themselves.
+	default:
+		if floatType(in) {
+			return unknownVal
+		}
 	}
 	bits, signed := width(in)
 	lin := func(a, b *val, kb int64) *val {
@@ -1020,11 +1038,11 @@ func (p *prog) eval(g *group, in *ptxast.Instr) *val {
 			}
 		}
 	case "add":
-		if !in.HasMod("cc") && !in.HasMod("f32") && !in.HasMod("f64") {
+		if !in.HasMod("cc") {
 			return lin(arg(1), arg(2), 1)
 		}
 	case "sub":
-		if !in.HasMod("cc") && !in.HasMod("f32") && !in.HasMod("f64") {
+		if !in.HasMod("cc") {
 			return lin(arg(1), arg(2), -1)
 		}
 	case "neg":

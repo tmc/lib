@@ -222,6 +222,20 @@ $L_noinit:
 			src: strings.Replace(twoThreads("\tmov.u64 %rd2, buffer01;\n\tst.u32 [%rd2], 1;\n", "\tld.shared.u32 %r3, [buffer01];\n"),
 				"\t.shared .align 4 .b32 x;\n", "\t.shared .align 4 .b32 x;\n\t.shared .align 4 .b32 buffer01;\n", 1),
 			want: Racy, race: [2]string{"st.u32 [%rd2]", "ld.shared.u32 %r3, [buffer01]"}},
+		// neg.f32 flips the sign bit: its result is no integer
+		// negation.
+		{name: "neg_float",
+			src: twoThreads("\tst.shared.u32 [tile+8], 1;\n",
+				"\tmov.u32 %r3, -8;\n\tneg.f32 %r3, %r3;\n\tcvt.u64.u32 %rd2, %r3;\n\tmov.u64 %rd3, tile;\n\tadd.u64 %rd2, %rd2, %rd3;\n\tst.shared.u32 [%rd2], 2;\n"),
+			want: Unknown, unknown: "neg.f32(-8)"},
+		{name: "div_float",
+			src: twoThreads("\tst.shared.u32 [tile+8], 1;\n",
+				"\tmov.u32 %r3, 16;\n\tmov.u32 %r4, 2;\n\tdiv.rn.f32 %r3, %r3, %r4;\n\tcvt.u64.u32 %rd2, %r3;\n\tmov.u64 %rd3, tile;\n\tadd.u64 %rd2, %rd2, %rd3;\n\tst.shared.u32 [%rd2], 2;\n"),
+			want: Unknown, unknown: "div.rn.f32(+16, +2)"},
+		{name: "neg_integer",
+			src: twoThreads("\tst.shared.u32 [tile+8], 1;\n",
+				"\tmov.u32 %r3, -8;\n\tneg.s32 %r3, %r3;\n\tcvt.u64.u32 %rd2, %r3;\n\tmov.u64 %rd3, tile;\n\tadd.u64 %rd2, %rd2, %rd3;\n\tst.shared.u32 [%rd2], 2;\n"),
+			want: Racy, race: [2]string{"st.shared.u32 [tile+8]", "st.shared.u32 [%rd2], 2"}},
 		// An access at an unknown address may overlap any other.
 		{name: "unknown_address",
 			src:  twoThreads("\tst.shared.u32 [x], 1;\n", unknownStore),
