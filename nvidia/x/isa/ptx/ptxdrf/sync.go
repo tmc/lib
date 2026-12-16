@@ -234,9 +234,6 @@ func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
 			return p.abort(g.pc, "wait parity unknown")
 		}
 		dst, ok := in.Args[0].(*ptxast.Reg)
-		if s, isSym := in.Args[0].(*ptxast.Sym); isSym && p.regNames[s.Name] && s.Offset == 0 {
-			dst, ok = &ptxast.Reg{Name: s.Name}, true
-		}
 		if !ok {
 			return p.abort(g.pc, "%s result is not a register", op)
 		}
@@ -282,20 +279,39 @@ func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
 
 // retryLoop reports whether the wait at pc retries until predicate r is
 // true: the path on which r is false returns to pc without effects.
+//
+// The result may reach the branch through "selp x, 1, 0, r" and
+// "setp.eq x, 0" or "setp.ne x, 0", as in CUTLASS's waits.
 func (p *prog) retryLoop(pc int, r string) bool {
 	falsePC := -1
-	for q := pc + 1; q < len(p.ins) && q <= pc+3; q++ {
+	// same[v] says whether v holds r (true) or its negation (false).
+	same := map[string]bool{r: true}
+	for q := pc + 1; q < len(p.ins) && q <= pc+5; q++ {
 		in := p.ins[q]
 		if in.Mnemonic != "bra" {
-			if effect(in, p) != "" || writes(in, r) {
+			if effect(in, p) != "" {
 				return false
+			}
+			if x, pol, ok := p.carries(in, same); ok {
+				same[x] = pol
+				continue
+			}
+			for v := range same {
+				if writes(in, v) {
+					return false
+				}
 			}
 			continue
 		}
-		if in.Guard == nil || in.Guard.Pred != r {
+		if in.Guard == nil {
 			return false
 		}
-		if in.Guard.Neg {
+		pol, ok := same[in.Guard.Pred]
+		if !ok {
+			return false
+		}
+		if in.Guard.Neg == pol {
+			// Taken when r is false.
 			falsePC = p.target[q]
 		} else {
 			falsePC = q + 1
@@ -561,4 +577,39 @@ func fenceSem(in *ptxast.Instr) (acquire, release bool) {
 		return false, true
 	}
 	return true, true
+}
+
+// carries reports whether in copies a tracked predicate into a new
+// register x: "selp.b32 x, 1, 0, v", or "setp.eq x, w, 0" and
+// "setp.ne x, w, 0" of a selp result w. pol is whether x holds r.
+func (p *prog) carries(in *ptxast.Instr, same map[string]bool) (x string, pol, ok bool) {
+	reg := func(i int) string {
+		if i < len(in.Args) {
+			if r, ok := in.Args[i].(*ptxast.Reg); ok {
+				return r.Name
+			}
+		}
+		return ""
+	}
+	imm := func(i int, k int64) bool {
+		if i < len(in.Args) {
+			if m, ok := in.Args[i].(*ptxast.Imm); ok {
+				v, ok := m.Int()
+				return ok && v == k
+			}
+		}
+		return false
+	}
+	switch {
+	case in.Mnemonic == "selp" && in.Guard == nil && len(in.Args) == 4 && reg(0) != "" && imm(1, 1) && imm(2, 0):
+		if v, ok := same[reg(3)]; ok {
+			return reg(0), v, true
+		}
+	case in.Mnemonic == "setp" && in.Guard == nil && len(in.Args) == 3 && reg(0) != "" && imm(2, 0) &&
+		(in.HasMod("eq") || in.HasMod("ne")):
+		if v, ok := same[reg(1)]; ok {
+			return reg(0), v == in.HasMod("ne"), true
+		}
+	}
+	return "", false, false
 }

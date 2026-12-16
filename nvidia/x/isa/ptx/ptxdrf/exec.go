@@ -58,6 +58,16 @@ func newProg(m *ptxast.Module, f *ptxast.Func, opt Options) (*prog, error) {
 		}
 		return true
 	})
+	// Inline assembly names its block-scoped registers without a %
+	// prefix, which the parser reads as symbols.
+	ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
+		if in, ok := s.(*ptxast.Instr); ok {
+			for i, a := range in.Args {
+				in.Args[i] = p.regOperand(a)
+			}
+		}
+		return true
+	})
 	g := ptxpass.NewCFG(f)
 	at := make(map[*ptxast.Instr]int)
 	for _, b := range g.Blocks {
@@ -1501,4 +1511,22 @@ func (p *prog) defineWarp(g *group, in *ptxast.Instr, run, maybe []int) {
 			p.setPred(g, r.Name, &pval{bits: bits}, run, nil)
 		}
 	}
+}
+
+// regOperand returns a, with a symbol that names a declared register
+// replaced by that register.
+func (p *prog) regOperand(a ptxast.Operand) ptxast.Operand {
+	switch x := a.(type) {
+	case *ptxast.Sym:
+		if p.regNames[x.Name] && x.Offset == 0 && !p.shared[x.Name] {
+			return &ptxast.Reg{Name: x.Name}
+		}
+	case *ptxast.Addr:
+		if b := p.regOperand(x.Base); b != x.Base {
+			y := *x
+			y.Base = b
+			return &y
+		}
+	}
+	return a
 }

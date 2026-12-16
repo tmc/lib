@@ -256,6 +256,28 @@ func TestCheckOrdering(t *testing.T) {
 			new: "\t{\n\t.reg .pred P1;\n\tLAB_WAIT:\n\tmbarrier.try_wait.parity.shared::cta.b64 P1, [full], 0, 10000000;\n" +
 				"\t@P1 bra DONE;\n\tbra DONE;\n\tDONE:\n\t}\n",
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		// CUTLASS's selp form: the wait's result reaches the retry
+		// branch through selp and setp. Threads 32 to 63 all wait.
+		{name: "publish_selp_wait_warp", src: strings.Replace(orderingPublish,
+			"setp.ne.u32 %p4, %r1, 32;", "setp.lt.u32 %p4, %r1, 32;", 1),
+			old: "$L_wf:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n",
+			new: "$L_wf:\n\t{\n\t.reg .pred P1;\n\tmbarrier.try_wait.parity.shared::cta.b64 P1, [full], 0;\n" +
+				"\tselp.b32 %r5, 1, 0, P1;\n\t}\n\tsetp.eq.s32 %p5, %r5, 0;\n\t@%p5 bra $L_wf;\n",
+			want: Proved},
+		{name: "publish_selp_wait_warp_inverted", src: strings.Replace(orderingPublish,
+			"setp.ne.u32 %p4, %r1, 32;", "setp.lt.u32 %p4, %r1, 32;", 1),
+			old: "$L_wf:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n",
+			new: "$L_wf:\n\t{\n\t.reg .pred P1;\n\tmbarrier.try_wait.parity.shared::cta.b64 P1, [full], 0;\n" +
+				"\tselp.b32 %r5, 1, 0, P1;\n\t}\n\tsetp.ne.s32 %p5, %r5, 0;\n\t@!%p5 bra $L_wf;\n",
+			want: Proved},
+		// Branching forward on the wrong polarity is no retry loop: a
+		// one-shot test run by many threads stays unknown.
+		{name: "publish_selp_wait_warp_wrong_polarity", src: strings.Replace(orderingPublish,
+			"setp.ne.u32 %p4, %r1, 32;", "setp.lt.u32 %p4, %r1, 32;", 1),
+			old: "$L_wf:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n",
+			new: "$L_wf:\n\t{\n\t.reg .pred P1;\n\tmbarrier.try_wait.parity.shared::cta.b64 P1, [full], 0;\n" +
+				"\tselp.b32 %r5, 1, 0, P1;\n\t}\n\tsetp.ne.s32 %p5, %r5, 0;\n\t@%p5 bra $L_wf;\n",
+			want: Unknown, unknown: "more than one thread"},
 		{name: "publish_fence_no_barrier", src: strings.Replace(orderingPublish,
 			"\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n", "\tfence.sc.cta;\n", 1),
 			old: "\tmbarrier.arrive.shared::cta.b64 %rd0, [full];", new: "\tfence.sc.cta;",

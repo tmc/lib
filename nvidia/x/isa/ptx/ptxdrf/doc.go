@@ -75,7 +75,10 @@
 //     every execution. A wait for parity p returns once a phase of
 //     parity p has completed: if the last phase known to complete
 //     before the wait has parity p, the wait may return at once and
-//     adds no edge; otherwise it observes the next phase. A
+//     adds no edge; otherwise it observes the next phase. A wait's
+//     result may reach its retry branch through "selp x, 1, 0, p" and
+//     "setp.eq" or "setp.ne" of x against 0, and inline assembly may
+//     name its predicate without a % prefix. A
 //     test_wait or try_wait whose result is not a retry loop is a
 //     one-shot test, run by one thread: the path forks on its result,
 //     true observing the phase as a wait does, false observing nothing.
@@ -184,6 +187,13 @@
 //     TestCheckMbarrierObject/oneshot_*; litmus
 //     mbarrier_inval_after_oneshot_test_wait (proved),
 //     mbarrier_inval_after_oneshot_relaxed_test_wait (race).
+//   - Retry loops through selp and setp, and inline-assembly
+//     registers named without %. Equal. Fixed: such waits were
+//     unknown. TestCheckOrdering/publish_selp_wait_warp, *_inverted,
+//     *_wrong_polarity (unknown), publish_cutlass_wait; litmus
+//     try_wait_braced_selp_retry_loop. A one-shot test run by more
+//     than one thread, as in the fast path before a CUTLASS retry
+//     loop, is unknown.
 //   - fence.mbarrier_init and fences restricted to .shared::cluster
 //     order nothing in one CTA (9.7.15.4). Stricter, at worst.
 //   - Rule 3, relaxed updates and waits in a kernel with more than one

@@ -354,16 +354,17 @@ $T32:
 		file:   "queries/try-wait-braced-selp-setp-no-retry-loop-bulk-read-bad.litmus",
 		expect: "expect bad",
 		src:    litmusBracedWait("DONE"),
-		want:   Unknown,
-		gap:    "ptxdrf does not recognize a wait whose result passes through selp and setp, so it reports unknown",
+		want:   Proved,
+		gap: "disputed: the litmus follows the project rule that a query outside a retry loop orders nothing; " +
+			"the bulk read runs only when the acquire try_wait returned true, which PTX 9.7.15.16.19 makes an " +
+			"acquire pattern, so ptxdrf proves it",
 	},
 	{
 		name:   "try_wait_braced_selp_retry_loop",
 		file:   "queries/try-wait-braced-selp-setp-retry-loop-bulk-read-clean.litmus",
 		expect: "expect allowed, program clean",
 		src:    litmusBracedWait("L_WAIT"),
-		want:   Unknown,
-		gap:    "clean, but the same unrecognized wait makes it unknown rather than proved",
+		want:   Proved,
 	},
 }
 
