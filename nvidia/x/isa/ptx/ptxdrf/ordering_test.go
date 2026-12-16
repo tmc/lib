@@ -78,6 +78,41 @@ $L_done:
 }
 `
 
+// orderingRing (Lachesis litmus proxies/ring-reader-proxy-fence-arrive-
+// refill-not-read, one CTA): thread 32 reads the tile, fences the proxies
+// and arrives on empty; thread 0 waits on empty and refills the tile with
+// a bulk copy.
+const orderingRing = orderingHead + `
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_noinit;
+	mov.u32 %r0, 3;
+	st.shared.u32 [tile], %r0;
+	fence.proxy.async.shared::cta;
+	mbarrier.init.shared::cta.b64 [full], 1;
+	mbarrier.init.shared::cta.b64 [empty], 1;
+$L_noinit:
+	bar.sync 0;
+	@%p1 bra $L_reader;
+$L_we:
+	mbarrier.try_wait.parity.shared::cta.b64 %p2, [empty], 0;
+	@!%p2 bra $L_we;
+	mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+	cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [tile], [%rd5], 16, [full];
+$L_wf:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;
+	@!%p3 bra $L_wf;
+	bra.uni $L_done;
+$L_reader:
+	setp.ne.u32 %p4, %r1, 32;
+	@%p4 bra $L_done;
+	ld.shared.u32 %r2, [tile];
+	fence.proxy.async.shared::cta;
+	mbarrier.arrive.shared::cta.b64 %rd1, [empty];
+$L_done:
+	ret;
+}
+`
+
 func TestCheckOrdering(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -136,6 +171,22 @@ func TestCheckOrdering(t *testing.T) {
 		{name: "carry_no_wait", src: orderingCarry,
 			old: "mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;", new: "",
 			want: Racy, race: [2]string{"cp.async.bulk", "ld.shared.u32 %r3, [tile]"}},
+
+		// PTX 8.6: "A proxy fence is required to synchronize memory
+		// operations across different proxies", a generic read before an
+		// async-proxy write included. Lachesis records the unfenced ring
+		// overtaking the read on hardware (T520).
+		{name: "ring", src: orderingRing, want: Proved},
+		{name: "ring_reader_unfenced", src: orderingRing,
+			old: "\tfence.proxy.async.shared::cta;\n\tmbarrier.arrive.shared::cta.b64 %rd1", new: "\tmbarrier.arrive.shared::cta.b64 %rd1",
+			want: Racy, race: [2]string{"ld.shared.u32 %r2, [tile]", "cp.async.bulk"}},
+		{name: "ring_reader_fence_after_arrive", src: orderingRing,
+			old:  "\tfence.proxy.async.shared::cta;\n\tmbarrier.arrive.shared::cta.b64 %rd1, [empty];",
+			new:  "\tmbarrier.arrive.shared::cta.b64 %rd1, [empty];\n\tfence.proxy.async.shared::cta;",
+			want: Racy, race: [2]string{"ld.shared.u32 %r2, [tile]", "cp.async.bulk"}},
+		{name: "ring_no_empty_wait", src: orderingRing,
+			old: "mbarrier.try_wait.parity.shared::cta.b64 %p2, [empty], 0;", new: "",
+			want: Racy, race: [2]string{"ld.shared.u32 %r2, [tile]", "cp.async.bulk"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -207,10 +207,12 @@ func (o *order) fences() map[int][]int {
 }
 
 // fenceMissing checks the proxy rule for a happens-before ordered pair:
-// a generic-proxy write followed by an async-proxy access needs a proxy
-// fence by the writing thread, ordered before the access.
+// a generic-proxy access followed by a conflicting async-proxy access
+// needs a proxy fence by the generic access's thread, after the access
+// and ordered before the async access. An async write followed by a
+// generic access needs none: the observed completion orders it.
 func (o *order) fenceMissing(a, b *rec, fences map[int][]int) string {
-	if a.async || !b.async || !a.write {
+	if a.async || !b.async {
 		return ""
 	}
 	c := o.clockAt(b)
@@ -219,8 +221,12 @@ func (o *order) fenceMissing(a, b *rec, fences map[int][]int) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("no fence.proxy.async by %s after its write at line %d that happens before the async-proxy access at line %d (%s)",
-		o.who(a), o.ev[a.ev].line, o.ev[b.ev].line, o.who(b))
+	what := "read"
+	if a.write {
+		what = "write"
+	}
+	return fmt.Sprintf("no fence.proxy.async by %s after its %s at line %d that happens before the async-proxy access at line %d (%s)",
+		o.who(a), what, o.ev[a.ev].line, o.ev[b.ev].line, o.who(b))
 }
 
 func (o *order) who(r *rec) string {

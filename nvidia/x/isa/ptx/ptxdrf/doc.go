@@ -73,10 +73,13 @@
 //  5. cp.async.bulk from shared memory (bulk_group): the copy's reads
 //     happen before the issuing thread's cp.async.bulk.wait_group that
 //     completes its group.
-//  6. Proxies: a generic-proxy write followed by an async-proxy access
-//     needs a fence.proxy.async by the writing thread, after the write,
-//     that happens before the async access. A generic read before an
-//     async-proxy write needs only happens-before.
+//  6. Proxies: a generic-proxy access followed by a conflicting
+//     async-proxy access needs a fence.proxy.async by the thread of the
+//     generic access, after it, that happens before the async access.
+//     This covers a generic read before an async-proxy write, such as a
+//     consumer reading a ring stage before arriving on the barrier that
+//     lets the stage be refilled. An async-proxy write followed by a
+//     generic access needs only the observed completion.
 //
 // Further assumptions: arithmetic on the uniform unknowns in addresses
 // and branch conditions does not wrap (per-thread integers do wrap); accesses stay inside the shared variable

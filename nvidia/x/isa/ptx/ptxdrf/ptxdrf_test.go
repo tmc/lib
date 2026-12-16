@@ -64,7 +64,12 @@ func TestCheck(t *testing.T) {
 
 		// A two-stage ring of bulk copies and mbarriers.
 		{name: "ring", file: wellsync + "doublebuffer.ptx", want: Proved},
-		{name: "ring_unroll3", file: wellsync + "doublebuffer.ptx", unroll: 3, want: Proved},
+		// The consumer reads a stage and arrives on empty with no
+		// fence.proxy.async, so the refill two iterations later may
+		// overtake the read (PTX 8.6).
+		{name: "ring_unroll3", file: wellsync + "doublebuffer.ptx", unroll: 3, want: Racy, race: [2]int{60, 52}},
+		{name: "ring_fenced_unroll3", file: wellsync + "doublebuffer.ptx", unroll: 3,
+			edit: replace("\tmbarrier.arrive.shared::cta.b64 _, [%r8];", "\tfence.proxy.async.shared::cta; mbarrier.arrive.shared::cta.b64 _, [%r8];"), want: Proved},
 		{name: "ring_no_full_wait", file: wellsync + "doublebuffer.ptx", edit: blank("%p5"), want: Racy, race: [2]int{52, 60}},
 		// The empty wait orders reuse of a stage two iterations later,
 		// which the default unit does not reach.
