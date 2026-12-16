@@ -231,7 +231,8 @@ func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
 		for _, t := range run {
 			par[t] = pv.c[t] & 1
 		}
-		w.emit(g, event{kind: evWait, pc: g.pc, line: in.Line, members: run, key: key, parity: par})
+		w.emit(g, event{kind: evWait, pc: g.pc, line: in.Line, members: run, key: key, parity: par,
+			relaxed: in.HasMod("relaxed")})
 		p.setPred(g, dst.Name, p.constPred(true), run, nil)
 		return nil
 	case "inval":

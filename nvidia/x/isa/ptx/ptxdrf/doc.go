@@ -51,7 +51,10 @@
 //     wait that observes the completion of the phase the arrive belongs
 //     to (acquire). A .relaxed arrive, and a standalone expect_tx (which
 //     PTX allows only as .relaxed), count toward the phase but order no
-//     memory. A phase completes when its arrival count reaches the
+//     memory. A .relaxed wait blocks until it observes its phase but
+//     acquires nothing; PTX would make it an acquire pattern when an
+//     acquire fence follows it, but fences are not modeled, so such a
+//     kernel's unordered pairs are unknown. A phase completes when its arrival count reaches the
 //     count given to mbarrier.init and its pending transaction count is
 //     zero. Phases are assigned by counting updates in an order consistent
 //     with the happens-before graph; the checker then verifies that every

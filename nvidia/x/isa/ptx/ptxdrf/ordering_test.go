@@ -111,6 +111,20 @@ func TestCheckOrdering(t *testing.T) {
 			new:  "mbarrier.expect_tx.shared::cta.b64 [full], 16;\n\tmbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];",
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
 
+		// PTX 9.7.15.16.19: a wait is .acquire by default, and a .relaxed
+		// one "does not provide any memory ordering semantics". A relaxed
+		// wait followed by an acquire fence is an acquire pattern in PTX
+		// 8.8, but the checker does not model fences: unknown, not proved.
+		{name: "publish_acquire_wait", src: orderingPublish,
+			old: "mbarrier.try_wait.parity.shared::cta", new: "mbarrier.try_wait.parity.acquire.cta.shared::cta", want: Proved},
+		{name: "publish_relaxed_wait", src: orderingPublish,
+			old: "mbarrier.try_wait.parity.shared::cta", new: "mbarrier.try_wait.parity.relaxed.cta.shared::cta",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "publish_relaxed_wait_fence", src: strings.Replace(orderingPublish,
+			"mbarrier.try_wait.parity.shared::cta", "mbarrier.try_wait.parity.relaxed.cta.shared::cta", 1),
+			old: "\tld.shared.u32 %r2, [x];", new: "\tfence.acq_rel.cta;\n\tld.shared.u32 %r2, [x];",
+			want: Unknown},
+
 		// PTX 8.9.1.1: a bulk copy's complete-tx "does not transitively
 		// establish ordering with respect to prior instructions from the
 		// issuing thread"; it carries only the copy's own writes.

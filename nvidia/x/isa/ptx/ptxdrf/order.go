@@ -385,7 +385,7 @@ func (o *order) clockOf(i int) clock {
 		}
 		c = join(c, ic)
 	case evWait:
-		if t := o.target[i]; t >= 0 {
+		if t := o.target[i]; t >= 0 && !e.relaxed {
 			ob := o.obj[e.key]
 			for _, u := range ob.phases[t] {
 				if u.agent >= 0 {
