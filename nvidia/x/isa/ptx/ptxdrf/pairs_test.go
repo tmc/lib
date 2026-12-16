@@ -81,6 +81,32 @@ func TestCheckPairs(t *testing.T) {
 			want: Proved},
 		// membar is a fence.sc: it acquires what a relaxed wait
 		// observed (PTX 9.7.15.4).
+		// bar.red and mbarrier.arrive write their result register:
+		// its earlier value no longer holds.
+		{name: "barrier_reduction_result",
+			src: orderingHead + `
+	mov.u32 %r4, 0;
+	setp.ne.u32 %p1, %r1, 0;
+	bar.red.popc.u32 %r4, 0, %p1;
+	setp.ne.u32 %p5, %r4, 0;
+	@%p5 st.shared.u32 [x], %r1;
+	ret;
+}
+`, want: Unknown, unknown: "may overlap: 1*&x"},
+		{name: "arrive_state",
+			src: orderingHead + `
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_noinit;
+	mbarrier.init.shared::cta.b64 [full], 64;
+$L_noinit:
+	bar.sync 0;
+	mov.u64 %rd2, 0;
+	mbarrier.arrive.shared::cta.b64 %rd2, [full];
+	setp.ne.u64 %p5, %rd2, 0;
+	@%p5 st.shared.u32 [x], %r1;
+	ret;
+}
+`, want: Unknown, unknown: "may overlap: 1*&x"},
 		{name: "membar_acquire",
 			src: strings.Replace(oneshot, "test_wait.parity.shared::cta.b64 %p3, [full], 0;\n",
 				"test_wait.parity.relaxed.cta.shared::cta.b64 %p3, [full], 0;\n\t@%p3 membar.cta;\n", 1),

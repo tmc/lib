@@ -7,6 +7,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxpass"
 )
 
 // sync records a synchronization instruction as an event. It reports
@@ -56,6 +57,7 @@ func (p *prog) sync(w *world, g *group, in *ptxast.Instr, run, maybe []int) (boo
 		}
 		w.emit(g, event{kind: kind, pc: g.pc, line: in.Line, key: key, occ: g.occ[key], count: count})
 		g.occ[key]++
+		p.clobber(g, in, run) // bar.red's result
 		return true, nil
 	case "mbarrier":
 		if len(maybe) > 0 {
@@ -93,6 +95,18 @@ func (p *prog) sync(w *world, g *group, in *ptxast.Instr, run, maybe []int) (boo
 		return true, p.abort(g.pc, "%s is not modeled", in.Mnemonic)
 	}
 	return false, nil
+}
+
+// clobber sets the registers in writes to unknown values for the
+// threads in run.
+func (p *prog) clobber(g *group, in *ptxast.Instr, run []int) {
+	defs, _, _ := ptxpass.Access(in)
+	for _, r := range defs {
+		p.setReg(g, r, unknownVal, run, nil)
+		if _, ok := g.preds[r]; ok {
+			g.preds[r] = p.unknownPred()
+		}
+	}
 }
 
 func (p *prog) warpSync(w *world, g *group, in *ptxast.Instr, run []int) error {
@@ -236,6 +250,7 @@ func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
 			e.count = c
 		}
 		w.emit(g, e)
+		p.clobber(g, in, run) // the arrival's state
 		return nil
 	case "try_wait", "test_wait":
 		if !in.HasMod("parity") || len(in.Args) < 3 {
