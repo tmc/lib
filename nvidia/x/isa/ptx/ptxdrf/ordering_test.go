@@ -1,0 +1,164 @@
+package ptxdrf
+
+import (
+	"strings"
+	"testing"
+)
+
+// orderingHead declares a 64-thread CTA with two mbarriers, a 16-byte
+// tile and a word x. Thread 0 and thread 32 are in different warps.
+const orderingHead = `
+.version 8.6
+.target sm_90a
+.address_size 64
+.visible .entry k(
+	.param .u64 k_src
+)
+.reqntid 64, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<8>;
+	.shared .align 8 .b64 full;
+	.shared .align 8 .b64 empty;
+	.shared .align 16 .b8 tile[16];
+	.shared .align 4 .b32 x;
+	ld.param.u64 %rd5, [k_src];
+	mov.u32 %r1, %tid.x;
+`
+
+// orderingPublish: thread 0 stores x and arrives on full; thread 32
+// waits on full and loads x.
+const orderingPublish = orderingHead + `
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_noinit;
+	mbarrier.init.shared::cta.b64 [full], 1;
+$L_noinit:
+	bar.sync 0;
+	@%p1 bra $L_reader;
+	st.shared.u32 [x], 1;
+	mbarrier.arrive.shared::cta.b64 %rd0, [full];
+	bra.uni $L_done;
+$L_reader:
+	setp.ne.u32 %p4, %r1, 32;
+	@%p4 bra $L_done;
+$L_wf:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;
+	@!%p3 bra $L_wf;
+	ld.shared.u32 %r2, [x];
+$L_done:
+	ret;
+}
+`
+
+// orderingCarry: thread 0 stores x, arrives with expect_tx on full and
+// issues a bulk copy that completes on full; thread 32 waits on full and
+// loads x.
+const orderingCarry = orderingHead + `
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_noinit;
+	mbarrier.init.shared::cta.b64 [full], 1;
+$L_noinit:
+	bar.sync 0;
+	@%p1 bra $L_reader;
+	st.shared.u32 [x], 1;
+	mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+	cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [tile], [%rd5], 16, [full];
+	bra.uni $L_done;
+$L_reader:
+	setp.ne.u32 %p4, %r1, 32;
+	@%p4 bra $L_done;
+$L_wf:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;
+	@!%p3 bra $L_wf;
+	ld.shared.u32 %r2, [x];
+	ld.shared.u32 %r3, [tile];
+$L_done:
+	ret;
+}
+`
+
+func TestCheckOrdering(t *testing.T) {
+	tests := []struct {
+		name     string
+		src      string
+		old, new string // an edit to src, if old is set
+		want     Verdict
+		race     [2]string // substrings of the two racing lines, in either order
+	}{
+		{name: "publish", src: orderingPublish, want: Proved},
+		{name: "publish_no_wait", src: orderingPublish,
+			old: "mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;", new: "",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+
+		// PTX 8.9.1.1: a bulk copy's complete-tx "does not transitively
+		// establish ordering with respect to prior instructions from the
+		// issuing thread"; it carries only the copy's own writes.
+		{name: "carry", src: orderingCarry, want: Proved},
+		{name: "carry_store_after_arrive", src: orderingCarry,
+			old:  "\tst.shared.u32 [x], 1;\n\tmbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;",
+			new:  "\tmbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;\n\tst.shared.u32 [x], 1;",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "carry_no_wait", src: orderingCarry,
+			old: "mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;", new: "",
+			want: Racy, race: [2]string{"cp.async.bulk", "ld.shared.u32 %r3, [tile]"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := tt.src
+			if tt.old != "" {
+				src = strings.Replace(src, tt.old, tt.new, 1)
+				if src == tt.src {
+					t.Fatal("edit changed nothing")
+				}
+			}
+			checkOrdering(t, src, Options{Solver: solver(t)}, tt.want, tt.race)
+		})
+	}
+}
+
+func checkOrdering(t *testing.T, src string, opt Options, want Verdict, race [2]string) {
+	t.Helper()
+	rs, err := Check([]byte(src), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 1 {
+		t.Fatalf("got %d reports, want 1", len(rs))
+	}
+	r := rs[0]
+	if r.Verdict != want {
+		t.Fatalf("verdict %v, want %v; races %+v; unknown %v", r.Verdict, want, r.Races, r.Unknown)
+	}
+	if r.Pairs == 0 {
+		t.Errorf("checked 0 pairs")
+	}
+	if want != Racy {
+		return
+	}
+	l1, l2 := lineOf(t, src, race[0]), lineOf(t, src, race[1])
+	for _, x := range r.Races {
+		if x.First.Line == l1 && x.Second.Line == l2 || x.First.Line == l2 && x.Second.Line == l1 {
+			return
+		}
+	}
+	t.Errorf("no race between lines %d and %d in %+v", l1, l2, r.Races)
+}
+
+// lineOf returns the 1-based line of the only line of src containing s.
+func lineOf(t *testing.T, src, s string) int {
+	t.Helper()
+	n := 0
+	for i, l := range strings.Split(src, "\n") {
+		if strings.Contains(l, s) {
+			if n != 0 {
+				t.Fatalf("%q is on lines %d and %d", s, n, i+1)
+			}
+			n = i + 1
+		}
+	}
+	if n == 0 {
+		t.Fatalf("%q not found", s)
+	}
+	return n
+}

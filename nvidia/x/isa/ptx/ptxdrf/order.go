@@ -389,7 +389,10 @@ func (o *order) clockOf(i int) clock {
 			ob := o.obj[e.key]
 			for _, u := range ob.phases[t] {
 				if u.agent >= 0 {
-					c = join(c, o.agentClock(u.agent))
+					// A copy's complete-tx carries the copy's own
+					// writes, not what its issuer did before the
+					// issue (PTX 8.9.1.1).
+					c = o.with(c, []int{u.agent}, 1)
 				} else {
 					c = join(c, o.rel(u.ev))
 				}

@@ -61,7 +61,9 @@
 //     otherwise it observes the next phase.
 //  4. cp.async.bulk into shared memory: the issue happens before the
 //     copy's writes, which happen before its complete_tx on the named
-//     mbarrier. A tensor copy's extent is unknown; its transaction bytes
+//     mbarrier. A wait that observes the complete_tx is ordered after the
+//     copy's writes only, not after what the issuing thread did before
+//     the issue. A tensor copy's extent is unknown; its transaction bytes
 //     are assumed to match the expect_tx of the issuing thread.
 //  5. cp.async.bulk from shared memory (bulk_group): the copy's reads
 //     happen before the issuing thread's cp.async.bulk.wait_group that
