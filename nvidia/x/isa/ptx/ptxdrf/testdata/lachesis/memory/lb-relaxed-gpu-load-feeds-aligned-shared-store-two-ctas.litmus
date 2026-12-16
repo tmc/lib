@@ -1,0 +1,27 @@
+name Load buffering across two CTAs feeds a thread's relaxed load from its own later store, and the loaded value indexes an aligned st.shared.u32: (1, 1) appears and nothing faults
+records mlc-ai/tx-verify#9 (arm 1: (1,1) in 45-67 of 740,000 trials per run, 5 runs, B300, nvcc 13.3, sm_103a); PTX S:7506-7533 (load buffering without dependencies permitted), D-NTA
+status HW+ B (the report's arm 1)
+note Twin of memory/lb-relaxed-gpu-load-feeds-misaligned-shared-store-two-ctas: the same program with T0's shared store at s + 4*x (shl by 2), always aligned. Outcome: both loads read 1. PTX clean: x and y are accessed relaxed at gpu scope across CTAs (morally strong, S:7097-7108), the shared store is to T0's own CTA's array, aligned, and nothing reads it.
+expect allowed
+program clean
+grid 2
+decl .global .u8 x;
+decl .global .u8 y;
+local .shared .align 4 .b8 s[8];
+thread 0 0
+  ld.relaxed.gpu.global.u8 %r2, [x];
+  mov.u32 %r3, s;
+  shl.b32 %r7, %r2, 2;
+  add.u32 %r4, %r3, %r7;
+  mov.u32 %r5, 0;
+  st.shared.u32 [%r4], %r5;
+  mov.u32 %r6, 1;
+  st.relaxed.gpu.global.u8 [y], %r6;
+  exit;
+thread 1 0
+  ld.relaxed.gpu.global.u8 %r2, [y];
+  st.relaxed.gpu.global.u8 [x], %r2;
+  exit;
+reads 0 1
+reads 1 1
+values 0 1

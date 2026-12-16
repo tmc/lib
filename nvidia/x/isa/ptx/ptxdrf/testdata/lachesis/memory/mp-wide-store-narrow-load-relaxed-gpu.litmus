@@ -1,0 +1,22 @@
+name MP relaxed .gpu flag across CTAs, the payload a u64 store whose upper half is read by a u32 load: stale
+records T1480; PTX S:7345-7354, S:7360-7365, S:7574-7577, S:6819-6827, S:7116-7128
+status HW+ · B (racy by PTX)
+note T1480's global_xcta wide_first relaxed: stale in 1,249,606,092 of 1,636,761,600 reads (ptxas 12.9, ptxas 13.3 and the driver JIT together). It is the control of mp-wide-store-narrow-load-release-acquire-gpu.
+note Program bad (PTX): a relaxed flag forms no release or acquire pattern (S:7147-7197), so in every run the payload store and load conflict unordered, a mixed-size data race (S:7116-7119, S:7125).
+note Two CTAs on two SMs, payload and flag on their own 128-byte lines, the record's accesses and scopes. Left out: the reader's load of the old payload before the threads meet, which puts the old line in its L1, and the relaxed counter they meet on, which leaves that load racing with the store; the writer's random delay; the helper warps; the poll's bound of 65,536 reads. That first load is not needed for the outcome: with an acquire load of the flag, whose CCTL.IVALL drops the reader's copy, 4,835,568 of 1,636,761,600 were still stale.
+expect allowed
+program bad
+grid 2
+decl .global .align 128 .u64 x;
+decl .global .align 128 .u32 flag;
+thread 0 0
+  mov.u64 %rd0, 0x5566778811223344;
+  st.global.u64 [x], %rd0;
+  st.relaxed.gpu.global.u32 [flag], 1;
+thread 1 0
+  LP:
+  ld.relaxed.gpu.global.u32 %r0, [flag];
+  setp.eq.u32 %p0, %r0, 0;
+  @%p0 bra LP;
+  ld.global.u32 %r1, [x+4];
+reads 1 1 0

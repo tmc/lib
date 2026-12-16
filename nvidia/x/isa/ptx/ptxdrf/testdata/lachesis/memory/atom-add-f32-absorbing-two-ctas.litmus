@@ -1,0 +1,19 @@
+name Two concurrent atom.global.add.f32 of 1.0f onto 2^24 (0x4b800000) round to nearest even and both return 2^24
+records T1137 (arm atom-f32-lanes, <hw-outputs>/b4/T1137/test.cu:132-135, out-test.txt:14); hardware/index/atomicity.md:13; PTX S:27498, S:7431-7437; kernel K:cutlass-sm100-streamk:5910
+status HW+ · B H A (every atom.f32 return was 2^24 across up to 1.21M contending adds, T1137); PTX
+note Sequential fold of round-to-nearest-even adds: 2^24 + 1.0f rounds to 2^24 (ulp at 2^24 is 2.0, tie to even mantissa 0), so both atomics return 0x4b800000 and leave x = 0x4b800000.
+note Simplifications: two CTAs of one thread, one add each, stand for the record's 592 resident CTAs of 128 threads whose every lane repeats the add (up to 1,212,416 contending adds per element, every return 2^24, final bits 0x4b800000 in all 20 trials).
+note Program clean (PTX): two .relaxed.gpu.global.add.f32 RMWs on x, morally strong (S:7099-7108, S:7116-7119).
+expect allowed
+program clean
+grid 2
+decl .global .u32 x = 0x4b800000;
+thread 0 0
+  mov.b32 %f1, 0x3f800000;
+  atom.global.add.f32 %f0, [x], %f1;
+thread 1 0
+  mov.b32 %f1, 0x3f800000;
+  atom.global.add.f32 %f0, [x], %f1;
+reads 0 0x4b800000
+reads 1 0x4b800000
+final x = 0x4b800000

@@ -1,0 +1,67 @@
+name Concurrent opposite-direction DSMEM bulk copies can swap their two source buffers
+records T585 (test-c, H200 batch 17 corroboration); hardware/index/async-transfers.md:25
+status HW+ · B H (B300 test-c default build, 8 KiB SYM: 1,431 of 16,384 rounds swapped every word. H200 batch 17: 11,313 of 245,760 concurrent rounds)
+note T585 test-c.cu mode 0 (lines 28-41, 51-65, 69-81, 95-109 and 145-157): both CTAs publish their barrier at the startup aligned cluster round, stamp and arm their copy, then meet at the aligned issue round. Each copies its buffer to its peer's buffer and signals the peer barrier, waits on its own barrier with acquire .cta test_wait and fence.sc.cta, meets at the aligned readout round, and reads its buffer with ld.volatile.shared.u32. Each copy can overwrite the other's still-pending source (PTX S:20644-20647, S:7116-7119). One 16-byte chunk and one lane per CTA replace the full 8, 32 or 128 KiB buffers and multi-lane scan, with the same tag for each retained word. One round omits the skew, disjoint pressure traffic, per-CTA barriers, and teardown for the repeated trials. The outcome samples word 0 in each rank, which holds the other's original tag in the record's full-swap outcome.
+note Source branch, commit 807136c8b7fda39a0dff82a026f6de1c26a45dba.
+expect allowed
+program bad
+grid 2
+cluster 2
+decl .global .u32 out0;
+decl .global .u32 out1;
+local .shared .align 16 .u32 mem[4];
+local .shared .align 8 .b64 barrier;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [barrier], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive.aligned;
+  barrier.cluster.wait.aligned;
+  st.shared.u32 [mem], 0x13570000;
+  st.shared.u32 [mem+4], 0x13570001;
+  st.shared.u32 [mem+8], 0x13570002;
+  st.shared.u32 [mem+12], 0x13570003;
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [barrier], 16;
+  barrier.cluster.arrive.aligned;
+  barrier.cluster.wait.aligned;
+  mov.u32 %r0, mem;
+  mapa.shared::cluster.u32 %r1, %r0, 1;
+  mov.u32 %r2, barrier;
+  mapa.shared::cluster.u32 %r3, %r2, 1;
+  cp.async.bulk.shared::cluster.shared::cta.mbarrier::complete_tx::bytes [%r1], [mem], 16, [%r3];
+  LW0:
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p1, [barrier], 0;
+  @!%p1 bra LW0;
+  fence.sc.cta;
+  barrier.cluster.arrive.aligned;
+  barrier.cluster.wait.aligned;
+  ld.volatile.shared.u32 %r4, [mem];
+  st.global.u32 [out0], %r4;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [barrier], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive.aligned;
+  barrier.cluster.wait.aligned;
+  st.shared.u32 [mem], 0x24680000;
+  st.shared.u32 [mem+4], 0x24680001;
+  st.shared.u32 [mem+8], 0x24680002;
+  st.shared.u32 [mem+12], 0x24680003;
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [barrier], 16;
+  barrier.cluster.arrive.aligned;
+  barrier.cluster.wait.aligned;
+  mov.u32 %r0, mem;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  mov.u32 %r2, barrier;
+  mapa.shared::cluster.u32 %r3, %r2, 0;
+  cp.async.bulk.shared::cluster.shared::cta.mbarrier::complete_tx::bytes [%r1], [mem], 16, [%r3];
+  LW1:
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p1, [barrier], 0;
+  @!%p1 bra LW1;
+  fence.sc.cta;
+  barrier.cluster.arrive.aligned;
+  barrier.cluster.wait.aligned;
+  ld.volatile.shared.u32 %r4, [mem];
+  st.global.u32 [out1], %r4;
+final out0 = 0x24680000
+final out1 = 0x13570000

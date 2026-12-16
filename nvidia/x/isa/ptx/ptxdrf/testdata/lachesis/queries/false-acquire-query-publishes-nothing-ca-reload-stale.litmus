@@ -1,0 +1,54 @@
+name A false acquiring query publishes nothing: after a relaxed wait saw the producer's release arrive, an acquiring test_wait of the next parity answers false and the consumer's .ca reload of the producer's word is stale
+records T048 (mode 1, the discriminator; mode 0 the relaxed-only negative control, mode 2 the acquiring-wait positive control); hardware/ledger/orders.md:67 (ra6, F-mbarrier-8); <hw-outputs>/20261103b/T048/test.cu, out.txt
+status HW+ · B (mode 1: stale 320,000 of 320,000 checked, 0 unexpected true queries, 32 cross-SM pairs; mode 0 likewise 320,000 of 320,000; mode 2, an acquiring wait, 0 of 320,000)
+note T048 mode 1, two-CTA cluster (__cluster_dims__(2,1,1)), thread 0 of each CTA: rank 1 (consumer) primes its L1 with ld.global.ca of x, arrives .release.cluster on rank 0's READY, waits on its own FULL in a .relaxed.cluster test_wait loop, then makes one .acquire.cluster test_wait of FULL's other parity (false: that phase is not complete) and reloads x with ld.global.ca. Rank 0 (producer) waits .acquire.cluster on READY, stores x = 1 (weak st.global) and arrives .release.cluster on rank 1's FULL. Outcome: the acquiring query answers false (q = 0) and the reload reads the old 0 (v = 0), stored as 10 + v.
+note Simplifications: one epoch of the record's 10,000 (the ACK barrier and the epoch counter are dropped; x goes 0 to 1), the five-second deadlines and the checksum are dropped; the record's per-pair 128-byte line becomes one word.
+note Program bad (PTX): an mbarrier test_wait with .acquire forms the acquire pattern only when it returns True (S:29940-29941), and the relaxed wait forms none, so the producer's weak store of x and the consumer's weak reload are not related in causality order and are not morally strong: a data race (S:7116-7119).
+expect allowed
+program bad
+grid 2
+cluster 2
+decl .global .u32 x;
+decl .global .u32 q;
+decl .global .u32 v;
+local .shared .align 8 .b64 READY;
+local .shared .align 8 .b64 FULL;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [READY], 1;
+  mbarrier.init.shared::cta.b64 [FULL], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r1, FULL;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  LR:
+  mbarrier.test_wait.parity.acquire.cluster.shared::cta.b64 %p1, [READY], 0;
+  @!%p1 bra LR;
+  mov.u32 %r3, 1;
+  st.global.u32 [x], %r3;
+  mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%r2];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [READY], 1;
+  mbarrier.init.shared::cta.b64 [FULL], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r1, READY;
+  mapa.shared::cluster.u32 %r2, %r1, 0;
+  ld.global.ca.u32 %r4, [x];
+  mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%r2];
+  LF:
+  mbarrier.test_wait.parity.relaxed.cluster.shared::cta.b64 %p1, [FULL], 0;
+  @!%p1 bra LF;
+  mbarrier.test_wait.parity.acquire.cluster.shared::cta.b64 %p2, [FULL], 1;
+  selp.u32 %r5, 1, 0, %p2;
+  ld.global.ca.u32 %r6, [x];
+  add.u32 %r7, %r6, 10;
+  st.global.u32 [q], %r5;
+  st.global.u32 [v], %r7;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+final q = 0
+final v = 10

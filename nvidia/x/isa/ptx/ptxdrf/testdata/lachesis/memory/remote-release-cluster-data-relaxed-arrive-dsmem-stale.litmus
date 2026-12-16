@@ -1,0 +1,38 @@
+name Two-CTA cluster: st.release.cluster of the data itself into the peer's shared memory, then a relaxed remote arrive; the peer's relaxed wait, fence.acquire.cluster, ld.relaxed.cluster reads stale
+records T370; hardware/index/release-acquire.md:7; L999
+status HW+ · B only (411,690 and 381,963 of 14.8M unflooded; about 11.1M flooded)
+note The reader's acquire pattern on the barrier is T370 variant 0's two instructions: a strong read of it (the relaxed wait) followed by fence.acquire.cluster (S:7184-7186), not an acquiring wait. The release names the data word, not the barrier, and the writer's arrive is relaxed with no release fence before it, so no release pattern on the barrier meets that acquire pattern (S:7147-7170). T370 paces rounds with an ack barrier; here one round. The wait loop is shaped exiting at its first answer.
+note The owning CTA initializes the shared data word to 0 and publishes it with a default (release) cluster arrive, as the records' harnesses initialize their words; a read of a never-written word would be a read of nothing (D82).
+note Put back T370's closing cluster round after the round's accesses (b4/T370/test.cu:76, the same release/acquire round as its opening at :33, spelled as this file spells that opening); without it the owning CTA may exit before the peer's remote access completes, which PTX leaves to the program (S:1666–1669).
+expect allowed
+program clean
+note Program clean (PTX): the writer's st.release.cluster and the reader's ld.relaxed.cluster of data are strong, cluster-scoped and of one word in one cluster, so morally strong (S:7099-7108) and no race; the owner's zeroing is ordered before the remote store by the opening cluster round (S:7276); the barrier's operations are strong at .cluster or published by the init fence and that round; the closing round keeps both CTAs alive (S:1666-1669). No two conflicting accesses race (S:7116-7119).
+grid 2
+cluster 2
+local .shared .b64 bar;
+local .shared .u32 data;
+thread 0 0
+  st.shared.u32 [data], 0;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.relaxed.cluster.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  fence.acquire.cluster;
+  ld.relaxed.cluster.shared.u32 %r1, [data];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r4, data;
+  mapa.shared::cluster.u32 %r5, %r4, 0;
+  st.release.cluster.shared::cluster.u32 [%r5], 1;
+  mov.u32 %r6, bar;
+  mapa.shared::cluster.u32 %r7, %r6, 0;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r7];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 0

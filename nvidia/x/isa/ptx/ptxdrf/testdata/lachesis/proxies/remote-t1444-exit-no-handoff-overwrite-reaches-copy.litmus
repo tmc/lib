@@ -1,0 +1,33 @@
+name Reverse direction calibration: the actor's bulk store of its stage, then its generic overwrite with no wait or handoff: the copy carries the overwrite (PTX: source modified before the read completes, a race)
+records T1444 (cal_exit); hardware/index/proxies-remote.md:12
+status HW+ · B
+note Placement kept: two-CTA clusters, thread 0 of each CTA, one CTA per SM. The actor (rank 0) performs both accesses to its own 16-byte stage (the record's 192 KiB cut to 16 bytes); the peer (rank 1) waits on GO, optionally fences, and arrives on BACK.
+note With the handoff dropped the peer takes no part after the cluster barrier (no GO arrive comes; go and back are kept from the family's shape, unused). The record's 192 KiB overwrite runs tail first; one 16-byte overwrite here. Outcome shown: dst holds the overwrite (2), as cal_exit observed (HW+, T1444 README:36); the expectation stays bad by PTX's race (the source modified before the bulk read completes).
+expect bad
+grid 2
+cluster 2
+decl .global .align 16 .u32 dst[4];
+local .shared .align 8 .b64 go;
+local .shared .align 8 .b64 back;
+local .shared .align 16 .b8 stage[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [back], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r7, go;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  mov.u32 %r2, 1;
+  st.shared.v4.u32 [stage], {%r2, %r2, %r2, %r2};
+  fence.proxy.async.shared::cta;
+  cp.async.bulk.global.shared::cta.bulk_group [dst], [stage], 16;
+  cp.async.bulk.commit_group;
+  mov.u32 %r3, 2;
+  st.shared.v4.u32 [stage], {%r3, %r3, %r3, %r3};
+  cp.async.bulk.wait_group 0;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [go], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+final dst = 2

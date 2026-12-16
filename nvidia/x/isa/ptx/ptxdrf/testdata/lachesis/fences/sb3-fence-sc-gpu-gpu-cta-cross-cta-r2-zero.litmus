@@ -1,0 +1,28 @@
+name Three-thread cross-scope fence.sc store buffering (two fence.sc.gpu across CTAs and one same-CTA fence.sc.cta): T2 behind fence.sc.cta misses T0's earlier store
+records T1105 (row SC_CTA, r2_zero); hardware/index/fences.md:12; DSS3463
+status HW+ (r2_zero: 2,189-3,010 of 786,432 on B, 36,090 on H; all-zero 0 in every row including NONE, inc. for composed cycle) · B H
+note Placement kept: two-CTA cluster (grid 2, cluster 2, block 64), T0 in rank 0 warp 0 (tid 0), T1 in rank 1 warp 0 (tid 0) and T2 in rank 1 warp 1 (tid 32). Per-trial cluster-barrier rendezvous, clock spin and 65,536-cluster sweep dropped to one instance. T2's fence.sc.cta is not morally strong with T0's fence.sc.gpu on the other CTA (S:7099-7108, S:7261-7262), so PTX permits T2's load of x to read 0 while T0 reads y = 1 and T1 reads z = 1, as observed (r2_zero); all-zero (0, 0, 0) was 0 in NONE too because the same-SM leg (r1_zero) never opened.
+expect allowed
+program clean
+note Program clean (PTX): every memory access is .relaxed.gpu in one GPU, so every conflicting pair is morally strong (S:7097-7108) and none races (S:7116-7119).
+grid 2
+block 64
+cluster 2
+decl .global .u32 x;
+decl .global .u32 y;
+decl .global .u32 z;
+thread 0 0
+  st.relaxed.gpu.global.u32 [x], 1;
+  fence.sc.gpu;
+  ld.relaxed.gpu.global.u32 %r0, [y];
+thread 1 0
+  st.relaxed.gpu.global.u32 [y], 1;
+  fence.sc.gpu;
+  ld.relaxed.gpu.global.u32 %r0, [z];
+thread 1 32
+  st.relaxed.gpu.global.u32 [z], 1;
+  fence.sc.cta;
+  ld.relaxed.gpu.global.u32 %r0, [x];
+reads 0 1
+reads 1 1
+reads 2 0

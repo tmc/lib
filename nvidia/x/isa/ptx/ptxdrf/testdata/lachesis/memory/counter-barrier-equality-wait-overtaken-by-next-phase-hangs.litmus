@@ -1,0 +1,31 @@
+name Split CTAs' two-phase counter barrier waiting for the count to equal S: a peer that passed phase 1 adds its phase-2 increment before a slower CTA polls again, so the slower CTA never sees S and the group hangs
+records NVIDIA/cutlass#3763, NVIDIA/cutlass#3764 (the overtaken equality wait); S:27290-27300 (atom defaults .relaxed.gpu), S:27239 (atom.cas), S:27074-27076 (membar.gl)
+status HW+ B300 (the reports: with no injected delay 13 of 18 stress processes hung, every hang burst holding a CTA that waits for exactly S and read a count above S; with thread 0 of one split delayed before each phase-1 poll, 60 of 60 runs hung with the count at 2S - 1)
+note The fused split-KV reduction's inter-CTA wait as shipped (examples/77 MLA, epilogue_lse_reduction, the wait lambda called with S, then 2S, on one counter): every compute thread runs membar.gl, thread 0 adds 1 to the counter and spins with atomicCAS(lock, count, count) until it returns count exactly, then membar.gl and the compute warps' named barrier. Placement: two split CTAs (S = 2, grid 2), one compute warp each with one live lane (thread 0); bar.sync 1, 32 is the compute warps' barrier for that one warp. Simplifications: the exchange atomics and reads between the phases are dropped (memory/counter-barrier-arrive-before-other-warp-contribution-reads-stale keeps them), one compute warp instead of the kernel's several; CTA 0, the slower split, runs phase 1, and CTA 1, the faster, runs phase 1 and its phase-2 increment, the rest of phase 2 dropped (in the hanging run CTA 0 never reaches phase 2, and CTA 1's phase-2 wait only waits for CTA 0's add). With both CTAs running both phases the search found no execution in 300 s (a limit of the untrusted search with two threads' compare-and-swap spins that can both block; this file's form decides).
+note Bad (a machine broke it: the hang above). The run: CTA 0 adds (1), CTA 1 adds (2), CTA 1's compare-and-swap returns 2 and it goes on to phase 2 and adds (3); CTA 0's compare-and-swap now returns 3, and nothing can bring the counter back to 2, so CTA 0 never leaves phase 1 (in the kernel it never adds its phase-2 increment either, so CTA 1 then waits for 2S forever). PTX lets the two CTAs' threads interleave so (every CTA of the launch runs, S:1762-1766). Twin: memory/counter-barrier-equality-wait-overtaken-by-next-phase-hangs-twin-at-least-wait.
+note The values line lists the counter's values 1-3 for the search, which tries only a file's own values; 3, the count past S, is no literal of the program.
+expect bad
+grid 2
+block 32
+decl .global .u32 lock;
+thread 0 0
+  membar.gl;
+  atom.global.add.u32 %r1, [lock], 1;
+  L01:
+  atom.global.cas.b32 %r2, [lock], 2, 2;
+  setp.ne.u32 %p1, %r2, 2;
+  @%p1 bra L01;
+  membar.gl;
+  bar.sync 1, 32;
+thread 1 0
+  membar.gl;
+  atom.global.add.u32 %r1, [lock], 1;
+  L11:
+  atom.global.cas.b32 %r2, [lock], 2, 2;
+  setp.ne.u32 %p1, %r2, 2;
+  @%p1 bra L11;
+  membar.gl;
+  bar.sync 1, 32;
+  membar.gl;
+  atom.global.add.u32 %r3, [lock], 1;
+values 1 2 3

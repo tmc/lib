@@ -1,0 +1,18 @@
+name LB relaxed .gpu, constant stores, across CTAs: both loads read 1
+records hardware/index/dependencies.md:5 ([R6] T124 T157 T258; L1029 L1073); PTX S:7506-7531
+status HW+ · B A H
+note The exact form is T157's LB calibration (V_LB, test.cu:81: ld.relaxed.gpu then st.relaxed.gpu of 1, cross-SM pairs; the outcome (1,1) 164,828 of 8,880,000 on the B300, out.txt:5-7). One thread per CTA; the record's per-instance random delays, fresh 128-byte lines per instance and stress are dropped.
+expect allowed
+program clean
+note Program clean (PTX): every access is .relaxed.gpu and both CTAs are in one GPU, so each conflicting pair is morally strong (S:7097-7108) and none races (S:7116-7119).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  st.relaxed.gpu.global.u32 [y], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r0, [y];
+  st.relaxed.gpu.global.u32 [x], 1;
+reads 0 1
+reads 1 1

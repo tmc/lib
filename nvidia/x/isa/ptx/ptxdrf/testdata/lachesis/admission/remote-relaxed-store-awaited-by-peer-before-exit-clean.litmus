@@ -1,0 +1,26 @@
+name A two-CTA cluster: rank 1 stores st.relaxed.cluster into rank 0's shared word, and rank 0 polls that word until it reads the store's value before exiting: the store completes before its destination exits, so the program is clean
+records T734 (test-c.cu, mode 2 "wait_all"); hardware/index/admission-exit.md:8; PTX S:1666-1669; D478
+status HW+ · B (T734 test-c mode 2: the destination polls, with ld.volatile.shared.u32, one word of each 16-byte store it was sent until that word shows the last value sent, then exits; 32 clean launches at every delay 0, 256 and 2048, ptxas 13.3 and 12.9). Waiting for only some of them faulted (test-b mode 2, test-c mode 1). PTX: the peer must not exit "before completing the shared memory operation" (S:1667-1669), a rule about time. The destination exits after reading the store's value, so the store completed first (Model.lean Exec.InLifetime: BaseOrBefore, execution precedence).
+note From a collaborator digest1 (#571, item 7;, exit-unsound-lifetime-relaxed-before-no-sync.litmus), which expected bad because st.relaxed and ld.acquire do not synchronize (S:7181-7188). a check judged that expectation wrong: the lifetime rule asks for completion before the exit, not synchronization, and T734's waiting destination is clean. The expectation is now allowed with the program clean. The program is unchanged. Twin: remote-store-to-exited-peer-cta (bad). Simplification against T734: one 32-bit relaxed store polled with ld.acquire.cluster, where the record has weak v4 stores and volatile polls, 2 CTAs where it has 4, and no flood warps. EVT needs the acquire: with a .relaxed poll EVT judges the program bad [lifetime] (a relaxed wait orders nothing before an exit, Model.lean Enables), a completeness cost (a check scrutiny, probe p2).
+expect allowed
+program clean
+grid 2
+cluster 2
+decl .global .u32 started;
+local .shared .u32 s;
+thread 0 0
+  st.shared.u32 [s], 0;
+  st.release.cluster.global.u32 [started], 1;
+  L0:
+  ld.acquire.cluster.shared::cta.u32 %r0, [s];
+  setp.ne.u32 %p0, %r0, 1;
+  @%p0 bra L0;
+  exit;
+thread 1 0
+  L1:
+  ld.acquire.cluster.global.u32 %r1, [started];
+  setp.ne.u32 %p1, %r1, 1;
+  @%p1 bra L1;
+  mov.u32 %r2, s;
+  mapa.shared::cluster.u32 %r3, %r2, 0;
+  st.relaxed.cluster.shared::cluster.u32 [%r3], 1;

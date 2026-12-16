@@ -1,0 +1,19 @@
+name A two-CTA cluster runs one barrier.cluster round, then rank 0 stores into rank 1's shared memory while rank 1 exits without waiting: rank 1 has started, but may exit before the store completes, so the program is bad
+records T734; hardware/index/admission-exit.md:8
+status HW+ (fault) · B H: the launch faults. PTX: the executing CTA must make sure the peer CTA has not exited before completing the shared memory operation (S:1667-1669)
+note Twin of remote-store-to-exited-peer-cta with T734's start round kept (cr(): barrier.cluster.arrive.release, barrier.cluster.wait.acquire, test.cu:19, called at :42; written here as the default forms, which are release and acquire, S:26933-26937), so the fault can come only from rank 1's exit, not from rank 1 not having started. The wrong reading it separates: a store into another CTA's shared memory need not complete before that CTA exits.
+note The record's four-CTA clusters (one CTA per SM) have each lane of rank 0's warp store 16 128-bit words into rank 1's probe region with no drain before rank 1 exits; here a two-CTA cluster, one thread each and one 32-bit store. Not kept: the three flooding warps and the relaxed round before rank 1 exits.
+expect bad
+grid 2
+cluster 2
+local .shared .u32 s;
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r4, s;
+  mapa.shared::cluster.u32 %r5, %r4, 1;
+  mov.u32 %r1, 1;
+  st.shared::cluster.u32 [%r5], %r1;
+thread 1 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;

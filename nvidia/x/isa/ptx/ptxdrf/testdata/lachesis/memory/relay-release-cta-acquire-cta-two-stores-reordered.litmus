@@ -1,0 +1,33 @@
+name Relay across warps and SMs (T244 RELAY): warp 1 acquires warp 0's flag, stores x = 1 then g = 1 relaxed .gpu; peer CTA polls g = 1 and stores x = 2, yet x ends 1
+records T244 (RELAY); hardware/index/dependencies.md:24 (its only index line: late loads through relays, no window, T184, T244)
+status HW+ · B: (X = 0, final x = 1) in 169 of 10,643,502 instances in RELAY and 143 of 10,656,000 in GPU-RELEASE (Y and G reordered in coherence across SMs; the L952 late-load outcome X = 2, final x = 1 was 0 and uncalibrated)
+note Placement kept: warp 0 (p) and warp 1 (q) in CTA 0, observer (o) in CTA 1. T244's delays and memory-stress warps 2-7 are dropped; polls exit on seeing 1. PTX gives no order between q's two relaxed .gpu stores to x and g.
+expect allowed
+program clean
+note Program clean (PTX): f is accessed only within CTA 0 by .release.cta and .acquire.cta operations, and x and g are accessed by uniform-size .relaxed.gpu.global.u32 operations, morally strong across both CTAs (S:7093-7108, S:7118-7129).
+grid 2
+block 64
+decl .global .u32 x;
+decl .global .u32 f;
+decl .global .u32 g;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  st.release.cta.global.u32 [f], 1;
+thread 0 32
+  LF:
+  ld.acquire.cta.global.u32 %r1, [f];
+  setp.ne.u32 %p1, %r1, 1;
+  @%p1 bra LF;
+  st.relaxed.gpu.global.u32 [x], 1;
+  st.relaxed.gpu.global.u32 [g], 1;
+thread 1 0
+  LG:
+  ld.relaxed.gpu.global.u32 %r2, [g];
+  setp.ne.u32 %p2, %r2, 1;
+  @%p2 bra LG;
+  st.relaxed.gpu.global.u32 [x], 2;
+reads 0 0
+reads 1 1
+reads 2 1
+final x = 1
+values 0 1 2

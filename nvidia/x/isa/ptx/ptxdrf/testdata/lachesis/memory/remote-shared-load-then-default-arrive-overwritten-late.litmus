@@ -1,0 +1,37 @@
+name Two-CTA cluster: the reader loads the owner's shared word remotely (weak ld.shared::cluster), then signals by the default remote arrive (.release.cta) and the owner's default wait (.acquire.cta); the owner then overwrites the word (weak st.shared): the load returns the overwrite
+records T068b (CONF route 0); hardware/index/release-acquire.md:7; L875 L876
+status HW+ · B: lane 0's load late in 2,335,032 of 194,185,152 words (1.2%) with its 32 lanes' loads 32-way bank-conflicted (T068b CONF route 0), 0 conflict-free (FLAT). PTX: .cta-scoped release and acquire in different CTAs are not morally strong, so nothing orders the load before the overwrite, and the weak accesses race (S:7118-7120, S:7272-7280)
+note The owner (rank 0) stores 0 to its word and initializes its barrier (fenced by fence.mbarrier_init.release.cluster) before a cluster barrier, standing for the record's per-iteration publication by a .release.cluster arrive. The record's 32 reader lanes load 32 rows each, lane 0 signalling, and the owner's 32 lanes overwrite; here one thread each, one word, one round. The wait is shaped exiting at its first true answer.
+note Put back T068b's closing cluster round after the round's accesses (20261104/T068b/test.cu:234–235, cluster_sync at :52, the same round as its opening at :107; the second round at :239 only follows the record's statistics); without it the owning CTA may exit before the peer's remote access completes, which PTX leaves to the program (S:1666–1669).
+expect allowed
+program bad
+note Program bad (PTX): the default arrive and wait are .release.cta and .acquire.cta (S:29489-29499, S:29944-29951); an arrive and a wait at .cta scope in different CTAs are not morally strong (S:7099-7104), so the release pattern does not synchronize with the acquire pattern (S:7278-7280), and nothing else orders the reader's weak remote load before the owner's weak overwrite: they conflict and race (S:7116-7119).
+grid 2
+cluster 2
+local .shared .b64 bar;
+local .shared .u32 buf;
+thread 0 0
+  st.shared.u32 [buf], 0;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  mov.u32 %r1, 1;
+  st.shared.u32 [buf], %r1;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+thread 1 0
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  mov.u32 %r4, buf;
+  mapa.shared::cluster.u32 %r5, %r4, 0;
+  ld.shared::cluster.u32 %r1, [%r5];
+  mov.u32 %r6, bar;
+  mapa.shared::cluster.u32 %r7, %r6, 0;
+  mbarrier.arrive.shared::cluster.b64 _, [%r7];
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+reads 1 1

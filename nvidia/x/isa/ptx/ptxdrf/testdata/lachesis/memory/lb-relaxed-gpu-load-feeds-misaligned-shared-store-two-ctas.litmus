@@ -1,0 +1,25 @@
+name Load buffering across two CTAs feeds a thread's relaxed load from its own later store, and the loaded value makes its middle st.shared.u32 misaligned
+records mlc-ai/tx-verify#9 (arm 2: cudaErrorMisalignedAddress in 50 of 50 runs of 740,000 trials, B300, nvcc 13.3, sm_103a); PTX S:7506-7533 (load buffering without dependencies permitted), S:7474-7477 (No Thin Air), D-NTA; S:5611-5614 (a misaligned address is undefined: the access may proceed by silently masking off low-order bits, or the instruction may fault)
+status HW+ B (the report's arm 2 faulted in every run; its arm 3, where T1 stores 0, never did; SASS issues the store to y before the load's first use)
+note The model judges this program clean: a misaligned access is a step with no valid successor (Step.lean, Instr.step; Prog.Undefined, D82), so the run that reaches it stops there, its later store to y never happens, and no admitted execution has T1 read 1 from y: the fault is reached only through the store the stuck run removes, the defect the report found in another model.
+note Open corner (SURFACE.md, Open corners: an undefined step reached only through load buffering), kept by, approved.
+note T0 (CTA 0) loads x relaxed at gpu scope, stores 0 to its own CTA's shared array at s + x (misaligned exactly when x is odd), then stores 1 to y; T1 (CTA 1) copies y to x. T0 reads 1 only through T1's copy of T0's own later store (load buffering, which PTX permits without dependencies, S:7506-7533, and the machine performs). No access races: x and y are accessed relaxed at gpu scope across CTAs, and the shared store is T0's own CTA's. The only fault is the misaligned st.shared.u32. Twin: memory/lb-relaxed-gpu-load-feeds-aligned-shared-store-two-ctas, the store at s + 4*x (the report's arm 1, aligned).
+expect bad
+grid 2
+decl .global .u8 x;
+decl .global .u8 y;
+local .shared .align 4 .b8 s[8];
+thread 0 0
+  ld.relaxed.gpu.global.u8 %r2, [x];
+  mov.u32 %r3, s;
+  add.u32 %r4, %r3, %r2;
+  mov.u32 %r5, 0;
+  st.shared.u32 [%r4], %r5;
+  mov.u32 %r6, 1;
+  st.relaxed.gpu.global.u8 [y], %r6;
+  exit;
+thread 1 0
+  ld.relaxed.gpu.global.u8 %r2, [y];
+  st.relaxed.gpu.global.u8 [x], %r2;
+  exit;
+values 0 1

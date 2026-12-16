@@ -1,0 +1,39 @@
+name fence.mbarrier_init.release.cluster after mbarrier.inval and init does not publish the thread's earlier DSMEM store through a relaxed barrier.cluster round: the peer reads it stale
+records T383 (variant 4, the question; T306's harness); hardware/ledger/orders.md:52 (fs13 refuted, F-fences-4); <hw-outputs>/b4/T383/test.cu, out.txt
+status HW+ · B (variant 4: stale 6,550,206 of 7,400,000 (flood 1; flood 0: 0 of 7.4M, its calibration also 0); calibration variant 3 (relaxed arrive, no fence) 6,923,322)
+note T383 variant 4, two-CTA cluster: rank 1 warp 0 lane 0 stores 1 into rank 0's shared word data (mapa, st.shared::cluster.u32) as its last store before the round, then runs mbarrier.inval, mbarrier.init (count 1) and fence.mbarrier_init.release.cluster on a barrier in its own shared memory; both CTAs then execute barrier.cluster.arrive.relaxed.aligned and barrier.cluster.wait.aligned; rank 0 warp 0 lane 0 reads its own data with ld.shared.u32. Outcome: rank 0 reads the old 0.
+note Simplifications: one lane per CTA (the record's every thread of both CTAs runs the aligned cluster barrier), one iteration for the record's per-iteration values (x goes 0 to 1), and the flood (rank 1's warps 1-3 storing to distinct lines, warp 0 lane 0's burst before the message), under which all stale reads came, is dropped; an opening default cluster barrier stands for the record's setup, after rank 0 zeroes data (shared memory starts undefined).
+note PTX: fence.mbarrier_init.release.cluster orders only the thread's prior mbarrier.init operations (S:27046-27050) and the relaxed cluster arrive releases nothing, so the store and the read are not related in causality order and are not morally strong (weak): a data race (S:7116-7119), program bad.
+note Put back T383's closing cluster round after the read (b4/T383/test.cu:79, ARRIVE_RELEASE and WAIT_ACQUIRE at :17–18, the same default round as its opening at :35, spelled as this file spells that opening); without it the owning CTA may exit before the peer's remote access completes, which PTX leaves to the program (S:1666–1669).
+expect allowed
+program bad
+grid 2
+cluster 2
+local .shared .align 4 .u32 data;
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mov.u32 %r5, 0;
+  st.shared.u32 [data], %r5;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  barrier.cluster.arrive.relaxed.aligned;
+  barrier.cluster.wait.aligned;
+  ld.shared.u32 %r0, [data];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r2, data;
+  mapa.shared::cluster.u32 %r3, %r2, 0;
+  mov.u32 %r1, 1;
+  st.shared::cluster.u32 [%r3], %r1;
+  mbarrier.inval.shared::cta.b64 [bar];
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive.relaxed.aligned;
+  barrier.cluster.wait.aligned;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 0

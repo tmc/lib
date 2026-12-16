@@ -1,0 +1,17 @@
+name An arrive token's bits 43-62 on a fresh count-1 barrier are 0xfffff on the B300 (T1404, T1417), so a plain store guarded by (token >> 43) + 1 == 0x100000 runs and races with another CTA's load; the program names the field's position but not its value
+records T1404 T1417; hardware/index/mbarrier.md:15; PTX S:29482-29483, S:7116-7119
+status HW+ · B (high word 0x7ffff800: T1404, 6,144 of 6,144 trials; T1417, 3,072 of 3,072 in a rerun)
+note Companion to mbarrier/arrive-token-pending-field-guards-racing-store, with the field's value computed rather than named. From scrutiny 2 (probe tok-shr43-add-bad): Tools/Search.lean's choices proposes the B300's two's-complement pending field (2^20 - pending) * 2^43 (T1404, T1417) on mbarrier.arrive, so the checker finds the race (bad [race]).
+expect bad
+grid 2
+decl .global .u32 x;
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.shared::cta.b64 %rd1, [bar];
+  shr.u64 %rd2, %rd1, 43;
+  add.u64 %rd3, %rd2, 1;
+  setp.eq.u64 %p1, %rd3, 0x100000;
+  @%p1 st.global.u32 [x], 1;
+thread 1 0
+  ld.global.u32 %r1, [x];

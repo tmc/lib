@@ -1,0 +1,37 @@
+name Two-CTA cluster: weak st.shared::cluster into the peer, then a remote mbarrier.arrive.release.cta; the peer's acquire.cta wait then weak ld.shared reads stale
+records T114 (T114b); hardware/index/release-acquire.md:7; L875 L876
+status HW+ · B H (151,920 and 155,942 of 29.6M)
+note Rank 0 initializes its count-one barrier and publishes it with fence.mbarrier_init.release.cluster and a cluster barrier, as kernels do; T021's one-word harness repeats the handoff, here one round. The wait loop is shaped exiting at its first answer.
+note The owning CTA initializes the shared data word to 0 and publishes it with a default (release) cluster arrive, as the records' harnesses initialize their words; a read of a never-written word would be a read of nothing (D82).
+note Put back T114b's closing cluster round after the round's accesses (20261103b/T114/test-b.cu:66, the same release/acquire round as its opening at :32, spelled as this file spells that opening); without it the owning CTA may exit before the peer's remote access completes, which PTX leaves to the program (S:1666–1669). The record's ack barrier (rank 1's init at test-b.cu:27, the reader's ack arrive after each load at :60, the writer's wait at :43), which paces later rounds, is not kept in this one round.
+expect allowed
+program bad
+note Program bad (PTX): an arrive and a wait at .cta scope in different CTAs are not morally strong (S:7099-7104), so the release pattern does not synchronize with the acquire pattern (S:7278-7280), and nothing else orders rank 1's weak remote store before rank 0's weak load: they conflict and race (S:7116-7119).
+grid 2
+cluster 2
+local .shared .b64 bar;
+local .shared .u32 data;
+thread 0 0
+  st.shared.u32 [data], 0;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r1, [data];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r4, data;
+  mapa.shared::cluster.u32 %r5, %r4, 0;
+  st.shared::cluster.u32 [%r5], 1;
+  mov.u32 %r6, bar;
+  mapa.shared::cluster.u32 %r7, %r6, 0;
+  mbarrier.arrive.release.cta.shared::cluster.b64 _, [%r7];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 0

@@ -1,0 +1,55 @@
+name Two-CTA cluster: a writer's remote store, a .cta mbarrier handoff, then a relaxed remote arrive; the peer's acquire.cluster wait reads the store stale
+records T915 T083b; hardware/index/fences.md:9; T112c T149 T208, hardware/index/release-acquire.md:9; L887 L1039
+status HW+ · B (T149 V6, the relaxed cluster notify: unlanded words 59,053,739 in 4,439,631 of 4,440,000 probe rounds)
+note The record's writer and relay are lane 0 of warps 0 and 1 of rank 0 (T149 test.cu:120, 159); here lanes 0 and 1 of one warp. Payload in rank 1's shared memory (T915 also ran global payloads), one word here. Each wait loop is shaped exiting at its first answer.
+note One probe round of T149 V6 (test.cu:120-168, 194-223): the reader's per-round READY arrive (release.cluster, which the writer waits on before storing) is the start cluster barrier here; the writer's OVR wait and DONE arrive and the reader's OVR arrive, which only free the slot for the next round, are dropped; what stays observable is the first round's read of the payload after the reader's acquire.cluster wait.
+note The owning CTA initializes the shared data word to 0 and publishes it with a default (release) cluster arrive, as the records' harnesses initialize their words; a read of a never-written word would be a read of nothing (D82).
+note Put back T149's closing cluster round, run by every thread after its last access (b4/T149/test.cu:250–251, cluster_sync at :55–57, the same release/acquire round as its opening at :118, spelled as this file spells that opening); without it the owning CTA may exit before the peer's remote access completes, which PTX leaves to the program (S:1666–1669). The OVR/DONE exchange stays dropped, as the note above says. Both polls are the record's test_wait.parity loops (test.cu:78–82, called at :131, :168, :209).
+expect allowed
+program bad
+note Program bad (PTX): the relay's arrive on rank 1's barrier is relaxed with no release fence before it, so no release pattern meets the reader's acquire.cluster wait (S:7278-7280), and nothing else orders the writer's weak remote store before the reader's weak load: they conflict and race (S:7116-7119).
+grid 2
+block 2
+cluster 2
+local .shared .b64 bar;
+local .shared .u32 data;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r4, data;
+  mapa.shared::cluster.u32 %r5, %r4, 1;
+  st.shared::cluster.u32 [%r5], 1;
+  mbarrier.arrive.release.cta.shared::cta.b64 %rd0, [bar];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 0 1
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LA:
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LA;
+  mov.u32 %r6, bar;
+  mapa.shared::cluster.u32 %r7, %r6, 1;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r7];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  st.shared.u32 [data], 0;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LB:
+  mbarrier.test_wait.parity.acquire.cluster.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LB;
+  ld.shared.u32 %r1, [data];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 1
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 2 0

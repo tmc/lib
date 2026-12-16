@@ -1,0 +1,57 @@
+name As proxies/clc-relay-release-cluster-peer-cta-remote-read-old-slot, but the observer relays once the request is issued, not after its wait: the other CTA's remote read races with the response and reads the old marker
+records T1541 (x_nowait; its question row x_flag: proxies/clc-relay-release-cluster-peer-cta-remote-read-old-slot)
+status HW+ · B (ptxas 12.9, 13.3, JIT; run 5): the marker read in 3.10-20.58% of about 3.6-3.8 million trials per build (run 4: 3.11-5.25%)
+note T1541 probe2<X_NOWAIT>: as its question row, but the observer polls the issuer's ISSUED word (st.volatile after the request; ld.volatile loop) instead of waiting on the response. Outcome: the remote read returns the whole marker.
+note Simplified: one lane per warp; the cluster barrier rounds by single lanes, non-aligned (the record's .aligned forms by whole warps); rank 1's thread 64 clears its own flag (thread 0 in the record); the remote read's store-back, the reference read, the clocks and counters are dropped; every listed thread ends at the cluster barrier, so no CTA exits while a remote read or the response is pending.
+note Expectation bad: nothing orders the response's async-proxy write before the other CTA's generic remote read, PTX tracking its completion by the mbarrier alone (S:30359-30360): a data race (S:7116-7119), and the machine read the marker.
+expect bad
+grid 4
+cluster 2
+block 96
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 mbar;
+local .shared .align 4 .b32 flag;
+local .shared .align 4 .b32 issued;
+thread 0 0
+  mov.b64 %rd0, 7;
+  st.shared.v2.b64 [resp], {%rd0, %rd0};
+  st.shared.u32 [issued], 0;
+  mbarrier.init.shared::cta.b64 [mbar], 1;
+  fence.mbarrier_init.release.cluster;
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [mbar], 16;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp], [mbar];
+  st.volatile.shared.u32 [issued], 1;
+  LI:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [mbar], 0, 10000000;
+  @!%p1 bra LI;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 0 32
+  mov.u32 %r5, flag;
+  mapa.shared::cluster.u32 %r6, %r5, 1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  LP:
+  ld.volatile.shared.u32 %r2, [issued];
+  setp.eq.u32 %p2, %r2, 0;
+  @%p2 bra LP;
+  st.release.cluster.shared::cluster.u32 [%r6], 1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 64
+  mov.u32 %r5, resp;
+  mapa.shared::cluster.u32 %r6, %r5, 0;
+  st.shared.u32 [flag], 0;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  LF:
+  ld.acquire.cluster.shared::cta.u32 %r3, [flag];
+  setp.eq.u32 %p3, %r3, 0;
+  @%p3 bra LF;
+  ld.shared::cluster.v2.b64 {%rd1, %rd2}, [%r6];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+reads 2 1 0x00000000000000070000000000000007

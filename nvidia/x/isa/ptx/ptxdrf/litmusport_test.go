@@ -317,3 +317,110 @@ func TestLachesisPort(t *testing.T) {
 	}
 	t.Logf("%v", counts)
 }
+
+// semSignal matches a global store or atomic that may signal another
+// CTA.
+var semSignal = regexp.MustCompile(`^(@\S+ )?(st\.(release|relaxed|volatile)|atom|red)\S*global`)
+
+// ctaPTX returns the threads of one CTA of a two-CTA test as a
+// one-CTA kernel, and whether they store or update global memory with
+// an instruction that may signal the other CTA.
+func ctaPTX(l *litmus, cta int) (src string, signals bool, err error) {
+	m := *l
+	m.multi = false
+	m.threads = nil
+	for _, t := range l.threads {
+		if t.cta != cta {
+			continue
+		}
+		t.cta = 0
+		m.threads = append(m.threads, t)
+		for _, in := range t.body {
+			if semSignal.MatchString(in) {
+				signals = true
+			}
+		}
+	}
+	m.block = 0
+	src, err = m.ptx()
+	return src, signals, err
+}
+
+// TestLachesisHandoff checks the two-CTA Lachesis tests with status
+// HW+ (seen on hardware) against CheckTileHandoff. Each CTA is one
+// side: the one that signals is the producer. handoff.tsv records the
+// verdict and finding kinds. A clean program reported as a race, a bad
+// program not reported as one, and a bad program whose findings are
+// only semaphore-mismatch or no-tile-access must give a reason.
+func TestLachesisHandoff(t *testing.T) {
+	b, err := os.ReadFile("testdata/lachesis/handoff.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, line := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) != 4 {
+			t.Fatalf("handoff.tsv line %q", line)
+		}
+		file, want, wantKinds, why := f[0], f[1], f[2], f[3]
+		t.Run(strings.TrimSuffix(file, ".litmus"), func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join("testdata/lachesis", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(src), "\nstatus HW+") {
+				t.Fatal("status is not HW+")
+			}
+			l, err := parseLitmus(string(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			bad, ok := l.bad()
+			if !ok {
+				t.Fatal("the test labels no program")
+			}
+			s0, sig0, err := ctaPTX(l, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s1, sig1, err := ctaPTX(l, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prod, cons := s0, s1
+			if sig1 && !sig0 {
+				prod, cons = s1, s0
+			}
+			r, err := CheckTileHandoff([]byte(prod), []byte(cons), HandoffOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kinds []string
+			shapeOnly := true
+			for _, f := range r.Findings {
+				kinds = append(kinds, string(f.Kind))
+				if f.Kind != FindingSemaphoreMismatch && f.Kind != FindingNoTileAccess {
+					shapeOnly = false
+				}
+			}
+			label := map[bool]string{true: "bad", false: "clean"}[bad]
+			counts[label+" "+r.Verdict.String()]++
+			if r.Verdict.String() != want || strings.Join(kinds, ",") != wantKinds {
+				t.Errorf("verdict %v, kinds %v; want %s, %s; findings %+v", r.Verdict, kinds, want, wantKinds, r.Findings)
+			}
+			switch {
+			case !bad && r.Verdict == Racy && why == "":
+				t.Errorf("clean program reported as a race with no reason: %+v", r.Findings)
+			case bad && r.Verdict != Racy && why == "":
+				t.Errorf("bad program recorded as %v with no reason", r.Verdict)
+			case bad && r.Verdict == Racy && shapeOnly && why == "":
+				t.Errorf("bad program's findings %v do not name its bug, and no reason is given", kinds)
+			}
+		})
+	}
+	t.Logf("%v", counts)
+}

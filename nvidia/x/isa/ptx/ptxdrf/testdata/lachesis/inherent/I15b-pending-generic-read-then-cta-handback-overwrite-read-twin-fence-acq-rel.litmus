@@ -1,0 +1,43 @@
+name a check I15b (execution precedence of a completed step vs visibility): a generic ld.shared, then the same default remote arrive; the peer's DSMEM overwrite after its wait can reach the load; twin with fence.acq_rel.cluster in place of fence.mbarrier_init.release.cluster
+records ledger RS-a-10 (a bare remote arrive drains the signaller's earlier accesses: refuted), px2 (after a .cta or relaxed remote arrive, toward a generic overwrite: refuted (not PTX's)); proxies/remote-generic-overwrite-release-cta-arrive-unfenced.litmus (HW+); T465 T672 T691; T1466 (T691 test-b.cu arm C (.release.cta arrive, no fence), reps 0-3 (columns: rep arm stale other reads timeouts clusters_sharing_an_SM))
+status HW+ · B: 0 C 47360000 0 47360000 0 0 ;; 1 C 47356642 0 47360000 0 0 ;; 2 C 47360000 0 47360000 0 0 ;; 3 C 47354665 0 47360000 0 0 (T1466: T691 test-b.cu arm C (.release.cta arrive, no fence), reps 0-3 (columns: rep arm stale other reads timeouts clusters_sharing_an_SM), rerun with the edit, ptxas 13.3, sm_103a); calibration T691 test-b.cu arm R (relaxed.cluster arrive, no fence: calibration), reps 0-3: 0 R 4448 0 47360000 0 0 ;; 1 R 2368 0 47360000 0 0 ;; 2 R 32169 0 47360000 0 0 ;; 3 R 49158 0 47360000 0 0
+note Original status (I15b-pending-generic-read-then-cta-handback-overwrite-read.litmus): HW+ B H; PTX: racy
+note Census I15. Pair: the reader's access (a bulk read whose completion its thread observed in I15a, a pending generic load in I15b); the handback (a default .release.cta remote arrive, the peer's default .acquire.cta wait loop, then st.shared::cluster) is the same. PTX's causality orders neither (the scopes exclude each other's CTA); the machines order the completed read only. Kernel: the .cta-scoped remote handbacks K:c70-blackwell-gemm:1995 and :3174-3175 (mapa, mbarrier.arrive.shared::cluster), and K:c70-blackwell-gemm:5277-5286 (wait::ld, before-fence, mapa and a default remote arrive to the TMEM-empty barrier), and across CTAs K:m1-cluster-multicast:299-300.
+note Twin of inherent/I15b-pending-generic-read-then-cta-handback-overwrite-read.litmus with the kernels' prologue edit: each of its 1 fence.mbarrier_init.release.cluster becomes fence.acq_rel.cluster (edit, as first --edit lowered it), nothing else changed. PTX: fence.acq_rel orders every access of its thread in acquire and release patterns (S:27030-27039), fence.mbarrier_init only the thread's prior mbarrier.init operations (S:27046-27049), so the edit only adds order.
+note Expectation allowed: the record's harness rerun with the same edit (T1466) showed the outcome (T691 test-b.cu arm C (.release.cta arrive, no fence), reps 0-3 (columns: rep arm stale other reads timeouts clusters_sharing_an_SM): 0 C 47360000 0 47360000 0 0 ;; 1 C 47356642 0 47360000 0 0 ;; 2 C 47360000 0 47360000 0 0 ;; 3 C 47354665 0 47360000 0 0). The fencing thread's only memory operations before the fence are its mbarrier.init operations, which both fences order.
+note Reductions from T691 test-b arm C (ld.shared, then mbarrier.arrive.release.cta.shared::cluster in one asm block): one thread per CTA reads one word, where the record's 32 lanes read 32-way bank-conflicted words while seven flood warps keep the loads pending; the default arrive is the record's .release.cta; I15a's f32 payload (1.0 overwritten by 2.0) replaces the record's trial counters, and its per-trial rounds are one opening and one closing cluster round.
+expect allowed
+program bad
+note Program bad (PTX): the remote arrive (default .release.cta) and rank 0's wait loop (default .acquire.cta) have scopes excluding each other's CTA, so they are not morally strong and do not synchronize (S:7097-7108, S:7278-7280); in every run rank 1's ld.shared of s and rank 0's later st.shared::cluster to s conflict unordered: a data race (S:7116-7119).
+grid 2
+cluster 2
+decl .global .align 16 .b8 g[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 s[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.acq_rel.cluster;
+  mov.u32 %r7, s;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  mov.u32 %r2, 0x40000000;
+  st.shared::cluster.u32 [%r8], %r2;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, 0x3f800000;
+  st.shared.v4.u32 [s], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mov.u32 %r5, bar;
+  mapa.shared::cluster.u32 %r6, %r5, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  ld.shared.f32 %f1, [s];
+  mbarrier.arrive.shared::cluster.b64 _, [%r6];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 1 0x40000000

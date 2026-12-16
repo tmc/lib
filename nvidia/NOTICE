@@ -54,7 +54,7 @@ Version 2.0.
 
 Files:
   - x/isa/ptx/ptxdrf/litmus_test.go
-  - x/isa/ptx/ptxdrf/testdata/lachesis/ (except verdicts.tsv)
+  - x/isa/ptx/ptxdrf/testdata/lachesis/ (except verdicts.tsv and handoff.tsv)
 
 The test kernels in litmus_test.go transcribe litmus tests from Lachesis
 (https://github.com/builtin-pb/lachesis, commit

@@ -1,0 +1,45 @@
+name Two-CTA cluster: writer stores x, st.release.cta of a flag into the reader's shared memory; reader's ld.acquire.cta of the flag, then reload of its primed x stale; plain ld.global for the record's ld.global.ca
+records T461 T461b; hardware/index/release-acquire.md:12; D355
+status HW+ · B H (64,000 of 64,000)
+note The reader primes x (`ld.global.ca`), then hands the writer a ready word (st.release.cluster into the writer's shared memory, acquired by ld.acquire.cluster) so the prime precedes the writer's store, as T461b does. Each poll is shaped exiting at its first read. T461b reuses one payload word for 2,000 rounds; here one round writes 1.
+note The record's `ld.global.ca` loads are plain `ld.global` here (a cache operator does not change memory consistency behavior, S:16856-16858).
+note Put back from T461b (b4/T461/test-b.cu): each CTA's zeroing of the word it polls (:38, which zeroes both words in each CTA; the other word of each CTA is never accessed), the release/acquire cluster round after it and before any remote access (:39–40), and the closing round after the round's accesses (:75–76); without them each poll may read its word's unknown initial value (S:6873–6876) and the reader's CTA may exit before the writer's remote flag store completes (S:1666–1669).
+expect allowed
+program bad
+note Program bad (PTX): the flag's st.release.cta and ld.acquire.cta are in different CTAs, so not morally strong (S:7099-7104), and do not synchronize (S:7278-7280); nothing else orders the writer's weak store of x before the reader's weak reload: they conflict and race (S:7116-7119).
+grid 2
+cluster 2
+local .shared .u32 flag;
+local .shared .u32 ready;
+decl .global .u32 x;
+thread 0 0
+  st.shared.u32 [flag], 0;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  ld.global.u32 %r0, [x];
+  mov.u32 %r4, ready;
+  mapa.shared::cluster.u32 %r5, %r4, 1;
+  st.release.cluster.shared::cluster.u32 [%r5], 1;
+  LP:
+  ld.acquire.cta.shared::cta.u32 %r1, [flag];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra LP;
+  ld.global.u32 %r2, [x];
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+thread 1 0
+  st.shared.u32 [ready], 0;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  LR:
+  ld.acquire.cluster.shared::cta.u32 %r1, [ready];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra LR;
+  st.global.u32 [x], 1;
+  mov.u32 %r4, flag;
+  mapa.shared::cluster.u32 %r5, %r4, 0;
+  st.release.cta.shared::cluster.u32 [%r5], 1;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+reads 0 0 1 0
+reads 1 1

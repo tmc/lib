@@ -1,0 +1,55 @@
+name A warp's weak shared store received by the bulk copy's issuer at a CTA barrier is missed by a peer CTA reading it remotely after acquiring the copy's completion
+records T386 (T386b, R16, row Q); hardware/index/async.md:7
+status HW+ · B (T386: B only; 13-83% stale under congestion)
+note CTA 0 warp 1 stores d = 1 to its own shared memory and joins barrier.sync 0, 64 with warp 0, whose lane 0 issues a 16-byte DSMEM bulk copy from srcs into CTA 1's tile completing on CTA 1's mbarrier bar; CTA 1 waits .acquire.cluster, runs fence.acquire.cluster and loads CTA 0's d over DSMEM. Simplifications: barrier.sync 0, 64 stands for bar.sync 1, 64 with one lane per warp; non-aligned barrier.cluster.arrive/wait open and close the cluster lifetime (S:1666-1669); congestion floods dropped. Outcome: CTA 1 loads the stale 0 from CTA 0's d.
+note The opening cluster round releases, as the record's cl.sync() after the setup does (b4/T386/test.cu:43–50, and :59 per trial; test.sass:125–133 puts MEMBAR.ALL.CTA and MEMBAR.ALL.GPU before UCGABAR_ARV); with a relaxed opening arrive, CTA 1's load could read d's unknown initial value instead of its zeroing at test.cu:44 (S:6873–6876). The record's src words i + 1 (:45) are 0 here, and CTA 0's own barrier (:46), which no operation here uses, is not initialized.
+expect allowed
+program bad
+note Program bad (PTX): the copy's complete-tx is ordered only with the copy's own memory operations and not with prior instructions of the issuing thread (S:7240-7244), so CTA 1's acquiring wait receives nothing warp 0 received from warp 1 at the CTA barrier; warp 1's weak store of d and CTA 1's weak remote load conflict and race (S:7116-7119).
+grid 2
+cluster 2
+block 64
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 srcs[16];
+local .shared .align 16 .b8 tile[16];
+local .shared .align 4 .b32 d;
+thread 0 0
+  st.shared.u32 [srcs+0], 0;
+  st.shared.u32 [srcs+4], 0;
+  st.shared.u32 [srcs+8], 0;
+  st.shared.u32 [srcs+12], 0;
+  st.shared.u32 [d], 0;
+  fence.proxy.async.shared::cta;
+  mov.u32 %r5, bar;
+  mapa.shared::cluster.u32 %r6, %r5, 1;
+  mov.u32 %r7, tile;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  barrier.sync 0, 64;
+  cp.async.bulk.shared::cluster.shared::cta.mbarrier::complete_tx::bytes [%r8], [srcs], 16, [%r6];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 0 32
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  st.shared.u32 [d], 1;
+  barrier.sync 0, 64;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  LB:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LB;
+  fence.acquire.cluster;
+  mov.u32 %r9, d;
+  mapa.shared::cluster.u32 %r10, %r9, 0;
+  ld.shared::cluster.u32 %r1, [%r10];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+reads 2 0

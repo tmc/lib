@@ -1,0 +1,34 @@
+name The reduction's wait_group 0 moved after the release: the reader's fenced bulk copy reads stale
+records T1446; hardware/index/proxies-global.md:17
+status HW+ (a_nowait, the bulk-store form: 32 and 26 stale trials of about 604M per build) · B; no row ran the reduction with the wait after the release (T1446 README:39: a_red has no release/acquire-preserving no-wait twin), only its pending-window calibration a_cal_red (relaxed flag, no fence) fired
+note Placement kept: cross-SM (two CTAs, cluster 1), one lane each: the writer's bulk operation onto x (its stage written by st.shared and fenced), cp.async.bulk.wait_group 0 and a flag; the reader polls (shaped exiting at its first read, 1), optionally runs fence.proxy.async.global, bulk-copies x's line to shared memory, waits and reads it. Outcome: the copy is stale (0). The writer's operation is cp.reduce.async.bulk .add.f32 of 1.0s where the record's a_red and a_cal_red reduce with .add.u32 (which loads, `Front.reduceOf`; this test keeps .add.f32) and a_nowait bulk-stores. The record's 96 KiB queued bulk store, 512-byte line primed OLD by the reader's async read, GO handshake, floods and 74 pairs dropped; CTAs 0 and 1 where the record places each pair on distinct SMs.
+note T1446 ran the reduction only with wait_group 0 before the release (T1446 README:39, HW0 cal.) and never ran wait_group 0 after the release on cp.reduce.async.bulk; without waiting for completion before signaling the peer CTA, accessing the asynchronous operation's destination across CTAs is undefined / a data race in PTX (S:20644-20647, S:7116-7119).
+expect bad
+grid 2
+decl .global .align 16 .u32 x[4];
+decl .global .u32 flag;
+local .shared .align 8 .b64 bfull;
+local .shared .align 16 .b8 tile[16];
+local .shared .align 16 .b8 stage[16];
+thread 0 0
+  mov.u32 %r2, 0x3F800000;
+  st.shared.v4.u32 [stage], {%r2, %r2, %r2, %r2};
+  fence.proxy.async.shared::cta;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [x], [stage], 16;
+  cp.async.bulk.commit_group;
+  st.release.gpu.global.u32 [flag], 1;
+  cp.async.bulk.wait_group 0;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bfull], 1;
+  LP:
+  ld.acquire.gpu.global.u32 %r2, [flag];
+  setp.eq.u32 %p3, %r2, 0;
+  @%p3 bra LP;
+  fence.proxy.async.global;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bfull], 16;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [x], 16, [bfull];
+  LB:
+  mbarrier.try_wait.parity.shared::cta.b64 %p2, [bfull], 0;
+  @!%p2 bra LB;
+  ld.shared.u32 %r1, [tile];
+reads 1 1 0

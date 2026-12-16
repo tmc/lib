@@ -1,0 +1,28 @@
+name CTA 0's cp.async.mbarrier.arrive increments the barrier word while CTA 1 arrives .relaxed.cta on it through mapa, and the program completes
+records T1507; PTX S:7101-7103, S:7116-7119, S:29496-29499, S:29758-29760
+status HW+ B300 (T1507: 1.02 billion rounds raced and completed, no increment or arrival lost; a lost one caught in every trial)
+note D-C1 (Exec.AtomicWith in Model/Model.lean) for this instruction: thread 0 0's cp.async.mbarrier.arrive increments the barrier word weakly (S:29758-29760; the thread's Upd.mb 0 1, D-CPTX), and thread 1 0's mbarrier.arrive.relaxed.cta from the peer CTA is not morally strong with it (S:7101-7103), so by S:7116-7119 alone they race. Under D-C1 both are steps of one object's history, and the program is clean, as `cross-cta-cta-scope-arrives-one-word-atomic-clean` is on T745. The test was `bad` until T1507, which found the two atomic with each other, as T745 and T810 had found the word's other updates. Simplified from T1507's rows: one pair, one arrival, no wait.
+expect allowed
+program clean
+grid 2
+cluster 2
+decl .global .u32 g = 5;
+local .shared .align 4 .u32 s;
+local .shared .align 8 .b64 mb;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mb], 2;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.async.ca.shared.global [s], [g], 4;
+  cp.async.mbarrier.arrive.shared::cta.b64 [mb];
+  mbarrier.arrive.shared::cta.b64 _, [mb];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r0, mb;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%r1];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
