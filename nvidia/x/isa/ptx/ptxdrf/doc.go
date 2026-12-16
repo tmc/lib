@@ -49,7 +49,9 @@
 //     threads of its mask within one warp.
 //  3. mbarrier: an arrive (release, CTA scope) happens before a parity
 //     wait that observes the completion of the phase the arrive belongs
-//     to (acquire). A phase completes when its arrival count reaches the
+//     to (acquire). A .relaxed arrive, and a standalone expect_tx (which
+//     PTX allows only as .relaxed), count toward the phase but order no
+//     memory. A phase completes when its arrival count reaches the
 //     count given to mbarrier.init and its pending transaction count is
 //     zero. Phases are assigned by counting updates in an order consistent
 //     with the happens-before graph; the checker then verifies that every

@@ -91,6 +91,26 @@ func TestCheckOrdering(t *testing.T) {
 			old: "mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;", new: "",
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
 
+		// PTX 9.7.15.16.16: an arrive is .release by default, and a
+		// .relaxed one "does not provide any memory ordering semantics".
+		// PTX 9.7.15.16.14: a standalone expect_tx takes only .relaxed.
+		{name: "publish_release_arrive", src: orderingPublish,
+			old: "mbarrier.arrive.shared::cta", new: "mbarrier.arrive.release.cta.shared::cta", want: Proved},
+		{name: "publish_relaxed_arrive", src: orderingPublish,
+			old: "mbarrier.arrive.shared::cta", new: "mbarrier.arrive.relaxed.cta.shared::cta",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "carry_relaxed_arrive_expect_tx", src: orderingCarry,
+			old: "mbarrier.arrive.expect_tx.shared::cta", new: "mbarrier.arrive.expect_tx.relaxed.cta.shared::cta",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "carry_expect_tx_then_arrive", src: orderingCarry,
+			old:  "mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;",
+			new:  "mbarrier.expect_tx.shared::cta.b64 [full], 16;\n\tmbarrier.arrive.shared::cta.b64 %rd0, [full];",
+			want: Proved},
+		{name: "carry_expect_tx_then_relaxed_arrive", src: orderingCarry,
+			old:  "mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;",
+			new:  "mbarrier.expect_tx.shared::cta.b64 [full], 16;\n\tmbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [full];",
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+
 		// PTX 8.9.1.1: a bulk copy's complete-tx "does not transitively
 		// establish ordering with respect to prior instructions from the
 		// issuing thread"; it carries only the copy's own writes.

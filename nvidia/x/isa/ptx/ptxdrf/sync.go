@@ -184,7 +184,8 @@ func (p *prog) mbarrier(w *world, g *group, in *ptxast.Instr, run []int) error {
 		if !ok {
 			return p.abort(g.pc, "mbarrier object unknown")
 		}
-		e := event{kind: evArrive, pc: g.pc, line: in.Line, members: run, key: key, count: 1}
+		e := event{kind: evArrive, pc: g.pc, line: in.Line, members: run, key: key, count: 1,
+			relaxed: in.HasMod("relaxed") || ai == 0}
 		rest := in.Args[ai+1:]
 		if in.HasMod("expect_tx") {
 			if len(rest) == 0 {

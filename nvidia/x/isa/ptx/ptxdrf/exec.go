@@ -227,6 +227,10 @@ type event struct {
 	tx     int64
 	parity []int64
 	group  int // bulk-group count for evWaitGroup
+	// relaxed marks an mbarrier update or wait that orders no memory:
+	// .relaxed, or a standalone expect_tx, which PTX allows only as
+	// .relaxed.
+	relaxed bool
 }
 
 type gstate uint8

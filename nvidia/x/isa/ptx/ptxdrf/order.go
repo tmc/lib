@@ -393,7 +393,7 @@ func (o *order) clockOf(i int) clock {
 					// writes, not what its issuer did before the
 					// issue (PTX 8.9.1.1).
 					c = o.with(c, []int{u.agent}, 1)
-				} else {
+				} else if !o.ev[u.ev].relaxed {
 					c = join(c, o.rel(u.ev))
 				}
 			}
