@@ -47,23 +47,24 @@
 //     waits for every thread of the CTA that has not exited. bar.arrive
 //     contributes an arrival and does not wait. bar.warp.sync orders the
 //     threads of its mask within one warp.
-//  3. mbarrier: an arrive (release, CTA scope) happens before a parity
-//     wait that observes the completion of the phase the arrive belongs
-//     to (acquire). A .relaxed arrive, and a standalone expect_tx (which
-//     PTX allows only as .relaxed), count toward the phase but order no
-//     memory. A .relaxed wait blocks until it observes its phase but
-//     acquires nothing; PTX would make it an acquire pattern when an
-//     acquire fence follows it, but fences are not modeled, so such a
-//     kernel's unordered pairs are unknown. A phase completes when its arrival count reaches the
-//     count given to mbarrier.init and its pending transaction count is
-//     zero. Phases are assigned by counting updates in an order consistent
-//     with the happens-before graph; the checker then verifies that every
-//     update of phase k+1 happens after every update of phase k, and that
-//     every use happens after the init, so the assignment holds in every
-//     execution. A wait for parity p returns once a phase of parity p
-//     has completed: if the last phase known to complete before the wait
-//     has parity p, the wait may return at once and adds no edge;
-//     otherwise it observes the next phase.
+//  3. mbarrier: an arrive (release, CTA scope) happens before a
+//     parity wait that observes the completion of the phase the arrive
+//     belongs to (acquire). A .relaxed arrive, and a standalone
+//     expect_tx (which PTX allows only as .relaxed), count toward the
+//     phase but order no memory. A .relaxed wait blocks until it
+//     observes its phase but acquires nothing; PTX would make it an
+//     acquire pattern when an acquire fence follows it, but fences are
+//     not modeled, so such a kernel's unordered pairs are unknown. A
+//     phase completes when its arrival count reaches the count given to
+//     mbarrier.init and its pending transaction count is zero. Phases
+//     are assigned by counting updates in an order consistent with the
+//     happens-before graph; the checker then verifies that every update
+//     of phase k+1 happens after every update of phase k, and that
+//     every use happens after the init, so the assignment holds in
+//     every execution. A wait for parity p returns once a phase of
+//     parity p has completed: if the last phase known to complete
+//     before the wait has parity p, the wait may return at once and
+//     adds no edge; otherwise it observes the next phase.
 //  4. cp.async.bulk into shared memory: the issue happens before the
 //     copy's writes, which happen before its complete_tx on the named
 //     mbarrier. A wait that observes the complete_tx is ordered after the
@@ -82,20 +83,118 @@
 //     generic access needs only the observed completion.
 //
 // Further assumptions: arithmetic on the uniform unknowns in addresses
-// and branch conditions does not wrap (per-thread integers do wrap); accesses stay inside the shared variable
-// whose address they start from, so different variables do not overlap;
-// a generic access through an address computed from kernel parameters
-// is to global memory; .reqntid or .maxntid (or Options.Block) is the
-// launched CTA shape;
+// and branch conditions does not wrap (per-thread integers do wrap);
+// accesses stay inside the shared variable whose address they start
+// from, so different variables do not overlap; a generic access through
+// an address computed from kernel parameters is to global memory;
+// .reqntid or .maxntid (or Options.Block) is the launched CTA shape;
 // elect.sync elects the lowest lane when Options.ElectLowest is set. A
 // kernel that synchronizes through memory (atomics, acquire or release
 // accesses, fences other than proxy fences) reports unordered pairs as
-// unknown rather than as races, since that synchronization is not modeled.
+// unknown rather than as races, since that synchronization is not
+// modeled.
 //
 // Not modeled: tcgen05 and wgmma operations and the tensor memory they
 // access, non-bulk cp.async, ldmatrix and stmatrix, mbarrier waits on a
 // state token, complete_tx, remote and multicast operations, and cluster
 // barriers. A kernel that uses them is unknown.
+//
+// Not checked, so a proof says nothing about them: hangs (a wait that
+// never completes ends its trace); the lifetime of an mbarrier object
+// (init, inval, reuse) beyond init-before-use; and accesses to an
+// initialized mbarrier object by anything other than mbarrier operations.
+//
+// # Rule ledger
+//
+// Each ordering rule, with the PTX ISA 9.4 section it rests on, how it
+// compares with PTX (equal, stricter: reports a race or unknown where
+// PTX orders the pair, looser: orders a pair PTX leaves unordered), its
+// status, and the test that witnesses it. Tests named Name/case are in
+// this package; litmus cases are TestLachesisLitmus.
+//
+//   - Rule 1, program order (8.9.1). Equal. Holds.
+//     TestCheck/two_warps_one_word.
+//   - Rule 2, bar.sync, barrier.sync and bar.red (9.7.15.1) and
+//     bar.warp.sync (9.7.15.2). Equal. Holds. Litmus
+//     bar_sync_copy_after_barrier_read_by_other_warp,
+//     bar_sync_two_iterations_without_second_head_barrier,
+//     bar_warp_sync_read_before_barrier and their controls.
+//   - Rule 3, a default arrive releases and a default wait acquires
+//     (9.7.15.16.16, 9.7.15.16.19). Equal. Holds.
+//     TestCheckOrdering/publish, publish_no_wait.
+//   - Rule 3, a .relaxed arrive and a standalone expect_tx release
+//     nothing (9.7.15.16.14, 9.7.15.16.16). Equal. Fixed: both were
+//     releases. TestCheckOrdering/publish_relaxed_arrive,
+//     carry_expect_tx_then_relaxed_arrive.
+//   - Rule 3, a .relaxed wait acquires nothing (9.7.15.16.19). Equal
+//     alone; stricter followed by an acquire fence, which PTX makes an
+//     acquire pattern (8.8) and the checker reports unknown. Fixed: it was
+//     an acquire. TestCheckOrdering/publish_relaxed_wait,
+//     publish_relaxed_wait_fence.
+//   - Rule 3, relaxed updates and waits in a kernel with more than one
+//     phase. The phase checks use the same clocks, which a relaxed
+//     operation no longer joins, so such a kernel may be unknown or
+//     report a false race: stricter. Untested.
+//   - Rule 3, phases assigned by counting, then checked (9.7.15.16.5,
+//     9.7.15.16.8). Argued, not proved (see below). Litmus
+//     ring_empty_count_misses_one_consumer.
+//   - Rule 4, a bulk copy's writes follow its issuer's earlier
+//     instructions (8.9.1.1). Equal. Holds. TestCheckOrdering/ring.
+//   - Rule 4, a complete_tx orders only the copy's own writes (8.9.1.1).
+//     Equal. Fixed: it carried the issuer's clock.
+//     TestCheckOrdering/carry_store_after_arrive.
+//   - Rule 4, a tensor copy's bytes equal the issuer's expect_tx. An
+//     assumption; open. No test.
+//   - Rule 5, a bulk store's reads complete at the issuer's wait_group,
+//     .read included (9.7.10.28.6.2). Looser than the literal text, which
+//     may need a proxy fence before a generic overwrite after
+//     wait_group.read; Lachesis records the reading as disputed (D-RDF).
+//     Open. TestCheck/store_tile, store_tile_no_wait.
+//   - Rule 6, a generic write before an async access needs the writer's
+//     fence.proxy.async (8.6). Stricter: PTX lets a proxy fence anywhere
+//     on the causality path compose. Holds.
+//     TestCheck/store_tile_no_fence; litmus
+//     warp_restore_lane0_bulk_store_no_proxy_fence.
+//   - Rule 6, a generic read before an async write needs the reader's
+//     fence.proxy.async (8.6). Stricter in the same way. Fixed: it needed
+//     only happens-before. TestCheckOrdering/ring_reader_unfenced,
+//     TestCheck/ring_unroll3; litmus ring_reader_unfenced_arrive_refill.
+//   - Rule 6, an async write needs no proxy fence before a generic access
+//     after its observed completion (9.7.10.28.1.2). Equal. Holds. Litmus
+//     fill_other_warp_default_wait_loop.
+//   - Atomics, acquire and release accesses and fences other than proxy
+//     fences (8.8). Not modeled: stricter, unordered pairs are unknown.
+//     TestCheckOrdering/publish_relaxed_wait_fence.
+//
+// [CheckTileHandoff] checks paths, not values, over a producer and a
+// consumer entry. It takes MinScope as the scope in which the other side
+// may run, so its rules equal PTX's when the other side may be anywhere
+// in MinScope and are stricter when it is nearer:
+//
+//   - Release: a release operation of at least MinScope, or a release
+//     fence of at least MinScope on every path from the tile stores
+//     followed by a strong signal (relaxed, release, volatile, or an
+//     atom or red) of at least MinScope (8.7, 8.8). An atom or red
+//     without .scope is .gpu (9.7.15.5) and a volatile access is
+//     .relaxed.sys (8.4.2). Equal, given MinScope. Fixed: a weak or
+//     narrower signal after the fence was accepted.
+//     TestCheckTileHandoffMutations/M1_prod_weak_signal_fence,
+//     M2_prod_cta_signal_gpu_fence.
+//   - Acquire: an acquire operation of at least MinScope, or a strong
+//     poll of at least MinScope followed on every path to the tile
+//     loads by an acquire fence of at least MinScope (8.7, 8.8, 8.9.2).
+//     Equal, given MinScope. Fixed: a volatile poll with a fence was
+//     reported, and a weak or narrower poll with one was accepted.
+//     TestCheckTileHandoffValid/P2_C2_volatile_poll;
+//     TestCheckTileHandoffMutations/M4_cons_volatile_poll,
+//     M4_cons_weak_poll_fence, M2_cons_cta_poll_gpu_fence.
+//   - A CTA barrier gathers the producer's stores before the signal and
+//     broadcasts the consumer's acquire to its other threads (9.7.15.1,
+//     8.9.5). Equal. Holds. TestCheckTileHandoffMutations/M3_*.
+//   - An async-proxy global store needs fence.proxy.async.global before
+//     the signal (8.6). Equal. Holds.
+//     TestCheckTileHandoffMutations/M7_*.
+//   - Paths are CFG paths, feasible or not. Stricter. Holds.
 //
 // # Where a mechanized proof would be needed
 //
