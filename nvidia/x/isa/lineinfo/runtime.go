@@ -31,7 +31,8 @@ type Resolver struct {
 
 	// text holds the byte offset of each function's .text section in the
 	// CUBIN, so a resolved location can carry an image-absolute offset.
-	text map[string]uint64
+	text  map[string]uint64
+	tiles map[string][]tileSpan
 }
 
 // NewResolver returns a resolver over a. When cubin is the ELF image the
@@ -48,6 +49,10 @@ func NewResolver(a *Attribution, cubin []byte) (*Resolver, error) {
 		return nil, fmt.Errorf("cudalineinfo: parse cubin: %w", err)
 	}
 	defer f.Close()
+	r.tiles, err = readTileLines(f)
+	if err != nil {
+		return nil, fmt.Errorf("cudalineinfo: Tile IR lines: %w", err)
+	}
 	r.text = map[string]uint64{}
 	for _, s := range f.Sections {
 		if name, ok := strings.CutPrefix(s.Name, ".text."); ok {
@@ -80,7 +85,13 @@ func (r *Resolver) ResolvePC(mod cuptix.ModuleID, kernelName string, pcOffset ui
 	if in.InlinedLine > 0 {
 		loc.InlinedAt = []ptx.Location{{File: in.InlinedFile, Line: in.InlinedLine}}
 	}
-	if lines := a.PTXLines[Site{File: in.SourceFile, Line: in.SourceLine}]; len(lines) > 0 {
+	if t, ok := tileAt(r.tiles[kernelName], pcOffset); ok {
+		loc.TileFile, loc.TileLine, loc.TileSource = t.file, int64(t.line), t.source
+	}
+	if in.PTXLine > 0 {
+		loc.PTXFile = a.Unit.Name + ".ptx"
+		loc.PTXLine = int64(in.PTXLine)
+	} else if lines := a.PTXLines[Site{File: in.SourceFile, Line: in.SourceLine}]; len(lines) == 1 {
 		loc.PTXFile = a.Unit.Name + ".ptx"
 		loc.PTXLine = int64(lines[0])
 	}

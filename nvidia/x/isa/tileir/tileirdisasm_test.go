@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -239,4 +240,12 @@ func TestTileDisasmBytecodeExtraction(t *testing.T) {
 	if extracted, err := tileir.ExtractFromELF(legacy); err != nil || !bytes.Equal(extracted, expectedPayload) {
 		t.Errorf("legacy header: ExtractFromELF = %x, %v; want %x", extracted, err, expectedPayload)
 	}
+}
+
+func ExampleIsBytecodeSection() {
+	fmt.Println(tileir.IsBytecodeSection(".nv.tileir"))
+	fmt.Println(tileir.IsBytecodeSection(".nv.tileir.debug_line"))
+	// Output:
+	// true
+	// false
 }

@@ -24,6 +24,9 @@ type CodeLocation struct {
 	SourceLine  int64
 	PTXFile     string
 	PTXLine     int64
+	TileFile    string
+	TileLine    int64
+	TileSource  string // Embedded Tile IR source line, when available.
 	SASSFile    string
 	SASSLine    int64
 	CUBINOffset uint64 // Absolute byte offset within the CUBIN ELF image.
@@ -253,6 +256,10 @@ func (b *ProfileBridge) RecordBatch(ctx context.Context, batch Batch) error {
 				Line:         loc.PTXLine,
 				Address:      ptxAddr,
 			})
+		}
+
+		if loc.TileLine > 0 && loc.TileFile != "" {
+			frames = append(frames, obsprofcore.Frame{FunctionName: loc.KernelName + ".TileIR", FileName: loc.TileFile, Line: loc.TileLine})
 		}
 
 		// Inlined frames (innermost first)

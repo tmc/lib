@@ -1,0 +1,38 @@
+.version 9.4
+.target sm_121
+.address_size 64
+.file 1 "example.org/kernels/scale.go"
+.file 2 "example.org/kernels/scale.tileir"
+.visible .entry scale(.param .u64 dst, .param .u64 src)
+{
+  .reg .b64 %rd<5>;
+  .reg .f32 %f<3>;
+  .reg .b32 %i;
+  ld.param.u64 %rd0, [dst];
+  ld.param.u64 %rd1, [src];
+  mov.u32 %i, %tid.x;
+  mul.wide.u32 %rd2, %i, 4;
+  add.u64 %rd3, %rd1, %rd2;
+  add.u64 %rd4, %rd0, %rd2;
+  .loc 1 31 4
+  .loc_intermediate 2 1 3
+  ld.global.f32 %f0,[%rd3];
+  .loc 1 32 4
+  .loc_intermediate 2 2 3
+  add.f32 %f1,%f0,%f0;
+  .loc 1 33 4
+  .loc_intermediate 2 3 3
+  st.global.f32 [%rd4],%f1;
+  ret;
+}
+.nv_intermediate_source_section {
+  .code_block {
+    .ir_name: "TileIR"
+    .sourceFileName: 2
+    .source_begin
+  %x = cuda_tile.load_ptr_tko %in
+  %y = cuda_tile.addf %x, %x
+  cuda_tile.store_ptr_tko %out, %y
+    .source_end
+  }
+}

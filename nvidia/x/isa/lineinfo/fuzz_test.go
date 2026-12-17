@@ -204,6 +204,7 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		seeded = append(seeded, tr.cu, tr.ptx, tr.sass)
 	}
 	excluded := map[string]string{
+		"testdata/scale.ptx":          "standalone ptxas debug input for TestTileNative without a CUDA translation unit",
 		"testdata/fused_gate.json":    "the Unit fused_gate.cu was printed from; its source is fuzzed as fused_gate.cu",
 		"testdata/fused_layered.json": "the Unit fused_layered.cu was printed from; its source is fuzzed as fused_layered.cu",
 		"testdata/gen.go":             "the fixture generator, not an input",

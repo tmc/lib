@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/tmc/lib/nvidia/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/host/elf"
@@ -104,34 +103,15 @@ func ExtractFromELF(elfBytes []byte) ([]byte, error) {
 	}
 	defer ef.Close()
 
-	candidates := []string{
-		".nv.tileir",
-		".nv_tile_ir",
-		".tileir",
-		".tilebc",
-	}
-
-	for _, name := range candidates {
-		if sec := ef.Section(name); sec != nil {
-			data, err := sec.Data()
-			if err != nil {
-				return nil, fmt.Errorf("tileirdisasm: reading section %s: %w", name, err)
-			}
-			return data, nil
-		}
-	}
-
-	// Also check sections starting with .nv.tileir or containing TileIR
 	for _, sec := range ef.Sections {
-		if strings.Contains(sec.Name, "tileir") || strings.Contains(sec.Name, "tilebc") {
+		if IsBytecodeSection(sec.Name) {
 			data, err := sec.Data()
 			if err != nil {
-				continue
+				return nil, fmt.Errorf("tileirdisasm: reading section %s: %w", sec.Name, err)
 			}
 			return data, nil
 		}
 	}
-
 	return nil, errors.New("tileirdisasm: no Tile IR section found in ELF image")
 }
 
@@ -155,4 +135,14 @@ func findTileirdisasm(custom string) string {
 		}
 	}
 	return ""
+}
+
+// IsBytecodeSection reports whether name identifies a Tile IR bytecode
+// container. In particular, .nv.tileir.debug_* sections hold source metadata.
+func IsBytecodeSection(name string) bool {
+	switch name {
+	case ".nv.tileir", ".nv_tile_ir", ".tileir", ".tilebc", ".nv.tilebc":
+		return true
+	}
+	return false
 }

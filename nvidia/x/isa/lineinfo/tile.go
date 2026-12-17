@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"strings"
 
 	"github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
@@ -70,7 +69,7 @@ func ExtractTileIR(image []byte) (*TileArtifact, error) {
 	defer f.Close()
 	var name string
 	for _, section := range f.Sections {
-		if !strings.Contains(section.Name, "tileir") && !strings.Contains(section.Name, "tilebc") && section.Name != ".nv_tile_ir" {
+		if !tileir.IsBytecodeSection(section.Name) {
 			continue
 		}
 		if name != "" {
