@@ -1,26 +1,28 @@
-# Published module tags and their immutable peeled commit SHAs.
-# Checked by scripts/check-tag-immutability.sh.
+# Module tags and their immutable peeled commit SHAs.
+# Tags marked local are absent from the public mirror. CI checks them if present.
+# A full checkout must contain every tag. See check-tag-immutability.sh.
 ebpfhost/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
 egraphcore/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
-fuse/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-ggml/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+fuse/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+ggml/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
 gguf/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
-gonccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-gopccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-gorccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-kvm/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-libp2p/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-lldb/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-mgccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-nbd/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+gonccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+gopccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+gorccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+kvm/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+libp2p/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+lldb/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+mgccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+nbd/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
 nvidia/v0.1.0 db75d1fd96b505a72fcf53e1c5faecfeeba4e686
 nvidia/v0.1.1 0968136f4db8d9603ad5d17e0f9a04e884331da8
 nvidia/v0.1.2 804412f3577cb853352753ef13aeeabcc5e77fbd
 nvidia/v0.1.3 aac10e4d743a6047af190dff5b5918c1ac488c1f
+nvidia/v0.1.4 6384d97b8699db055893d7110af253173e55666c
 nvidia/x/cmd/cudahotswapmcp/v0.1.0 c10e5482d971debd2fcad4a0446b515f0be90422
 nvidia/x/cmd/cudahotswapmcp/v0.1.2 bf477dffaed93dc7bfdf4cbfac993157c3529c07
-pccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-rocm/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+pccl/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+rocm/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
 treesitter/v0.1.0 aeac34149a126aec2e374b3c79796e9ff64ae84a
-virtiofs/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
-vulkan/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f
+virtiofs/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local
+vulkan/v0.1.0 1f36bb1a3d16f2b80f45c8ca6da14ef49da9a13f local

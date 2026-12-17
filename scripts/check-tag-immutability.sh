@@ -1,7 +1,8 @@
 #!/bin/bash
 # check-tag-immutability.sh verifies that published module tags have not moved:
 #   1. Offline: compares local git tags against the tracked scripts/tags.txt
-#      ledger (if present). Any tag whose peeled commit differs fails.
+#      ledger. CHECK_TAG_IMMUTABILITY_PUBLIC=1 permits missing local-only
+#      tags in the public mirror. A moved tag always fails.
 #   2. Online (opt-in via --online or CHECK_TAG_IMMUTABILITY_ONLINE=1, or
 #      automatic when proxy.golang.org is reachable unless --offline is set):
 #      queries proxy.golang.org for each published module tag and fails if
@@ -42,24 +43,35 @@ checked_offline=0
 checked_online=0
 
 # 1. Offline check against tracked tag-to-commit ledger.
-if [ -f "$ledger" ]; then
-	while IFS= read -r line; do
-		line=${line%%#*}
-		set -- $line
-		[ $# -ge 2 ] || continue
-		tag=$1
-		want_sha=$2
-		if ! got_sha=$(git rev-parse --verify -q "$tag^{commit}" 2>/dev/null); then
-			echo "FAIL offline: recorded tag $tag is missing locally (expected $want_sha)" >&2
-			failed=$((failed + 1))
+if [ ! -f "$ledger" ]; then
+	echo "FAIL offline: missing ledger $ledger" >&2
+	exit 1
+fi
+while IFS= read -r line || [ -n "$line" ]; do
+	read -r tag want_sha scope rest <<< "${line%%#*}"
+	[ -n "$tag" ] || continue
+	if [[ ! $want_sha =~ ^[0-9a-f]{40}$ || ( -n $scope && $scope != local ) || -n $rest ]]; then
+		echo "FAIL offline: invalid ledger entry for $tag" >&2
+		exit 1
+	fi
+	ref="refs/tags/$tag"
+	if ! got_sha=$(git rev-parse --verify -q "$ref^{commit}" 2>/dev/null); then
+		if [ "$scope" = local ] && [ "${CHECK_TAG_IMMUTABILITY_PUBLIC:-0}" = 1 ] && ! git show-ref --verify --quiet "$ref"; then
 			continue
 		fi
-		checked_offline=$((checked_offline + 1))
-		if [ "$got_sha" != "$want_sha" ]; then
-			echo "FAIL offline: tag $tag moved: local=$got_sha ledger=$want_sha" >&2
-			failed=$((failed + 1))
-		fi
-	done <"$ledger"
+		echo "FAIL offline: recorded tag $tag is missing locally or invalid (expected $want_sha)" >&2
+		failed=$((failed + 1))
+		continue
+	fi
+	checked_offline=$((checked_offline + 1))
+	if [ "$got_sha" != "$want_sha" ]; then
+		echo "FAIL offline: tag $tag moved: local=$got_sha ledger=$want_sha" >&2
+		failed=$((failed + 1))
+	fi
+done <"$ledger"
+if [ "$checked_offline" -eq 0 ]; then
+	echo "FAIL offline: no tags checked from $ledger" >&2
+	exit 1
 fi
 
 # 2. Online check against proxy.golang.org (and sumdb via go env).
@@ -79,7 +91,7 @@ if [ "$do_online" -eq 1 ]; then
 		[ -n "$tag" ] || continue
 		mod=${tag%/v*}
 		ver=v${tag##*/v}
-		local_sha=$(git rev-parse --verify -q "$tag^{commit}" 2>/dev/null || true)
+		local_sha=$(git rev-parse --verify -q "refs/tags/$tag^{commit}" 2>/dev/null || true)
 		[ -n "$local_sha" ] || continue
 		url="https://proxy.golang.org/${module_prefix}/${mod}/@v/${ver}.info"
 		info=$(curl -fsS --connect-timeout 5 --max-time 10 "$url" 2>/dev/null || true)

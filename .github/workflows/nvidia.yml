@@ -50,6 +50,8 @@ jobs:
           (cd x/cmd && go build -mod=readonly -o /dev/null ./...)
       - name: Run host CI gate
         working-directory: nvidia
+        env:
+          CHECK_TAG_IMMUTABILITY_PUBLIC: "1"
         run: go run ./internal/cmd/hostgate
 
   egcompilecmd:
