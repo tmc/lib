@@ -272,7 +272,7 @@ func adviseSteadyDeltaAgainstBaseWithMap(report *advise.Report, baseRun, targetR
 		if dMS < 0.008 {
 			continue
 		}
-		// Skip tiny relative differences (< 2%) on large equal-cost GEMMs unless delta > 0.05 ms/step.
+		// For GEMMs and lm_head, ignore increases below both 2.5% and 0.05 ms per step.
 		if strings.HasPrefix(op, "gemm_") || op == "lm_head" {
 			if bMS > 0 && math.Abs(dMS)/bMS < 0.025 && dMS < 0.05 {
 				continue
