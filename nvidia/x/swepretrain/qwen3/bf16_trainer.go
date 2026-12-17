@@ -170,12 +170,12 @@ type bf16Scratch struct {
 
 // NewBF16Trainer compiles the BF16 + FlashAttention-2 CUDA kernels for dev,
 // initializes cuBLAS, uploads FP32 master weights w, and casts BF16 shadow
-// weights.
+// weights. The CUDA attention kernels support head dimensions up to 256.
 func NewBF16Trainer(dev *cuda.Device, cfg Config, opt OptimizerConfig, w *Weights, mut Mutation) (*BF16Trainer, error) {
 	if dev == nil {
 		return nil, errors.New("qwen3: nil cuda device")
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.validateCUDA(); err != nil {
 		return nil, err
 	}
 	if w == nil || w.Config != cfg {

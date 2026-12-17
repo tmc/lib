@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestDefaultConfigParamCounts(t *testing.T) {
@@ -588,6 +590,31 @@ func TestScoreMethodsCPU(t *testing.T) {
 		want := (mx + math.Log(sum) - float64(row[tgt])) / math.Ln2
 		if math.Abs(bits[k]-want) > 1e-6 {
 			t.Errorf("bits[%d] = %.8f, want %.8f", k, bits[k], want)
+		}
+	}
+}
+
+// Nil weights stop construction before the first CUDA call.
+func TestCUDAHeadDim(t *testing.T) {
+	dev := new(cuda.Device)
+	for _, tt := range []struct {
+		dim  int
+		want string
+	}{
+		{256, "weights"},
+		{258, "head_dim"},
+	} {
+		cfg := DefaultConfig()
+		cfg.HeadDim = tt.dim
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("general config with head_dim %d: %v", tt.dim, err)
+		}
+		_, fp32 := NewCUDATrainer(dev, cfg, OptimizerConfig{}, nil, Mutation{})
+		_, bf16 := NewBF16Trainer(dev, cfg, OptimizerConfig{}, nil, Mutation{})
+		for name, err := range map[string]error{"fp32": fp32, "bf16": bf16} {
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("%s head_dim %d: got %v, want error mentioning %q", name, tt.dim, err, tt.want)
+			}
 		}
 	}
 }

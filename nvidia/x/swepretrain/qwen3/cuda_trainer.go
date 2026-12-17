@@ -116,13 +116,26 @@ type cudaScratch struct {
 	tmpNorm  cuda.Slice[float32]
 }
 
+// Both CUDA attention implementations use 64 threads with four
+// elements per thread for the variable-length attention kernels.
+func (c Config) validateCUDA() error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if c.HeadDim > 256 {
+		return fmt.Errorf("qwen3: CUDA attention supports head_dim up to 256, got %d", c.HeadDim)
+	}
+	return nil
+}
+
 // NewCUDATrainer compiles the Qwen3 CUDA kernels for dev, initializes cuBLAS
 // in strict FP32 (DefaultMath, no TF32), and uploads w to the GPU.
+// The CUDA attention kernels support head dimensions up to 256.
 func NewCUDATrainer(dev *cuda.Device, cfg Config, opt OptimizerConfig, w *Weights, mut Mutation) (*CUDATrainer, error) {
 	if dev == nil {
 		return nil, errors.New("qwen3: nil cuda device")
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.validateCUDA(); err != nil {
 		return nil, err
 	}
 	if w == nil || w.Config != cfg {
