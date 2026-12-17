@@ -1012,9 +1012,11 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 		return nil, err
 	}
 	verifiedEdgeCount := 0
+	edgesAt := make(map[int]int)
 	for e := range refEdges {
 		if candEdges[e] {
 			verifiedEdgeCount++
+			edgesAt[e.pos]++
 		}
 	}
 
@@ -1024,13 +1026,16 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 	}
 	positionsByLT := make(map[ltKey][]int)
 	var missingRef, extraCand []tapDumpKey
-	var refCount, candCount, matchedCount, boundaries int
+	var refCount, candCount, matchedCount int
+	complete := true
 	for k := range refFiles {
 		if k.forced {
 			return nil, fmt.Errorf("parity: forced tap in reference: %s", refFiles[k].path)
 		}
-		if k.tap == "in" && k.layer > 0 {
-			boundaries++
+		// A chain from layer 0 through layer n has n distinct edges.
+		// Counting just the inputs misses a gap shared by both dumps.
+		if n := edgesAt[k.pos]; n == 0 || n < k.layer {
+			complete = false
 		}
 		refCount++
 		if _, ok := candFiles[k]; ok {
@@ -1196,7 +1201,7 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 	if hasRoPE {
 		rep.RoPEMaxPhaseRad = &maxRoPE
 	}
-	rep.ChainVerified = rep.Passed && !rep.Partial && boundaries > 0 && rep.VerifiedEdgeCount == boundaries
+	rep.ChainVerified = rep.Passed && !rep.Partial && complete
 	return rep, nil
 }
 

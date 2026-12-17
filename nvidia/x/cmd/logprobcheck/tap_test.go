@@ -126,6 +126,41 @@ func TestTapCoverage(t *testing.T) {
 	}
 }
 
+func TestTapChainCoverage(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		taps     string
+		edges    int
+		complete bool
+	}{
+		{"connected", "P0.L0.out P0.L1.in P0.L1.out P0.L2.in", 2, true},
+		{"missing input", "P0.L0.out P0.L1.out P0.L2.in", 1, false},
+		{"missing output", "P0.L0.out P0.L1.in P0.L2.in", 1, false},
+		{"gap", "P0.L0.out P0.L1.in P0.L3.out P0.L4.in", 2, false},
+		{"missing prefix", "P0.L1.out P0.L2.in", 1, false},
+		{"missing suffix", "P0.L0.out P0.L1.in P0.L2.ffn", 1, false},
+		{"two positions", "P0.L0.out P0.L1.in P1.L0.out P1.L1.in", 2, true},
+		{"one position missing", "P0.L0.out P0.L1.in P1.L0.out", 1, false},
+		{"single layer", "P0.L0.in P0.L0.out", 0, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ref, cand := t.TempDir(), t.TempDir()
+			for _, tap := range strings.Fields(test.taps) {
+				writeTap(t, ref, tap+".f32", 1, 2)
+				writeTap(t, cand, tap+".f32", 1, 2)
+			}
+			r, err := parity.CompareTapDirs(ref, cand, parity.TapBisectOpts{CheckElemTol: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !r.Passed || r.ChainVerified != test.complete || r.VerifiedEdgeCount != test.edges {
+				t.Fatalf("passed=%v chain_verified=%v edges=%d, want true, %v, %d",
+					r.Passed, r.ChainVerified, r.VerifiedEdgeCount, test.complete, test.edges)
+			}
+		})
+	}
+}
+
 func writeTap(t *testing.T, dir, name string, values ...float64) {
 	t.Helper()
 	b, err := parity.Encode(values, parity.DTypeF32, 1, len(values))

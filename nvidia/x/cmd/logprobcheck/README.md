@@ -92,6 +92,13 @@ incompatible shapes are input errors. A candidate `.forced` file is an
 optional diagnostic alongside its ordinary counterpart. Router IDs in
 `.i32` files are separate.
 
+`passed` reports agreement on the observed taps. For `chain_verified`,
+both dumps must also show that each layer's `out` equals the next layer's
+`in`, from layer 0 through the last observed layer at each position.
+Each position needs at least one such edge. Check `verified_edge_count`
+against the model's expected count. A layer omitted from the end of both
+dumps leaves no evidence that it was expected.
+
 Use `-tap-map file.json` to replace the built-in DS4 filename mapping.
 Canonical names still work. Each side maps filenames to logical keys.
 For example, the following map pairs the layer outputs in two dumps.
