@@ -1,6 +1,7 @@
 package sass
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"strings"
@@ -36,13 +37,10 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 		return rep
 	}
 	rep.Function = fn.Name
-	var grid, rows []string
+	var readsGrid bool
 	for _, inst := range fn.Instructions {
-		if strings.Contains(inst.Operands, "SR_NCTAID") {
-			grid = append(grid, fmt.Sprintf("%#04x %s", inst.Address, inst.Operands))
-		}
-		if strings.Contains(inst.Operands, "SR_CTAID.Y") {
-			rows = append(rows, fmt.Sprintf("%#04x %s", inst.Address, inst.Operands))
+		if strings.Contains(inst.Operands, "SR_NCTAID") || strings.Contains(inst.Operands, "SR_CTAID.Y") {
+			readsGrid = true
 		}
 		if isFPAtomic(inst.Opcode) {
 			rep.Findings = append(rep.Findings, DeterminismFinding{
@@ -51,27 +49,27 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 			})
 		}
 	}
-	if len(grid)+len(rows) != 0 {
-		gridSource, rowSource := strings.Join(grid, ", "), strings.Join(rows, ", ")
+	if readsGrid {
 		inputs := gridInputs(fn)
 		for _, inst := range fn.Instructions {
-			input := inputs[inst.Address]
-			add := func(kind, detail string) {
+			in := inputs[inst.Address]
+			add := func(kind string, src *Instruction, what string) {
 				rep.Findings = append(rep.Findings, DeterminismFinding{
-					PC: inst.Address, Kind: kind, Opcode: inst.Opcode, Detail: detail,
+					PC: inst.Address, Kind: kind, Opcode: inst.Opcode,
+					Detail: fmt.Sprintf("%#04x %s taints %s", src.Address, src.Operands, what),
 				})
 			}
 			atomic := isGlobalAtomic(inst.Opcode)
-			if input&gridSize != 0 {
+			if in.grid != nil {
 				switch {
 				case isFPReduction(inst.Opcode):
-					add("grid-tainted-reduction", "SR_NCTAID ("+gridSource+") taints floating-point reduction")
-				case atomic && !(isFPAtomic(inst.Opcode) && input&gridSum != 0) || BaseOpcode(inst.Opcode) == "STG":
-					add("streamk-grid-taint", "SR_NCTAID ("+gridSource+") taints stream-k/split-k fixup atomic or store")
+					add("grid-tainted-reduction", in.grid, "floating-point reduction")
+				case atomic && !(isFPAtomic(inst.Opcode) && in.sum) || BaseOpcode(inst.Opcode) == "STG":
+					add("streamk-grid-taint", in.grid, "stream-k/split-k fixup atomic or store")
 				}
 			}
-			if atomic && input&(rowIndex|rowData) != 0 || isFPReduction(inst.Opcode) && input&rowIndex != 0 {
-				add("streamk-grid-taint", "SR_CTAID.Y ("+rowSource+") taints cross-CTA atomic or FP reduction")
+			if atomic && (in.row != nil || in.data != nil) || isFPReduction(inst.Opcode) && in.row != nil {
+				add("streamk-grid-taint", cmp.Or(in.row, in.data), "cross-CTA atomic or FP reduction")
 			}
 		}
 	}
@@ -79,14 +77,23 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 	return rep
 }
 
-type gridTaint uint8
+// A gridTaint keeps one reaching read per source, so the diagnostic
+// names an instruction that can affect the result.
+type gridTaint struct {
+	grid *Instruction // grid size
+	row  *Instruction // block index along y
+	data *Instruction // value loaded from a row selected by that index
+	sum  bool         // a grid-dependent reduction contributed to the value
+}
 
-const (
-	gridSize gridTaint = 1 << iota
-	gridSum
-	rowIndex
-	rowData
-)
+func (t gridTaint) join(u gridTaint) gridTaint {
+	return gridTaint{
+		grid: cmp.Or(t.grid, u.grid),
+		row:  cmp.Or(t.row, u.row),
+		data: cmp.Or(t.data, u.data),
+		sum:  t.sum || u.sum,
+	}
+}
 
 // gridInputs reports the sources reaching each instruction. An unconditional
 // write replaces a register's old value. Guarded writes and control flow joins
@@ -134,12 +141,14 @@ func gridInputs(fn *Function) map[uint64]gridTaint {
 		work = work[1:]
 		regs := maps.Clone(in[b])
 		writes := make(map[Register]conditional)
-		for _, inst := range g.Blocks[b].Instructions {
+		insts := g.Blocks[b].Instructions
+		for i := range insts {
+			inst := &insts[i]
 			always, never := guard(inst.Predicate)
 			if never {
 				continue
 			}
-			defs, uses, ok := DefsUses(inst)
+			defs, uses, ok := DefsUses(*inst)
 			if !ok {
 				clear(writes)
 				continue
@@ -149,27 +158,27 @@ func gridInputs(fn *Function) map[uint64]gridTaint {
 				// Two instructions guarded by the same unchanged
 				// predicate execute together within a basic block.
 				if w, ok := writes[r]; ok && inst.Predicate == w.guard {
-					t |= w.value
+					t = t.join(w.value)
 				} else {
-					t |= regs[r]
+					t = t.join(regs[r])
 				}
 			}
-			inputs[inst.Address] |= t
+			inputs[inst.Address] = inputs[inst.Address].join(t)
 			if strings.Contains(inst.Operands, "SR_NCTAID") {
-				t |= gridSize
+				t.grid = inst
 			}
 			if strings.Contains(inst.Operands, "SR_CTAID.Y") {
-				t |= rowIndex
+				t.row = inst
 			}
 			// Loading a row selected by blockIdx.y does not make an
 			// accumulator over that row a split-K reduction. Retain
 			// the dependency for atomics. A grid-size-dependent load
 			// can still change the reduction when the grid changes.
-			if c, _ := Classify(inst.Opcode); c.Loads && !c.Stores && t&rowIndex != 0 {
-				t = t&^rowIndex | rowData
+			if c, _ := Classify(inst.Opcode); c.Loads && !c.Stores && t.row != nil {
+				t.data, t.row = t.row, nil
 			}
-			if t&gridSize != 0 && isFPReduction(inst.Opcode) {
-				t |= gridSum
+			if t.grid != nil && isFPReduction(inst.Opcode) {
+				t.sum = true
 			}
 			for _, r := range defs {
 				delete(writes, r)
@@ -179,8 +188,8 @@ func gridInputs(fn *Function) map[uint64]gridTaint {
 				if always && complete {
 					delete(regs, r)
 				}
-				if t != 0 {
-					regs[r] |= t
+				if t != (gridTaint{}) {
+					regs[r] = regs[r].join(t)
 				}
 			}
 			for _, r := range defs {
@@ -199,8 +208,8 @@ func gridInputs(fn *Function) map[uint64]gridTaint {
 				in[succ] = state{}
 			}
 			for r, t := range regs {
-				if t&^in[succ][r] != 0 {
-					in[succ][r] |= t
+				if v := in[succ][r].join(t); v != in[succ][r] {
+					in[succ][r] = v
 					changed = true
 				}
 			}

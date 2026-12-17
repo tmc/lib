@@ -1,6 +1,9 @@
 package sass
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestAuditDeterminism_CleanAndMutants(t *testing.T) {
 	// Clean kernel: uses SR_CTAID.X (block index) to index disjoint rows; no SR_NCTAID, no FP atomics.
@@ -149,5 +152,104 @@ func TestAuditDeterminismReachingDefinitions(t *testing.T) {
 				t.Fatalf("findings = %v, want one %s FFMA", rep.Findings, tt.want)
 			}
 		})
+	}
+}
+
+func TestDeterminismRowIndex(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"row load", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ IMAD.WIDE R4, R2, 0x40, R6 ;
+/*0020*/ LDG.E.32 R8, [R4.64] ;
+/*0030*/ FFMA R10, R8, R8, R10 ;
+/*0040*/ STG.E [R4.64], R10 ;`, true},
+		{"reuse", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ MOV R2, RZ ;
+/*0020*/ FFMA R10, R2, R8, R10 ;`, true},
+		{"later definition", `
+/*0000*/ FFMA R10, R2, R8, R10 ;
+/*0010*/ S2R R2, SR_CTAID.Y ;`, true},
+		{"matching guard", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ @P0 LDG.E.32 R2, [R2.64] ;
+/*0020*/ @P0 FFMA R10, R2, R8, R10 ;`, true},
+		{"predicate rewritten", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ @P0 MOV R2, RZ ;
+/*0020*/ ISETP.NE.U32.AND P0, PT, R5, RZ, PT ;
+/*0030*/ @P0 FFMA R10, R2, R8, R10 ;`, false},
+		{"opposite guard", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ @P0 MOV R2, RZ ;
+/*0020*/ @!P0 FFMA R10, R2, R8, R10 ;`, false},
+		{"call before row", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ CALL.REL.NOINC external ;
+/*0020*/ LDG.E.32 R2, [R2.64] ;
+/*0030*/ FFMA R10, R2, R8, R10 ;`, true},
+		{"call before atomic", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ CALL.REL.NOINC external ;
+/*0020*/ ATOMG.E.ADD [R2.64], R8 ;`, false},
+		{"predicate", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ @P0 MOV R2, RZ ;
+/*0020*/ FFMA R10, R2, R8, R10 ;`, false},
+
+		{"back edge", `
+/*0000*/ MOV R2, RZ ;
+/*0010*/ FFMA R10, R2, R8, R10 ;
+/*0020*/ S2R R2, SR_CTAID.Y ;
+/*0030*/ @P0 BRA 0x10 ;`, false},
+
+		{"atomic index", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ LDG.E.32 R8, [R2.64] ;
+/*0020*/ ATOMG.E.ADD [R8.64], R10 ;`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := ParseString(".section .text.test\n.text.test:" + tt.body + "\n/*0050*/ EXIT ;\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := AuditDeterminism(d.Functions[0]); got.Pass != tt.want {
+				t.Fatalf("Pass = %v, want %v, findings %v", got.Pass, tt.want, got.Findings)
+			}
+		})
+	}
+}
+
+func TestDeterminismSource(t *testing.T) {
+	const code = `.section .text.test
+.text.test:
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ MOV R2, RZ ;
+/*0020*/ S2R R3, SR_NCTAID.Y ;
+/*0030*/ S2R R4, SR_CTAID.Y ;
+/*0040*/ S2R R5, SR_CTAID.Y ;
+/*0050*/ FFMA R10, R3, R8, R10 ;
+/*0060*/ FFMA R11, R5, R8, R11 ;
+/*0070*/ EXIT ;
+`
+	d, err := ParseString(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := AuditDeterminism(d.Functions[0]).Findings
+	if len(got) != 2 {
+		t.Fatalf("got %v, want two findings", got)
+	}
+	for i, tt := range []struct{ kind, want, unrelated string }{
+		{"grid-tainted-reduction", "R3, SR_NCTAID.Y", "R2, SR_NCTAID.X"},
+		{"streamk-grid-taint", "R5, SR_CTAID.Y", "R4, SR_CTAID.Y"},
+	} {
+		f := got[i]
+		if f.Kind != tt.kind || !strings.Contains(f.Detail, tt.want) || strings.Contains(f.Detail, tt.unrelated) {
+			t.Errorf("finding %d = %v, want only %s", i, f, tt.want)
+		}
 	}
 }
