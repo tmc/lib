@@ -49,10 +49,12 @@ static __device__ __forceinline__ void signal_tile_gpu(uint32_t* sem) {
     }
 }
 
+// wait_tile_gpu_bounded returns nonzero in every thread of the CTA when
+// thread 0's bounded spin gave up. The outcome reaches the other threads
+// through the barrier (bar.red.or.pred), not shared memory.
 static __device__ __forceinline__ int wait_tile_gpu_bounded(const uint32_t* sem, uint32_t target, uint32_t spin_limit) {
-    __shared__ int aborted;
+    int aborted = 0;
     if (threadIdx.x == 0) {
-        aborted = 0;
         uint32_t spins = 0;
         while (ld_acquire_gpu_u32(sem) < target) {
             if (++spins >= spin_limit) {
@@ -61,8 +63,7 @@ static __device__ __forceinline__ int wait_tile_gpu_bounded(const uint32_t* sem,
             }
         }
     }
-    __syncthreads();
-    return aborted;
+    return __syncthreads_or(aborted);
 }
 
 // Standalone producer entry for two-stream qualification and ptxdrf verification.
@@ -100,9 +101,12 @@ extern "C" __global__ void tilesync_streamk_consumer(
         if (threadIdx.x == 0) atomicAdd(abort_count, 1u);
         return;
     }
+    // The tile is written while this kernel runs, so it is not read-only
+    // for the kernel's lifetime: load it through L2 (ld.global.cg), not
+    // the non-coherent read-only path that const __restrict__ selects.
     int base = dtile * tile_elems;
     for (int i = threadIdx.x; i < tile_elems; i += blockDim.x) {
-        out[base + i] = data[base + i] * 2.0f;
+        out[base + i] = __ldcg(&data[base + i]) * 2.0f;
     }
 }
 
@@ -135,7 +139,7 @@ extern "C" __global__ void tilesync_coresident_kernel(
         }
         int base = dtile * tile_elems;
         for (int i = threadIdx.x; i < tile_elems; i += blockDim.x) {
-            out[base + i] = data[base + i] * 2.0f;
+            out[base + i] = __ldcg(&data[base + i]) * 2.0f;
         }
     }
 }
