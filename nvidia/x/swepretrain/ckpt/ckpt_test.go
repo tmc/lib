@@ -58,6 +58,53 @@ func TestSaveLoadFloat32RoundtripAndChecksum(t *testing.T) {
 	}
 }
 
+func TestSaveFloat32KeepsPreviousCheckpoint(t *testing.T) {
+	first := map[string]Float32Tensor{"w": {Data: []float32{1}}}
+	next := map[string]Float32Tensor{"w": {Data: []float32{2}}}
+	for _, tt := range []struct {
+		name    string
+		oldFile string
+		newFile string
+		meta    map[string]any
+	}{
+		{"invalid metadata", "weights.bin", "weights.bin", map[string]any{"loss": math.NaN()}},
+		{"old file ends in tmp", "weights.bin.tmp", "weights.bin", map[string]any{"loss": math.NaN()}},
+		{"manifest as payload", "weights.bin", "manifest.json", nil},
+		{"manifest case alias", "weights.bin", "Manifest.JSON", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, err := SaveFloat32(dir, tt.oldFile, first, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := SaveFloat32(dir, tt.newFile, next, tt.meta); err == nil {
+				t.Error("second save succeeded")
+			}
+			got, _, err := LoadFloat32(dir)
+			if err != nil {
+				t.Fatalf("load previous checkpoint: %v", err)
+			}
+			checkTensors(t, got, first)
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 2 {
+				t.Errorf("got %v, want only manifest.json and %s", entries, tt.oldFile)
+			}
+
+			if _, err := SaveFloat32(dir, tt.oldFile, next, nil); err != nil {
+				t.Fatalf("retry save: %v", err)
+			}
+			got, _, err = LoadFloat32(dir)
+			if err != nil {
+				t.Fatalf("load replacement: %v", err)
+			}
+			checkTensors(t, got, next)
+		})
+	}
+}
+
 func TestPyTorchExportImportRoundtrip(t *testing.T) {
 	dir := t.TempDir()
 	goDir := filepath.Join(dir, "go_ckpt")

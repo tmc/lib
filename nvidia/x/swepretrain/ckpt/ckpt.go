@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // FormatV1 is the manifest format identifier for SWE-PreTrain binary checkpoints.
@@ -74,10 +75,16 @@ func ReadManifest(path string) (*Manifest, error) {
 
 // SaveFloat32 writes tensors (sorted by name) into dir/<binName> as packed
 // little-endian float32 and writes dir/manifest.json with the payload SHA-256.
-// If binName is empty, "weights.bin" is used.
+// If binName is empty, "weights.bin" is used. The name "manifest.json"
+// is reserved for the manifest.
 func SaveFloat32(dir, binName string, tensors map[string]Float32Tensor, meta map[string]any) (*Manifest, error) {
 	if binName == "" {
 		binName = "weights.bin"
+	}
+	binPath := filepath.Join(dir, binName)
+	manPath := filepath.Join(dir, "manifest.json")
+	if strings.EqualFold(binPath, manPath) {
+		return nil, fmt.Errorf("ckpt: %q names the manifest", binName)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("ckpt: mkdir %s: %w", dir, err)
@@ -89,8 +96,15 @@ func SaveFloat32(dir, binName string, tensors map[string]Float32Tensor, meta map
 	}
 	sort.Strings(names)
 
-	binPath := filepath.Join(dir, binName)
-	tmpBin := binPath + ".tmp"
+	// Prepare both files before replacing either. Metadata can fail to
+	// encode even after all the weights have been written.
+	stage, err := os.MkdirTemp(dir, ".ckpt-")
+	if err != nil {
+		return nil, fmt.Errorf("ckpt: stage checkpoint: %w", err)
+	}
+	defer os.RemoveAll(stage)
+	tmpBin := filepath.Join(stage, "weights.bin")
+	tmpMan := filepath.Join(stage, "manifest.json")
 	f, err := os.Create(tmpBin)
 	if err != nil {
 		return nil, fmt.Errorf("ckpt: create %s: %w", tmpBin, err)
@@ -110,12 +124,10 @@ func SaveFloat32(dir, binName string, tensors map[string]Float32Tensor, meta map
 		numel, err := ti.Numel()
 		if err != nil {
 			f.Close()
-			os.Remove(tmpBin)
 			return nil, err
 		}
 		if int64(len(t.Data)) != numel {
 			f.Close()
-			os.Remove(tmpBin)
 			return nil, fmt.Errorf("ckpt: tensor %q data len %d != shape numel %d", name, len(t.Data), numel)
 		}
 		buf := make([]byte, len(t.Data)*4)
@@ -124,7 +136,6 @@ func SaveFloat32(dir, binName string, tensors map[string]Float32Tensor, meta map
 		}
 		if _, err := f.Write(buf); err != nil {
 			f.Close()
-			os.Remove(tmpBin)
 			return nil, fmt.Errorf("ckpt: write %s: %w", name, err)
 		}
 		h.Write(buf)
@@ -133,12 +144,7 @@ func SaveFloat32(dir, binName string, tensors map[string]Float32Tensor, meta map
 		infos = append(infos, ti)
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmpBin)
 		return nil, fmt.Errorf("ckpt: close %s: %w", tmpBin, err)
-	}
-	if err := os.Rename(tmpBin, binPath); err != nil {
-		os.Remove(tmpBin)
-		return nil, fmt.Errorf("ckpt: rename %s: %w", binPath, err)
 	}
 
 	m := &Manifest{
@@ -153,13 +159,13 @@ func SaveFloat32(dir, binName string, tensors map[string]Float32Tensor, meta map
 		return nil, fmt.Errorf("ckpt: marshal manifest: %w", err)
 	}
 	mBytes = append(mBytes, '\n')
-	manPath := filepath.Join(dir, "manifest.json")
-	tmpMan := manPath + ".tmp"
 	if err := os.WriteFile(tmpMan, mBytes, 0o644); err != nil {
 		return nil, fmt.Errorf("ckpt: write %s: %w", tmpMan, err)
 	}
+	if err := os.Rename(tmpBin, binPath); err != nil {
+		return nil, fmt.Errorf("ckpt: rename %s: %w", binPath, err)
+	}
 	if err := os.Rename(tmpMan, manPath); err != nil {
-		os.Remove(tmpMan)
 		return nil, fmt.Errorf("ckpt: rename %s: %w", manPath, err)
 	}
 	return m, nil
