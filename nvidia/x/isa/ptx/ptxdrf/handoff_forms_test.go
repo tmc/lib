@@ -442,6 +442,29 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "prod_red_data_only_dataparam", prod: edit(t, prodP1, store, "red.global.add.f32 [%rd1], %f1;"), cons: consC1, opt: ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true, DataParam: "data"}, want: ptxdrf.Proved},
 		{name: "cons_atom_data_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "atom.global.add.f32 %f1, [%rd1], 0f3F800000;\n\tmov.u32 %r1, %tid.x;"), opt: named,
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
+		// A bounded spin broadcasts its timeout through bar.red.or: the
+		// waiter sets the input only on the timeout path, every thread
+		// skips the load on the result, and thread 0 then traps.
+		{name: "abort_red_or", prod: prodP1, cons: consAbort(t, "or", "%p5", "@%p4 bra L_abort;"), want: ptxdrf.Proved},
+		{name: "abort_red_or_reqntid", prod: prodP1, cons: edit(t, consAbort(t, "or", "%p5", "@%p4 bra L_abort;"), "\n{", " .reqntid 64\n{"), want: ptxdrf.Proved},
+		{name: "abort_red_or_guard", prod: prodP1, cons: consAbort(t, "or", "%p5", "@%p4 bra L_abort;", "ld.global.f32 %f1, [%rd1];", "@!%p4 ld.global.f32 %f1, [%rd1];"), want: ptxdrf.Proved},
+		{name: "abort_local_pred", prod: prodP1, cons: consAbort(t, "or", "%p5", "@%p5 bra L_abort;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "abort_red_and", prod: prodP1, cons: edit(t, consAbort(t, "and", "%p5", "@%p4 bra L_abort;"), "\n{", " .reqntid 64\n{"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "abort_red_or_count", prod: prodP1, cons: edit(t, consAbort(t, "or", "%p5", "@%p4 bra L_abort;"), "\n{", " .reqntid 64\n{", "bar.red.or.pred %p4, 0, %p5;", "bar.red.or.pred %p4, 0, 32, %p5;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast, ptxdrf.FindingNoWait}},
+		{name: "abort_red_or_data_input", prod: prodP1, cons: consAbort(t, "or", "%p5", "@%p4 bra L_abort;", "setp.eq.u32 %p5, %r1, %r1;", "mov.u32 %r4, %clock;\n\tsetp.ne.u32 %p5, %r4, 0;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "abort_red_or_neg_input", prod: prodP1, cons: consAbort(t, "or", "!%p5", "@%p4 bra L_abort;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "abort_red_or_neg_input_set", prod: prodP1, cons: consAbort(t, "or", "!%p5", "@%p4 bra L_abort;", "setp.eq.u32 %p5, %r1, %r1;", "setp.ne.u32 %p5, %r1, %r1;", "setp.ne.u32 %p5, %r1, %r1;\n\tsetp.ne.u32 %p1", "setp.eq.u32 %p5, %r1, %r1;\n\tsetp.ne.u32 %p1"), want: ptxdrf.Proved},
+		{name: "abort_red_popc", prod: prodP1, cons: consAbort(t, "or", "%p5", "@%p4 bra L_abort;", "bar.red.or.pred %p4, 0, %p5;", "bar.red.popc.u32 %r5, 0, %p5;\n\tsetp.ne.u32 %p4, %r5, 0;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// trap ends the thread like exit (PTX 9.7.19.4): a waiter
+		// that traps on the initial value holds no barrier.
+		{name: "wait_trap_on_initial", prod: prodP1, cons: edit(t, consC1, "@%p2 bra L_spin;", "@%p2 bra L_ret;", "ret;\n}", "ret;\nL_ret:\n\ttrap;\n}"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
 		// The semaphore is one object: the same symbol and offset on
 		// both sides, accessed only by morally strong operations.
 		{name: "sem_symbol_mismatch", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem], 1;"),
@@ -630,6 +653,53 @@ func semAt(t *testing.T, src, addr, op string) string {
 
 // globalSem declares a .global semaphore gsem in src and replaces op
 // with op2, which addresses it.
+// consAbort returns a single-lane consumer whose thread 0 spins at
+// most 1000 times, sets %p5 on a timeout, and meets the other threads
+// at bar.red.<op>.pred %p4, 0, <in>; skip guards the tile load. More
+// arguments are edits applied after.
+func consAbort(t *testing.T, op, in, skip string, oldnew ...string) string {
+	t.Helper()
+	src := `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry cons(
+	.param .u64 data,
+	.param .u64 sem
+)
+{
+	.reg .pred %p<6>;
+	.reg .b32 %r<6>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<4>;
+	ld.param.u64 %rd1, [data];
+	ld.param.u64 %rd2, [sem];
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p5, %r1, %r1;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra L_join;
+	mov.u32 %r3, 0;
+L_spin:
+	ld.acquire.gpu.global.u32 %r2, [%rd2];
+	setp.ge.u32 %p2, %r2, 1;
+	@%p2 bra L_join;
+	add.u32 %r3, %r3, 1;
+	setp.lt.u32 %p3, %r3, 1000;
+	@%p3 bra L_spin;
+	setp.eq.u32 %p5, %r1, %r1;
+L_join:
+	bar.red.` + op + `.pred %p4, 0, ` + in + `;
+	` + skip + `
+	ld.global.f32 %f1, [%rd1];
+	ret;
+L_abort:
+	@!%p1 trap;
+	ret;
+}
+`
+	return edit(t, src, oldnew...)
+}
+
 // inv returns consC1 with a spin that branches out to the load when
 // setp sets %p2 and otherwise polls again.
 func inv(t *testing.T, setp string) string {

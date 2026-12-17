@@ -381,11 +381,18 @@
 //     followed along its own lane arms, a barrier is passed only when
 //     every polling thread reaches it, and a thread that can exit holds
 //     no barrier: an exited thread is not waited for (9.7.12.6 ret,
-//     9.7.12.7 exit, 9.7.13.1 barrier; read in PTX ISA 9.1). Stricter.
+//     9.7.12.7 exit, 9.7.13.1 barrier; read in PTX ISA 9.1). A trap is
+//     taken as an exit and nothing more: "Abort execution and generate
+//     an interrupt to the host CPU" (9.7.19.4). A full-CTA, unguarded
+//     bar.red.or.pred or bar.red.and.pred is decided when the followed
+//     thread's input is evaluated exactly on every path it takes to the
+//     barrier: true settles .or, false settles .and, and the result is
+//     every thread's (9.7.13.1). bar.red.popc, a partial count, or an
+//     input not evaluated exactly is not decided. Stricter.
 //     Fixed: one acquire read with no wait loop, or a loop that exits
 //     on the initial value, counted as a wait; so did a spin whose
 //     abort path exits while the other threads pass the barrier.
-//     TestCheckTileHandoffForms/wait_*, go_*;
+//     TestCheckTileHandoffForms/wait_*, go_*, abort_*;
 //     TestLachesisHandoff rows with kind no-wait.
 //   - The two sides use one semaphore: when both address it through a
 //     .global symbol, the names match (a symbol is identified by name

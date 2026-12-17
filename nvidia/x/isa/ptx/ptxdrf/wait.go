@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxpass"
 )
 
 // A waitCheck finds the instructions a consumer thread can reach while
@@ -19,10 +20,15 @@ type waitCheck struct {
 	e     *laneEval
 	polls []bool
 	init  uint64
+
+	// bars holds the results of bar.red.and/or.pred decided for the
+	// thread being followed; edges, the edges reachFrom last took.
+	bars  map[int]bool
+	edges map[[2]int]bool
 }
 
 func newWaitCheck(ic *instCFG, polls []bool, init uint64) *waitCheck {
-	return &waitCheck{ic: ic, e: newLaneEval(ic), polls: polls, init: init}
+	return &waitCheck{ic: ic, e: newLaneEval(ic), polls: polls, init: init, bars: map[int]bool{}}
 }
 
 // reachFrom returns the instructions reachable from starts, not
@@ -34,6 +40,7 @@ func newWaitCheck(ic *instCFG, polls []bool, init uint64) *waitCheck {
 func (w *waitCheck) reachFrom(starts []int, arm map[int]int, stop []bool) []bool {
 	ic := w.ic
 	vis := make([]bool, len(ic.ins))
+	w.edges = map[[2]int]bool{}
 	queue := slices.Clone(starts)
 	for len(queue) > 0 {
 		u := queue[0]
@@ -55,9 +62,143 @@ func (w *waitCheck) reachFrom(starts []int, arm map[int]int, stop []bool) []bool
 				}
 			}
 		}
+		for _, v := range succs {
+			w.edges[[2]int{u, v}] = true
+		}
 		queue = append(queue, succs...)
 	}
 	return vis
+}
+
+// A follow is a thread to follow: arm gives its lane branches, and t is
+// its index in the CTA, or -1 when not known.
+type follow struct {
+	arm map[int]int
+	t   int
+}
+
+// reachThread is reachFrom the entry for f, deciding each bar.red.and
+// or bar.red.or that f reaches from f's own input to it, until no more
+// are decided. With all set, every thread follows f's paths.
+func (w *waitCheck) reachThread(f follow, all bool, stop []bool) []bool {
+	w.bars = map[int]bool{}
+	for {
+		r := w.reachFrom([]int{0}, f.arm, stop)
+		changed := false
+		for b := range r {
+			if _, done := w.bars[b]; done || !r[b] {
+				continue
+			}
+			if v, ok := w.barRed(b, f.t, all); ok {
+				w.bars[b] = v
+				changed = true
+			}
+		}
+		if !changed {
+			return r
+		}
+	}
+}
+
+// barRed returns the result of bar.red.and.pred or bar.red.or.pred at
+// instruction b, over all threads of the CTA (PTX 9.7.13.1: the c
+// predicates of all participating threads are combined, and the result
+// is written in every thread waiting at the barrier). Only a full-CTA,
+// unguarded bar.red is decided, from the value its input has on every
+// path reachFrom last took to b, in thread t, or in every thread when
+// t is -1. That input settles .or when true and .and when false; with
+// all set, every thread has it, which settles both.
+func (w *waitCheck) barRed(b, t int, all bool) (bool, bool) {
+	ic := w.ic
+	in := ic.ins[b]
+	if !in.HasMod("red") || !in.HasMod("pred") || !isFullCTABarrier(in, ic.cta) || len(in.Args) < 3 {
+		return false, false
+	}
+	or := in.HasMod("or")
+	if !or && !in.HasMod("and") {
+		return false, false
+	}
+	if d, ok := in.Args[0].(*ptxast.Reg); !ok || d.Name == "" {
+		return false, false
+	}
+	c := in.Args[len(in.Args)-1]
+	neg := false
+	if x, ok := c.(*ptxast.Not); ok {
+		c, neg = x.X, true
+	}
+	cr, ok := c.(*ptxast.Reg)
+	if !ok {
+		return false, false
+	}
+	v, ok := w.pathValue(b, cr.Name, t)
+	if !ok {
+		return false, false
+	}
+	v = v != neg
+	switch {
+	case all:
+		return v, true
+	case or && v:
+		return true, true
+	case !or && !v:
+		return false, true
+	}
+	return false, false
+}
+
+// pathValue returns the value predicate r has at instruction i in
+// thread t (every thread when t is -1) on every path reachFrom last
+// took: each definition of r met walking those edges back from i must
+// be unguarded and evaluate exactly to the same value.
+func (w *waitCheck) pathValue(i int, r string, t int) (bool, bool) {
+	ic := w.ic
+	vis := make([]bool, len(ic.ins))
+	queue := []int{i}
+	got := int8(-1)
+	for len(queue) > 0 {
+		v := queue[0]
+		queue = queue[1:]
+		if len(ic.preds[v]) == 0 {
+			return false, false
+		}
+		for _, u := range ic.preds[v] {
+			if !w.edges[[2]int{u, v}] || vis[u] {
+				continue
+			}
+			vis[u] = true
+			defs, _, _ := ptxpass.Access(ic.ins[u])
+			if !slices.Contains(defs, r) {
+				queue = append(queue, u)
+				continue
+			}
+			if ic.ins[u].Guard != nil {
+				return false, false
+			}
+			g, ok := w.e.def(u)
+			if !ok {
+				return false, false
+			}
+			pv := g.preds[r]
+			if pv == nil || pv.cond != "" {
+				return false, false
+			}
+			bit := int8(-1)
+			for k, x := range pv.bits {
+				if t >= 0 && k != t {
+					continue
+				}
+				if x < 0 || bit >= 0 && x != bit {
+					return false, false
+				}
+				bit = x
+			}
+			if bit < 0 || got >= 0 && bit != got {
+				return false, false
+			}
+			got = bit
+		}
+	}
+	return got == 1, got >= 0
 }
 
 // executes reports whether instruction i may execute on a path reach
@@ -80,6 +221,12 @@ func (w *waitCheck) initPred(i int, r string) (bool, bool) {
 	ic := w.ic
 	s, ok := ic.reachingDef(i, r)
 	if !ok {
+		return false, false
+	}
+	if v, ok := w.bars[s]; ok {
+		if d, ok := ic.ins[s].Args[0].(*ptxast.Reg); ok && d.Name == r {
+			return v, true
+		}
 		return false, false
 	}
 	in := ic.ins[s]
@@ -210,14 +357,15 @@ func (w *waitCheck) constant(i int, op ptxast.Operand) (int64, bool) {
 // thread that may exit is not taken to hold any barrier.
 func (ic *instCFG) noWait(polls []int, pollSet []bool, loads []int, singleLane bool, init uint64) []int {
 	w := newWaitCheck(ic, pollSet, init)
-	arms := []map[int]int{nil}
+	arms := []follow{{t: -1}}
 	if singleLane {
 		arms = arms[:0]
 		seen := map[string]bool{}
-		addArm := func(arm map[int]int) {
-			if key := fmt.Sprint(arm); !seen[key] {
+		addArm := func(arm map[int]int, t int) {
+			f := follow{arm, t}
+			if key := fmt.Sprint(f); !seen[key] {
 				seen[key] = true
-				arms = append(arms, arm)
+				arms = append(arms, f)
 			}
 		}
 		for _, p := range polls {
@@ -237,12 +385,12 @@ func (ic *instCFG) noWait(polls []int, pollSet []bool, loads []int, singleLane b
 						arm[c.at] = c.at + 1
 					}
 				}
-				addArm(arm)
+				addArm(arm, -1)
 				continue
 			}
 			for t, s := range sel {
 				if s == 1 {
-					addArm(ic.laneArms(e, t))
+					addArm(ic.laneArms(e, t), t)
 				}
 			}
 		}
@@ -256,10 +404,21 @@ func (ic *instCFG) noWait(polls []int, pollSet []bool, loads []int, singleLane b
 	n := len(ic.ins)
 	blocks := make([]bool, n)
 	var any, all []bool
+	// bars holds the bar.red results every followed thread agrees on.
+	var bars map[int]bool
 	for {
 		any, all = make([]bool, n), make([]bool, n)
-		for k, arm := range arms {
-			r := w.reachFrom([]int{0}, arm, blocks)
+		bars = nil
+		for k, f := range arms {
+			r := w.reachThread(f, !singleLane, blocks)
+			if k == 0 {
+				bars = w.bars
+			}
+			for b, v := range bars {
+				if x, ok := w.bars[b]; !ok || x != v {
+					delete(bars, b)
+				}
+			}
 			// A thread that may exit is not taken to hold a
 			// barrier up: count it as reaching every barrier.
 			exits := false
@@ -286,6 +445,7 @@ func (ic *instCFG) noWait(polls []int, pollSet []bool, loads []int, singleLane b
 		}
 	}
 
+	w.bars = bars
 	var out []int
 	for _, ld := range loads {
 		if any[ld] && w.executes(ld) {
