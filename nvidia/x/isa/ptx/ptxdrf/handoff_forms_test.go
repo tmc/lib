@@ -283,6 +283,14 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "prod_generic_store", prod: edit(t, prodP1, store, "st.f32 [%rd1], %f1;"), cons: consC1, want: ptxdrf.Proved},
 		{name: "prod_generic_store_after_signal", prod: edit(t, prodP1, "L_done:", "st.f32 [%rd1], %f1;\nL_done:"), cons: consC1,
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingStoreAfterSignal}},
+		// A generic st of unknown provenance after the signal may
+		// write the tile; before the gather it is ordered.
+		{name: "prod_gen_st_after_signal", prod: edit(t, prodP1, "ld.param.u64 %rd2, [sem];", "ld.param.u64 %rd2, [sem];\n\tmov.u64 %rd3, %clock64;", "L_done:", "st.f32 [%rd3], %f1;\nL_done:"), cons: consC1,
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnknownProvenance}, reason: "generic address of unknown provenance"},
+		{name: "prod_gen_st_before_gather", prod: edit(t, prodP1, "ld.param.u64 %rd2, [sem];", "ld.param.u64 %rd2, [sem];\n\tmov.u64 %rd3, %clock64;", "bar.sync 0;", "st.f32 [%rd3], %f1;\n\tbar.sync 0;"), cons: consC1,
+			want: ptxdrf.Proved},
+		{name: "prod_gen_st_and_race", prod: edit(t, prodP1, "ld.param.u64 %rd2, [sem];", "ld.param.u64 %rd2, [sem];\n\tmov.u64 %rd3, %clock64;", "L_done:", "st.f32 [%rd3], %f1;\n\tst.f32 [%rd1], %f1;\nL_done:"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingStoreAfterSignal, ptxdrf.FindingUnknownProvenance}},
 		// A semaphore in a .global variable, addressed by its symbol.
 		{name: "sem_symbol_offset_mismatch", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem+4], 1;"),
 			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem+8];"),

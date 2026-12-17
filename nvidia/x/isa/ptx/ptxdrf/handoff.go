@@ -1179,6 +1179,7 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 	var signals []int
 	var tileStores []int
 	var asyncStores []int
+	var maybeStores []int
 
 	// First pass: classify semaphore signals.
 	for i, in := range ic.ins {
@@ -1230,6 +1231,16 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 			if opt.DataParam == "" || param == opt.DataParam {
 				tileStores = append(tileStores, i)
 			}
+			continue
+		}
+		// A generic st whose address has no traced parameter origin
+		// may write the tile (PTX 6.4.1.1 generic addressing).
+		if in.Mnemonic == "st" && len(in.Args) >= 1 {
+			if space, _, _ := parseMemOp(in); space == "" {
+				if param, _, _ := ic.addrOrigin(i, in.Args[0]); param == "" {
+					maybeStores = append(maybeStores, i)
+				}
+			}
 		}
 	}
 
@@ -1262,6 +1273,19 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 		}
 	}
 
+	afterSig := reachableStrict(n, ic.dagSuccs, signals, nil)
+	for _, st := range maybeStores {
+		if afterSig[st] {
+			in := ic.ins[st]
+			res.findings = append(res.findings, HandoffFinding{
+				Side:   "producer",
+				Kind:   FindingUnknownProvenance,
+				Line:   in.Line,
+				Reason: fmt.Sprintf("%s at line %d: generic address of unknown provenance; if it is a tile access, it is reachable after semaphore signal at line %d", in.Opcode(), in.Line, res.signalLine),
+			})
+		}
+	}
+
 	if len(tileStores) == 0 {
 		reason := "producer has no global tile store"
 		if opt.DataParam != "" {
@@ -1277,7 +1301,6 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 	}
 
 	// Check M5/M6: any tile store reachable after a semaphore signal in the DAG.
-	afterSig := reachableStrict(n, ic.dagSuccs, signals, nil)
 	for _, st := range tileStores {
 		if afterSig[st] {
 			res.findings = append(res.findings, HandoffFinding{
