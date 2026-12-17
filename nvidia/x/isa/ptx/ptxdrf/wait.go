@@ -25,6 +25,10 @@ type waitCheck struct {
 	// thread being followed; edges, the edges reachFrom last took.
 	bars  map[int]bool
 	edges map[[2]int]bool
+
+	// dec holds the branches decided for the thread being followed
+	// from the values their predicates have on every path to them.
+	dec map[int]bool
 }
 
 func newWaitCheck(ic *instCFG, polls []bool, init uint64) *waitCheck {
@@ -54,7 +58,11 @@ func (w *waitCheck) reachFrom(starts []int, arm map[int]int, stop []bool) []bool
 		if a, ok := arm[u]; ok {
 			succs = []int{a}
 		} else if in.Mnemonic == "bra" && in.Guard != nil && len(succs) == 2 {
-			if v, ok := w.initPred(u, in.Guard.Pred); ok {
+			v, ok := w.initPred(u, in.Guard.Pred)
+			if !ok {
+				v, ok = w.dec[u]
+			}
+			if ok {
 				if v != in.Guard.Neg {
 					succs = []int{ic.taken(u)}
 				} else {
@@ -78,19 +86,38 @@ type follow struct {
 }
 
 // reachThread is reachFrom the entry for f, deciding each bar.red.and
-// or bar.red.or that f reaches from f's own input to it, until no more
-// are decided. With all set, every thread follows f's paths.
+// or bar.red.or that f reaches from f's own input to it, and each
+// branch whose predicate has one value in f on every path to it, until
+// no more are decided. With all set, every thread follows f's paths.
+//
+// Each decision removes paths, so a value found on the paths of an
+// earlier round holds on the fewer paths of a later one.
 func (w *waitCheck) reachThread(f follow, all bool, stop []bool) []bool {
 	w.bars = map[int]bool{}
+	w.dec = map[int]bool{}
+	defer func() { w.dec = nil }()
 	for {
 		r := w.reachFrom([]int{0}, f.arm, stop)
 		changed := false
 		for b := range r {
-			if _, done := w.bars[b]; done || !r[b] {
+			if !r[b] {
 				continue
 			}
-			if v, ok := w.barRed(b, f.t, all); ok {
-				w.bars[b] = v
+			if _, done := w.bars[b]; !done {
+				if v, ok := w.barRed(b, f.t, all); ok {
+					w.bars[b] = v
+					changed = true
+				}
+			}
+			in := w.ic.ins[b]
+			if _, done := w.dec[b]; done || f.arm[b] != 0 || in.Mnemonic != "bra" || in.Guard == nil || len(w.ic.succs[b]) != 2 {
+				continue
+			}
+			if _, ok := w.initPred(b, in.Guard.Pred); ok {
+				continue
+			}
+			if v, ok := w.pathValue(b, in.Guard.Pred, f.t); ok {
+				w.dec[b] = v
 				changed = true
 			}
 		}
@@ -148,18 +175,40 @@ func (w *waitCheck) barRed(b, t int, all bool) (bool, bool) {
 
 // pathValue returns the value predicate r has at instruction i in
 // thread t (every thread when t is -1) on every path reachFrom last
-// took: each definition of r met walking those edges back from i must
-// be unguarded and evaluate exactly to the same value.
+// took (see vals).
 func (w *waitCheck) pathValue(i int, r string, t int) (bool, bool) {
+	vs, ok := w.vals(i, r, t, 0)
+	if !ok || len(vs) != 1 {
+		return false, false
+	}
+	return vs[0] != 0, true
+}
+
+// maxVals bounds the values vals tracks for one register, and
+// maxValDepth the definitions it follows through operands.
+const (
+	maxVals     = 16
+	maxValDepth = 32
+)
+
+// vals returns the values register r can have at instruction i in
+// thread t (every thread when t is -1) on the paths reachFrom last
+// took: walking those edges back from i, each definition of r met must
+// be unguarded and give values defVals finds, and every path must meet
+// one. A predicate's values are 0 and 1.
+func (w *waitCheck) vals(i int, r string, t, depth int) ([]int64, bool) {
+	if depth > maxValDepth {
+		return nil, false
+	}
 	ic := w.ic
 	vis := make([]bool, len(ic.ins))
 	queue := []int{i}
-	got := int8(-1)
+	var out []int64
 	for len(queue) > 0 {
 		v := queue[0]
 		queue = queue[1:]
 		if len(ic.preds[v]) == 0 {
-			return false, false
+			return nil, false
 		}
 		for _, u := range ic.preds[v] {
 			if !w.edges[[2]int{u, v}] || vis[u] {
@@ -171,34 +220,239 @@ func (w *waitCheck) pathValue(i int, r string, t int) (bool, bool) {
 				queue = append(queue, u)
 				continue
 			}
-			if ic.ins[u].Guard != nil {
-				return false, false
-			}
-			g, ok := w.e.def(u)
+			vs, ok := w.defVals(u, r, t, depth)
 			if !ok {
-				return false, false
+				return nil, false
 			}
-			pv := g.preds[r]
-			if pv == nil || pv.cond != "" {
-				return false, false
+			for _, x := range vs {
+				if !slices.Contains(out, x) {
+					out = append(out, x)
+				}
 			}
+			if len(out) > maxVals {
+				return nil, false
+			}
+		}
+	}
+	return out, len(out) > 0
+}
+
+// defVals returns the values instruction u, unguarded, writes to r in
+// thread t: a decided bar.red result; a predicate the lane evaluator
+// computes exactly in t, or in every thread of a declared thread count;
+// a setp of a register with itself; a mov of an immediate or of a register vals finds;
+// a selp of such values by such a predicate; or an integer setp, with
+// no combining predicate, of such values.
+func (w *waitCheck) defVals(u int, r string, t, depth int) ([]int64, bool) {
+	ic := w.ic
+	in := ic.ins[u]
+	if in.Guard != nil || len(in.Args) == 0 {
+		return nil, false
+	}
+	if v, ok := w.bars[u]; ok {
+		if d, ok := in.Args[0].(*ptxast.Reg); ok && d.Name == r {
+			return []int64{b2i(v)}, true
+		}
+		return nil, false
+	}
+	// With no thread count declared, the lane evaluator models thread 0
+	// alone, so its values say nothing about every thread.
+	if g, ok := w.e.def(u); ok && (t >= 0 || !w.e.noShape) {
+		if pv := g.preds[r]; pv != nil && pv.cond == "" {
 			bit := int8(-1)
+			exact := true
 			for k, x := range pv.bits {
 				if t >= 0 && k != t {
 					continue
 				}
 				if x < 0 || bit >= 0 && x != bit {
-					return false, false
+					exact = false
+					break
 				}
 				bit = x
 			}
-			if bit < 0 || got >= 0 && bit != got {
-				return false, false
+			if exact && bit >= 0 {
+				return []int64{int64(bit)}, true
 			}
-			got = bit
 		}
 	}
-	return got == 1, got >= 0
+	if d, ok := in.Args[0].(*ptxast.Reg); !ok || d.Name != r {
+		return nil, false
+	}
+	operand := func(op ptxast.Operand) ([]int64, bool) {
+		if k, ok := immInt(op); ok {
+			return []int64{k}, true
+		}
+		x, ok := op.(*ptxast.Reg)
+		if !ok {
+			return nil, false
+		}
+		return w.vals(u, x.Name, t, depth+1)
+	}
+	switch in.Mnemonic {
+	case "mov":
+		if len(in.Args) != 2 {
+			return nil, false
+		}
+		return operand(in.Args[1])
+	case "selp":
+		if len(in.Args) != 4 || floatType(in) {
+			return nil, false
+		}
+		cs, ok := operand(in.Args[3])
+		if !ok {
+			return nil, false
+		}
+		var out []int64
+		for _, c := range cs {
+			vs, ok := operand(in.Args[1+b2i(c == 0)])
+			if !ok {
+				return nil, false
+			}
+			for _, x := range vs {
+				if !slices.Contains(out, x) {
+					out = append(out, x)
+				}
+			}
+		}
+		return out, true
+	case "setp":
+		op, ok := setpCmp(in)
+		if !ok || len(in.Args) != 3 {
+			return nil, false
+		}
+		// A register compared with itself is equal to itself,
+		// whatever its value.
+		if a, ok := in.Args[1].(*ptxast.Reg); ok {
+			if b, ok := in.Args[2].(*ptxast.Reg); ok && a.Name == b.Name {
+				return []int64{b2i(compare(in, op, 0, 0))}, true
+			}
+		}
+		as, ok := operand(in.Args[1])
+		if !ok {
+			return nil, false
+		}
+		bs, ok := operand(in.Args[2])
+		if !ok {
+			return nil, false
+		}
+		var out []int64
+		for _, a := range as {
+			for _, b := range bs {
+				if c := b2i(compare(in, op, a, b)); !slices.Contains(out, c) {
+					out = append(out, c)
+				}
+			}
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// setpCmp returns the comparison of an integer setp with no combining
+// predicate.
+func setpCmp(in *ptxast.Instr) (string, bool) {
+	if in.Mnemonic != "setp" || floatType(in) {
+		return "", false
+	}
+	var op string
+	for _, m := range in.Mods {
+		switch m {
+		case "eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs":
+			op = m
+		case "and", "or", "xor":
+			return "", false
+		}
+	}
+	return op, op != ""
+}
+
+// compare evaluates setp's comparison op of x and y at its type.
+func compare(in *ptxast.Instr, op string, x, y int64) bool {
+	bits, signed := width(in)
+	if op == "lo" || op == "ls" || op == "hi" || op == "hs" {
+		signed = false
+	}
+	x, y = wrap(x, bits, signed), wrap(y, bits, signed)
+	if signed {
+		return cmpInt(op, x, y)
+	}
+	return cmpUint(op, uint64(x)&mask(bits), uint64(y)&mask(bits))
+}
+
+// uniform returns the value register r has at instruction i in every
+// thread, when its one reaching definition is a decided bar.red result,
+// a mov of a register so found, or a selp or integer setp (with no
+// combining predicate) of immediates and registers so found. Since a bar.red result is the
+// same in every thread (PTX 9.7.13.1), so is the value.
+func (w *waitCheck) uniform(i int, r string, depth int) (int64, bool) {
+	if depth > maxValDepth {
+		return 0, false
+	}
+	ic := w.ic
+	s, ok := ic.reachingDef(i, r)
+	if !ok {
+		return 0, false
+	}
+	in := ic.ins[s]
+	if in.Guard != nil || len(in.Args) == 0 {
+		return 0, false
+	}
+	if d, ok := in.Args[0].(*ptxast.Reg); !ok || d.Name != r {
+		return 0, false
+	}
+	if v, ok := w.bars[s]; ok {
+		return b2i(v), true
+	}
+	operand := func(op ptxast.Operand) (int64, bool) {
+		if k, ok := immInt(op); ok {
+			return k, true
+		}
+		x, ok := op.(*ptxast.Reg)
+		if !ok {
+			return 0, false
+		}
+		return w.uniform(s, x.Name, depth+1)
+	}
+	switch in.Mnemonic {
+	case "mov":
+		// Only a register: a value that is the same in every thread
+		// must come from a bar.red result.
+		if x, ok := in.Args[len(in.Args)-1].(*ptxast.Reg); ok && len(in.Args) == 2 {
+			return w.uniform(s, x.Name, depth+1)
+		}
+	case "selp":
+		if len(in.Args) != 4 || floatType(in) {
+			return 0, false
+		}
+		c, ok := operand(in.Args[3])
+		if !ok {
+			return 0, false
+		}
+		return operand(in.Args[1+b2i(c == 0)])
+	case "setp":
+		op, ok := setpCmp(in)
+		if !ok || len(in.Args) != 3 {
+			return 0, false
+		}
+		a, ok := operand(in.Args[1])
+		if !ok {
+			return 0, false
+		}
+		b, ok := operand(in.Args[2])
+		if !ok {
+			return 0, false
+		}
+		return b2i(compare(in, op, a, b)), true
+	}
+	return 0, false
+}
+
+func b2i(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // executes reports whether instruction i may execute on a path reach
@@ -228,6 +482,9 @@ func (w *waitCheck) initPred(i int, r string) (bool, bool) {
 			return v, true
 		}
 		return false, false
+	}
+	if v, ok := w.uniform(i, r, 0); ok {
+		return v != 0, true
 	}
 	in := ic.ins[s]
 	if in.Mnemonic != "setp" || in.Guard != nil || len(in.Args) != 3 || floatType(in) {

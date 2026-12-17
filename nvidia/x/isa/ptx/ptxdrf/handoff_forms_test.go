@@ -461,6 +461,48 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "abort_red_or_neg_input_set", prod: prodP1, cons: consAbort(t, "or", "!%p5", "@%p4 bra L_abort;", "setp.eq.u32 %p5, %r1, %r1;", "setp.ne.u32 %p5, %r1, %r1;", "setp.ne.u32 %p5, %r1, %r1;\n\tsetp.ne.u32 %p1", "setp.eq.u32 %p5, %r1, %r1;\n\tsetp.ne.u32 %p1"), want: ptxdrf.Proved},
 		{name: "abort_red_popc", prod: prodP1, cons: consAbort(t, "or", "%p5", "@%p4 bra L_abort;", "bar.red.or.pred %p4, 0, %p5;", "bar.red.popc.u32 %r5, 0, %p5;\n\tsetp.ne.u32 %p4, %r5, 0;"),
 			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// Every thread reads the semaphore once and skips the load on
+		// bar.red.or over tid != 0. With no thread count declared, the
+		// lane evaluator models thread 0 alone, which does not say
+		// what every thread's input is.
+		{name: "all_red_or_tid_noshape", prod: prodP1, cons: allRedOr(t, ""),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "all_red_or_tid_one_thread", prod: prodP1, cons: allRedOr(t, " .reqntid 1"), want: ptxdrf.Proved},
+		{name: "all_red_or_tid_64", prod: prodP1, cons: allRedOr(t, " .reqntid 64"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// nvcc carries the abort in an integer register whose value
+		// depends on the path, and passes the bar.red.or input and
+		// result through selp and setp.
+		{name: "flag_nvcc", prod: prodP1, cons: consFlag(t), want: ptxdrf.Proved},
+		{name: "flag_nvcc_one_cause", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 4;", "mov.u32 %r4, 7;"), want: ptxdrf.Proved},
+		{name: "flag_pair_complement", prod: prodP1, cons: consFlag(t, "setp.ne.u32 %p7, %r4, 0;\n\tselp", "setp.ne.u32 %p3|%p7, %r4, 0;\n\tselp"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_one_cause_clear", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 4;", "mov.u32 %r4, 0;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_u64_max", prod: prodP1, cons: flag64(t, "mov.u64 %rd3, 7;", "mov.u64 %rd3, -1;", "setp.ne.u64 %p7, %rd3, 0;", "setp.gt.u64 %p7, %rd3, 0;"), want: ptxdrf.Proved},
+		{name: "flag_u32_wrap", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 7;", "mov.u32 %r4, 4294967296;", "mov.u32 %r4, 4;", "mov.u32 %r4, 4294967296;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_s32_negative", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 7;", "mov.u32 %r4, 4294967295;", "mov.u32 %r4, 4;", "mov.u32 %r4, 4294967294;", "setp.ne.u32 %p7, %r4, 0;", "setp.lt.s32 %p7, %r4, 0;"), want: ptxdrf.Proved},
+		{name: "flag_float_negzero", prod: prodP1, cons: consFlag(t, ".reg .f32 %f<2>;", ".reg .f32 %f<4>;", "mov.u32 %r4, 7;", "mov.u32 %r4, 7;\n\tmov.f32 %f3, 0f80000000;", "mov.u32 %r4, 4;", "mov.u32 %r4, 4;\n\tmov.f32 %f3, 0f80000000;", "setp.ne.u32 %p7, %r4, 0;", "setp.ne.f32 %p7, %f3, 0f00000000;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_result_guarded", prod: prodP1, cons: consFlag(t, "\tselp.u32 %r7, 1, 0, %p2;\n\t}", "\tmov.u32 %r7, 0;\n\t@%p7 selp.u32 %r7, 1, 0, %p2;\n\t}"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_result_pair", prod: prodP1, cons: consFlag(t, "setp.ne.u32 %p8, %r7, 0;", "setp.ne.u32 %p3|%p8, %r7, 0;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_guarded_mov", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 7;", "@%p3 mov.u32 %r4, 7;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_loaded", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 7;", "mov.u64 %rd3, 0;\n\tld.shared.u32 %r4, [%rd3];"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_selp_undecided", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 7;", "selp.u32 %r4, 7, 0, %p3;", "setp.eq.u32 %p3, %r6, 0;", "setp.eq.u32 %p3, %r6, 0;\n\tsetp.lt.u32 %p3, %r6, 9;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_cleared_on_abort", prod: prodP1, cons: consFlag(t, "L_check:\n\tsetp.ne.u32 %p6, %r4, 0;", "L_check:\n\tmov.u32 %r4, 0;\n\tsetp.ne.u32 %p6, %r4, 0;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_result_inverted", prod: prodP1, cons: consFlag(t, "selp.u32 %r7, 1, 0, %p2;", "selp.u32 %r7, 0, 1, %p2;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_arith", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 7;", "add.u32 %r4, %r3, 7;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "flag_one_arm", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 0;\n\t@%p1 bra L_join;", "@%p1 bra L_join;", "mov.u32 %r4, 7;\n\t@%p3 bra L_check;", "@%p3 bra L_check;", "mov.u32 %r4, 4;\n\t@%p7 bra L_check;", "@%p7 bra L_check;", "mov.u32 %r4, 0;\n\t@%p2 bra L_check;", "@%p2 bra L_check;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
 		// The same with an all-ready flag: every thread starts ready,
 		// the waiter clears it on a timeout, and bar.red.and gates the
 		// load. Here an undecided reduction must let the load run.
@@ -729,6 +771,116 @@ L_abort:
 	ret;
 }
 `
+	return edit(t, src, oldnew...)
+}
+
+// allRedOr returns a consumer in which every thread reads the semaphore
+// once and skips the tile load when bar.red.or over tid != 0 is false;
+// shape is the entry's thread-count directive.
+func allRedOr(t *testing.T, shape string) string {
+	t.Helper()
+	return `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry cons(
+	.param .u64 data,
+	.param .u64 sem
+)` + shape + `
+{
+	.reg .pred %p<6>;
+	.reg .b32 %r<6>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<4>;
+	ld.param.u64 %rd1, [data];
+	ld.param.u64 %rd2, [sem];
+	mov.u32 %r1, %tid.x;
+	ld.acquire.gpu.global.u32 %r2, [%rd2];
+	setp.ne.u32 %p3, %r1, 0;
+	bar.red.or.pred %p4, 0, %p3;
+	@!%p4 bra L_skip;
+	ld.global.f32 %f1, [%rd1];
+L_skip:
+	ret;
+}
+`
+}
+
+// consFlag returns a single-lane consumer shaped as nvcc lowers
+// __syncthreads_or over an integer abort cause: thread 0 spins at most
+// 1000 times and leaves the cause in %r4 (7 on a timeout, 4 when its
+// spin count is spent, which a %clock test chooses), re-tests it
+// before the acquire fence, and clears it there; the barrier's input
+// and result each pass through selp and setp. More arguments are edits
+// applied after.
+func consFlag(t *testing.T, oldnew ...string) string {
+	t.Helper()
+	src := `
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry cons(
+	.param .u64 data,
+	.param .u64 sem
+)
+{
+	.reg .pred %p<9>;
+	.reg .b32 %r<9>;
+	.reg .f32 %f<2>;
+	.reg .b64 %rd<4>;
+	ld.param.u64 %rd1, [data];
+	ld.param.u64 %rd2, [sem];
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	mov.u32 %r4, 0;
+	@%p1 bra L_join;
+	mov.u32 %r3, 0;
+L_spin:
+	ld.acquire.gpu.global.u32 %r2, [%rd2];
+	setp.ge.u32 %p2, %r2, 1;
+	mov.u32 %r4, 0;
+	@%p2 bra L_check;
+	mov.u32 %r6, %clock;
+	setp.eq.u32 %p3, %r6, 0;
+	mov.u32 %r4, 7;
+	@%p3 bra L_check;
+	add.u32 %r3, %r3, 1;
+	setp.eq.u32 %p7, %r3, 1000;
+	mov.u32 %r4, 4;
+	@%p7 bra L_check;
+	bra L_spin;
+L_check:
+	setp.ne.u32 %p6, %r4, 0;
+	@%p6 bra L_join;
+	fence.acq_rel.gpu;
+	mov.u32 %r4, 0;
+L_join:
+	setp.ne.u32 %p7, %r4, 0;
+	selp.u32 %r5, 1, 0, %p7;
+	{
+	.reg .pred %p1;
+	.reg .pred %p2;
+	setp.ne.u32 %p1, %r5, 0;
+	bar.red.or.pred %p2, 0, %p1;
+	selp.u32 %r7, 1, 0, %p2;
+	}
+	setp.ne.u32 %p8, %r7, 0;
+	@%p8 bra L_abort;
+	ld.global.f32 %f1, [%rd1];
+L_abort:
+	ret;
+}
+`
+	return edit(t, src, oldnew...)
+}
+
+// flag64 is consFlag with the cause in the 64-bit %rd3, then edits.
+func flag64(t *testing.T, oldnew ...string) string {
+	t.Helper()
+	src := strings.ReplaceAll(consFlag(t), "%r4", "%rd3")
+	src = strings.ReplaceAll(src, "mov.u32 %rd3", "mov.u64 %rd3")
+	src = strings.ReplaceAll(src, ".u32 %p6, %rd3", ".u64 %p6, %rd3")
+	src = strings.ReplaceAll(src, ".u32 %p7, %rd3", ".u64 %p7, %rd3")
 	return edit(t, src, oldnew...)
 }
 

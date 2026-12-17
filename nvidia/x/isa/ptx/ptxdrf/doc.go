@@ -394,12 +394,26 @@
 //     thread's input is evaluated exactly on every path it takes to the
 //     barrier: true settles .or, false settles .and, and the result is
 //     every thread's (9.7.13.1). bar.red.popc, a partial count, or an
-//     input not evaluated exactly is not decided. Stricter.
+//     input not evaluated exactly is not decided. A value is evaluated
+//     on the followed thread's paths as the set of values the
+//     definitions met walking back from the use give: each must be
+//     unguarded and be a decided bar.red result, a predicate the lane
+//     evaluator computes exactly (in every thread only when the entry
+//     declares its thread count), a mov of an immediate or of a value
+//     so evaluated, a selp of such values, or an integer setp with no
+//     combining predicate of such values or of a register with itself;
+//     a path with no definition leaves it unevaluated. A branch whose
+//     predicate has one value is decided for that thread alone. After
+//     the barrier, a predicate whose one reaching definition is a
+//     decided bar.red result, or a mov, selp or setp of immediates and
+//     values so found, has that value in every thread. Stricter.
 //     Fixed: one acquire read with no wait loop, or a loop that exits
 //     on the initial value, counted as a wait; so did a spin whose
-//     abort path exits while the other threads pass the barrier.
-//     TestCheckTileHandoffForms/wait_*, go_*, abort_*;
-//     TestLachesisHandoff rows with kind no-wait.
+//     abort path exits while the other threads pass the barrier; with
+//     no thread count declared, a bar.red input evaluated in thread 0
+//     was taken as every thread's.
+//     TestCheckTileHandoffForms/wait_*, go_*, abort_*, flag_*,
+//     all_red_or_*; TestLachesisHandoff rows with kind no-wait.
 //   - The two sides use one semaphore: when both address it through a
 //     .global symbol, the names match (a symbol is identified by name
 //     across the two modules, as when they are linked), and constant
