@@ -19,6 +19,7 @@ func TestSaveLoadFloat32RoundtripAndChecksum(t *testing.T) {
 	in := map[string]Float32Tensor{
 		"embed.weight": {Shape: []int{2, 3}, Data: []float32{0.5, -1.25, 3.0, 0.0, 1e-5, -42.5}},
 		"norm":         {Shape: []int{3}, Data: []float32{1.0, 1.0, 1.0}},
+		"scale":        {Data: []float32{0.125}},
 	}
 	m, err := SaveFloat32(dir, "init_weights.bin", in, map[string]any{"step": 0, "seed": 42})
 	if err != nil {
@@ -34,6 +35,11 @@ func TestSaveLoadFloat32RoundtripAndChecksum(t *testing.T) {
 	}
 	if m2.SHA256 != m.SHA256 {
 		t.Fatalf("loaded checksum %q, want %q", m2.SHA256, m.SHA256)
+	}
+	for _, tensor := range m2.Tensors {
+		if tensor.Shape == nil {
+			t.Errorf("tensor %q has a null shape, want a JSON array", tensor.Name)
+		}
 	}
 	checkTensors(t, got, in)
 
@@ -60,8 +66,10 @@ func TestPyTorchExportImportRoundtrip(t *testing.T) {
 
 	in := map[string]Float32Tensor{
 		"embed.weight":           {Shape: []int{4, 2}, Data: []float32{0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7, -0.8}},
+		"empty":                  {Shape: []int{0, 2}},
 		"layers.0.q_proj.weight": {Shape: []int{2, 2}, Data: []float32{1.0, 2.0, 3.0, 4.0}},
 		"norm":                   {Shape: []int{2}, Data: []float32{1.0, 1.5}},
+		"scale":                  {Data: []float32{0.125}},
 	}
 	if _, err := SaveFloat32(goDir, "weights.bin", in, map[string]any{"seed": 0}); err != nil {
 		t.Fatalf("SaveFloat32: %v", err)

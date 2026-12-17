@@ -104,7 +104,7 @@ func SaveFloat32(dir, binName string, tensors map[string]Float32Tensor, meta map
 		ti := TensorInfo{
 			Name:   name,
 			DType:  "float32",
-			Shape:  append([]int(nil), t.Shape...),
+			Shape:  append([]int{}, t.Shape...), // Encode a scalar as [] in JSON.
 			Offset: offset,
 		}
 		numel, err := ti.Numel()
