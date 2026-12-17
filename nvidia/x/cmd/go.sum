@@ -16,8 +16,8 @@ github.com/tmc/lib/egraphcore v0.1.0 h1:pzam0e91kCW+eGR+FUIqTtwOV93W1m8goP65Hp27
 github.com/tmc/lib/egraphcore v0.1.0/go.mod h1:Uo+fPnbJQR1+2Er8H/7jzk7BIPNgpfza2Vtm5EdWeGE=
 github.com/tmc/lib/gguf v0.1.0 h1:Gy/Iv+KuiUyKlv9kFJZsyhk9jyPhwZOc0kGyQ8y8lbU=
 github.com/tmc/lib/gguf v0.1.0/go.mod h1:lJEMnd2enbGoguHZPrzXREc3k7ymHQP+nG9wQXLNMd8=
-github.com/tmc/lib/nvidia v0.1.3 h1:Ut8wFiA/fSckXNF66HklIpqBr4Ihf6akCFg7eADi7I0=
-github.com/tmc/lib/nvidia v0.1.3/go.mod h1:6qja8pQhzEgti/NXyGdPTwuO7/K0wpko02+xKX+Y0k0=
+github.com/tmc/lib/nvidia v0.1.4 h1:IitDV3xDirbSwwrUL2iPziT7MBlM+LnQqBsrWVBsIE0=
+github.com/tmc/lib/nvidia v0.1.4/go.mod h1:6qja8pQhzEgti/NXyGdPTwuO7/K0wpko02+xKX+Y0k0=
 golang.org/x/mod v0.41.0 h1:qJmnOUb4YB+FsEuM3HcWucdZASCPGhsX6uljO6pog0c=
 golang.org/x/mod v0.41.0/go.mod h1:Ek9pY8RKWXwsWvd3rQiHYtMqkjSUV+s1Rj7j4H5Ur6o=
 golang.org/x/perf v0.0.0-20260908200009-22c9c6c9d4da h1:TPnyATEEkYepRH6lv4RlUtMfeOSFw4B6fAee/M3OldI=
