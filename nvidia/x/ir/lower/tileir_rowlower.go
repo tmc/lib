@@ -17,7 +17,7 @@ const (
 	maxLanes = 4096
 )
 
-// lowerRow lowers k, which has passed checkRow, to a module with one tile
+// lowerRow checks k and lowers it to a module with one tile
 // block per row. Every operation, attribute and type in the result is in
 // the Tile IR op table ([tileir.Module.CheckOpTable]).
 //
@@ -32,6 +32,9 @@ const (
 // at or past D replaced by the reduction's identity, in FP32: addf for a
 // sum, maxf for a maximum.
 func lowerRow(k RowKernel) (*tileir.Module, error) {
+	if err := checkRow(k); err != nil {
+		return nil, err
+	}
 	bodies := make(map[string]lambda, len(k.Values))
 	for _, v := range k.Values {
 		l, err := parseTileLambda(v.Body.String())
@@ -100,14 +103,13 @@ func ptrOfx(elem tileir.Type, shape []int64) *tileir.TileType {
 	return tileir.NewTile(shape, tileir.NewPointer(elem))
 }
 
+// checkRow admits only the default and types with a Tile IR encoding.
 func rowElemType(dt DType) tileir.Type {
-	if dt == 0 || dt == F32 {
+	if dt == 0 {
 		return tileir.Float32
 	}
-	if ty, ok := dt.TileIRType(); ok {
-		return ty
-	}
-	return tileir.Float32
+	ty, _ := dt.TileIRType()
+	return ty
 }
 
 func constZeroOf(b *tilebuild.Builder, elem tileir.Type, shape []int64) string {

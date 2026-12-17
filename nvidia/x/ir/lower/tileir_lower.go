@@ -16,9 +16,6 @@ import (
 func LowerTileIR(k PlanKernel) (*tileir.Module, error) {
 	switch {
 	case k.Row != nil:
-		if err := checkRow(*k.Row); err != nil {
-			return nil, err
-		}
 		return lowerRow(*k.Row)
 	case k.GEMM != nil, k.Tile != nil, k.MMA != nil, k.UMMA != nil:
 		return lowerPlanProjection(k)
@@ -154,7 +151,9 @@ func checkRow(k RowKernel) error {
 		buffers[t.BufferName()] = dt
 		switch {
 		case dt != F32 && dt != BF16 && dt != E4M3 && dt != E5M2:
-			return unsupported(k.Name, "RowTensor.DType", "%s has dtype %v; only F32, BF16, E4M3 and E5M2 lower", t.Name, t.DType)
+			// Row arithmetic is f32. In particular, accepting an f64 input
+			// for an FP8 output would round twice even in an identity row.
+			return unsupported(k.Name, "RowTensor.DType", "%s has dtype %v, rows compute in f32 and accept only F32, BF16, E4M3 and E5M2", t.Name, t.DType)
 		case t.Group > 1:
 			return unsupported(k.Name, "RowTensor.Group", "%s groups rows by %d", t.Name, t.Group)
 		case t.RowStride != 0 && t.RowStride != k.D:
