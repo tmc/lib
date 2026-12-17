@@ -36,7 +36,7 @@ while IFS= read -r row; do
 		os=${target%/*}
 		arch=${target#*/}
 		checked=$((checked + 1))
-		if (cd -P "$dir" && GOWORK="$gowork" GOOS="$os" GOARCH="$arch" go build ./...) >"$work/build.log" 2>&1; then
+		if (cd -P "$dir" && GOWORK="$gowork" GOOS="$os" GOARCH="$arch" go build -o /dev/null ./...) >"$work/build.log" 2>&1; then
 			echo "ok   $dir $target"
 		else
 			echo "FAIL $dir $target"
