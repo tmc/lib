@@ -116,13 +116,16 @@ type Module struct {
 	Version string // e.g. "8.8" or "8.0"
 	Target  string // e.g. "sm_90"
 	// TargetDeclarations retains recognized .target directives in source order.
-	// Comments, quoted text and skipped intermediate source do not declare targets.
+	// Comments, quoted text and embedded intermediate source do not declare targets.
 	// Target remains the argument text of the last recognized declaration.
-	TargetDeclarations []TargetDeclaration
-	AddressSize        int            // 32 or 64
-	Files              map[int]string // .file index -> filename map
-	Kernels            []*Kernel      // list of kernel and function definitions/declarations
-	kernelMap          map[string]*Kernel
+	TargetDeclarations   []TargetDeclaration
+	AddressSize          int                  // 32 or 64
+	Files                map[int]string       // .file index -> filename map
+	IntermediateSources  []IntermediateSource // embedded .code_block entries in declaration order
+	Kernels              []*Kernel            // list of kernel and function definitions/declarations
+	kernelMap            map[string]*Kernel
+	intermediateIndex    map[int]int // .file index -> source index, -1 if ambiguous
+	intermediateSections map[int]int // first -> last line of each section, zero-based for MergeModules
 }
 
 // Kernel returns the kernel or function by name, preferring definitions over

@@ -60,12 +60,16 @@ func hasAnyPrefix(s string, prefixes []string) (string, bool) {
 
 // Parse reads PTX assembly and returns the module it describes.
 //
+// Parse retains embedded intermediate source blocks with complete headers.
+// An unterminated intermediate source section is an error because its raw
+// text cannot be distinguished from the rest of the PTX module.
+//
 // Labels are unique within a kernel or device function. Direct bra and bra.uni
 // instructions, including predicated instructions, must name a label preceding
 // an instruction in the same function. Targets not declared as same-function
 // labels, including register operands and external symbols, are errors. Other branch forms, including brx.idx, are
-// preserved without resolving their targets. Outside this label and direct
-// branch contract, Parse remains permissive; it is not a PTX validator.
+// preserved without resolving their targets. Parse remains permissive about
+// other PTX syntax.
 func Parse(r io.Reader) (*Module, error) {
 	m := &Module{Files: make(map[int]string)}
 
@@ -78,16 +82,14 @@ func Parse(r io.Reader) (*Module, error) {
 		newlineDirective   string
 		curLoc             Location
 		curIntermediateLoc Location
+		sawIntermediate    bool
 		curInlinedAt       []Location
 		inBlockComment     bool
 		metadata           bool
 		metadataDepth      int
 		metadataString     bool
 		metadataEscape     bool
-		inSection          bool // inside .nv_intermediate_source_section
-		sectionDepth       int  // brace depth within it; it ends when this returns to 0
-		sectionOpened      bool // its "{" has been seen; before that depth 0 is not the end
-		inSectionSource    bool // between .source_begin and .source_end
+		section            *intermediateSection
 		stmt               []string
 		stmtLine           int
 		lineNum            int
@@ -98,6 +100,7 @@ func Parse(r io.Reader) (*Module, error) {
 	resetLoc := func() {
 		curLoc = Location{}
 		curIntermediateLoc = Location{}
+		sawIntermediate = false
 		curInlinedAt = nil
 	}
 
@@ -113,11 +116,17 @@ func Parse(r io.Reader) (*Module, error) {
 		case ".file":
 			parseFileDirective(s, m)
 		case ".loc_intermediate":
-			curIntermediateLoc, _ = parseLocDirective(s)
+			if sawIntermediate {
+				curIntermediateLoc = Location{}
+			} else {
+				curIntermediateLoc, _ = parseLocDirective(s)
+			}
+			sawIntermediate = true
 		case ".loc":
 			loc, inlinedAt := parseLocDirective(s)
 			curLoc, curInlinedAt = linkInlineChain(curLoc, curInlinedAt, loc, inlinedAt)
 			curIntermediateLoc = Location{}
+			sawIntermediate = false
 		}
 	}
 
@@ -187,6 +196,7 @@ func Parse(r io.Reader) (*Module, error) {
 				// instead would give a consumer a file the SASS tier cannot
 				// agree with -- a wrong line, not a missing one.
 				curIntermediateLoc = Location{}
+				sawIntermediate = false
 				curKernel.Instructions = append(curKernel.Instructions, inst)
 			}
 		}
@@ -210,45 +220,35 @@ func Parse(r io.Reader) (*Module, error) {
 	for scanner.Scan() {
 		lineNum++
 
-		// A .nv_intermediate_source_section embeds intermediate IR source
-		// text, which "may contain arbitrary text including newlines"
-		// (docs/ptx/11-directives.md:1878-1879). It is skipped before comment
-		// stripping and before the statement scanner: a brace in that text
-		// would otherwise be counted as block structure and detach every
-		// following kernel, and a "/*" in it would swallow the rest of the
-		// module.
-		if inSection {
-			t := strings.TrimSpace(scanner.Text())
-			switch {
-			case inSectionSource:
-				if t == ".source_end" {
-					inSectionSource = false
-				}
-			case t == ".source_begin":
-				inSectionSource = true
-			default:
-				if strings.Contains(t, "{") {
-					sectionOpened = true
-				}
-				sectionDepth += strings.Count(t, "{") - strings.Count(t, "}")
-				if sectionOpened && sectionDepth <= 0 {
-					inSection = false
-				}
+		// The heredoc can contain arbitrary text, including unmatched quotes,
+		// braces and comment delimiters. Read it before stripping PTX comments.
+		raw := scanner.Text()
+		if section != nil && section.inSource {
+			if strings.TrimSpace(raw) == ".source_end" {
+				section.inSource = false
+			} else {
+				section.lines = append(section.lines, raw)
 			}
 			continue
 		}
-		if !inString && !inBlockComment && len(stmt) == 0 && strings.HasPrefix(strings.TrimSpace(scanner.Text()), ".nv_intermediate_source_section") {
-			inSection = true
-			sectionDepth = strings.Count(scanner.Text(), "{") - strings.Count(scanner.Text(), "}")
-			// The "{" may sit on the next line; until it is seen, a depth of
-			// zero means the block has not opened yet, not that it has closed.
-			sectionOpened = sectionDepth > 0
-			continue
-		}
 
-		line, stillInComment := stripComments(scanner.Text(), inBlockComment, inString || metadataString)
+		line, stillInComment := stripComments(raw, inBlockComment, inString || metadataString)
 		inBlockComment = stillInComment
 		trimmed := strings.TrimSpace(line)
+		if section == nil && !metadata && !inString && curKernel == nil && len(stmt) == 0 && hasKeywordAt(trimmed, 0, intermediateDirective) {
+			section = &intermediateSection{start: lineNum}
+			trimmed = trimmed[len(intermediateDirective):]
+		}
+		if section != nil {
+			if section.scan(m, trimmed) {
+				if m.intermediateSections == nil {
+					m.intermediateSections = make(map[int]int)
+				}
+				m.intermediateSections[section.start-1] = lineNum - 1
+				section = nil
+			}
+			continue
+		}
 		if !metadata && !inString && curKernel == nil && len(stmt) == 0 && strings.HasPrefix(trimmed, ".metadata_section") {
 			rest := trimmed[len(".metadata_section"):]
 			if rest == "" || strings.ContainsAny(rest[:1], " {\t") {
@@ -431,6 +431,9 @@ func Parse(r io.Reader) (*Module, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("cudaptx: read: %w", err)
 	}
+	if section != nil {
+		return nil, fmt.Errorf("cudaptx: line %d: unterminated %s", section.start, intermediateDirective)
+	}
 	for _, k := range m.Kernels {
 		if err := validateBranches(k); err != nil {
 			return nil, err
@@ -591,16 +594,22 @@ func parseFileDirective(stmt string, m *Module) {
 		// A name without its closing quote is not a name; recording
 		// the text after the quote would report a file that does not
 		// exist.
-		if j := strings.Index(name[i+1:], `"`); j >= 0 {
-			m.Files[idx] = name[i+1 : i+1+j]
+		j := strings.Index(name[i+1:], `"`)
+		if j < 0 {
+			return
 		}
-		return
+		name = name[i+1 : i+1+j]
+	} else {
+		name = strings.TrimSuffix(strings.Join(strings.Fields(name), " "), ",")
 	}
-	m.Files[idx] = strings.TrimSuffix(strings.Join(strings.Fields(name), " "), ",")
+	if old, ok := m.Files[idx]; ok && old != name {
+		m.indexIntermediate(idx, -1)
+	}
+	m.Files[idx] = name
 }
 
-// parseLocDirective parses ".loc file line column" or ".loc_intermediate file line column"
-// and their optional function_name and inlined_at suffixes (docs/ptx/11-directives.md:1686-1791).
+// parseLocDirective parses ".loc file line column" and its optional attributes,
+// or ".loc_intermediate file line column" (docs/ptx/11-directives.md:1686-1821).
 // Filenames are left empty; Module.resolveFiles fills them in once the file
 // table is known.
 func parseLocDirective(stmt string) (Location, []Location) {
@@ -613,8 +622,10 @@ func parseLocDirective(stmt string) (Location, []Location) {
 	rest := directiveArg(stmt, directive)
 	parts := strings.Split(rest, ",")
 
-	loc, ok := parseLocTriple(strings.Fields(parts[0]))
-	if !ok {
+	fields := strings.Fields(parts[0])
+	loc, ok := parseLocTriple(fields)
+	// .loc_intermediate takes exactly a triple, with no inline chain.
+	if !ok || intermediate && (len(parts) != 1 || len(fields) != 3 || loc.Column < 0) {
 		// A location that does not parse is unknown, not a location on line 0
 		// of a real file: reporting the latter gives a consumer a source
 		// position nothing produced.

@@ -7,6 +7,60 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 )
 
+func TestMergeIntermediateSources(t *testing.T) {
+	const section = `.nv_intermediate_source_section {
+  .code_block {
+    .ir_name: "TileIR"
+    .sourceFileName: 2
+    .source_begin
+    .version 7.0
+    .extern .func helper();
+    primary text /* {
+    .source_end
+  }
+}`
+	const header = `.version 9.4
+.target sm_121
+.file 1 "scale.go"
+.file 2 "scale.tileir"
+`
+	primary := header + section + `
+.extern .func helper();
+.visible .entry scale() {
+  .loc 1 31 4
+  .loc_intermediate 2 3 5
+  ret;
+}
+`
+	library := header + strings.Replace(section, "primary text", "library text", 1) + `
+.visible .func helper() {
+  .loc 1 10 2
+  .loc_intermediate 2 1 1
+  ret;
+}
+`
+	merged, err := ptx.MergeModules(primary, library, ptx.MergeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(merged, section) || strings.Count(merged, ".nv_intermediate_source_section") != 1 ||
+		strings.Count(merged, ".extern .func helper();") != 1 || strings.Contains(merged, "library text") {
+		t.Fatalf("merge changed primary source or kept library debug information:\n%s", merged)
+	}
+	m, err := ptx.ParseString(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst := m.Kernel("helper").Instructions[0]
+	if inst.Loc != (ptx.Location{}) || inst.IntermediateLoc != (ptx.Location{}) {
+		t.Fatalf("library instruction inherited primary file indices: %+v", inst)
+	}
+	primaryLoc := m.Kernel("scale").Instructions[0].IntermediateLoc
+	if line, ok := m.IntermediateLine(primaryLoc); !ok || line != "    primary text /* {" {
+		t.Fatalf("merged primary line = (%q, %v)", line, ok)
+	}
+}
+
 func TestMergeModules(t *testing.T) {
 	primaryMegakernel := `.version 8.0
 .target sm_90

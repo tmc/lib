@@ -1,6 +1,9 @@
 package ptx
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A .nv_intermediate_source_section is a brace-delimited module-scope block
 // whose .source_begin/.source_end text is arbitrary and "may contain arbitrary
@@ -29,6 +32,19 @@ const sectionSrc = `.version 9.4
 	ret;
 }
 `
+
+func TestIntermediateSourceSectionUnterminated(t *testing.T) {
+	for _, end := range []string{".source_end", "    }\n}", "}\n.visible"} {
+		src, _, _ := strings.Cut(sectionSrc, end)
+		if _, err := ParseString(src); err == nil {
+			t.Errorf("accepted section truncated before %q", end)
+		}
+	}
+	prefix, _, _ := strings.Cut(sectionSrc, ".source_begin")
+	if _, err := ParseString(prefix + ".source_begin } }\n"); err == nil {
+		t.Error("braces after .source_begin closed a section without .source_end")
+	}
+}
 
 func TestIntermediateSourceSectionIsOpaque(t *testing.T) {
 	m, err := ParseString(sectionSrc)

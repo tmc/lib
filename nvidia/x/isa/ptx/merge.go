@@ -25,6 +25,9 @@ type MergeOptions struct {
 //
 // Both primaryPTX and libraryPTX are validated with [Parse], and the resulting
 // merged PTX is re-validated with [Parse] before returning.
+// MergeModules preserves the primary file table and embedded sources.
+// It drops library .file, .loc, .loc_intermediate and intermediate source
+// sections because library file indices may collide with primary indices.
 func MergeModules(primaryPTX, libraryPTX string, opts MergeOptions) (string, error) {
 	primMod, err := validateMergeModule("primary", primaryPTX)
 	if err != nil {
@@ -79,8 +82,8 @@ func MergeModules(primaryPTX, libraryPTX string, opts MergeOptions) (string, err
 		}
 	}
 
-	libBody := extractLibraryBody(libraryPTX)
-	merged := splicePrimaryAndLibrary(primaryPTX, libBody, mergedVersion, dropFuncs, dropGlobals)
+	libBody := extractLibraryBody(libraryPTX, libMod.intermediateSections)
+	merged := splicePrimaryAndLibrary(primaryPTX, libBody, mergedVersion, dropFuncs, dropGlobals, primMod.intermediateSections)
 
 	mergedMod, err := Parse(strings.NewReader(merged))
 	if err != nil {
@@ -120,7 +123,7 @@ func validateMergeModule(role, src string) (*Module, error) {
 	if arch, ok := targetArchitecture(m.Target); !ok {
 		return nil, fmt.Errorf("cudaptx: merge %s module .target %q: malformed architecture %q", role, m.Target, arch)
 	}
-	if err := validateModuleStructure(src); err != nil {
+	if err := validateModuleStructure(src, m.intermediateSections); err != nil {
 		return nil, fmt.Errorf("cudaptx: merge %s module: %w", role, err)
 	}
 	return m, nil
@@ -128,45 +131,19 @@ func validateMergeModule(role, src string) (*Module, error) {
 
 // validateModuleStructure rejects unclosed block comments, string literals, or
 // brace blocks that the streaming statement scanner in Parse tolerates.
-func validateModuleStructure(src string) error {
+func validateModuleStructure(src string, sections map[int]int) error {
 	var (
 		inBlockComment bool
 		inString       bool
-		inSection      bool
-		sectionDepth   int
-		sectionOpened  bool
-		inSectionSrc   bool
 		braceDepth     int
 	)
 	lines := strings.Split(src, "\n")
-	for _, rawLine := range lines {
-		if inSection {
-			t := strings.TrimSpace(rawLine)
-			switch {
-			case inSectionSrc:
-				if t == ".source_end" {
-					inSectionSrc = false
-				}
-			case t == ".source_begin":
-				inSectionSrc = true
-			default:
-				if strings.Contains(t, "{") {
-					sectionOpened = true
-				}
-				sectionDepth += strings.Count(t, "{") - strings.Count(t, "}")
-				if sectionOpened && sectionDepth <= 0 {
-					inSection = false
-				}
-			}
+	for i := 0; i < len(lines); i++ {
+		if end, ok := sections[i]; ok {
+			i = end
 			continue
 		}
-		if !inString && !inBlockComment && strings.HasPrefix(strings.TrimSpace(rawLine), ".nv_intermediate_source_section") {
-			inSection = true
-			sectionDepth = strings.Count(rawLine, "{") - strings.Count(rawLine, "}")
-			sectionOpened = sectionDepth > 0
-			continue
-		}
-		line, stillInBlock := stripComments(rawLine, inBlockComment, inString)
+		line, stillInBlock := stripComments(lines[i], inBlockComment, inString)
 		inBlockComment = stillInBlock
 		for i := 0; i < len(line); i++ {
 			if inString {
@@ -208,16 +185,20 @@ func validateModuleStructure(src string) error {
 var moduleHeaderDirectives = []string{".version", ".target", ".address_size"}
 
 // extractLibraryBody strips module-level header directives (.version, .target,
-// .address_size) and file-table declarations (.file) from libraryPTX, returning
-// the remaining body lines.
-func extractLibraryBody(libraryPTX string) string {
+// .address_size) and file-indexed debug information from libraryPTX.
+func extractLibraryBody(libraryPTX string, sections map[int]int) string {
 	lines := strings.Split(libraryPTX, "\n")
 	var (
 		out            []string
 		inBlockComment bool
 		inString       bool
 	)
-	for _, rawLine := range lines {
+	for i := 0; i < len(lines); i++ {
+		if end, ok := sections[i]; ok {
+			i = end
+			continue
+		}
+		rawLine := lines[i]
 		clean, stillInBlock := stripComments(rawLine, inBlockComment, inString)
 		inBlockComment = stillInBlock
 		trimmed := strings.TrimSpace(clean)
@@ -232,8 +213,7 @@ func extractLibraryBody(libraryPTX string) string {
 			}
 		}
 		updateStringState(clean, &inString)
-		// Rewrite any .loc directives from the library into comments so they do
-		// not collide with the primary module's .file numbering table.
+		// Drop locations along with the library file table.
 		if !inString {
 			if _, ok := hasAnyPrefix(trimmed, []string{".loc", ".loc_intermediate"}); ok {
 				continue
@@ -266,7 +246,7 @@ func updateStringState(clean string, inString *bool) {
 // mergedVersion, inserting libBody immediately after the module header block
 // (.version / .target / .address_size), and dropping matching .extern .func and
 // global declarations.
-func splicePrimaryAndLibrary(primaryPTX, libBody, mergedVersion string, dropFuncs, dropGlobals map[string]bool) string {
+func splicePrimaryAndLibrary(primaryPTX, libBody, mergedVersion string, dropFuncs, dropGlobals map[string]bool, sections map[int]int) string {
 	lines := strings.Split(primaryPTX, "\n")
 
 	// Find the last module header directive line (.version, .target, .address_size)
@@ -276,7 +256,12 @@ func splicePrimaryAndLibrary(primaryPTX, libBody, mergedVersion string, dropFunc
 		inBlockComment bool
 		inString       bool
 	)
-	for i, rawLine := range lines {
+	for i := 0; i < len(lines); i++ {
+		if end, ok := sections[i]; ok {
+			i = end
+			continue
+		}
+		rawLine := lines[i]
 		clean, stillInBlock := stripComments(rawLine, inBlockComment, inString)
 		inBlockComment = stillInBlock
 		trimmed := strings.TrimSpace(clean)
@@ -300,6 +285,11 @@ func splicePrimaryAndLibrary(primaryPTX, libBody, mergedVersion string, dropFunc
 	spliced := false
 
 	for i := 0; i < len(lines); i++ {
+		if end, ok := sections[i]; ok {
+			out = append(out, lines[i:end+1]...)
+			i = end
+			continue
+		}
 		rawLine := lines[i]
 		clean, stillInBlock := stripComments(rawLine, inBlockComment, inString)
 		inBlockComment = stillInBlock
