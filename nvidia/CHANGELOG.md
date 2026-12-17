@@ -8,18 +8,26 @@ and [doc.go](doc.go).
 
 - The NVIDIA module now includes the commands under `x/cmd`, including
   `cudaprof`, `cudabin`, and `nvtelemetry`. Their import paths are unchanged.
-  Remove any separate `./nvidia/x/cmd` entry from your Go workspace.
-  The three MCP tools retain their own modules.
+  [Remove the old module requirement](README.md#cuda-commands) if your
+  `go.mod` lists it. Drop any separate `./nvidia/x/cmd` entry from your
+  workspace. The three MCP tools retain their own modules.
 - Profiler reports link sampled PCs to Go, Tile IR, PTX, and SASS when
   source information is available. Offline reports retain the selected
   sample across navigation and show host stacks, raw PC evidence, and
   capture limits.
+- `cudaprof compare -summary` compares groups of repeated captures in text,
+  JSON, and HTML. It reports kernel time changes and distinguishes measured
+  bandwidth from estimates.
 - Capture retains memory events. Profiler accounting includes graph replays
   that lack usable node timings and avoids counting timed nodes twice.
   Telemetry rejects mismatched field and port replies.
 - Paged attention checks the extent of each sequence's block table.
   Qwen3 training honors the configured end token and rejects attention
   heads wider than the CUDA kernel supports.
+- `x/swepretrain/ckpt` writes scalar shapes as `[]` for PyTorch. A metadata
+  encoding error now leaves the previous weights and manifest intact.
+- If the driver rejects NVRTC's PTX version, `x/ir/lower` retries compilation
+  once with `nvcc` from the toolkit matching the driver's CUDA version.
 - The experimental `x/` packages include FP8 rounding, NaN, and partial-warp
   fixes, changes to CUDA kernel source constants, and a Tile IR conversion
   from f32 to tf32. Graph extraction accounts for shared nodes once.

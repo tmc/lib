@@ -158,6 +158,26 @@ public trees and release module archives, and generated locally on demand via
 When absent, `sass.Decode` returns `sass.ErrNoISATables` and callers fall back
 to `.sass` listings or `nvdisasm`.
 
+## CUDA commands
+
+Starting with v0.1.5, the CUDA commands use the library's version. The MCP
+tools `cudaeval`, `cudahotswapmcp`, and `cudalspmcp` keep their own modules.
+After the release, run this command to install the profiler.
+
+```sh
+go install github.com/tmc/lib/nvidia/x/cmd/cudaprof@v0.1.5
+```
+
+If your `go.mod` requires `github.com/tmc/lib/nvidia/x/cmd`, remove that
+requirement when you upgrade. Otherwise Go can find the same command in
+both modules and report an ambiguous import. Keep the existing package
+paths in your `tool` directives.
+
+```sh
+go get github.com/tmc/lib/nvidia/x/cmd@none github.com/tmc/lib/nvidia@v0.1.5
+go mod tidy
+```
+
 ## Developing locally
 
 To develop against a local checkout alongside the sibling repository modules
@@ -169,12 +189,4 @@ lists `./nvidia/x/cmd` separately, run `go work edit -dropuse ./nvidia/x/cmd`
 at the repository root.
 
 To build the profiler from this checkout, run `go install ./x/cmd/cudaprof`
-from `nvidia`. Starting with v0.1.5, the commands use the library's version.
-For example, after the release, run
-
-```sh
-go install github.com/tmc/lib/nvidia/x/cmd/cudaprof@v0.1.5
-```
-
-The MCP tools `cudaeval`, `cudahotswapmcp`, and `cudalspmcp` remain separate
-modules. Add their directories to the workspace when working on those tools.
+from `nvidia`. To work on an MCP tool, add its directory to the workspace.
