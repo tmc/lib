@@ -62,9 +62,6 @@ func specDraftSettingsBootstrap(precision string, slots int) map[string]any {
 }
 
 const (
-	// serveVerifyRows is the most rows of a single-slot speculative step:
-	// the current token and its drafts.
-	serveVerifyRows = 16
 	// serveBatchedSpecMaxSlots is the maximum concurrent batch size C for
 	// batched speculative decoding in -serve.
 	serveBatchedSpecMaxSlots = 8

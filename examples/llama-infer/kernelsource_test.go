@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
@@ -375,4 +376,30 @@ func TestVectorLoopsHaveScalarTails(t *testing.T) {
 		t.Fatalf("only %d vectorized loops found; expected at least eleven", checked)
 	}
 	t.Logf("%d vectorized loops, each with a scalar tail", checked)
+}
+
+// cutCUDAFunc returns the definition in src that starts with sig, through
+// the brace that closes its body.
+func cutCUDAFunc(src, sig string) (string, error) {
+	i := strings.Index(src, sig)
+	if i < 0 {
+		return "", fmt.Errorf("serve.cu has no %q", sig)
+	}
+	open := strings.IndexByte(src[i:], '{')
+	if open < 0 {
+		return "", fmt.Errorf("%q has no body", sig)
+	}
+	depth := 0
+	for j := i + open; j < len(src); j++ {
+		switch src[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return src[i : j+1], nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%q: unbalanced braces", sig)
 }

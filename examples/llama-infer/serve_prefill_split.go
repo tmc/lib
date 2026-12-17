@@ -63,13 +63,16 @@ func promptKey(st *continuousbatch.State) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// chunkRows returns how many of p's remaining prompt rows a step with
-// room rows takes: as many as fit, but never past p's split, so that a
-// chunk ends there.
-func chunkRows(p *servePrompt, room int) int {
-	k := min(room, len(p.tokens)-p.next)
-	if p.split > p.next {
-		k = min(k, p.split-p.next)
+func prefillTokens(cfg Config, tokenizer Tokenizer, state *continuousbatch.State) ([]int32, error) {
+	if len(state.PromptTokenIDs) != 0 {
+		return append([]int32(nil), state.PromptTokenIDs...), nil
 	}
-	return k
+	tokens, err := tokenizer.Encode(state.Prompt)
+	if err != nil {
+		return nil, fmt.Errorf("prefill tokenize: %w", err)
+	}
+	if cfg.BOSTokenID != 0 && (len(tokens) == 0 || tokens[0] != cfg.BOSTokenID) {
+		tokens = append([]int32{cfg.BOSTokenID}, tokens...)
+	}
+	return tokens, nil
 }

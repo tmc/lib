@@ -564,20 +564,6 @@ func prefillBatchError(results []continuousbatch.Result, work []*scheduledPrefil
 	return results
 }
 
-func prefillTokens(cfg Config, tokenizer Tokenizer, state *continuousbatch.State) ([]int32, error) {
-	if len(state.PromptTokenIDs) != 0 {
-		return append([]int32(nil), state.PromptTokenIDs...), nil
-	}
-	tokens, err := tokenizer.Encode(state.Prompt)
-	if err != nil {
-		return nil, fmt.Errorf("prefill tokenize: %w", err)
-	}
-	if cfg.BOSTokenID != 0 && (len(tokens) == 0 || tokens[0] != cfg.BOSTokenID) {
-		tokens = append([]int32{cfg.BOSTokenID}, tokens...)
-	}
-	return tokens, nil
-}
-
 // DecodeBatch observes cancellation before dispatch. Once a Metal command buffer
 // is committed, cancellation suppresses its result and releases its rows after
 // completion; it does not preempt GPU execution.

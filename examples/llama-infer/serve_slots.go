@@ -30,6 +30,10 @@ const maxDefaultKVBytes = 16 << 30
 // building it: CUDA graphs, cuBLASLt workspaces and request-trace rings.
 const servingMemoryReserve = 1 << 30
 
+// serveVerifyRows is the most rows of a single-slot speculative step:
+// the current token and its drafts.
+const serveVerifyRows = 16
+
 // kvBytesPerSlot returns the bytes of keys and values one serving slot of
 // cfg.MaxSeqLen positions holds, or 0 if cfg has no model shape. When NVFP4 KV
 // is enabled in cfg.Settings, it returns the NVFP4 page + recent/sink footprint.

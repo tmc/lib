@@ -259,6 +259,17 @@ type servePrompt struct {
 	report             func(continuousbatch.Result)
 }
 
+// chunkRows returns how many of p's remaining prompt rows a step with
+// room rows takes: as many as fit, but never past p's split, so that a
+// chunk ends there.
+func chunkRows(p *servePrompt, room int) int {
+	k := min(room, len(p.tokens)-p.next)
+	if p.split > p.next {
+		k = min(k, p.split-p.next)
+	}
+	return k
+}
+
 // A serveSettingsStep marks a context whose loop's stepMu is held by
 // WithSettingsStep, and carries the settings it pinned.
 type serveSettingsStepKey struct{}
