@@ -26,11 +26,12 @@ func TestDS4Inventory(t *testing.T) {
 		t.Fatal("CUDABIND_DS4_ROOT must be absolute")
 	}
 	type entry struct {
-		Name  string
-		File  string `json:"upstream_file"`
-		Hash  string `json:"upstream_file_sha256"`
-		Start int    `json:"start_line"`
-		End   int    `json:"end_line"`
+		Name     string
+		Template string `json:"template_params"`
+		File     string `json:"upstream_file"`
+		Hash     string `json:"upstream_file_sha256"`
+		Start    int    `json:"start_line"`
+		End      int    `json:"end_line"`
 	}
 	var inventory struct {
 		Modules  map[string][]entry
@@ -65,6 +66,7 @@ func TestDS4Inventory(t *testing.T) {
 	hashes := make(map[string]string)
 	seen := make(map[string]bool)
 	selected := make(map[string][]string)
+	templates := maps.Clone(ds4TemplateArgs)
 	check := func(e entry, active bool) bool {
 		t.Helper()
 		if !filepath.IsLocal(e.File) {
@@ -88,7 +90,11 @@ func TestDS4Inventory(t *testing.T) {
 		for _, k := range kernels {
 			if k.File == e.File && e.Start <= k.Line && k.Line <= e.End && shortQualified(k.Name) == e.Name {
 				if active {
-					_, specified := ds4TemplateArgs[k.Name]
+					// DS4 generalized the FP32 matmul to accept BF16 weights.
+					if k.Name == "matmul_f32_kernel" && e.Template == "class Weight" {
+						templates[k.Name] = "float"
+					}
+					_, specified := templates[k.Name]
 					if specified != k.Template {
 						t.Fatalf("template selection mismatch for %s", k.Name)
 					}
@@ -124,7 +130,7 @@ func TestDS4Inventory(t *testing.T) {
 		t.Errorf("got %d modules, %d active, %d excluded, absent %v; want 7, 217, 112 and only the HIP-only dsv41_causal_scores_kernel absent", len(inventory.Modules), active, len(inventory.Excluded), absent)
 	}
 	if !t.Failed() {
-		testDS4Bindings(t, base, selected)
+		testDS4Bindings(t, base, selected, templates)
 	}
 }
 
@@ -177,7 +183,7 @@ var ds4TemplateArgs = map[string]string{
 
 // Compile the bindings together. The Go overlay puts generated
 // files beside their verbatim inputs without writing to the DS4 checkout.
-func testDS4Bindings(t *testing.T, cfg config, selected map[string][]string) {
+func testDS4Bindings(t *testing.T, cfg config, selected map[string][]string, templates map[string]string) {
 	t.Helper()
 	t.Setenv("CGO_ENABLED", "0")
 	t.Setenv("CUDABIND_NATIVE", "0")
@@ -198,7 +204,7 @@ func testDS4Bindings(t *testing.T, cfg config, selected map[string][]string) {
 			cfg.unions = []string{"ds4_q8_gemv4_segs.w"}
 		}
 		for _, name := range selected[file] {
-			if args, ok := ds4TemplateArgs[name]; ok {
+			if args, ok := templates[name]; ok {
 				cfg.instantiates = append(cfg.instantiates, name+"="+name+"<"+args+">")
 			} else {
 				cfg.kernels = append(cfg.kernels, name)
