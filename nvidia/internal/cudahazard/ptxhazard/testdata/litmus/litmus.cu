@@ -1,4 +1,4 @@
-// Cross-CTA global-memory litmus kernels for the tl-races lane.
+// Cross-CTA global-memory litmus kernels for the ptxhazard tests.
 #include <cooperative_groups.h>
 namespace cg = cooperative_groups;
 
