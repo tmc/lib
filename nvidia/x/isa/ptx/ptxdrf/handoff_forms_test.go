@@ -341,6 +341,25 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "prod_atom_release_cta_min_gpu", prod: edit(t, prodP1, sig1, "atom.release.cta.global.add.u32 %r2, [%rd2], 1;"), cons: consC1,
 			opt:  ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true, MinScope: ptxdrf.ScopeGPU},
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}},
+		// A generic ld or st whose address is of unknown provenance
+		// may access the tile: before the acquire, or in a peer lane
+		// before the broadcast, it makes the verdict unknown.
+		{name: "gen_ld_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tld.u32 %r3, [%rd3];\n\tmov.u32 %r1, %tid.x;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnknownProvenance}, reason: "generic address of unknown provenance"},
+		{name: "gen_st_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tmov.u32 %r1, %tid.x;\n\tst.u32 [%rd3], %r1;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnknownProvenance}, reason: "st.u32 at line 18"},
+		{name: "gen_ld_peer_before_bar", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tmov.u32 %r1, %tid.x;", "L_after:", "L_after:\n\tld.u32 %r3, [%rd3];"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnknownProvenance}},
+		{name: "gen_ld_after_bar", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tmov.u32 %r1, %tid.x;", load, load+"\n\tld.u32 %r3, [%rd3];"),
+			want: ptxdrf.Proved},
+		{name: "shared_ld_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tld.shared.u32 %r3, [%rd3];\n\tmov.u32 %r1, %tid.x;"),
+			want: ptxdrf.Proved},
+		{name: "gen_ld_param_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "ld.u32 %r3, [%rd1+8];\n\tmov.u32 %r1, %tid.x;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "gen_st_param_before_poll", prod: prodP1, cons: edit(t, consC1, ".param .u64 sem\n)", ".param .u64 sem,\n\t.param .u64 out\n)", "mov.u32 %r1, %tid.x;", "ld.param.u64 %rd3, [out];\n\tmov.u32 %r1, %tid.x;\n\tst.u32 [%rd3], %r1;"),
+			want: ptxdrf.Proved},
+		{name: "gen_ld_and_race", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tld.u32 %r3, [%rd3];\n\tmov.u32 %r1, %tid.x;", "L_after:\n\t"+bar, "L_after:"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast, ptxdrf.FindingUnknownProvenance}},
 		// One broadcast finding however many loads miss the barrier.
 		{name: "cons_two_loads_no_bar", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:", load, load+"\n\tld.global.f32 %f1, [%rd1+4];"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}, nfind: 1},

@@ -83,6 +83,11 @@ const (
 	FindingMissingAsyncProxy HandoffFindingKind = "missing-async-proxy"
 	FindingSemaphoreMismatch HandoffFindingKind = "semaphore-mismatch"
 	FindingNoTileAccess      HandoffFindingKind = "no-tile-access"
+
+	// FindingUnknownProvenance is a generic ld or st whose address
+	// the checker cannot trace to a kernel parameter, placed where a
+	// tile access would race. It makes the verdict unknown.
+	FindingUnknownProvenance HandoffFindingKind = "unknown-provenance"
 )
 
 // HandoffFinding describes one ordering defect found during tile-semaphore
@@ -238,10 +243,17 @@ func CheckTileHandoffFuncs(producer, consumer *ptxast.Func, opt HandoffOptions) 
 
 	r.Verdict = Proved
 	if len(r.Findings) > 0 {
-		// A side with no tile access has nothing to order.
+		// A side with no tile access has nothing to order. An access
+		// of unknown provenance may or may not be a tile access.
 		r.Verdict = Vacuous
 		for _, f := range r.Findings {
-			if f.Kind != FindingNoTileAccess {
+			switch f.Kind {
+			case FindingNoTileAccess:
+			case FindingUnknownProvenance:
+				if r.Verdict != Racy {
+					r.Verdict = Unknown
+				}
+			default:
 				r.Verdict = Racy
 			}
 		}
@@ -1448,6 +1460,27 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		}
 	}
 
+	// A generic ld or st whose address has no traced parameter origin
+	// may access the tile (PTX 6.4.1.1 generic addressing).
+	var maybeLoads []int
+	maybeIdx := make(map[int]int)
+	for i, in := range ic.ins {
+		if pollSet[i] || in.Mnemonic != "ld" && in.Mnemonic != "st" || len(in.Args) < 2 {
+			continue
+		}
+		if space, _, _ := parseMemOp(in); space != "" {
+			continue
+		}
+		addr := in.Args[1]
+		if in.Mnemonic == "st" {
+			addr = in.Args[0]
+		}
+		if param, _, _ := ic.addrOrigin(i, addr); param == "" {
+			maybeLoads = append(maybeLoads, i)
+			maybeIdx[in.Line] = i
+		}
+	}
+
 	if len(polls) == 0 {
 		reason := "consumer has no global semaphore poll"
 		if opt.SemParam != "" {
@@ -1521,80 +1554,92 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 	// - Otherwise, any path from entry to a tile load that bypasses polls MUST
 	//   pass through a CTA barrier that is itself reachable from a poll (which
 	//   establishes the single-lane acquire -> bar.sync -> peer-lane load edge).
-	afterLoadsDAG := reachableStrict(n, ic.dagSuccs, tileLoads, nil)
-	loadBeforePoll := false
-	for _, p := range polls {
-		if afterLoadsDAG[p] {
-			loadBeforePoll = true
-			break
+	order := func(loads []int) []HandoffFinding {
+		var out []HandoffFinding
+		afterLoadsDAG := reachableStrict(n, ic.dagSuccs, loads, nil)
+		loadBeforePoll := false
+		for _, p := range polls {
+			if afterLoadsDAG[p] {
+				loadBeforePoll = true
+				break
+			}
 		}
-	}
-	if loadBeforePoll {
-		for _, ld := range tileLoads {
-			r := reachableStrict(n, ic.dagSuccs, []int{ld}, nil)
-			for _, p := range polls {
-				if r[p] {
-					res.findings = append(res.findings, HandoffFinding{
+		if loadBeforePoll {
+			for _, ld := range loads {
+				r := reachableStrict(n, ic.dagSuccs, []int{ld}, nil)
+				for _, p := range polls {
+					if r[p] {
+						out = append(out, HandoffFinding{
+							Side:   "consumer",
+							Kind:   FindingLoadBeforeAcquire,
+							Line:   ic.ins[ld].Line,
+							Reason: fmt.Sprintf("tile load at line %d executes before semaphore poll at line %d", ic.ins[ld].Line, ic.ins[p].Line),
+						})
+						break
+					}
+				}
+			}
+		} else if !singleLanePoll {
+			// All-thread consumer: every path from entry to a tile load must pass
+			// through a semaphore poll.
+			reachNoPoll := reachable(n, ic.succs, []int{0}, pollSet)
+			for _, ld := range loads {
+				if reachNoPoll[ld] {
+					out = append(out, HandoffFinding{
 						Side:   "consumer",
 						Kind:   FindingLoadBeforeAcquire,
 						Line:   ic.ins[ld].Line,
-						Reason: fmt.Sprintf("tile load at line %d executes before semaphore poll at line %d", ic.ins[ld].Line, ic.ins[p].Line),
+						Reason: fmt.Sprintf("tile load at line %d is reachable from entry without polling semaphore", ic.ins[ld].Line),
 					})
-					break
 				}
 			}
-		}
-	} else if !singleLanePoll {
-		// All-thread consumer: every path from entry to a tile load must pass
-		// through a semaphore poll.
-		reachNoPoll := reachable(n, ic.succs, []int{0}, pollSet)
-		for _, ld := range tileLoads {
-			if reachNoPoll[ld] {
-				res.findings = append(res.findings, HandoffFinding{
-					Side:   "consumer",
-					Kind:   FindingLoadBeforeAcquire,
-					Line:   ic.ins[ld].Line,
-					Reason: fmt.Sprintf("tile load at line %d is reachable from entry without polling semaphore", ic.ins[ld].Line),
-				})
+		} else {
+			// Single-lane consumer: check CTA broadcast barrier.
+			fromPolls := reachableStrict(n, ic.succs, polls, nil)
+			joinedBar := make([]bool, n)
+			for i := range n {
+				if ctaBar[i] && fromPolls[i] {
+					joinedBar[i] = true
+				}
 			}
-		}
-	} else {
-		// Single-lane consumer: check CTA broadcast barrier.
-		fromPolls := reachableStrict(n, ic.succs, polls, nil)
-		joinedBar := make([]bool, n)
-		for i := range n {
-			if ctaBar[i] && fromPolls[i] {
-				joinedBar[i] = true
+			// Non-waiter lanes bypassing polls must hit a joined CTA barrier.
+			stopPollOrBar := make([]bool, n)
+			for i := range n {
+				stopPollOrBar[i] = pollSet[i] || joinedBar[i]
 			}
-		}
-		// Non-waiter lanes bypassing polls must hit a joined CTA barrier.
-		stopPollOrBar := make([]bool, n)
-		for i := range n {
-			stopPollOrBar[i] = pollSet[i] || joinedBar[i]
-		}
-		reachBypass := reachable(n, ic.succs, []int{0}, stopPollOrBar)
-		reachPollNoBar := reachableStrict(n, ic.succs, polls, ctaBar)
-		reportedBroadcast := false
-		for _, ld := range tileLoads {
-			if opt.MultiThreadConsumer && (reachPollNoBar[ld] || reachBypass[ld]) {
-				if !reportedBroadcast {
-					reportedBroadcast = true
-					res.findings = append(res.findings, HandoffFinding{
+			reachBypass := reachable(n, ic.succs, []int{0}, stopPollOrBar)
+			reachPollNoBar := reachableStrict(n, ic.succs, polls, ctaBar)
+			reportedBroadcast := false
+			for _, ld := range loads {
+				if opt.MultiThreadConsumer && (reachPollNoBar[ld] || reachBypass[ld]) {
+					if !reportedBroadcast {
+						reportedBroadcast = true
+						out = append(out, HandoffFinding{
+							Side:   "consumer",
+							Kind:   FindingMissingBroadcast,
+							Line:   ic.ins[ld].Line,
+							Reason: fmt.Sprintf("single-lane consumer semaphore acquire reaches tile load at line %d without CTA broadcast bar.sync", ic.ins[ld].Line),
+						})
+					}
+				} else if !opt.MultiThreadConsumer && reachBypass[ld] && !reachPollNoBar[ld] {
+					out = append(out, HandoffFinding{
 						Side:   "consumer",
-						Kind:   FindingMissingBroadcast,
+						Kind:   FindingLoadBeforeAcquire,
 						Line:   ic.ins[ld].Line,
-						Reason: fmt.Sprintf("single-lane consumer semaphore acquire reaches tile load at line %d without CTA broadcast bar.sync", ic.ins[ld].Line),
+						Reason: fmt.Sprintf("tile load at line %d is reachable without polling semaphore", ic.ins[ld].Line),
 					})
 				}
-			} else if !opt.MultiThreadConsumer && reachBypass[ld] && !reachPollNoBar[ld] {
-				res.findings = append(res.findings, HandoffFinding{
-					Side:   "consumer",
-					Kind:   FindingLoadBeforeAcquire,
-					Line:   ic.ins[ld].Line,
-					Reason: fmt.Sprintf("tile load at line %d is reachable without polling semaphore", ic.ins[ld].Line),
-				})
 			}
 		}
+
+		return out
+	}
+	res.findings = append(res.findings, order(tileLoads)...)
+	for _, f := range order(maybeLoads) {
+		in := ic.ins[maybeIdx[f.Line]]
+		f.Kind = FindingUnknownProvenance
+		f.Reason = fmt.Sprintf("%s at line %d: generic address of unknown provenance; if it is a tile access, %s", in.Opcode(), f.Line, f.Reason)
+		res.findings = append(res.findings, f)
 	}
 
 	// Check M4 & M2: acquire semantics and scope on every path from each poll to tile loads.

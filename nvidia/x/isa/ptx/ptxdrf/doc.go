@@ -299,9 +299,11 @@
 //     fence of at least MinScope on every path from the tile stores
 //     followed by a strong signal (relaxed, release, volatile, or an
 //     atom or red) of at least MinScope (8.7, 8.8). An atom or red
-//     without .scope is .gpu (9.7.15.5) and a volatile access is
-//     .relaxed.sys (8.4.2). Equal, given MinScope. Fixed: a weak or
-//     narrower signal after the fence was accepted.
+//     without .scope is .gpu (9.7.15.5, 9.7.15.6), as a release or
+//     acquire too, and a volatile access is .relaxed.sys (8.4.2).
+//     Equal, given MinScope. Fixed: a weak or narrower signal after
+//     the fence was accepted; an unscoped atom.release or
+//     atom.acquire was taken as unscoped.
 //     TestCheckTileHandoffMutations/M1_prod_weak_signal_fence,
 //     M2_prod_cta_signal_gpu_fence.
 //   - Acquire: an acquire operation of at least MinScope, or a strong
@@ -324,7 +326,22 @@
 //     st.relaxed producer reports no signal: stricter.
 //   - A CTA barrier gathers the producer's stores before the signal and
 //     broadcasts the consumer's acquire to its other threads (9.7.15.1,
-//     8.9.5). Equal. Holds. TestCheckTileHandoffMutations/M3_*.
+//     8.9.5). It is bar.sync, barrier.sync or bar.red, unguarded, with
+//     no thread count or a constant one covering the entry's .reqntid
+//     or .maxntid. Stricter: a count equal to an unknown CTA size, or
+//     a uniform guard, does not qualify. Fixed: bar.red did not count,
+//     and any count or a data-dependent guard did.
+//     TestCheckTileHandoffMutations/M3_*;
+//     TestCheckTileHandoffForms/prod_bar_red*, prod_bar_sync_count_*.
+//   - A single-lane consumer polls under a predicate set, on every
+//     path, from %tid, %laneid or elect.sync alone. Stricter: a
+//     predicate that also depends on data is not lane-selective.
+//     Not modeled: whether the predicate selects any lane at all.
+//     TestCheckTileHandoffForms/lane_*, data_*.
+//   - A generic ld or st whose address is not traced to a parameter
+//     may access the tile (6.4.1.1). In a consumer, where a tile load
+//     would race, it makes the verdict unknown. Stricter.
+//     TestCheckTileHandoffForms/gen_*.
 //   - An async-proxy global store needs fence.proxy.async.global before
 //     the signal (8.6). Equal. Holds.
 //     TestCheckTileHandoffMutations/M7_*.
