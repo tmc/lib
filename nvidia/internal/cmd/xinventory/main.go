@@ -38,8 +38,7 @@ var allowedTopDirs = map[string]bool{
 	"tile":        true,
 }
 
-// allowedDirectRequires is the frozen direct-dependency allowlist for root
-// nvidia/go.mod.
+// allowedDirectRequires lists the dependencies shared by libraries and commands.
 var allowedDirectRequires = map[string]bool{
 	"github.com/ebitengine/purego":       true,
 	"github.com/google/pprof":            true,
@@ -50,10 +49,12 @@ var allowedDirectRequires = map[string]bool{
 	"golang.org/x/sys":                   true,
 }
 
-// bannedNvidiaRequires are CLI/test-only dependencies that must never reappear
-// in root nvidia/go.mod (direct or indirect).
-var bannedNvidiaRequires = map[string]bool{
+// commandOnlyRequires lists the additional modules that only packages and
+// tests under x/cmd may import. This includes the benchstat and bisect tools.
+var commandOnlyRequires = map[string]bool{
 	"github.com/aclements/go-moremath": true,
+	"github.com/tmc/fuzztape":          true,
+	"golang.org/x/mod":                 true,
 	"golang.org/x/perf":                true,
 	"golang.org/x/tools":               true,
 	"rsc.io/script":                    true,
@@ -212,14 +213,14 @@ func summary(file *ast.File) (string, error) {
 type topologyConfig struct {
 	allowedTopDirs  map[string]bool
 	allowedRequires map[string]bool
-	bannedRequires  map[string]bool
+	commandRequires map[string]bool
 }
 
 func defaultTopologyConfig() topologyConfig {
 	return topologyConfig{
 		allowedTopDirs:  allowedTopDirs,
 		allowedRequires: allowedDirectRequires,
-		bannedRequires:  bannedNvidiaRequires,
+		commandRequires: commandOnlyRequires,
 	}
 }
 
@@ -244,7 +245,7 @@ func checkTopology(repoRoot string, cfg topologyConfig) error {
 	if err := checkInternalImporters(nvidiaDir); err != nil {
 		return err
 	}
-	if err := checkNvidiaGoMod(filepath.Join(nvidiaDir, "go.mod"), cfg.allowedRequires, cfg.bannedRequires); err != nil {
+	if err := checkNvidiaGoMod(filepath.Join(nvidiaDir, "go.mod"), cfg.allowedRequires, cfg.commandRequires); err != nil {
 		return err
 	}
 	return nil
@@ -654,17 +655,15 @@ func checkInternalImporters(nvidiaDir string) error {
 	return nil
 }
 
-// checkNvidiaGoMod enforces invariant (e): direct requires in root
-// nvidia/go.mod must stay within allowedRequires, and banned CLI/test modules
-// must not appear anywhere in nvidia/go.mod. A require is direct if it is not
-// marked indirect or if a package or test of the module imports a package it
-// provides, as go list resolves the imports, whatever its comment says.
-func checkNvidiaGoMod(goModPath string, allowed, banned map[string]bool) error {
+// checkNvidiaGoMod checks the library and command dependency lists.
+// A require is direct unless it is marked indirect and no package or test
+// in the module imports a package it provides.
+func checkNvidiaGoMod(goModPath string, allowed, commandOnly map[string]bool) error {
 	data, err := os.ReadFile(goModPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", goModPath, err)
 	}
-	direct, err := directModules(filepath.Dir(goModPath), requiredModules(data))
+	direct, err := directModules(filepath.Dir(goModPath), requiredModules(data), commandOnly)
 	if err != nil {
 		return err
 	}
@@ -698,10 +697,7 @@ func checkNvidiaGoMod(goModPath string, allowed, banned map[string]bool) error {
 		}
 		mod := fields[0]
 		indirect := hasComment && strings.Contains(comment, "indirect")
-		if banned[mod] {
-			return fmt.Errorf("nvidia/go.mod:%d: banned dependency %s", lineno+1, mod)
-		}
-		if !allowed[mod] {
+		if !allowed[mod] && !commandOnly[mod] {
 			if !indirect {
 				return fmt.Errorf("nvidia/go.mod:%d: direct dependency %s outside allowlist", lineno+1, mod)
 			}
@@ -747,14 +743,31 @@ var directGOOS = []string{"linux", "darwin"}
 // resolve, as in a module whose dependencies are not downloaded or a file
 // only another system builds, is taken to be from the longest required
 // module path that prefixes it. A file whose imports cannot be parsed is an
-// error.
-func directModules(dir string, requires []string) (map[string]string, error) {
+// error. Check every import of a command-only dependency, even if a command
+// already imported it.
+func directModules(dir string, requires []string, commandOnly map[string]bool) (map[string]string, error) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
 	tags, err := buildTags(dir)
 	if err != nil {
 		return nil, err
 	}
 	direct := make(map[string]string)
 	var bad []string
+	cmdDir := filepath.Join(dir, "x", "cmd")
+	record := func(pkgDir, mod, imp string) {
+		if commandOnly[mod] {
+			rel, err := filepath.Rel(cmdDir, pkgDir)
+			if err != nil || !filepath.IsLocal(rel) {
+				bad = append(bad, fmt.Sprintf("%s: import of %s outside x/cmd", pkgDir, imp))
+			}
+		}
+		if _, seen := direct[mod]; !seen {
+			direct[mod] = imp
+		}
+	}
 	ignored := make(map[string]string) // ignored file -> its package's module
 	listed := make(map[string]bool)    // directories go list returned
 	for _, goos := range directGOOS {
@@ -795,9 +808,7 @@ func directModules(dir string, requires []string) (map[string]string, error) {
 					if mod == "" || mod == p.Module.Path {
 						continue
 					}
-					if _, seen := direct[mod]; !seen {
-						direct[mod] = imp
-					}
+					record(p.Dir, mod, imp)
 				}
 			}
 		}
@@ -847,9 +858,7 @@ func directModules(dir string, requires []string) (map[string]string, error) {
 				continue
 			}
 			if mod := longestPrefix(requires, imp); mod != "" {
-				if _, seen := direct[mod]; !seen {
-					direct[mod] = imp
-				}
+				record(filepath.Dir(file), mod, imp)
 			}
 		}
 	}

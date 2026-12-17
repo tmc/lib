@@ -81,14 +81,13 @@ func TestTopologyChecks(t *testing.T) {
 		writeFile(t, filepath.Join(repo, "nvidia", "driver", "driver.go"), "package driver\n\nimport _ \"github.com/tmc/lib/nvidia/internal/ffi\"\n")
 		writeFile(t, filepath.Join(repo, "nvidia", "internal", "ffi", "ffi.go"), "package ffi\n")
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "cuda", "doc.go"), "// Package cuda manages contexts.\n"+xBanner+"package cuda\n")
-		writeFile(t, filepath.Join(repo, "nvidia", "x", "cmd", "go.mod"), "module github.com/tmc/lib/nvidia/x/cmd\n\ngo 1.27.0\n")
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "cmd", "cudaprof", "main.go"), "package main\n\nfunc main() {}\n")
 		writeFile(t, filepath.Join(repo, "examples", "go.mod"), "module github.com/tmc/lib/examples\n\ngo 1.27.0\n")
 		writeFile(t, filepath.Join(repo, "examples", "nvidia", "demo", "main.go"), "package main\n\nimport _ \"github.com/tmc/lib/nvidia/x/cuda\"\n\nfunc main() {}\n")
 		cfg := topologyConfig{
 			allowedTopDirs:  allowedTopDirs,
 			allowedRequires: allowedDirectRequires,
-			bannedRequires:  bannedNvidiaRequires,
+			commandRequires: commandOnlyRequires,
 		}
 		return repo, cfg
 	}
@@ -168,10 +167,30 @@ func TestTopologyChecks(t *testing.T) {
 
 	t.Run("disallowed_go_mod_require", func(t *testing.T) {
 		repo, cfg := makeCleanFixture(t)
-		writeFile(t, filepath.Join(repo, "nvidia", "go.mod"), "module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\trsc.io/script v0.0.2\n)\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "go.mod"), "module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n\nrequire example.com/other v1.0.0\n")
 		err := checkTopology(repo, cfg)
-		if err == nil || !strings.Contains(err.Error(), "rsc.io/script") {
-			t.Fatalf("checkTopology = %v, want banned dependency error", err)
+		if err == nil || !strings.Contains(err.Error(), "example.com/other") {
+			t.Fatalf("checkTopology = %v, want dependency outside allowlist", err)
+		}
+	})
+
+	t.Run("command_dependency", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		dir := filepath.Join(repo, "nvidia")
+		writeFile(t, filepath.Join(dir, "go.mod"), "module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n\nrequire rsc.io/script v0.0.2\n")
+		writeFile(t, filepath.Join(dir, "x", "cmd", "cudaprof", "main_test.go"), "package main\n\nimport _ \"rsc.io/script\"\n")
+		if err := checkTopology(repo, cfg); err != nil {
+			t.Fatalf("command import: %v", err)
+		}
+		for _, name := range []string{"extra.go", "extra_windows_test.go"} {
+			file := filepath.Join(dir, "driver", name)
+			writeFile(t, file, "package driver\n\nimport _ \"rsc.io/script\"\n")
+			if err := checkTopology(repo, cfg); err == nil || !strings.Contains(err.Error(), "rsc.io/script outside x/cmd") {
+				t.Errorf("%s: got %v, want command dependency error", name, err)
+			}
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 
@@ -203,7 +222,7 @@ func TestTopologyChecks(t *testing.T) {
 	t.Run("indirect_require_not_imported", func(t *testing.T) {
 		repo, cfg := makeCleanFixture(t)
 		withIndirect(t, repo, "github.com/expr-lang/expr v1.18.2")
-		writeFile(t, filepath.Join(repo, "nvidia", "x", "cmd", "go.mod"), "module github.com/tmc/lib/nvidia/x/cmd\n\ngo 1.27.0\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "cmd", "tool", "go.mod"), "module github.com/tmc/lib/nvidia/x/cmd/tool\n\ngo 1.27.0\n")
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "cmd", "tool", "main.go"), "package main\n\nimport _ \"github.com/expr-lang/expr\"\n")
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "testdata", "x.go"), "package x\n\nimport _ \"github.com/expr-lang/expr\"\n")
 		if err := checkTopology(repo, cfg); err != nil {
@@ -346,7 +365,7 @@ func TestDirectModulesVendor(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "vendor", "modules.txt"), "# "+expr+" v1.18.2\n## explicit; go 1.18\n")
 			writeFile(t, filepath.Join(dir, "ok", "ok.go"), "package ok\n")
 			writeFile(t, filepath.Join(dir, tt.file), "package bar\n\nimport _ \""+expr+"\"\n")
-			direct, err := directModules(dir, []string{expr})
+			direct, err := directModules(dir, []string{expr}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
