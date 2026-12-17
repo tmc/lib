@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	isaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
 )
 
@@ -182,7 +183,13 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(shapeUnits(), llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits(), qwen35Units())
+	return unitsWithToolkit("")
+}
+
+// unitsWithToolkit supplies the include directory to callers that
+// explicitly ask for toolkit headers, in the order they pass it.
+func unitsWithToolkit(include string) []unit {
+	return slices.Concat(shapeUnits(), llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(include), mkUnits(), mkGenInventory(), exampleSmallUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits(), qwen35Units(include))
 }
 
 // sites returns the kernel sites, by path under root.
@@ -374,7 +381,7 @@ func TestKernelBudgets(t *testing.T) {
 	seen := make(map[string]bool)
 	var refused []string
 	var mu sync.Mutex
-	for _, u := range units() {
+	for _, u := range unitsWithToolkit(censusIncludeDir(h)) {
 		for _, arch := range u.archs {
 			key := u.name + "@" + arch
 			if seen[key] {
@@ -670,7 +677,15 @@ func TestRecordKernelCensus(t *testing.T) {
 	}
 	var jobs []job
 	keep := make(map[string]bool)
-	for _, u := range units() {
+	include := nvrtc.ToolkitIncludeDir()
+	if include != "" {
+		resolved, err := filepath.EvalSymlinks(include)
+		if err != nil {
+			t.Fatal(err)
+		}
+		include = resolved
+	}
+	for _, u := range unitsWithToolkit(include) {
 		for _, arch := range u.archs {
 			keep[u.name+"@"+arch] = true
 			if filter == nil || filter.MatchString(u.name) {

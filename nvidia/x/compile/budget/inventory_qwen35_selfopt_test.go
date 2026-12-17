@@ -7,7 +7,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
-func qwen35SelfOptUnits() []unit {
+func qwen35SelfOptUnits(include string) []unit {
 	const program = "qwen35_selfopt.cu"
 	const launcher = qwen35Dir + "/selfopt_cuda.go (*selfOptProjection).measure"
 	var out []unit
@@ -48,8 +48,8 @@ func qwen35SelfOptUnits() []unit {
 						nvrtc.WithName(program),
 						nvrtc.WithPhysicalArchTarget(arch),
 					}
-					if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
-						opts = append(opts, nvrtc.WithIncludePaths(inc))
+					if include != "" {
+						opts = append(opts, nvrtc.WithIncludePaths(include))
 					}
 					return opts, nil
 				},

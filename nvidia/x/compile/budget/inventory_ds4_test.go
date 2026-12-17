@@ -535,7 +535,7 @@ func ds4EGraphRoutedSource() (string, error) {
 	return source.String(), nil
 }
 
-func ds4Units() []unit {
+func ds4Units(include string) []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; WithDeviceArch adds only the target
 	return append([]unit{
 		{
@@ -550,8 +550,8 @@ func ds4Units() []unit {
 					if err != nil {
 						return nil, err
 					}
-					if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
-						opts = append(opts, nvrtc.WithIncludePaths(inc))
+					if include != "" {
+						opts = append(opts, nvrtc.WithIncludePaths(include))
 					}
 					return opts, nil
 				},
@@ -628,10 +628,10 @@ func ds4Units() []unit {
 				{entry: "ds4_directional_project", block: 256, launcher: ds4Launch("steering_cuda_linux.go", "cudaSteering.projectRows")},
 			},
 		},
-	}, ds4DSparkUnits()...)
+	}, ds4DSparkUnits(include)...)
 }
 
-func ds4DSparkUnits() []unit {
+func ds4DSparkUnits(include string) []unit {
 	const mathGo = "dspark_cuda_dense_linux.go"
 	const headGo = "dspark_cuda_head_linux.go"
 	const attnGo = "dspark_cuda_attention_linux.go"
@@ -640,10 +640,8 @@ func ds4DSparkUnits() []unit {
 	program := func(name string, headers func() (map[string]string, error), toolkitHeaders bool) *nvrtcProgram {
 		return &nvrtcProgram{name: name, headers: headers, options: func(arch string) ([]nvrtc.Option, error) {
 			opts := []nvrtc.Option{nvrtc.WithPhysicalArchTarget(arch)}
-			if toolkitHeaders {
-				if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
-					opts = append(opts, nvrtc.WithIncludePaths(inc))
-				}
+			if toolkitHeaders && include != "" {
+				opts = append(opts, nvrtc.WithIncludePaths(include))
 			}
 			return opts, nil
 		}}

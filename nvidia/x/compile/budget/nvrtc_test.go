@@ -38,6 +38,16 @@ type nvrtcProgram struct {
 	options func(arch string) ([]nvrtc.Option, error)
 }
 
+// censusIncludeDir models the versioned CUDA root used when recording
+// explicit include paths. Checking a census must not probe the local host.
+func censusIncludeDir(h *header) string {
+	target := "sbsa-linux"
+	if strings.HasSuffix(h.Image, " linux/amd64") {
+		target = "x86_64-linux"
+	}
+	return "/usr/local/cuda-" + toolkitRelease(h.Toolkit) + "/targets/" + target + "/include"
+}
+
 // imageIncludes are the include paths nvrtcx.Compile adds to a program
 // that has an #include and names no include path: ToolkitIncludeDir in
 // the census image, on linux/arm64, and its cccl directory, where CUDA 13

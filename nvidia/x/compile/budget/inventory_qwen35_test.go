@@ -4,7 +4,7 @@ import "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 
 const qwen35Dir = "examples/llama-infer/internal/qwen35"
 
-func qwen35Units() []unit {
+func qwen35Units(include string) []unit {
 	dense := goConst(qwen35Dir, "KernelSourceCUDA")
 	withSource := func(names ...string) func() (string, error) {
 		return func() (string, error) {
@@ -132,8 +132,8 @@ func qwen35Units() []unit {
 				headers: func() (map[string]string, error) { return nil, nil },
 				options: func(arch string) ([]nvrtc.Option, error) {
 					opts := []nvrtc.Option{nvrtc.WithName("qwen35_kernels.cu"), nvrtc.WithPhysicalArchTarget(arch)}
-					if inc := nvrtc.ToolkitIncludeDir(); inc != "" {
-						opts = append(opts, nvrtc.WithIncludePaths(inc))
+					if include != "" {
+						opts = append(opts, nvrtc.WithIncludePaths(include))
 					}
 					if variant.bf16 {
 						opts = append(opts, nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
@@ -143,7 +143,7 @@ func qwen35Units() []unit {
 			},
 		})
 	}
-	return append(out, qwen35SelfOptUnits()...)
+	return append(out, qwen35SelfOptUnits(include)...)
 }
 
 var qwen35Sites = map[string]site{
