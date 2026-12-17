@@ -13,24 +13,27 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type traceViewResult struct {
-	Version        int               `json:"version"`
-	Consumer       buildStamp        `json:"consumer"`
-	Options        map[string]any    `json:"options,omitempty"`
-	Schema         string            `json:"schema"`
-	Input          string            `json:"input"`
-	SHA256         string            `json:"sha256"`
-	Kind           string            `json:"detected_type"`
-	Backend        string            `json:"backend"`
-	View           string            `json:"view"`
-	State          string            `json:"state"`
-	Validity       Validity          `json:"validity"`
-	Qualifications map[string]string `json:"qualifications,omitempty"`
-	Evidence       any               `json:"evidence"`
-	Limits         []string          `json:"limits"`
+	SampleEvidence cudaevidence.Panels `json:"-"`
+	Version        int                 `json:"version"`
+	Consumer       buildStamp          `json:"consumer"`
+	Options        map[string]any      `json:"options,omitempty"`
+	Schema         string              `json:"schema"`
+	Input          string              `json:"input"`
+	SHA256         string              `json:"sha256"`
+	Kind           string              `json:"detected_type"`
+	Backend        string              `json:"backend"`
+	View           string              `json:"view"`
+	State          string              `json:"state"`
+	Validity       Validity            `json:"validity"`
+	Qualifications map[string]string   `json:"qualifications,omitempty"`
+	Evidence       any                 `json:"evidence"`
+	Limits         []string            `json:"limits"`
 }
 
 func runTraceSummaryCommand(args []string) error { return runTraceSummary(args, os.Stdout) }
@@ -198,6 +201,7 @@ func runTraceSummary(args []string, out io.Writer) error {
 		result.Qualifications["isolation"] = observed.State + ": " + strings.Join(observed.Reasons, "; ")
 	}
 	if *htmlPath != "" {
+		result.SampleEvidence.Add("Capture", input.Capture)
 		if err := writeTraceSummaryHTML(*htmlPath, result, resourceLimits.outputBytes); err != nil {
 			return err
 		}
@@ -277,6 +281,7 @@ td:first-child,th:first-child{text-align:left;width:42%}
 ` + reportCSS + `</style>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Trace summary</span></div>
+{{.SampleEvidence.HTML}}
 <header><h1>{{.View}} — {{.State}}</h1>
 <span>{{.Backend}} · {{.Kind}} · </span>
 <code>{{.Input}}</code></header>

@@ -300,6 +300,8 @@ func buildProfiledDiffViewData(baseFile, targetFile, kernelFilter string, limits
 	data.Summary = buildOverallSummary(diff, baseCap, targetCap, data.ActiveKernel)
 	data.Summary.NewSpillSites = data.KernelSummaries[data.ActiveKernel].NewSpillSites
 
+	data.SampleEvidence.Add("Base", baseCap)
+	data.SampleEvidence.Add("Candidate", targetCap)
 	return data, nil
 }
 

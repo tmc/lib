@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -29,6 +31,7 @@ type overviewRawRecord struct {
 }
 
 type overviewResult struct {
+	SampleEvidence   cudaevidence.Panels     `json:"-"`
 	Validity         Validity                `json:"validity"`
 	Isolation        cudaprof.Result         `json:"gpu_isolation"`
 	Version          int                     `json:"version"`
@@ -61,7 +64,7 @@ func runOverview(args []string, out io.Writer) error {
 		fs.PrintDefaults()
 	}
 	htmlPath := fs.String("html", "", "write standalone token and hierarchy HTML")
-	srcDir := fs.String("src", "", "optional source directory for Go/Python code snippets in HTML")
+	srcDir := fs.String("src", "", "optional source directory for host code snippets in HTML")
 	domain := fs.String("domain", "driver", "submission API domain: driver or runtime")
 	pattern := fs.String("iteration-marker", "", "raw kernel regex for separately labeled inferred intervals")
 	maxRecords := fs.Int64("max-records", 0, "journal record limit")
@@ -131,6 +134,7 @@ func runOverview(args []string, out io.Writer) error {
 		if e != nil {
 			return fmt.Errorf("overview: create HTML: %w", e)
 		}
+		result.SampleEvidence.Add("Capture", cap)
 		e = errors.Join(writeOverviewHTML(f, result), f.Close())
 		if e != nil {
 			return fmt.Errorf("overview: write HTML: %w", e)
@@ -383,6 +387,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 ` + reportCSS + `</style>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Overview</span></div>
+{{.SampleEvidence.HTML}}
 <h1>Token and operation overview</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Timestamp domain: {{.Overview.TimestampDomain}}</p>
 <p class="notice">GPU isolation: <strong>{{.Isolation.State}}</strong>; {{.Isolation.Limits}}<br>Collector completeness: <strong>{{.Completeness}}</strong>; stationarity: {{.Stationarity}}; correctness: {{.Correctness}}. Summary generation establishes no causal attribution or workload qualification.</p>
 {{with .CollectorReceipt}}<p>Target outcome: {{.Outcome}}; exit code: {{.TargetExitCode}}{{if .TargetSignal}}; signal: {{.TargetSignal}}{{end}}; collector finalized: {{.CollectorFinalized}}; dropped records: {{.DroppedRecords}}.</p>{{else}}<p>No retained collector receipt.</p>{{end}}
@@ -414,7 +419,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     <span class="tl-pill">Device activities <strong>{{.KernelCount}}</strong></span>
     {{end}}
     {{with .Timeline.GoBuild}}<span class="tl-pill tl-pill-go">Go <strong>{{.GoVersion}}</strong>{{if .MainModule}} &middot; {{.MainModule}}{{end}}</span>{{end}}
-    {{if or (eq .Timeline.HostLang "python") (eq .Timeline.HostLang "mixed")}}<span class="tl-pill tl-pill-py">Python <strong>{{len .Timeline.Sources}}</strong> sites</span>{{end}}
+    {{if .Timeline.Sources}}<span class="tl-pill tl-pill-py">{{if eq .Timeline.HostLang "python"}}Python{{else}}Host{{end}} <strong>{{len .Timeline.Sources}}</strong> sites</span>{{end}}
     {{if gt (len .Timeline.HostProcesses) 1}}<span class="tl-pill">PIDs <strong>{{len .Timeline.HostProcesses}}</strong> ({{range $i, $p := .Timeline.HostProcesses}}{{if $i}}, {{end}}{{$p.Role}}{{end}})</span>{{end}}
   </div>
   <div class="tl-controls">
@@ -1231,8 +1236,8 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       }
       if (it.site_id && sources[it.site_id]) {
         var hs = sources[it.site_id];
-        var langLbl = hs.lang === "python" ? "Python" : "Go";
-        lines.push(langLbl + " source: " + hs.file + ":" + hs.line + " (" + hs.func + ")");
+        var langLbl = siteLanguage(hs);
+        lines.push(langLbl + " source: " + siteLocation(hs) + " (" + hs.func + ")");
         lines.push("Click to inspect " + langLbl + " source");
       }
     } else if (hit.type === "kernel") {
@@ -1243,8 +1248,8 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       if (it.parent) lines.push("Parent scope: " + it.parent);
       if (it.site_id && sources[it.site_id]) {
         var ks = sources[it.site_id];
-        var kLang = ks.lang === "python" ? "Python" : "Go";
-        lines.push(kLang + " site: " + ks.func + " (" + ks.file + ":" + ks.line + ") [" + ks.provenance + "]");
+        var kLang = siteLanguage(ks);
+        lines.push(kLang + " site: " + ks.func + " (" + siteLocation(ks) + ") [" + ks.provenance + "]");
       }
       if (it.ref_id) lines.push("Click to inspect" + (it.site_id ? " source & raw record" : " raw record"));
     } else if (hit.type === "skew") {
@@ -1282,10 +1287,16 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     statusBox.style.display = "block";
   }
 
+  function siteLanguage(site) {
+    return site.lang === "python" ? "Python" : site.lang === "go" ? "Go" : site.lang || "Host";
+  }
+  function siteLocation(site) {
+    return site.file ? site.file + (site.line > 0 ? ":" + site.line : "") : "file unavailable";
+  }
   function openSourceDrawer(siteID) {
     if (!srcDrawer || !siteID || !sources[siteID]) return false;
     var s = sources[siteID];
-    srcLoc.textContent = s.file + ":" + s.line;
+    srcLoc.textContent = siteLocation(s);
     srcFunc.textContent = s.func ? (" \u2014 " + s.func) : "";
     srcBadge.textContent = s.provenance || "static_source";
     srcBadge.className = "tl-src-badge " + (s.provenance === "dynamic_stack" ? "tl-src-badge-dyn" : (s.provenance === "wall_stack_snapshot" ? "tl-src-badge-wall" : (s.provenance === "static_source_ambiguous" ? "tl-src-badge-amb" : "tl-src-badge-stat")));

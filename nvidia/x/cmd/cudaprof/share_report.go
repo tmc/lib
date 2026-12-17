@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -175,6 +177,15 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 
 	writeReport := writeShareReportText
 	if *share {
+		for _, rank := range ranks {
+			rep.SampleEvidence.Add(rank.Name, rank.Capture)
+		}
+		if baseInput != nil {
+			rep.SampleEvidence.Add("Baseline", baseInput.Capture)
+		}
+		for _, rank := range baseRanks {
+			rep.SampleEvidence.Add("Baseline "+rank.Name, rank.Capture)
+		}
 		writeReport = writeShareReportHTML
 	}
 	if targetOut != "" {
@@ -324,6 +335,7 @@ func writeShareReportText(w io.Writer, rep *shareReport) error {
 }
 
 type shareReport struct {
+	SampleEvidence     cudaevidence.Panels `json:"-"`
 	InterGraphGap      *advise.InterGraphGapSummary
 	MemoryTimeline     *advise.MemoryTimelineSummary
 	Title              string
@@ -1712,6 +1724,7 @@ table{width:100%;text-align:left}
 </head>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Report</span></div>
+{{.SampleEvidence.HTML}}
 <main>
   <header id="section-headline">
     <h1>{{.Title}}</h1>

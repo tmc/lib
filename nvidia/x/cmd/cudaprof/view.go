@@ -145,6 +145,7 @@ func runViewCommand(rawArgs []string) error {
 	if err := attachViewProfile(data, cap, targetProfile); err != nil {
 		return fmt.Errorf("view: %w", err)
 	}
+	data.SampleEvidence.Add(data.CaptureFile, cap)
 	return servePipelineView(data, *httpAddr, *htmlOut, *noBrowser)
 }
 
@@ -178,7 +179,11 @@ func servePipelineView(data *cudaview.PipelineViewData, httpAddr, htmlOut string
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%s", port)
 	fmt.Printf("Serving %d-tier GPU pipeline view at %s\n", len(data.Tiers), url)
-	fmt.Printf("Tiers: Go -> CUDA C++ -> Tile IR -> PTX -> SASS\n")
+	var tiers []string
+	for _, tier := range data.Tiers {
+		tiers = append(tiers, tier.Name)
+	}
+	fmt.Printf("Tiers: %s\n", strings.Join(tiers, " -> "))
 	fmt.Printf("Press Ctrl+C to stop.\n")
 
 	if !noBrowser {
@@ -556,8 +561,7 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 	}
 	cudaview.BindTraceLinks(data.Tiers)
 	if rawMLIR == "" && goContent == "" && cuContent == "" && tileContent == "" && ptxContent == "" && len(sassTier.Lines) == 0 {
-		data.Diagnostics = append(data.Diagnostics, "this capture holds no source, Tile IR, PTX or SASS, so there is nothing to list; "+
-			"it records activity only (see cudaprof -top and cudaprof gaps), or its code was not bundled")
+		data.Diagnostics = append(data.Diagnostics, "this module holds no source, Tile IR, PTX or SASS listing. See Sample evidence for retained frames and instruction tables.")
 	}
 
 	// Kernel listings select existing annotated lines; source and annotations
@@ -717,12 +721,12 @@ func extractModuleSamples(cap *cudaprof.Capture, knownKernels []string, table *c
 				if !strings.HasPrefix(reason, "stall_") {
 					reason = "stall_" + reason
 				}
-				var val int64
-				if len(s.Value) > 0 {
-					val = s.Value[0]
-				} else {
-					val = 1
+				// A reason label does not turn duration or activity into samples.
+				idx := findSampleIndex(prof)
+				if idx < 0 || idx >= len(s.Value) {
+					continue
 				}
+				val := s.Value[idx]
 				if val > 0 {
 					sampleStalls[reason] += val
 					sampleTotal += val

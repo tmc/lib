@@ -10,6 +10,8 @@ import (
 	"os"
 	"slices"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -27,17 +29,18 @@ type dependencyEndpoint struct {
 }
 
 type dependencyResult struct {
-	Version      int                           `json:"version"`
-	Capture      string                        `json:"capture"`
-	SHA256       string                        `json:"capture_sha256"`
-	Completeness string                        `json:"collector_completeness"`
-	Dependency   cudaprof.DependencyReport     `json:"dependency"`
-	Submission   []timeline.Correlation        `json:"submission_context"`
-	Ranges       []timeline.Range              `json:"application_ranges"`
-	Endpoints    []dependencyEndpoint          `json:"delivery_endpoint_observations"`
-	Limits       string                        `json:"limits"`
-	Isolation    cudaprof.Result               `json:"gpu_isolation"`
-	Invariant    *cudaprof.DependencySelection `json:"controlled_request_invariant,omitempty"`
+	SampleEvidence cudaevidence.Panels           `json:"-"`
+	Version        int                           `json:"version"`
+	Capture        string                        `json:"capture"`
+	SHA256         string                        `json:"capture_sha256"`
+	Completeness   string                        `json:"collector_completeness"`
+	Dependency     cudaprof.DependencyReport     `json:"dependency"`
+	Submission     []timeline.Correlation        `json:"submission_context"`
+	Ranges         []timeline.Range              `json:"application_ranges"`
+	Endpoints      []dependencyEndpoint          `json:"delivery_endpoint_observations"`
+	Limits         string                        `json:"limits"`
+	Isolation      cudaprof.Result               `json:"gpu_isolation"`
+	Invariant      *cudaprof.DependencySelection `json:"controlled_request_invariant,omitempty"`
 }
 
 // runDependencyCommand inventories retained nodes without manufacturing edges
@@ -104,12 +107,13 @@ func runDependencyCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	result := dependencyResult{1, fs.Arg(0), sha, status.RunCompleteness, report, timeline.Correlations(records, "driver"), records.Ranges, endpoints, "native dependency edges require successful paired callbacks and explicit identities; a qualified critical path applies only to the selected controlled request and independent count, not application-wide coverage or engine causal attribution", captureIsolation(cap), invariant}
+	result := dependencyResult{nil, 1, fs.Arg(0), sha, status.RunCompleteness, report, timeline.Correlations(records, "driver"), records.Ranges, endpoints, "native dependency edges require successful paired callbacks and explicit identities; a qualified critical path applies only to the selected controlled request and independent count, not application-wide coverage or engine causal attribution", captureIsolation(cap), invariant}
 	if *htmlPath != "" {
 		f, err := os.Create(*htmlPath)
 		if err != nil {
 			return fmt.Errorf("dependency: create HTML: %w", err)
 		}
+		result.SampleEvidence.Add("Capture", cap)
 		renderErr := writeDependencyHTML(f, result)
 		if err := errors.Join(renderErr, f.Close()); err != nil {
 			return fmt.Errorf("dependency: write HTML: %w", err)
@@ -184,6 +188,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid 
 ` + reportCSS + `</style>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Dependencies</span></div>
+{{.SampleEvidence.HTML}}
 <h1>Delivery dependency inventory</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Collector completeness: {{.Completeness}}<br>GPU isolation: {{.Isolation.State}}; {{.Isolation.Limits}}</p>
 <p class="notice">Dependency state: <strong>{{.Dependency.State}}</strong>. {{if .Dependency.CriticalPath}}Longest serial work path: {{.Dependency.WorkNS}} ns (excludes waiting gaps).{{else}}No complete critical path is established.{{end}}</p>
 <p>{{.Limits}}</p><h2>Coverage and missing evidence</h2><ul>{{range .Dependency.Reasons}}<li>{{.}}</li>{{end}}</ul>

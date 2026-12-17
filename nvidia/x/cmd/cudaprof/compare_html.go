@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
@@ -115,6 +117,7 @@ type compareHTMLFusionRow struct {
 }
 
 type compareHTMLData struct {
+	SampleEvidence       cudaevidence.Panels `json:"-"`
 	Title                string
 	BaseName             string
 	TargetName           string
@@ -162,6 +165,8 @@ func writeCompareHTML(w io.Writer, baseCap, targetCap *cudaprof.Capture, c *Comp
 	if err != nil {
 		return err
 	}
+	data.SampleEvidence.Add("Base", baseCap)
+	data.SampleEvidence.Add("Target", targetCap)
 	return compareHTMLTemplate.Execute(w, data)
 }
 
@@ -726,6 +731,7 @@ tr:hover td{background:var(--hover)}
 </head>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Compare</span></div>
+{{.SampleEvidence.HTML}}
 <header class="banner" id="exec-banner">
   <div class="banner-top">
     <div>

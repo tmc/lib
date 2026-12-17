@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
@@ -31,6 +33,7 @@ func (l *fleetPathList) Set(v string) error {
 }
 
 type fleetOptions struct {
+	evidence          *cudaevidence.Panels
 	a                 []string
 	b                 []string
 	hwReceipts        []string
@@ -113,6 +116,9 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	if opts.htmlPath != "" {
+		opts.evidence = new(cudaevidence.Panels)
+	}
 	loadSamples := func(paths []string) ([]advise.FleetSample, error) {
 		samples := make([]advise.FleetSample, 0, len(paths))
 		for _, p := range paths {

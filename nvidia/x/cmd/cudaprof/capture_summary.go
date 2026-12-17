@@ -506,6 +506,9 @@ func loadFleetSample(p string, opts fleetOptions, limits obs_cudaprof.Limits, st
 	if err != nil {
 		return advise.FleetSample{}, fmt.Errorf("fleet: read capture %s: %w", p, err)
 	}
+	if opts.evidence != nil {
+		opts.evidence.Add(filepath.Base(p), cap)
+	}
 	ranks, err := fleetCaptureRanks(cap, opts.rankPattern, stderr)
 	if err != nil {
 		return advise.FleetSample{}, fmt.Errorf("fleet: %s: %w", p, err)

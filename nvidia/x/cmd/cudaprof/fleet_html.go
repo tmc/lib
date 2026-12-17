@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
@@ -22,6 +24,7 @@ type fleetHTMLInput struct {
 }
 
 type fleetHTMLData struct {
+	SampleEvidence      cudaevidence.Panels `json:"-"`
 	Title               string
 	IsAB                bool
 	SingleProcess       bool
@@ -209,6 +212,9 @@ func writeFleetHTML(w io.Writer, in fleetHTMLInput) error {
 		return errors.New("fleet html: missing report input")
 	}
 	data := buildFleetHTMLData(in)
+	if in.Options.evidence != nil {
+		data.SampleEvidence = *in.Options.evidence
+	}
 	return fleetHTMLTemplate.Execute(w, data)
 }
 
@@ -1120,6 +1126,7 @@ th[data-sortable]:hover{text-decoration:underline}
 </head>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Fleet</span></div>
+{{.SampleEvidence.HTML}}
 <header class="banner">
   <div class="banner-top">
     <div>

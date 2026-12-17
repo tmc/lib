@@ -58,7 +58,7 @@ type hostSnippet struct {
 
 type hostCodeSite struct {
 	ID         string       `json:"id"`
-	Lang       string       `json:"lang,omitempty"` // "go" or "python"
+	Lang       string       `json:"lang,omitempty"`
 	Kernel     string       `json:"kernel,omitempty"`
 	Func       string       `json:"func"`
 	File       string       `json:"file"`
@@ -88,7 +88,7 @@ type hostTimelineSpan struct {
 type overviewHostData struct {
 	GoBuild     *hostGoBuild
 	HostLabel   string
-	HostLang    string // "go", "python", "mixed", or ""
+	HostLang    string
 	LaneLabels  []string
 	Processes   []hostProcessInfo
 	MultiRank   *multiRankInfo
@@ -159,6 +159,7 @@ func resolveOverviewHost(cap *cudaprof.Capture, records timeline.Records, srcDir
 
 	hasGo := out.GoBuild != nil
 	hasPython := false
+	hasOther := false
 
 	// Track per-PID hints (process name, observed frames, CUDA API calls) for SGLang multi-process grouping.
 	pidSignals := collectProcessSignals(cap, records)
@@ -175,6 +176,9 @@ func resolveOverviewHost(cap *cudaprof.Capture, records timeline.Records, srcDir
 		}
 		pyLaunchRecords = pyRecs
 		for _, site := range dynSites {
+			if site.Lang != "go" && site.Lang != "python" {
+				hasOther = true
+			}
 			sid := internSite(site)
 			if sid == "" {
 				break
@@ -283,11 +287,17 @@ func resolveOverviewHost(cap *cudaprof.Capture, records timeline.Records, srcDir
 		}
 	}
 
-	if !hasGo && !hasPython {
+	if !hasGo && !hasPython && !hasOther {
 		return nil
 	}
 
 	switch {
+	case hasOther:
+		out.HostLabel = "Host"
+		out.HostLang = "host"
+		if hasGo || hasPython {
+			out.HostLang = "mixed"
+		}
 	case hasPython && hasGo:
 		out.HostLabel = "Host · Go / Python"
 		out.HostLang = "mixed"
@@ -380,7 +390,7 @@ func readGoBuildIdentity(cap *cudaprof.Capture) *hostGoBuild {
 func readDynamicHostSites(cap *cudaprof.Capture, srcDir string, srcIndex map[string][]string, snippetCache map[string][]string) (sites []hostCodeSite, pyRecs []cudaprof.StackRecord, hasGo, hasPy bool) {
 	var names []string
 	for name := range cap.Files {
-		if strings.HasPrefix(name, "stacks-") && strings.HasSuffix(name, ".jsonl") && !strings.Contains(name, "python-wall-") {
+		if name == cudaprof.StackJournalName || strings.HasPrefix(name, "stacks-") && strings.HasSuffix(name, ".jsonl") && !strings.Contains(name, "python-wall-") {
 			names = append(names, name)
 		}
 	}
@@ -438,7 +448,7 @@ func readDynamicHostSites(cap *cudaprof.Capture, srcDir string, srcIndex map[str
 		}
 	}
 
-	// Also inspect external-stacks-v1.json for .py:line or .go:line frames.
+	// Also inspect external-stacks-v1.json for symbolized host frames.
 	for _, extName := range []string{"external-stacks-v1.json", cudaprof.ExternalStacksName} {
 		data, ok := cap.Files[extName]
 		if !ok || len(data) == 0 {
@@ -456,20 +466,16 @@ func readDynamicHostSites(cap *cudaprof.Capture, srcDir string, srcIndex map[str
 			if len(frames) == 0 {
 				continue
 			}
-			isPy := framesHavePython(frames)
-			if isPy {
-				hasPy = true
-			} else {
-				hasGo = true
-			}
-			var chosen cudaprof.StackFrame
-			lang := "go"
+			chosen := frames[0]
+			lang := hostLanguage(chosen.File)
 			cat := ""
-			if isPy {
+			switch lang {
+			case "python":
+				hasPy = true
 				chosen = pickPythonFrame(frames)
-				lang = "python"
 				_, cat, _ = classifyPythonWallSample(frames)
-			} else {
+			case "go":
+				hasGo = true
 				chosen = pickGoFrame(frames)
 			}
 			key := fmt.Sprintf("%s:%s:%d:%s", lang, chosen.File, chosen.Line, chosen.Function)
@@ -522,6 +528,24 @@ func readPythonWallSamples(cap *cudaprof.Capture) []cudaprof.StackSample {
 		}
 	}
 	return out
+}
+
+// An external stack has no language tag. An unknown file is not evidence of Go.
+func hostLanguage(file string) string {
+	if isPythonFile(file) {
+		return "python"
+	}
+	switch filepath.Ext(file) {
+	case ".go":
+		return "go"
+	case ".c":
+		return "C"
+	case ".C", ".cc", ".cpp", ".cxx", ".hpp", ".cu":
+		return "C++"
+	case ".rs":
+		return "Rust"
+	}
+	return "host"
 }
 
 func framesHavePython(frames []cudaprof.StackFrame) bool {
@@ -580,6 +604,7 @@ func formatStackLines(frames []cudaprof.StackFrame, limit int) []string {
 	var out []string
 	for _, f := range frames {
 		if len(out) >= limit {
+			out = append(out, fmt.Sprintf("… %d more frames", len(frames)-limit))
 			break
 		}
 		if f.File != "" && f.Line > 0 {
@@ -1156,7 +1181,7 @@ func buildSourceFileIndex(srcDir string) map[string][]string {
 			return nil
 		}
 		name := d.Name()
-		if strings.HasSuffix(name, ".py") || strings.HasSuffix(name, ".go") {
+		if hostLanguage(name) != "host" {
 			idx[name] = append(idx[name], path)
 			count++
 			if count >= maxIndexedFiles {
@@ -1317,7 +1342,10 @@ func buildLaunchSpans(activities []timeline.Activity, kernelSites map[string]str
 		if lbl == "" || lbl == "(package)" {
 			lbl = fmt.Sprintf("%s:%d", filepath.Base(site.File), site.Line)
 		}
-		kind := "go_launch"
+		kind := "host_launch"
+		if site.Lang == "go" {
+			kind = "go_launch"
+		}
 		if site.Lang == "python" {
 			kind = "py_launch"
 		}
