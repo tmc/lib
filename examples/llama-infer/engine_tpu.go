@@ -375,8 +375,8 @@ func (eng *ModelEngine) NewSequenceKV(cfg Config) (*SequenceKVCache, error) {
 func (skv *SequenceKVCache) Free() {}
 
 func runPlatform(ctx context.Context, cfg Config) (err error) {
-	if cfg.ServeMode || cfg.HTTPAddr != "" || cfg.PeerAddr != "" {
-		return errTPUServing
+	if err := checkTPUMode(cfg); err != nil {
+		return err
 	}
 	var tok *hftokenizer.Tokenizer
 	if cfg.ModelPath != "" {

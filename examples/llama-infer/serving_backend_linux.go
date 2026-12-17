@@ -103,7 +103,7 @@ type cudaPrefixHold struct {
 const servingBatchWait = 0
 
 // servingBatchWindow returns servingBatchWait.
-func servingBatchWindow() (time.Duration, error) { return servingBatchWait, nil }
+func servingBatchWindow(Config) (time.Duration, error) { return servingBatchWait, nil }
 
 // servingProbeSeq is the context length of the serve steps
 // servingDeviceMemory builds to measure the step's own allocations.

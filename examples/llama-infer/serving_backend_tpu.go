@@ -11,6 +11,15 @@ import (
 // backend, scheduler or batch window.
 var errTPUServing = errors.New("tpu: serving and mesh modes are unsupported")
 
-// servingBatchWindow refuses: there is no TPU serving backend to gather
-// requests for.
-func servingBatchWindow() (time.Duration, error) { return 0, errTPUServing }
+func checkTPUMode(cfg Config) error {
+	if cfg.ServeMode || cfg.HTTPAddr != "" || cfg.PeerAddr != "" {
+		return errTPUServing
+	}
+	return nil
+}
+
+// Reading trace defaults builds settings without starting a server.
+// TPU has no batch window and rejects requests to serve.
+func servingBatchWindow(cfg Config) (time.Duration, error) {
+	return 0, checkTPUMode(cfg)
+}

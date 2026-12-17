@@ -31,6 +31,21 @@ func skipIfNoTPU(t *testing.T, err error) {
 	t.Fatalf("TPU engine initialization failed unexpectedly: %v", err)
 }
 
+func TestTPUSettings(t *testing.T) {
+	if _, err := newRuntimeSettings(Config{}); err != nil {
+		t.Fatalf("bootstrap defaults: %v", err)
+	}
+	for _, cfg := range []Config{
+		{ServeMode: true},
+		{HTTPAddr: ":8080"},
+		{PeerAddr: ":9000"},
+	} {
+		if _, err := newRuntimeSettings(cfg); !errors.Is(err, errTPUServing) {
+			t.Errorf("serve=%t http=%q peer=%q: got %v, want %v", cfg.ServeMode, cfg.HTTPAddr, cfg.PeerAddr, err, errTPUServing)
+		}
+	}
+}
+
 func TestTPUEngineAvailabilityClassifier(t *testing.T) {
 	// Unit-test the availability classifier separately without hardware
 	tests := []struct {

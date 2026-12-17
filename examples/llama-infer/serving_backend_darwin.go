@@ -14,7 +14,7 @@ import (
 const servingBatchWait = 10 * time.Millisecond
 
 // servingBatchWindow returns servingBatchWait.
-func servingBatchWindow() (time.Duration, error) { return servingBatchWait, nil }
+func servingBatchWindow(Config) (time.Duration, error) { return servingBatchWait, nil }
 
 func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (servingBackend, error) {
 	if cfg.Settings != nil && cfg.Settings.Snapshot().Compiler.FP8Exact {

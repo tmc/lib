@@ -122,7 +122,7 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 		set("serve.max_active", slots)
 	}
 	// Metal retains its existing gather window; Linux's default is zero.
-	wait, err := servingBatchWindow()
+	wait, err := servingBatchWindow(cfg)
 	if err != nil {
 		return nil, err
 	}
