@@ -105,10 +105,12 @@ func TestExportedServiceEndpoints(t *testing.T) {
 	exposed := 0
 	for i := 0; i < typ.NumMethod(); i++ {
 		name := typ.Method(i).Name
-		if name == "PushWithAdmission" || name == "RegisterQualifiedStage" || name == "PushQualifiedStage" {
-			// The regular stage routes resolve application-owned qualifications.
-			if endpoints[name] != "" {
-				t.Errorf("policy method has a separate endpoint: %s", name)
+		switch name {
+		case "PushWithAdmission", "RegisterQualifiedStage", "PushQualifiedStage",
+			"PushPTX", "PushPTXWithAdmission", "PushCubin":
+			// Admission callbacks and precompiled inputs stay local to Go.
+			if _, ok := endpoints[name]; ok {
+				t.Errorf("Go-only method %s has an endpoint", name)
 			}
 			continue
 		}

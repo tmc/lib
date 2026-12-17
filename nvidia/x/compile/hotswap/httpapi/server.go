@@ -28,7 +28,8 @@ var serviceMethods = map[string]string{
 	"RunStage": "run_stage", "RecordStageFixture": "record_stage_fixture", "Waiting": "waiting",
 }
 
-// Endpoints returns the HTTP endpoint for each exported Service method.
+// Endpoints returns the Service methods exposed over HTTP and their routes.
+// Pushing PTX or cubins and supplying admission callbacks require the Go API.
 // Additional endpoints release_pin, wait and close_fixture release owners.
 func Endpoints() map[string]string { return cloneMap(serviceMethods) }
 
