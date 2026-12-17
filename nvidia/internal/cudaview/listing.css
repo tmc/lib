@@ -1,0 +1,31 @@
+body.listing {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  overflow-wrap: normal;
+}
+.listing .report-head {
+  margin: 0;
+  align-items: center;
+  justify-content: space-between;
+}
+.header-title { display: flex; align-items: baseline; }
+.header-title .badge, .header-title .badge-tag {
+  font-size: 13px; background: none; color: #47545d;
+  border: 0; border-left: 1px solid #c8cdd1; padding: 0 0 0 10px;
+}
+.header-title .badge-audit { border-radius: 2px; }
+.controls button, .controls select, .controls input, .viewer-tools button, .viewer-tools input {
+  font-size: 13px; padding: 4px 8px; border-radius: 2px; background: white;
+}
+.line-num { font-size: 11px; }
+.code-row.selected { box-shadow: inset 3px 0 #007d9c; }
+body > details { border-top: 1px solid #e1e5e8; }
+body > details summary { font-weight: 500; }
+
+body > * { flex-shrink: 0; }
+.header-title, .controls, .panel-header { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; gap: 6px 12px; }
+.controls select { min-width: 0; max-width: min(68vw, 44rem); }
+body > details:not(.hier-panel) { padding: 5px 16px; font-size: 13px; }
+#inspector { overflow-wrap: anywhere; }

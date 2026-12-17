@@ -14,7 +14,8 @@ var diffHTML string
 // RenderDiff writes an offline comparison page.
 func RenderDiff(w io.Writer, data *DiffViewData) error {
 	tmpl, err := template.New("diff").Funcs(template.FuncMap{
-		"coreJS": func() template.JS { return template.JS(coreJS) },
+		"reportCSS": reportCSS,
+		"coreJS":    func() template.JS { return template.JS(coreJS) },
 		"stallWidth": func(pct float64) string {
 			if pct <= 0 {
 				return "0"

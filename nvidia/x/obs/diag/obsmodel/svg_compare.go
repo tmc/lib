@@ -8,6 +8,8 @@ import (
 	"html"
 	"io"
 	"math"
+
+	"github.com/tmc/lib/nvidia/internal/cudareport"
 )
 
 // ArmSeries groups evaluated phases for one implementation arm (for example
@@ -320,8 +322,11 @@ func RenderStepRooflineHTMLWithHints(w io.Writer, title string, m *Model, p Prec
 	}
 
 	var b bytes.Buffer
-	fmt.Fprintf(&b, `<!doctype html><html><head><meta charset="utf-8"><title>%s</title>
-<style>body{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin:24px;color:#111827}
+	fmt.Fprintf(&b, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>
+<style>
+.scroll{overflow:auto}
+th:first-child,td:first-child{position:sticky;left:0;background:#f3f6fa;min-width:9rem}
+.sub{line-height:1.4}
 table{border-collapse:collapse;margin-top:18px;font-size:12px}
 th,td{border:1px solid #d1d5db;padding:6px 10px;text-align:right;vertical-align:top}
 th:first-child,td:first-child{text-align:left}
@@ -336,10 +341,11 @@ th{background:#f3f4f6}.warn{color:#b91c1c;font-weight:bold}
 .hint-badge.sev-info{background:#e0f2fe;color:#075985;border-color:#0284c7}
 details.hint-drawer summary{cursor:pointer;list-style:none}
 details.hint-drawer ul{margin:6px 0 0 0;padding-left:16px;text-align:left;font-size:11px}
-details.hint-drawer li{margin-bottom:4px}</style></head><body>
+details.hint-drawer li{margin-bottom:4px}%s</style></head><body>
+<div class="report-head"><strong>cudaprof</strong><span>Roofline</span></div>
 <h1>%s</h1>
-%s
-`, html.EscapeString(title), html.EscapeString(title), svg.String())
+<div class="scroll" tabindex="0" aria-label="Roofline chart">%s</div>
+`, html.EscapeString(title), cudareport.CSS, html.EscapeString(title), svg.String())
 
 	if rep != nil {
 		maxGapMs := 0.0
@@ -350,7 +356,7 @@ details.hint-drawer li{margin-bottom:4px}</style></head><body>
 		}
 		fmt.Fprintf(&b, `<p><strong>Step Wall:</strong> %.2f ms | <strong>Step SOL:</strong> %.2f ms | <strong>Gap to SOL:</strong> %.2f ms | <strong>Measured / SOL:</strong> %.2fx | <strong>Residual:</strong> %.2f ms</p>`,
 			rep.WallMs, rep.StepSOLMs, rep.WallMs-rep.StepSOLMs, rep.StepMeasuredOverSOL, rep.ResidualMs)
-		b.WriteString(`<table><thead><tr><th>Phase</th><th>Min Bytes (GB)</th><th>Alg Bytes (GB)</th><th>Inflation</th><th>SOL (ms)</th><th>Measured (ms)</th><th>Meas/SOL</th><th>Gap to SOL (ms)</th><th>Achieved TF/s</th><th>Achieved GB/s</th><th>% Peak DRAM BW</th><th>Limiter</th><th>Recoverable (ms)</th>`)
+		b.WriteString(`<div class="scroll" tabindex="0" aria-label="Phase measurements"><table><thead><tr><th>Phase</th><th>Min Bytes (GB)</th><th>Alg Bytes (GB)</th><th>Inflation</th><th>SOL (ms)</th><th>Measured (ms)</th><th>Meas/SOL</th><th>Gap to SOL (ms)</th><th>Achieved TF/s</th><th>Achieved GB/s</th><th>% Peak DRAM BW</th><th>Limiter</th><th>Recoverable (ms)</th>`)
 		if hasHints {
 			b.WriteString(`<th>SASS Hints</th>`)
 		}
@@ -429,7 +435,7 @@ details.hint-drawer li{margin-bottom:4px}</style></head><body>
 			fmt.Fprintf(&b, `<tr><td><strong>Residual (wall - sum)</strong></td><td>-</td><td>-</td><td>-</td><td>-</td><td><strong>%.2f</strong></td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>`, rep.ResidualMs)
 			fmt.Fprintf(&b, `<tr><td><strong>Total Step</strong></td><td>-</td><td>-</td><td>-</td><td><strong>%.2f</strong></td><td><strong>%.2f</strong></td><td><strong>%.2fx</strong></td><td><strong>%.2f</strong></td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>`, rep.StepSOLMs, rep.WallMs, rep.StepMeasuredOverSOL, rep.WallMs-rep.StepSOLMs)
 		}
-		b.WriteString("</tbody></table>")
+		b.WriteString("</tbody></table></div>")
 	}
 	b.WriteString("</body></html>\n")
 	_, err := w.Write(b.Bytes())

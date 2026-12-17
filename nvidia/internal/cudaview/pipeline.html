@@ -3,60 +3,30 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{{.Title}}</title>
+<title>{{with .CaptureFile}}{{.}} · {{end}}{{.Title}}</title>
 <style>
 :root {
-  --bg-primary: #0f141c;
-  --bg-secondary: #18202c;
-  --bg-tier: #131b26;
-  --border-color: #2b384e;
-  --text-primary: #e6edf3;
-  --text-muted: #8b949e;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f1f3f4;
+  --bg-tier: #ffffff;
+  --border-color: #c9d1d6;
+  --text-primary: #202124;
+  --text-muted: #52626d;
   --accent-go: #00add8;
-  --accent-cuda: #76b900;
-  --accent-tile: #f39c12;
+  --accent-cuda: #007d9c;
+  --accent-tile: #985900;
   --accent-ptx: #9b59b6;
   --accent-sass: #e74c3c;
-  --line-num-color: #48566a;
-  --hover-bg: #1f2d3f;
+  --line-num-color: #667681;
+  --hover-bg: #e7f4f8;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-  line-height: 1.4;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-header {
-  background-color: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.header-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.header-title h1 {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-}
 .badge {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 12px;
   background-color: rgba(118, 185, 0, 0.15);
-  color: #76b900;
+  color: #007d9c;
   border: 1px solid rgba(118, 185, 0, 0.3);
   font-weight: 500;
 }
@@ -75,7 +45,7 @@ select, input[type="text"] {
   outline: none;
 }
 select:focus, input[type="text"]:focus {
-  border-color: #76b900;
+  border-color: #007d9c;
 }
 .btn {
   background-color: var(--bg-tier);
@@ -91,10 +61,10 @@ select:focus, input[type="text"]:focus {
   background-color: var(--hover-bg);
 }
 .btn.active {
-  background-color: #76b900;
-  color: #000;
+  background-color: #007d9c;
+  color: #fff;
   font-weight: 600;
-  border-color: #76b900;
+  border-color: #007d9c;
 }
 .pipeline-container {
   display: flex;
@@ -141,8 +111,10 @@ select:focus, input[type="text"]:focus {
 .dot-ptx { background-color: var(--accent-ptx); }
 .dot-sass { background-color: var(--accent-sass); }
 .tier-filename {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
+  min-width: 0;
   font-family: monospace;
 }
 .code-container {
@@ -150,7 +122,7 @@ select:focus, input[type="text"]:focus {
   overflow-y: auto;
   overflow-x: auto;
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 18px;
 }
 .code-table {
@@ -185,7 +157,7 @@ select:focus, input[type="text"]:focus {
 .opcode-hover-tile {
   cursor: help;
   text-decoration: underline dotted var(--accent-tile);
-  color: #f6b93b;
+  color: #774900;
   font-weight: 500;
 }
 .badge-category {
@@ -193,7 +165,7 @@ select:focus, input[type="text"]:focus {
   padding: 1px 6px;
   border-radius: 4px;
   background: rgba(155, 89, 182, 0.18);
-  color: #c084fc;
+  color: #72308f;
   border: 1px solid rgba(155, 89, 182, 0.35);
   margin-right: 6px;
   font-weight: 600;
@@ -207,7 +179,7 @@ select:focus, input[type="text"]:focus {
   padding: 1px 6px;
   border-radius: 4px;
   background: rgba(243, 156, 18, 0.15);
-  color: #f39c12;
+  color: #985900;
   border: 1px solid rgba(243, 156, 18, 0.35);
   margin-left: 8px;
   cursor: help;
@@ -220,7 +192,7 @@ select:focus, input[type="text"]:focus {
   padding: 2px 8px;
   border-radius: 12px;
   background: rgba(243, 156, 18, 0.15);
-  color: #f39c12;
+  color: #985900;
   border: 1px solid rgba(243, 156, 18, 0.35);
   font-weight: 500;
 }
@@ -230,7 +202,7 @@ select:focus, input[type="text"]:focus {
 }
 .highlight-srcline {
   background-color: rgba(56, 189, 248, 0.18) !important;
-  border-left: 2px solid #38bdf8 !important;
+  border-left: 2px solid #006d85 !important;
 }
 .highlight-semtag {
   background-color: rgba(245, 158, 11, 0.16) !important;
@@ -299,10 +271,10 @@ select:focus, input[type="text"]:focus {
   background: #ff4757;
 }
 .stall-bar.stall-med {
-  background: #ffa502;
+  background: #985900;
 }
 .stall-bar.stall-low {
-  background: #2ed573;
+  background: #156748;
 }
 .stall-text {
   font-size: 10px;
@@ -312,19 +284,19 @@ select:focus, input[type="text"]:focus {
   text-align: right;
 }
 .stall-text.stall-high {
-  color: #ff6b81;
+  color: #a42132;
   font-weight: 600;
 }
 .stall-text.stall-med {
-  color: #ffa502;
+  color: #985900;
 }
 .stall-text.stall-low {
-  color: #2ed573;
+  color: #156748;
 }
 .nvrtc-panel {
   background-color: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
-  padding: 10px 16px;
+  padding: 8px 20px;
   font-size: 12px;
   display: flex;
   flex-direction: column;
@@ -353,7 +325,7 @@ select:focus, input[type="text"]:focus {
   font-size: 11px;
 }
 .nvrtc-caveat {
-  color: #f39c12;
+  color: #985900;
   font-size: 11px;
   border-left: 2px solid var(--accent-tile);
   padding-left: 8px;
@@ -374,8 +346,8 @@ select:focus, input[type="text"]:focus {
 .nvrtc-table th:nth-child(2), .nvrtc-table td:nth-child(2) {
   text-align: left;
 }
-.nvrtc-delta-down { color: #2ed573; }
-.nvrtc-delta-up { color: #ff6b81; }
+.nvrtc-delta-down { color: #156748; }
+.nvrtc-delta-up { color: #a42132; }
 .nvrtc-code {
   display: flex;
   gap: 8px;
@@ -409,7 +381,7 @@ select:focus, input[type="text"]:focus {
 }
 .code-table {position:relative; min-width:100%;}
 .code-row {position:absolute; height:18px; line-height:18px; width:100%; white-space:pre;}
-.code-row.selected {background:#244363;}
+.code-row.selected {background:#ccebf5;}
 .viewer-tools input,.viewer-tools button {background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:4px;padding:4px;}
 .viewer-tools {padding:6px; display:flex; flex-wrap:wrap; gap:6px;}
 #inspector {white-space:pre-wrap; max-height:160px; overflow:auto;}
@@ -418,17 +390,17 @@ select:focus, input[type="text"]:focus {
 .hier-note {color:var(--text-muted); margin:4px 0;}
 .hier-row {display:grid; grid-template-columns:110px minmax(160px,320px) 1fr; gap:4px 12px; align-items:center; padding:5px 0; border-top:1px solid var(--border-color);}
 .hier-name {font-weight:600; color:var(--text-primary);}
-.hier-bar {position:relative; height:16px; border:1px solid #76b900; border-radius:3px; background:var(--bg-tier); overflow:hidden;}
-.hier-bar-soft {border-style:dashed; border-color:#f39c12;}
+.hier-bar {position:relative; height:16px; border:1px solid #007d9c; border-radius:3px; background:var(--bg-tier); overflow:hidden;}
+.hier-bar-soft {border-style:dashed; border-color:#985900;}
 .hier-bar-unknown {border-style:dotted; border-color:var(--text-muted);}
 .hier-bar-text {position:absolute; left:6px; top:0; font-size:10px; line-height:14px; color:var(--text-muted);}
-.hier-fill {position:absolute; left:0; top:0; bottom:0; background:#76b900;}
-.hier-fill-soft {background:repeating-linear-gradient(45deg,#f39c12 0 4px,transparent 4px 8px);}
+.hier-fill {position:absolute; left:0; top:0; bottom:0; background:#007d9c;}
+.hier-fill-soft {background:repeating-linear-gradient(45deg,#985900 0 4px,transparent 4px 8px);}
 .hier-region {position:absolute; top:9px; bottom:0; background:#00add8; border-left:1px solid var(--bg-tier);}
 .hier-cells {display:flex; flex-wrap:wrap; gap:4px 10px;}
 .hier-cell {display:inline-flex; gap:4px; align-items:baseline; padding:1px 6px; border-radius:4px; border:1px solid var(--border-color); color:var(--text-primary);}
-.hier-solid {border-color:#76b900;}
-.hier-soft {border-style:dashed; border-color:#f39c12;}
+.hier-solid {border-color:#007d9c;}
+.hier-soft {border-style:dashed; border-color:#985900;}
 .hier-unavail {color:var(--text-muted); border-style:dotted;}
 .hier-label {color:var(--text-muted);}
 .hier-value {font-family:"SFMono-Regular",Consolas,Menlo,monospace;}
@@ -439,7 +411,7 @@ select:focus, input[type="text"]:focus {
 .limiter-banner {
   flex: 0 0 auto;
   padding: 7px 14px;
-  background: #1a2635;
+  background: #e7f4f8;
   border-bottom: 1px solid var(--border-color);
   font-size: 12px;
   display: flex;
@@ -448,43 +420,65 @@ select:focus, input[type="text"]:focus {
   flex-wrap: wrap;
 }
 .limiter-banner[hidden] { display: none; }
-.limiter-banner strong { color: #88d3ff; }
+.limiter-banner strong { color: #006d85; }
 .limiter-banner .limiter-actions { color: var(--text-muted); }
 .badge-reg.stall-sample-badge {
-  color: #ffdfb2;
+  color: #663a00;
   border-color: #a36e36;
-  background: linear-gradient(90deg, #a06032 var(--stall-heat), #38291e var(--stall-heat));
+  background: linear-gradient(90deg, #ffca77 var(--stall-heat), #fff1d6 var(--stall-heat));
 }
 .badge-reg.stall-delta-badge {
-  color: #bfe1ff;
+  color: #174666;
   border-color: #487ea6;
-  background: #20374e;
+  background: #e7f4f8;
+}
+
+{{reportCSS}}
+.no-code .viewer-tools, .no-code #tabBar, .no-code #pipelineGrid,
+.no-code #syncScrollBtn, .no-code details:not(.hier-panel) { display: none; }
+.no-code #analysisStatus { padding: 14px 20px; font-size: 14px; }
+.nvrtc-panel[hidden] { display: none; }
+.pipeline-container { min-height: 260px; }
+.tab-bar { overflow-x: auto; padding-block: 5px; }
+.tab-bar button { white-space: nowrap; }
+.viewer-tools { padding: 5px 16px; align-items: center; }
+#trace-breadcrumb a { color: #006d85; font-size: 13px; }
+.viewer-tools:empty { display: none; }
+.viewer-tools button { cursor: pointer; }
+.viewer-tools button:hover { background: var(--hover-bg); }
+#analysisStatus:not(:empty) { padding: 6px 12px; color: #774900; background: #fff5d9; overflow-wrap: anywhere; font-size: 12px; }
+#searchStatus { color: #006d85; font-size: 12px; }
+@media (max-width: 640px) {
+  .hier-row { display: flex; flex-direction: column; align-items: stretch; }
+  .hier-panel { overflow-wrap: anywhere; }
+  .tab-bar .btn { padding: 5px 8px; }
 }
 </style>
+<link rel="icon" href="data:,">
 </head>
-<body>
+<body class="listing">
 
-<header>
+<header class="report-head">
   <div class="header-title">
-    <h1>{{.Title}}</h1>
+    <h1>cudaprof</h1><span>Source</span>
     {{if .Device}}<span class="badge">{{.Device}} ({{.Architecture}})</span>{{end}}
-    <span class="badge" style="border-color: #2b384e; color: #8b949e;">{{.CaptureFile}}</span>
+    <span class="badge">{{.CaptureFile}}</span>
     {{if .TileIRAudit}}<span class="badge-audit" title="Static Verification & Linearity Audit">{{.TileIRAudit}}</span>{{end}}
-    {{if gt .RemarksCount 0}}<span class="badge" style="border-color: rgba(46, 213, 115, 0.4); color: #2ed573;">✓ {{.RemarksCount}} Remarks</span>{{end}}
+    {{if gt .RemarksCount 0}}<span class="badge" style="border-color: rgba(46, 213, 115, 0.4); color: #156748;">✓ {{.RemarksCount}} Remarks</span>{{end}}
   </div>
 
   <div class="controls">
     {{if .Modules}}<label for="moduleSelect">Module:</label><select id="moduleSelect" onchange="onModuleChange(this.selectedIndex)">{{range .Modules}}<option>{{.Name}} ({{.ID}})</option>{{end}}</select>{{end}}
     <label for="kernelSelect" style="font-size: 12px; color: var(--text-muted);">Kernel:</label>
     <select id="kernelSelect" onchange="onKernelChange(this.value)">
-      <option value="">All Kernels (Full Bundle)</option>
+      <option value="">All kernels</option>
       {{range .Kernels}}
       <option value="{{.}}" {{if eq . $.ActiveKernel}}selected{{end}}>{{.}}</option>
       {{end}}
     </select>
 
-    <button class="btn" id="syncScrollBtn" onclick="toggleSyncScroll()">Sync Scroll: ON</button>
-    {{if .Recompile}}<button class="btn" id="nvrtcToggleBtn" onclick="toggleNVRTCPanel()">NVRTC Flags</button>{{end}}
+    <button class="btn" id="syncScrollBtn" onclick="toggleSyncScroll()">Sync scroll: on</button>
+    {{if .Recompile}}<button class="btn" aria-expanded="false" aria-controls="nvrtcPanel" id="nvrtcToggleBtn" onclick="toggleNVRTCPanel()">NVRTC Flags</button>{{end}}
   </div>
 </header>
 <section id="limiter-banner" class="limiter-banner" aria-label="Limiter verdict"{{if not .Limiter}} hidden{{end}}>
@@ -601,6 +595,7 @@ function toggleNVRTCPanel() {
   const panel = document.getElementById('nvrtcPanel');
   if (!panel) return;
   panel.hidden = !panel.hidden;
+  document.getElementById('nvrtcToggleBtn').setAttribute('aria-expanded', String(!panel.hidden));
   document.getElementById('nvrtcToggleBtn').classList.toggle('active', !panel.hidden);
 }
 

@@ -150,6 +150,7 @@ class Listing {
   }
   set(tier) {
     hoverLine = null;
+    this.element.setAttribute('aria-label', [tier.name, tier.file_name].filter(Boolean).join(' · ') || 'Instructions');
     this.tier = tier; this.lines = tier.lines || []; this.selected = -1; this.traceMatches = null; this.indexes = {};
     let width = 0;
     for (const k of ['opcode','semantic_tag','offset','source']) this.indexes[k] = new Map();
@@ -183,6 +184,8 @@ class Listing {
     const fragment = document.createDocumentFragment();
     for (let i=start;i<end;i++) {
       const l=this.lines[i], row=document.createElement('div'); row.className='code-row'; if(l.diff_type)row.classList.add('row-'+l.diff_type); row.style.top=i*18+'px';
+      row.setAttribute('aria-posinset',i+1);
+      row.setAttribute('aria-setsize',this.lines.length);
       row.setAttribute('role','option'); row.setAttribute('aria-selected',i===this.selected);
       if (i===this.selected) row.classList.add('selected');
       if (this.traceMatches?.has(l)) row.classList.add('highlight-srcline');

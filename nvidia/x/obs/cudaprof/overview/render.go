@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/internal/cudareport"
 )
 
 var opColorPalette = map[string]string{
@@ -135,13 +137,13 @@ func buildCompareStackedBarSVG(base, target ProfileSummary) template.HTML {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="100%%" style="max-height:%dpx;display:block;" role="img" aria-label="Stacked proportional op breakdown">`, width, svgH, svgH+16)
-	fmt.Fprintf(&b, `<rect x="0" y="0" width="%d" height="%d" rx="8" fill="#0a101d" stroke="#233047"/>`, width, svgH)
+	fmt.Fprintf(&b, `<rect x="0" y="0" width="%d" height="%d" rx="8" fill="#f7f9fa" stroke="#d3d9dd"/>`, width, svgH)
 
 	drawRow := func(y int, label, sub string, ops []OpBreakdown, totalUs float64, badgeColor string) {
 		label = truncateRunes(label, 22)
-		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#e6edf7" font-size="12" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+13, html.EscapeString(label))
-		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#94a3b8" font-size="10.5" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+27, html.EscapeString(sub))
-		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" rx="5" fill="#131c2e" stroke="#233047"/>`, barX, y, barW, barH)
+		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#202124" font-size="12" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+13, html.EscapeString(label))
+		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#53636d" font-size="10.5" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+27, html.EscapeString(sub))
+		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" rx="5" fill="#e9eef2" stroke="#d3d9dd"/>`, barX, y, barW, barH)
 
 		cx := float64(barX)
 		for _, o := range ops {
@@ -174,8 +176,8 @@ func buildCompareStackedBarSVG(base, target ProfileSummary) template.HTML {
 
 	baseLabel := labelOrDefault(base.Name, base.ID, "Baseline")
 	targetLabel := labelOrDefault(target.Name, target.ID, "Target")
-	drawRow(row1Y, baseLabel, fmt.Sprintf("step %.2f ms · sum %.2f ms", base.StepUs/1000.0, base.SummedKernelUs/1000.0), base.Ops, base.SummedKernelUs, "#fb7185")
-	drawRow(row2Y, targetLabel, fmt.Sprintf("step %.2f ms · sum %.2f ms", target.StepUs/1000.0, target.SummedKernelUs/1000.0), target.Ops, target.SummedKernelUs, "#34d399")
+	drawRow(row1Y, baseLabel, fmt.Sprintf("step %.2f ms · sum %.2f ms", base.StepUs/1000.0, base.SummedKernelUs/1000.0), base.Ops, base.SummedKernelUs, "#a42132")
+	drawRow(row2Y, targetLabel, fmt.Sprintf("step %.2f ms · sum %.2f ms", target.StepUs/1000.0, target.SummedKernelUs/1000.0), target.Ops, target.SummedKernelUs, "#156748")
 
 	for i, op := range legendOps {
 		col := i % 5
@@ -183,7 +185,7 @@ func buildCompareStackedBarSVG(base, target ProfileSummary) template.HTML {
 		lx := 14 + col*168
 		ly := legendY + row*22
 		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="10" height="10" rx="2" fill="%s"/>`, lx, ly, opColor(op))
-		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#cbd5e1" font-size="11" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, lx+15, ly+9, html.EscapeString(op))
+		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#374955" font-size="11" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, lx+15, ly+9, html.EscapeString(op))
 	}
 
 	b.WriteString(`</svg>`)
@@ -229,10 +231,10 @@ func buildSingleOpBarSVG(sum ProfileSummary) template.HTML {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="100%%" style="max-height:%dpx;display:block;" role="img" aria-label="Op class breakdown chart">`, width, svgH, svgH+20)
-	fmt.Fprintf(&b, `<rect x="0" y="0" width="%d" height="%d" rx="8" fill="#0a101d" stroke="#233047"/>`, width, svgH)
+	fmt.Fprintf(&b, `<rect x="0" y="0" width="%d" height="%d" rx="8" fill="#f7f9fa" stroke="#d3d9dd"/>`, width, svgH)
 
 	if len(ops) == 0 {
-		fmt.Fprintf(&b, `<text x="20" y="34" fill="#94a3b8" font-size="12" font-family="ui-monospace,Menlo,monospace">No kernel op samples recorded.</text>`)
+		fmt.Fprintf(&b, `<text x="20" y="34" fill="#53636d" font-size="12" font-family="ui-monospace,Menlo,monospace">No kernel op samples recorded.</text>`)
 	}
 	for i, o := range ops {
 		y := padY + i*rowH
@@ -240,11 +242,11 @@ func buildSingleOpBarSVG(sum ProfileSummary) template.HTML {
 		if w < 2 && o.UsPerStep > 0 {
 			w = 2
 		}
-		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#e6edf7" font-size="11.5" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+15, html.EscapeString(o.Op))
-		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="16" rx="4" fill="#131c2e"/>`, barX, y+3, barW)
+		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#202124" font-size="11.5" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+15, html.EscapeString(o.Op))
+		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="16" rx="4" fill="#e9eef2"/>`, barX, y+3, barW)
 		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%.1f" height="16" rx="4" fill="%s"><title>%s: %.2f us/step (%.1f%%)</title></rect>`,
 			barX, y+3, w, opColor(o.Op), html.EscapeString(o.Op), o.UsPerStep, o.SharePct)
-		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#cbd5e1" font-size="11" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%.1f µs (%.1f%%)</text>`,
+		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#374955" font-size="11" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%.1f µs (%.1f%%)</text>`,
 			barX+barW+12, y+15, o.UsPerStep, o.SharePct)
 	}
 	b.WriteString(`</svg>`)
@@ -269,16 +271,16 @@ func buildLaunchModeBarSVG(sum ProfileSummary) template.HTML {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="100%%" style="max-height:64px;display:block;" role="img" aria-label="Graphed vs eager kernel launches">`, width, svgH)
-	fmt.Fprintf(&b, `<rect x="0" y="0" width="%d" height="%d" rx="8" fill="#0a101d" stroke="#233047"/>`, width, svgH)
+	fmt.Fprintf(&b, `<rect x="0" y="0" width="%d" height="%d" rx="8" fill="#f7f9fa" stroke="#d3d9dd"/>`, width, svgH)
 	fmt.Fprintf(&b, `<rect x="%d" y="10" width="%.1f" height="16" rx="3" fill="#10b981"/>`, barX, gw)
 	fmt.Fprintf(&b, `<rect x="%.1f" y="10" width="%.1f" height="16" rx="3" fill="#f59e0b"/>`, float64(barX)+gw, math.Max(0, ew))
-	fmt.Fprintf(&b, `<text x="%d" y="43" fill="#6ee7b7" font-size="11" font-family="ui-monospace,Menlo,monospace">Graphed: %s (%.1f%%)</text>`,
+	fmt.Fprintf(&b, `<text x="%d" y="43" fill="#156748" font-size="11" font-family="ui-monospace,Menlo,monospace">Graphed: %s (%.1f%%)</text>`,
 		barX, formatIntComma(sum.GraphedLaunches), gPct)
-	fmt.Fprintf(&b, `<text x="340" y="43" fill="#fcd34d" font-size="11" font-family="ui-monospace,Menlo,monospace">Eager: %s (%.1f%%)</text>`,
+	fmt.Fprintf(&b, `<text x="340" y="43" fill="#855100" font-size="11" font-family="ui-monospace,Menlo,monospace">Eager: %s (%.1f%%)</text>`,
 		formatIntComma(sum.EagerLaunches), ePct)
-	stagingColor := "#6ee7b7"
+	stagingColor := "#156748"
 	if sum.StagingMemcpy > 0 {
-		stagingColor = "#fda4af"
+		stagingColor = "#a42132"
 	}
 	fmt.Fprintf(&b, `<text x="620" y="43" fill="%s" font-size="11" font-family="ui-monospace,Menlo,monospace">Staging memcpy: %s</text>`,
 		stagingColor, formatIntComma(sum.StagingMemcpy))
@@ -437,15 +439,15 @@ func RenderSingleHTML(sum ProfileSummary) string {
 
 const overviewCSS = `
 :root {
-  --bg: #0b0f17;
-  --elev: #111827;
-  --panel: #131c2e;
-  --input: #0a101d;
-  --border: #233047;
-  --text: #e6edf7;
-  --muted: #94a3b8;
-  --dim: #64748b;
-  --accent: #38bdf8;
+  --bg: #ffffff;
+  --elev: #ffffff;
+  --panel: #e9eef2;
+  --input: #f7f9fa;
+  --border: #d3d9dd;
+  --text: #202124;
+  --muted: #53636d;
+  --dim: #53636d;
+  --accent: #006d85;
   --green: #10b981;
   --green-bg: rgba(16, 185, 129, 0.14);
   --red: #f43f5e;
@@ -456,42 +458,34 @@ const overviewCSS = `
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; line-height: 1.45; }
-.wrap { max-width: 1280px; margin: 0 auto; padding: 14px 16px 24px; }
 .hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
-.hdr h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
 .sub { color: var(--muted); font-size: 12px; font-family: var(--mono); margin-top: 2px; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-family: var(--mono); background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
-.pill.green { color: #6ee7b7; border-color: rgba(16,185,129,0.4); background: var(--green-bg); }
-.pill.red { color: #fda4af; border-color: rgba(244,63,94,0.4); background: var(--red-bg); }
-.pill.amber { color: #fde68a; border-color: rgba(245,158,11,0.4); background: var(--amber-bg); }
-.pill.accent { color: #7dd3fc; border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.kpi { background: var(--elev); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
-.kpi-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim); font-family: var(--mono); }
-.kpi-val { font-size: 19px; font-weight: 700; font-family: var(--mono); margin-top: 3px; }
-.kpi-val.good { color: #34d399; }
-.kpi-val.warn { color: #fbbf24; }
-.kpi-val.bad { color: #fb7185; }
-.kpi-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
-.section { background: var(--elev); border: 1px solid var(--border); border-radius: 9px; padding: 12px 14px; margin-bottom: 14px; }
+.pill.green { color: #156748; border-color: rgba(16,185,129,0.4); background: var(--green-bg); }
+.pill.red { color: #a42132; border-color: rgba(244,63,94,0.4); background: var(--red-bg); }
+.pill.amber { color: #855100; border-color: rgba(245,158,11,0.4); background: var(--amber-bg); }
+.pill.accent { color: #006d85; border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); }
+.kpi-val.good { color: #156748; }
+.kpi-val.warn { color: #855100; }
+.kpi-val.bad { color: #a42132; }
 .section h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.callout { padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(245,158,11,0.38); background: var(--amber-bg); color: #fde68a; font-size: 12px; margin-bottom: 14px; font-family: var(--mono); }
-.callout.good { border-color: rgba(16,185,129,0.38); background: var(--green-bg); color: #a7f3d0; }
+.callout { padding: 10px 12px; border-left: 3px solid #d18a12; background: #fff5dd; color: #673900; margin-bottom: 14px; font-family: var(--mono); }
+.callout.good { border-color: rgba(16,185,129,0.38); background: var(--green-bg); color: #156748; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th { text-align: left; padding: 7px 8px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); border-bottom: 1px solid var(--border); background: var(--input); font-family: var(--mono); }
 td { padding: 6px 8px; border-bottom: 1px solid rgba(35,48,71,0.6); font-family: var(--mono); vertical-align: middle; }
 td.num, th.num { text-align: right; white-space: nowrap; }
 .op-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-.d-good { color: #34d399; }
-.d-bad { color: #fb7185; }
+.d-good { color: #156748; }
+.d-bad { color: #a42132; }
 .bar-track { width: 110px; height: 10px; background: var(--input); border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
 .bar-fill { height: 100%; border-radius: 4px; }
 .bar-fill.good { background: #10b981; }
 .bar-fill.bad { background: #f43f5e; }
-.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
-.kern-name { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 14px; }
+.kern-name { max-width: 300px; white-space: normal; overflow-wrap: anywhere; }
+.two-col > * { min-width: 0; }
 .footer { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--dim); font-family: var(--mono); font-size: 11px; display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; }
 `
 
@@ -504,9 +498,10 @@ var compareHTMLTmpl = template.Must(template.New("overview_compare").Funcs(templ
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<style>` + overviewCSS + `</style>
+<style>` + overviewCSS + cudareport.CSS + `</style>
 </head>
 <body>
+<div class="report-head"><strong>cudaprof</strong><span>Profile overview</span></div>
 <div class="wrap">
   <header class="hdr">
     <div>
@@ -723,9 +718,10 @@ var singleHTMLTmpl = template.Must(template.New("overview_single").Funcs(templat
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cudaprof Overview — {{.Label}}</title>
-<style>` + overviewCSS + `</style>
+<style>` + overviewCSS + cudareport.CSS + `</style>
 </head>
 <body>
+<div class="report-head"><strong>cudaprof</strong><span>Profile overview</span></div>
 <div class="wrap">
   <header class="hdr">
     <div>

@@ -6,17 +6,17 @@
 <title>{{.Title}}</title>
 <style>
 :root {
-  --bg-primary: #0f141c;
-  --bg-secondary: #18202c;
-  --bg-panel: #131b26;
-  --border-color: #2b384e;
-  --text-primary: #e6edf3;
-  --text-muted: #8b949e;
-  --accent-green: #3fb950;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f1f3f4;
+  --bg-panel: #ffffff;
+  --border-color: #c9d1d6;
+  --text-primary: #202124;
+  --text-muted: #52626d;
+  --accent-green: #156748;
   --accent-green-bg: rgba(46, 160, 67, 0.15);
-  --accent-red: #f85149;
+  --accent-red: #a42132;
   --accent-red-bg: rgba(218, 54, 51, 0.15);
-  --accent-modify: #d29922;
+  --accent-modify: #855100;
   --accent-modify-bg: rgba(210, 153, 34, 0.12);
   --badge-spill-bg: #7f1d1d;
   --badge-spill-border: #ef4444;
@@ -27,46 +27,16 @@
   --badge-reg-spike-bg: #581c87;
   --badge-reg-spike-border: #a855f7;
   --badge-reg-spike-text: #f3e8ff;
-  --hover-bg: #1f2d3f;
-  --line-num-color: #48566a;
+  --hover-bg: #e7f4f8;
+  --line-num-color: #667681;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-  line-height: 1.4;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-header {
-  background-color: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.header-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.header-title h1 {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-}
 .badge-tag {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 12px;
   background-color: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
+  color: #006d85;
   border: 1px solid rgba(56, 189, 248, 0.3);
   font-weight: 500;
 }
@@ -85,7 +55,7 @@ select, input[type="text"] {
   outline: none;
 }
 select:focus, input[type="text"]:focus {
-  border-color: #38bdf8;
+  border-color: #006d85;
 }
 .btn {
   background-color: var(--bg-panel);
@@ -101,13 +71,13 @@ select:focus, input[type="text"]:focus {
   background-color: var(--hover-bg);
 }
 .btn.active {
-  background-color: #38bdf8;
-  color: #000;
+  background-color: #006d85;
+  color: #fff;
   font-weight: 600;
-  border-color: #38bdf8;
+  border-color: #006d85;
 }
 .summary-bar {
-  background-color: #121824;
+  background-color: #f8f9fa;
   border-bottom: 1px solid var(--border-color);
   padding: 8px 16px;
   display: flex;
@@ -323,9 +293,9 @@ select:focus, input[type="text"]:focus {
   height: 100%;
   border-radius: 3px;
 }
-.stall-low { background: #3fb950; }
-.stall-med { background: #d29922; }
-.stall-high { background: #f85149; }
+.stall-low { background: #156748; }
+.stall-med { background: #855100; }
+.stall-high { background: #a42132; }
 .stall-text {
   font-size: 10px;
   font-weight: 600;
@@ -354,16 +324,16 @@ select:focus, input[type="text"]:focus {
   border: 1px solid rgba(218, 54, 51, 0.45);
 }
 
-.sem-tma { color: #38bdf8; font-weight: 600; }
-.sem-mma { color: #f472b6; font-weight: 600; }
-.sem-barrier { color: #fbbf24; font-weight: 600; }
-.sem-simd { color: #34d399; font-weight: 600; }
-.sem-memory { color: #93c5fd; }
-.sem-return { color: #f87171; }
+.sem-tma { color: #006d85; font-weight: 600; }
+.sem-mma { color: #97215b; font-weight: 600; }
+.sem-barrier { color: #855100; font-weight: 600; }
+.sem-simd { color: #156748; font-weight: 600; }
+.sem-memory { color: #195494; }
+.sem-return { color: #a42132; }
 .code-table{position:relative;min-width:100%;font-family:monospace;font-size:11px;}
 .code-row{position:absolute;display:flex;height:18px;line-height:18px;width:100%;white-space:pre;}
 .code-row .line-num{width:65px;flex-shrink:0;}
-.code-row.selected{background:#244363;}
+.code-row.selected{background:#ccebf5;}
 #inspector{max-height:140px;overflow:auto;white-space:pre-wrap;}
 .spill-tools{display:flex;align-items:center;gap:6px;padding:6px 12px;flex-wrap:wrap;}
 #trace-breadcrumb{padding:4px 12px;overflow-wrap:anywhere;}
@@ -374,7 +344,7 @@ select:focus, input[type="text"]:focus {
 .limiter-banner {
   flex: 0 0 auto;
   padding: 7px 14px;
-  background: #1a2635;
+  background: #e7f4f8;
   border-bottom: 1px solid var(--border-color);
   font-size: 12px;
   display: flex;
@@ -382,26 +352,40 @@ select:focus, input[type="text"]:focus {
   gap: 6px 12px;
   flex-wrap: wrap;
 }
-.limiter-banner strong { color: #88d3ff; }
+.limiter-banner strong { color: #006d85; }
 .limiter-banner .limiter-actions { color: var(--text-muted); }
 .badge-reg.stall-sample-badge {
-  color: #ffdfb2;
+  color: #663a00;
   border-color: #a36e36;
-  background: linear-gradient(90deg, #a06032 var(--stall-heat), #38291e var(--stall-heat));
+  background: linear-gradient(90deg, #ffca77 var(--stall-heat), #fff1d6 var(--stall-heat));
 }
 .badge-reg.stall-delta-badge {
-  color: #bfe1ff;
+  color: #174666;
   border-color: #487ea6;
-  background: #20374e;
+  background: #e7f4f8;
+}
+
+{{reportCSS}}
+.diff-container { min-height: 300px; }
+.summary-bar { gap: 6px 18px; }
+#row-count { color: var(--text-muted); font-size: 12px; }
+#btn-changes[aria-pressed=true] { background: #174666; color: white; border-color: #007d9c; }
+@media (max-width: 700px) {
+  .diff-container { flex-direction: column; min-height: 410px; }
+  .panel { min-height: 0; }
+  .panel-divider { display: none; }
+  .panel-header { padding: 6px 12px; }
+  .controls input { min-width: 0; flex: 1 1 145px; }
 }
 </style>
+<link rel="icon" href="data:,">
 </head>
-<body>
+<body class="listing">
 
-<header>
+<header class="report-head">
   <div class="header-title">
-    <h1>Differential CUDA SASS Viewer</h1>
-    <span class="badge-tag">Myers LCS Aligned</span>
+    <h1>cudaprof</h1><span>SASS diff</span>
+    <span class="badge-tag">Myers alignment</span>
   </div>
   <div class="controls">
     <label for="kernel-select" style="font-size: 12px; color: var(--text-muted);">Kernel:</label>
@@ -411,8 +395,9 @@ select:focus, input[type="text"]:focus {
       <option value="{{.}}" {{if eq . $active}}selected{{end}}>{{.}}</option>
       {{end}}
     </select>
-    <input type="text" id="filter-input" placeholder="Filter opcode..." oninput="onFilterChange(this.value)" />
-    <button class="btn" id="btn-changes" onclick="toggleChangesOnly()">Changes Only</button>
+    <input type="text" id="filter-input" aria-label="Filter instructions" placeholder="Filter instructions" oninput="onFilterChange(this.value)" />
+    <button class="btn" id="btn-changes" aria-pressed="false" onclick="toggleChangesOnly()">Changes only</button>
+    <span id="row-count" role="status"></span>
   </div>
 </header>
 {{if or .BaseLimiter .TargetLimiter .LimiterComparison}}
@@ -432,6 +417,7 @@ select:focus, input[type="text"]:focus {
 {{end}}
 
 <div class="summary-bar">
+  <strong>Capture totals</strong>
   {{$s := .Summary}}
   <div class="summary-item">
     <span class="summary-label">Instructions:</span>
@@ -449,7 +435,7 @@ select:focus, input[type="text"]:focus {
   {{end}}
   {{if and $s.HasDurationMetric (gt $s.Speedup 0.0)}}
   <div class="summary-item">
-    <span class="summary-label">Runtime:</span>
+    <span class="summary-label">Summed time:</span>
     <span class="summary-val">{{printf "%.2f" $s.BaseRuntimeUs}}µs → {{printf "%.2f" $s.TargetRuntimeUs}}µs ({{if lt $s.DurationDeltaUs 0.0}}<span class="val-green">{{printf "%.2f" $s.DurationDeltaUs}}µs, {{printf "%.2f" $s.Speedup}}× speedup</span>{{else}}<span class="val-red">+{{printf "%.2f" $s.DurationDeltaUs}}µs</span>{{end}})</span>
   </div>
   {{end}}
@@ -566,6 +552,8 @@ function renderKernelRows(rows){activeRows=rows;applyRowFilters();}
 function applyRowFilters(){
  const filtered=activeRows.filter(r=>(!changesOnly||r.type!=='match')&&(!filterQuery||(r.base?.text||'').toLowerCase().includes(filterQuery)||(r.candidate?.text||'').toLowerCase().includes(filterQuery)));
  const rows=spillBar.filtered()?filtered.filter(r=>r.new_spill):filtered;
+ document.getElementById('btn-changes').setAttribute('aria-pressed',String(changesOnly));
+ document.getElementById('row-count').textContent=rows.length+' of '+activeRows.length+' rows';
  spillBar.update(filtered.filter(r=>r.new_spill).length);
  const keys=trace=>[
    ...(trace?.origins||[]).map(o=>'raw:'+o.raw_line),
@@ -593,7 +581,8 @@ function applyRowFilters(){
  document.getElementById('trace-breadcrumb').textContent='';
  document.getElementById('inspector').textContent='';
 }
-applyRowFilters();
+if (diffData.kernel_rows?.[activeKernel]) onKernelChange(activeKernel);
+else applyRowFilters();
 requestAnimationFrame(()=>requestAnimationFrame(()=>{document.documentElement.dataset.initialized='true';}));
 </script>
 
