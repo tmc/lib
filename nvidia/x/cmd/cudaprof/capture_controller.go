@@ -1835,22 +1835,21 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				})
 			}
 		case wire.KindAPI:
-			if terminal || !state.bootstrap || !state.capability || (payload.Kind != "api" && payload.Kind != "graph_lifecycle" && payload.Kind != "dependency" && payload.Kind != "memory_policy") {
+			if terminal || !state.bootstrap || !state.capability {
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped or out-of-order API record")
 			}
-			if payload.Kind == "memory_policy" {
+			// Allocation and policy callbacks describe memory events. Keep
+			// them in the journal without counting another timed API call.
+			switch payload.Kind {
+			case "memory_timeline", "memory_policy":
 				if payload.End < payload.Start || payload.End > math.MaxInt64 {
-					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("invalid memory policy timestamp")
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, fmt.Errorf("invalid %s timestamp", strings.ReplaceAll(payload.Kind, "_", " "))
 				}
-				continue
-			}
-			if payload.Kind == "dependency" {
+			case "dependency":
 				if payload.DependencyEvent == "" || payload.Ordinal == 0 || (payload.Site != "enter" && payload.Site != "exit") || (payload.Domain != "driver" && payload.Domain != "runtime") || payload.End < payload.Start || payload.End > math.MaxInt64 {
 					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("invalid dependency metadata")
 				}
-				continue
-			}
-			if payload.Kind == "graph_lifecycle" {
+			case "graph_lifecycle":
 				// Lifecycle callbacks share the API wire kind, but are metadata.
 				// Retain their raw journal records without adding timing calls:
 				// driver observations can repeat an activity API correlation ID,
@@ -1858,12 +1857,14 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				if payload.LifecycleEvent == "" || (payload.Domain != "driver" && payload.Domain != "runtime" && payload.Domain != "resource") || payload.End < payload.Start || payload.End > math.MaxInt64 {
 					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("invalid graph lifecycle metadata")
 				}
-				continue
+			case "api":
+				if payload.Domain != "driver" && payload.Domain != "runtime" {
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("unknown API domain")
+				}
+				apis = append(apis, captureAPI{Domain: payload.Domain, CallbackID: payload.CallbackID, Start: payload.Start, End: payload.End, ProcessID: payload.ProcessID, ThreadID: payload.ThreadID, Correlation: payload.Correlation, ReturnValue: payload.ReturnValue})
+			default:
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped or out-of-order API record")
 			}
-			if payload.Domain != "driver" && payload.Domain != "runtime" {
-				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("unknown API domain")
-			}
-			apis = append(apis, captureAPI{Domain: payload.Domain, CallbackID: payload.CallbackID, Start: payload.Start, End: payload.End, ProcessID: payload.ProcessID, ThreadID: payload.ThreadID, Correlation: payload.Correlation, ReturnValue: payload.ReturnValue})
 		case wire.KindGEMM:
 			// cuBLASLt calls and the launches they made. The agent writes
 			// them only while collecting, from the target's own threads, so
