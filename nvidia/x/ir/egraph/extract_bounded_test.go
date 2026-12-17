@@ -118,7 +118,7 @@ func TestExtractDAGSharesClasses(t *testing.T) {
 				root = g.Add(ENode{Op: "pair", Children: []Id{root, root}})
 			}
 			limits := DefaultExtractionLimits()
-			limits.MaxNodes = 100
+			limits.MaxNodes = tt.wantNodes
 			expr, cost, stats, err := ExtractDAG(context.Background(), g, root, nil, limits)
 			if err != nil {
 				t.Fatal(err)
@@ -135,9 +135,16 @@ func TestExtractDAGSharesClasses(t *testing.T) {
 					t.Fatalf("children of %s are distinct expressions, want one shared", e.Op)
 				}
 			}
+			if tt.wantNodes > 1 {
+				limits.MaxNodes--
+				if got, _, _, err := ExtractDAG(t.Context(), g, root, nil, limits); got != nil || !errors.Is(err, ErrExtractionLimit) {
+					t.Fatalf("DAG with limit %d: got %v, %v, want no result and ErrExtractionLimit", limits.MaxNodes, got, err)
+				}
+			}
 			if tt.levels > 6 {
 				return
 			}
+			limits.MaxNodes = int(cost)
 			tree, treeCost, err := ExtractBounded(context.Background(), g, root, nil, limits)
 			if err != nil {
 				t.Fatal(err)

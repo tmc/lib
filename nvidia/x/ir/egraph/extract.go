@@ -497,7 +497,9 @@ func (ext *Extractor) buildExprShared(id Id, visited map[Id]bool, budget *extrac
 		if !ok {
 			return frame{}, fmt.Errorf("no extracted node for e-class %d", id)
 		}
-		if budget != nil && len(node.Children) > budget.limits.MaxNodes-budget.nodes {
+		// Tree children each require a new node. In a DAG they may share
+		// a single node or already be in memo; charge only on creation.
+		if memo == nil && budget != nil && len(node.Children) > budget.limits.MaxNodes-budget.nodes {
 			return frame{}, ErrExtractionLimit
 		}
 		visited[id] = true
