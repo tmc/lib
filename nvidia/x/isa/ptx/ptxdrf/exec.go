@@ -1158,17 +1158,28 @@ func (p *prog) eval(g *group, in *ptxast.Instr) *val {
 		}
 		return lin(mul(arg(1), arg(2)), arg(3), 1, out)
 	case "shl":
+		// The shift amount is .u32, clamped to the width (PTX 9.7.8.7).
 		a, s := arg(1), arg(2)
-		k, ok := s.uniformOver(g.members)
-		if !ok || len(s.sym) > 0 {
+		if s.unknown || len(s.sym) > 0 {
 			return unknownVal
 		}
-		// The shift amount is .u32, clamped to the width (PTX 9.7.8.7).
-		n := int64(uint32(k))
-		if n >= int64(bits) {
-			return p.konst(0)
+		if len(a.sym) == 0 {
+			return concrete(func(a, b int64) (int64, bool) {
+				if n := uint32(b); n < uint32(bits) {
+					return a << n, true
+				}
+				return 0, true
+			}, bits, a, s)
 		}
-		return mul(a, p.konst(1<<n))
+		// A symbolic value shifts by a uniform amount as a product.
+		k, ok := s.uniformOver(g.members)
+		if !ok {
+			return unknownVal
+		}
+		if n := uint32(k); n < uint32(bits) {
+			return mul(a, p.konst(1<<n))
+		}
+		return p.konst(0)
 	case "shr":
 		s := arg(2)
 		if s.unknown || len(s.sym) > 0 {
