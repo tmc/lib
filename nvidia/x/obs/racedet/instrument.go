@@ -214,7 +214,7 @@ func classify(in *ptxast.Instr) (op, error) {
 			}
 			return op{kind: opUncovered}, nil // generic: may be shared memory
 		}
-		if has("relaxed", "acquire", "release", "mmio") {
+		if has("relaxed", "acquire", "release", "mmio", "bulk") {
 			return op{kind: opUncovered}, nil
 		}
 		if mn == "st" && has("bulk") {
