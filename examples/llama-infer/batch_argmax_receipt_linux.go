@@ -28,7 +28,7 @@ func buildBatchArgmaxCUDAReceipt(ctx context.Context, o batchArgmaxReceiptOption
 	}
 	defer func() { retErr = errors.Join(retErr, lease.Close()) }()
 	confirm := func() error { return nil }
-	if !lock.Disabled(os.Getenv) {
+	if lease.Dir() != "" {
 		if fn, lerr := batchArgmaxCampaignLease(lock.ObserveInheritedJob); lerr == nil {
 			confirm = fn
 		}

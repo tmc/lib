@@ -34,7 +34,7 @@ func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (er
 	}
 	defer func() { err = errors.Join(err, lease.Close()) }()
 	checkLease := func() error { return nil }
-	if !lock.Disabled(os.Getenv) {
+	if lease.Dir() != "" {
 		if fn, lerr := batchArgmaxCampaignLease(lock.ObserveInheritedJob); lerr == nil {
 			checkLease = fn
 		}
