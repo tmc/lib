@@ -9,7 +9,7 @@
 .samples button:disabled {opacity:.55;cursor:default}
 .sample-rows {scroll-margin-top:110px}
 .samples article {padding:8px 0;border-top:1px solid var(--border,#d3d9dd);scroll-margin-top:110px}
-.samples article:target {border-left:3px solid #007d9c;padding-left:8px}
+.samples article:target,.samples article[aria-current="location"] {border-left:3px solid #007d9c;padding-left:8px}
 .samples pre {white-space:pre-wrap;word-break:break-word;margin:5px 0;background:transparent;color:inherit;padding:0;font:13px/1.5 ui-monospace,monospace}
 .samples a {color:var(--accent,#006d85)}
 .samples button {margin-right:4px}
@@ -66,6 +66,7 @@ function draw(){
  for(const i of matches.slice(start,start+size)){
   const r=rows[i], item=element(list,"article","");
   item.id=root.id+"-"+i;
+  if(location.hash==="#"+item.id)item.setAttribute("aria-current","location");
   element(item,"a","#"+(i+1)).href="#"+item.id;
   element(item,"strong"," "+r.Kind+" "+r.Name);
   if(r.Module) element(item,"span"," · module "+r.Module);
@@ -109,15 +110,22 @@ next.onclick=()=>{start+=size;draw();list.scrollIntoView({block:"start"})};
 reset.onclick=()=>{input.value=kind.value="";related=null;filter()};
 root.addEventListener("toggle",()=>{if(root.open&&!list.children.length)filter(false)});
 function jump(){
+ list.querySelector("[aria-current]")?.removeAttribute("aria-current");
  const prefix="#"+root.id+"-";
  if(!location.hash.startsWith(prefix))return;
  const i=Number(location.hash.slice(prefix.length));
- if(!Number.isInteger(i)||!rows[i])return;
+ if(!Number.isInteger(i)||prefix+i!==location.hash||!rows[i])return;
  root.open=true;
- if(!matches.includes(i)){related=null;input.value=kind.value="";filter()}
- start=Math.floor(matches.indexOf(i)/size)*size;
- draw();
- requestAnimationFrame(()=>document.getElementById(root.id+"-"+i)?.scrollIntoView({block:"center"}));
+ const id=root.id+"-"+i;
+ const item=document.getElementById(id);
+ if(item){
+  item.setAttribute("aria-current","location");
+ }else{
+  if(!matches.includes(i)){related=null;input.value=kind.value="";filter(false)}
+  start=Math.floor(matches.indexOf(i)/size)*size;
+  draw();
+ }
+ requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:"center"}));
 }
 window.addEventListener("hashchange",jump);
 jump();
