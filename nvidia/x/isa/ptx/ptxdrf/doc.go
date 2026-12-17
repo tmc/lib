@@ -337,15 +337,20 @@
 //     TestCheckTileHandoffForms/prod_bar_red*, prod_bar_sync_count_*.
 //   - A single-lane consumer polls under a predicate set, on every
 //     path, from %tid, %laneid or elect.sync alone. Stricter: a
-//     predicate that also depends on data is not lane-selective.
-//     Not modeled: whether the predicate selects any lane at all.
+//     predicate that also depends on data is not lane-selective. The
+//     predicates must select some thread of a CTA of .reqntid or
+//     .maxntid threads, or thread 0 when the entry declares neither;
+//     evaluated exactly from the one definition reaching each use,
+//     else the verdict is unknown. elect.sync over a full mask selects
+//     a thread when it is the only predicate. Stricter. Fixed: a
+//     predicate that selects no thread was accepted.
 //     TestCheckTileHandoffForms/lane_*, data_*.
 //   - A generic ld or st whose address is not traced to a parameter
 //     may access the tile (6.4.1.1). In a consumer, before the poll,
 //     between a poll and its acquire fence, or in a peer lane before
 //     the broadcast, it makes the verdict unknown, also when it is the
-//     only load. Stricter. Not modeled: the producer side.
-//     TestCheckTileHandoffForms/gen_*.
+//     only load. In a producer, a generic st after the signal does
+//     too. Stricter. TestCheckTileHandoffForms/gen_*, prod_gen_st_*.
 //   - An async-proxy global store needs fence.proxy.async.global before
 //     the signal (8.6). Equal. Holds.
 //     TestCheckTileHandoffMutations/M7_*.

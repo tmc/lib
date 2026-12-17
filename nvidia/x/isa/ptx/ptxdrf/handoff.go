@@ -88,6 +88,12 @@ const (
 	// the checker cannot trace to a kernel parameter, placed where a
 	// tile access would race. It makes the verdict unknown.
 	FindingUnknownProvenance HandoffFindingKind = "unknown-provenance"
+
+	// FindingNoWaiter is a lane-selective poll that the checker cannot
+	// show some thread of the CTA executes: the lane predicate may
+	// select no thread of a CTA of .reqntid or .maxntid threads, or
+	// the entry declares neither. It makes the verdict unknown.
+	FindingNoWaiter HandoffFindingKind = "no-waiter"
 )
 
 // HandoffFinding describes one ordering defect found during tile-semaphore
@@ -249,7 +255,7 @@ func CheckTileHandoffFuncs(producer, consumer *ptxast.Func, opt HandoffOptions) 
 		for _, f := range r.Findings {
 			switch f.Kind {
 			case FindingNoTileAccess:
-			case FindingUnknownProvenance:
+			case FindingUnknownProvenance, FindingNoWaiter:
 				if r.Verdict != Racy {
 					r.Verdict = Unknown
 				}
@@ -552,6 +558,7 @@ type instCFG struct {
 	origins    []map[string]regOrigin // register origins at entry to each instruction
 	laneGuard  []bool                 // instruction's guard predicate depends only on lane identity
 	singleLane []bool                 // true if instruction runs only on a subset of lanes
+	pdom       [][]bool               // pdom[i][j]: j post-dominates i
 	cta        int                    // threads per CTA from .reqntid or .maxntid, or 0
 }
 
@@ -1006,6 +1013,7 @@ func (ic *instCFG) computeSingleLane() {
 
 	// Compute post-dominators to find reconvergence points of lane branches.
 	pdom := computePostDominators(n, ic.succs)
+	ic.pdom = pdom
 
 	for i, in := range ic.ins {
 		if ic.laneGuard[i] && in.Mnemonic != "bra" {
@@ -1586,6 +1594,21 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		if ic.singleLane[p] {
 			singleLanePoll = true
 			break
+		}
+	}
+	// A lane predicate may select no thread: then no thread waits.
+	for _, p := range polls {
+		if ic.singleLane[p] && !ic.waiterLanes(p) {
+			shape := "a CTA of unknown size (no .reqntid or .maxntid)"
+			if ic.cta > 0 {
+				shape = fmt.Sprintf("a CTA of %d threads", ic.cta)
+			}
+			res.findings = append(res.findings, HandoffFinding{
+				Side:   "consumer",
+				Kind:   FindingNoWaiter,
+				Line:   ic.ins[p].Line,
+				Reason: fmt.Sprintf("poll %s at line %d: cannot show that its lane predicate selects a thread of %s", ic.ins[p].Opcode(), ic.ins[p].Line, shape),
+			})
 		}
 	}
 
