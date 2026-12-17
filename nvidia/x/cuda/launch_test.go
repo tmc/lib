@@ -62,6 +62,12 @@ func TestResolveArgsAndConfigZero(t *testing.T) {
 	if _, err := cuda.RawKernel(123).WithClusterDim(driver.Dims(3, 1, 1)).ResolveArgs(p); !errors.Is(err, cuda.ErrClusterGridMismatch) {
 		t.Fatalf("ResolveArgs cluster error = %v, want ErrClusterGridMismatch", err)
 	}
+	// The signature rejects the call before the driver if Launch fails
+	// to recognize a partition after an ordinary argument.
+	l = cuda.RawKernel(123).Grid(1, 1, 1).WithSignature(cuda.Signature{})
+	if err := l.Launch(int32(1), p); !errors.Is(err, cuda.ErrGridMismatch) {
+		t.Fatalf("Launch grid error = %v, want ErrGridMismatch", err)
+	}
 }
 
 type Float4 struct {

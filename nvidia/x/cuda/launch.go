@@ -441,7 +441,8 @@ func (l *Launcher) WithSignature(sig Signature) *Launcher {
 }
 
 // WithCheck sets a function that Launch calls with the resolved arguments
-// before it packs them. A non-nil error stops the launch before the driver
+// before it packs them. The check can replace entries without changing
+// the caller's slice. A non-nil error stops the launch before the driver
 // sees it and is returned as is.
 func (l *Launcher) WithCheck(check func(args []any) error) *Launcher {
 	l.check = check
@@ -456,7 +457,7 @@ func (l *Launcher) Launch(args ...any) error {
 	if l.owned == nil && l.fn == 0 {
 		return fmt.Errorf("cudalaunch: nil kernel")
 	}
-	args, err := l.ResolveArgs(args...)
+	args, err := l.launchArgs(args)
 	if err != nil {
 		return err
 	}
@@ -543,9 +544,24 @@ func (l *Launcher) Launch(args ...any) error {
 	return nil
 }
 
+// Launch can read args directly unless a partition needs expanding or
+// a check can change or retain the resolved slice.
+func (l *Launcher) launchArgs(args []any) ([]any, error) {
+	if l.check != nil {
+		return l.ResolveArgs(args...)
+	}
+	for _, arg := range args {
+		if _, ok := arg.(PartitionArg); ok {
+			return l.ResolveArgs(args...)
+		}
+	}
+	return args, nil
+}
+
 // ResolveArgs expands partition arguments and infers the launch grid without
-// calling the CUDA driver. An inferred grid persists in Describe and later
-// launches until Grid or Config changes it.
+// calling the CUDA driver. The returned slice is independent of args.
+// An inferred grid persists in Describe and later launches until Grid or
+// Config changes it.
 func (l *Launcher) ResolveArgs(args ...any) ([]any, error) {
 	expanded, partitions := expandPartitionArgs(args)
 	if len(partitions) == 0 {
