@@ -305,10 +305,17 @@ func firstRead(info *types.Info, body ast.Node, v *types.Var, from, to token.Pos
 	return found
 }
 
-// isLaunch reports whether fn launches device work whose failure is reported
-// later: a Launch method of an nvidia package.
+// isLaunch reports whether fn enqueues device work. Methods such as
+// RowKernel.Launch compute a configuration and return it instead of an error.
 func isLaunch(fn *types.Func) bool {
-	return fn != nil && inNvidia(fn.Pkg()) && recvNamed(fn) != nil && strings.HasPrefix(fn.Name(), "Launch") && fn.Name() != "LaunchHostFunc"
+	if fn == nil || !inNvidia(fn.Pkg()) || recvNamed(fn) == nil {
+		return false
+	}
+	if name := fn.Name(); !strings.HasPrefix(name, "Launch") || strings.HasPrefix(name, "LaunchHostFunc") {
+		return false
+	}
+	res := fn.Signature().Results()
+	return res.Len() == 1 && isError(res.At(0).Type())
 }
 
 // syncCopy names the copies to the host that wait for the default stream,
@@ -349,7 +356,7 @@ func runLaunchErr(pass *analysis.Pass) (any, error) {
 			switch {
 			case isLaunch(fn):
 				launches = append(launches, call)
-				if resultDiscarded(stack, call) && fn.Type().(*types.Signature).Results().Len() > 0 {
+				if resultDiscarded(stack, call) {
 					pass.Reportf(call.Pos(), "the error of %s is discarded; a launch that is not enqueued, such as one with a zero grid dimension or a Y or Z dimension over 65535, leaves its outputs unwritten",
 						fn.Name())
 				}

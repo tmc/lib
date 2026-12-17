@@ -1,6 +1,9 @@
 package launcherr
 
-import "github.com/tmc/lib/nvidia/driver"
+import (
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/ir/lower"
+)
 
 func discarded(f driver.Function, s driver.Stream, out driver.DevicePtr, host []float32) error {
 	if err := f.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(32, 1, 1), 0, s, nil); err != nil { // want `LaunchKernel reports only that the launch was enqueued, and the error of Synchronize, the first call to wait for it, is discarded; check that error before reading results`
@@ -58,4 +61,10 @@ func combine(f driver.Function, s driver.Stream, batch uint32) error {
 func blank(f driver.Function, s driver.Stream) error {
 	_ = f.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(256, 1, 1), 0, s, nil) // want `the error of LaunchKernel is discarded`
 	return s.Synchronize()
+}
+
+// RowKernel.Launch computes a launch configuration. It enqueues no work.
+func geometry(k lower.RowKernel, s driver.Stream) {
+	k.Launch(16)
+	s.Synchronize()
 }
