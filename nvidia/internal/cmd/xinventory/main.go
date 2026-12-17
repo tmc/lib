@@ -944,7 +944,7 @@ func goList(dir, goos, tags string) ([]listedPackage, error) {
 	}
 	cmd := exec.Command("go", append(args, "./...")...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "CGO_ENABLED=1")
+	cmd.Env = append(cmd.Environ(), "GOOS="+goos, "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "CGO_ENABLED=1")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

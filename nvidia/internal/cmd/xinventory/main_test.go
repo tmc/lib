@@ -385,3 +385,30 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// go list honors PWD when it names the working directory. A symlink in
+// that name must not move packages across the x/cmd boundary.
+func TestDirectModulesSymlink(t *testing.T) {
+	const dep = "example.com/cli"
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("PWD", link)
+	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/m\n\ngo 1.27.0\n\nrequire "+dep+" v1.0.0\n")
+	writeFile(t, filepath.Join(dir, "x/cmd/tool/main.go"), "package main\nimport _ \""+dep+"\"\n")
+	requires := []string{dep}
+	commandOnly := map[string]bool{dep: true}
+	direct, err := directModules(link, requires, commandOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if direct[dep] != dep {
+		t.Fatalf("directModules = %v, want %s", direct, dep)
+	}
+	writeFile(t, filepath.Join(dir, "x/library/library.go"), "package library\nimport _ \""+dep+"\"\n")
+	if _, err := directModules(link, requires, commandOnly); err == nil || !strings.Contains(err.Error(), "outside x/cmd") {
+		t.Fatalf("library import: got %v, want boundary error", err)
+	}
+}
