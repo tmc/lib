@@ -787,7 +787,7 @@ func (t *CUDATrainer) Step(ids []int32, B, T int, lr, adamLR float32) (StepStats
 func (t *CUDATrainer) uploadBatchMeta(ids []int32, B, T int) error {
 	N := B * T
 	sc := t.scratch
-	cu, _ := DocBoundaries(ids, B, T, t.mut.DisableDocBoundaryReset)
+	cu, _ := DocBoundariesWithEOS(ids, B, T, t.cfg.EffectiveEOSID(), t.mut.DisableDocBoundaryReset)
 
 	docStart := make([]int32, N)
 	docEnd := make([]int32, N)

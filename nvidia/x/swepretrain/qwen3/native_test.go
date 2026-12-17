@@ -76,7 +76,8 @@ func TestQwen3NativeClosedGateControl(t *testing.T) {
 }
 
 // TestQwen3NativeMatchesCPU runs CUDATrainer on a real GPU and checks
-// step-for-step agreement against CPUTrainer on a multi-doc GQA batch.
+// step-for-step agreement against CPUTrainer on a multi-doc GQA batch, with
+// the default EOS and with an EOSTokenID override.
 func TestQwen3NativeMatchesCPU(t *testing.T) {
 	if os.Getenv(nativeGateEnv) != "1" {
 		t.Skip("native qualification pending: SWE_PRETRAIN_NATIVE=1 required")
@@ -90,71 +91,87 @@ func TestQwen3NativeMatchesCPU(t *testing.T) {
 	}
 	defer dev.Close()
 
-	cfg := Config{
-		Vocab:     int(EOSID) + 8,
-		Hidden:    32,
-		Inter:     64,
-		Layers:    2,
-		Heads:     4,
-		KVHeads:   2,
-		HeadDim:   8,
-		RoPETheta: 500000.0,
-		Eps:       1e-5,
-		SeqLen:    16,
-	}
-	wInit := randomWeights(t, cfg, 1234)
-	opt := DefaultOptimizerConfig()
-	opt.CEChunk = 8
+	for _, tc := range []struct {
+		name  string
+		vocab int
+		eos   int32 // Config.EOSTokenID; 0 is the default EOSID
+	}{
+		{"default-eos", int(EOSID) + 8, 0},
+		{"eos-1", 40, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eos := EOSID
+			if tc.eos > 0 {
+				eos = tc.eos
+			}
+			cfg := Config{
+				Vocab:      tc.vocab,
+				Hidden:     32,
+				Inter:      64,
+				Layers:     2,
+				Heads:      4,
+				KVHeads:    2,
+				HeadDim:    8,
+				RoPETheta:  500000.0,
+				Eps:        1e-5,
+				SeqLen:     16,
+				EOSTokenID: tc.eos,
+			}
+			wInit := randomWeights(t, cfg, 1234)
+			opt := DefaultOptimizerConfig()
+			opt.CEChunk = 8
 
-	cpuTr, err := NewCPUTrainer(cfg, opt, wInit.Clone(), Mutation{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gpuTr, err := NewCUDATrainer(dev, cfg, opt, wInit.Clone(), Mutation{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer gpuTr.Close()
+			cpuTr, err := NewCPUTrainer(cfg, opt, wInit.Clone(), Mutation{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gpuTr, err := NewCUDATrainer(dev, cfg, opt, wInit.Clone(), Mutation{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gpuTr.Close()
 
-	ids := []int32{
-		1, 2, 3, EOSID, 4, 5, 6, 7, 8, 9, EOSID, 10, 11, 12, 13, 14,
-		20, 21, 22, 23, 24, EOSID, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
-	}
-	const B, T = 2, 16
+			ids := []int32{
+				2, 2, 3, eos, 4, 5, 6, 7, 8, 9, eos, 10, 11, 12, 13, 14,
+				20, 21, 22, 23, 24, eos, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+			}
+			const B, T = 2, 16
 
-	var cpuOracle []OracleStep
-	var gpuStats []StepStats
-	for s := 0; s < 5; s++ {
-		lr := float32(0.01) * LRFactor(s, 10, 0.8)
-		alr := float32(0.004) * LRFactor(s, 10, 0.8)
-		cs, err := cpuTr.Step(ids, B, T, lr, alr)
-		if err != nil {
-			t.Fatalf("CPU step %d: %v", s+1, err)
-		}
-		gs, err := gpuTr.Step(ids, B, T, lr, alr)
-		if err != nil {
-			t.Fatalf("GPU step %d: %v", s+1, err)
-		}
-		t.Logf("step %d: cpu_loss=%.7f gpu_loss=%.7f diff=%.3e",
-			s+1, cs.Loss, gs.Loss, math.Abs(float64(cs.Loss-gs.Loss)))
-		cpuOracle = append(cpuOracle, OracleStep{
-			Step: cs.Step, Loss: cs.Loss,
-			GNormMuon: cs.GNormMuon, GNormHead: cs.GNormHead, GNormAdam: cs.GNormAdam,
-			LR: cs.LR, AdamLR: cs.AdamLR,
+			var cpuOracle []OracleStep
+			var gpuStats []StepStats
+			for s := 0; s < 5; s++ {
+				lr := float32(0.01) * LRFactor(s, 10, 0.8)
+				alr := float32(0.004) * LRFactor(s, 10, 0.8)
+				cs, err := cpuTr.Step(ids, B, T, lr, alr)
+				if err != nil {
+					t.Fatalf("CPU step %d: %v", s+1, err)
+				}
+				gs, err := gpuTr.Step(ids, B, T, lr, alr)
+				if err != nil {
+					t.Fatalf("GPU step %d: %v", s+1, err)
+				}
+				t.Logf("step %d: cpu_loss=%.7f gpu_loss=%.7f diff=%.3e",
+					s+1, cs.Loss, gs.Loss, math.Abs(float64(cs.Loss-gs.Loss)))
+				cpuOracle = append(cpuOracle, OracleStep{
+					Step: cs.Step, Loss: cs.Loss,
+					GNormMuon: cs.GNormMuon, GNormHead: cs.GNormHead, GNormAdam: cs.GNormAdam,
+					LR: cs.LR, AdamLR: cs.AdamLR,
+				})
+				gpuStats = append(gpuStats, gs)
+			}
+
+			tol := Tier1Tolerance()
+			if err := CompareTrace(gpuStats, cpuOracle, tol); err != nil {
+				t.Fatalf("GPU vs CPU trace mismatch: %v", err)
+			}
+			gpuW, err := gpuTr.SyncWeightsToHost()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := CompareWeights(gpuW, cpuTr.Weights(), tol); err != nil {
+				t.Fatalf("GPU vs CPU weight mismatch: %v", err)
+			}
 		})
-		gpuStats = append(gpuStats, gs)
-	}
-
-	tol := Tier1Tolerance()
-	if err := CompareTrace(gpuStats, cpuOracle, tol); err != nil {
-		t.Fatalf("GPU vs CPU trace mismatch: %v", err)
-	}
-	gpuW, err := gpuTr.SyncWeightsToHost()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := CompareWeights(gpuW, cpuTr.Weights(), tol); err != nil {
-		t.Fatalf("GPU vs CPU weight mismatch: %v", err)
 	}
 }
 
