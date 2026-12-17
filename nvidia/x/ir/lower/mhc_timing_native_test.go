@@ -43,7 +43,7 @@ func mhcTimingTrial(t *testing.T, dev *cuda.Device, stream *cuda.Stream, f mhcFi
 		list = []FusedKernel{s}
 		variant, region = "fused", "single fused kernel"
 	}
-	base := nativeExecutionOps(dev, stream)
+	base := nativeExecutionOps(t.Context(), dev, stream)
 	// This owner retains only modules not yet transferred into the execution.
 	// A launched execution retains its own transferred modules on failed drain.
 	untransferred := &Execution{ops: base}

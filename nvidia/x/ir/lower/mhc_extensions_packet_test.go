@@ -315,7 +315,7 @@ func TestNativeMHCExtensions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ops := nativeExecutionOps(dev, stream)
+		ops := nativeExecutionOps(t.Context(), dev, stream)
 		compile := ops.compile
 		ops.compile = func(FusedKernel) (*executionKernel, error) { return compile(s) }
 		e, err := mhcFusedExecute(context.Background(), f.config, ptrs, ops, releases)
@@ -445,7 +445,7 @@ func TestNativeMHCExtensions(t *testing.T) {
 			releases = append(releases, r)
 		}
 		ptrs = []driver.DevicePtr{in.inputs.Logits.Ptr(), in.inputs.X.Ptr(), in.inputs.Post.Ptr(), in.inputs.Residual.Ptr()}
-		mutant, err := mhcExecute(context.Background(), q.config, ptrs, mhcBF16Ops(dev, stream, sources), releases)
+		mutant, err := mhcExecute(context.Background(), q.config, ptrs, mhcBF16Ops(t.Context(), dev, stream, sources), releases)
 		if mutant != nil {
 			t.Cleanup(func() {
 				if err := mutant.Close(); err != nil {

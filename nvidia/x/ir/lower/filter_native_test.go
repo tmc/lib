@@ -784,7 +784,7 @@ func TestNativeFilterInvalidPredicateAndOutputControls(t *testing.T) {
 				t.Fatal(err)
 			}
 			var evidence filterCountMutationEvidence
-			ops := evidence.observe(nativeExecutionOps(dev, stream))
+			ops := evidence.observe(nativeExecutionOps(t.Context(), dev, stream))
 			compile := ops.compile
 			ops.compile = func(source FusedKernel) (*executionKernel, error) {
 				old := source.Source

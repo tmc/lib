@@ -94,6 +94,9 @@ type executionOps struct {
 // closed, and must not mutate borrowed input storage while work is pending.
 // Runtime-owned outputs include two guard elements in their allocation;
 // Readback refuses overwritten guards or the reserved unwritten poison value.
+//
+// If the driver rejects NVRTC's PTX version, Execute retries once with
+// /usr/local/cuda-M.m/bin/nvcc for the driver's CUDA version M.m.
 func (p *MaterializedPlan) Execute(ctx context.Context, stream *cuda.Stream, bindings map[string]ExecutionBinding) (*Execution, error) {
 	return p.execute(ctx, stream, bindings, false)
 }
@@ -142,7 +145,7 @@ func (p *MaterializedPlan) executeInputs(ctx context.Context, stream *cuda.Strea
 	if stream != nil {
 		dev = stream.Device()
 	}
-	return executePlanInputs(ctx, plan, dev, bindings, nativeExecutionOps(dev, stream))
+	return executePlanInputs(ctx, plan, dev, bindings, nativeExecutionOps(ctx, dev, stream))
 }
 
 // executePlanInputs is the checked binding/borrow route used by public Execute.
@@ -637,7 +640,7 @@ func (e *Execution) Close() error {
 	return nil
 }
 
-func nativeExecutionOps(dev *cuda.Device, stream *cuda.Stream) executionOps {
+func nativeExecutionOps(ctx context.Context, dev *cuda.Device, stream *cuda.Stream) executionOps {
 	return executionOps{
 		sync: stream.Synchronize,
 		alloc: func(n int) (*executionBuffer, error) {
@@ -683,11 +686,25 @@ func nativeExecutionOps(dev *cuda.Device, stream *cuda.Stream) executionOps {
 			if err != nil {
 				return nil, err
 			}
+			receipt := KernelReceipt{
+				Name:         f.Name,
+				SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(f.Source))),
+				PTXDigest:    fmt.Sprintf("%x", sha256.Sum256([]byte(cm.PTX()))),
+				Target:       fmt.Sprintf("compute_%d%d", major, minor),
+				CompilerKey:  cm.Key(),
+			}
 			m, _, err := cm.LoadOwnedOutput(dev, nvrtc.OutputPTX)
+			if m == nil && retryExecutionPTX(err) {
+				first := err
+				m, err = loadCompatiblePTX(ctx, dev, f.Source, &receipt)
+				if err != nil {
+					err = errors.Join(first, err)
+				}
+			}
 			if m == nil {
 				return nil, err
 			}
-			k := &executionKernel{close: m.Close, receipt: KernelReceipt{Name: f.Name, SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(f.Source))), PTXDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(cm.PTX()))), Target: fmt.Sprintf("compute_%d%d", major, minor), CompilerKey: cm.Key()}}
+			k := &executionKernel{close: m.Close, receipt: receipt}
 			if err != nil {
 				return k, err
 			}

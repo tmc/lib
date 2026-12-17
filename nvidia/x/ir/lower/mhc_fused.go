@@ -81,7 +81,7 @@ func ExecuteMHCFused(ctx context.Context, stream *cuda.Stream, c MHCConfig, in M
 	if err != nil {
 		return nil, err
 	}
-	return mhcFusedExecute(ctx, c, ptrs, nativeExecutionOps(stream.Device(), stream), releases)
+	return mhcFusedExecute(ctx, c, ptrs, nativeExecutionOps(ctx, stream.Device(), stream), releases)
 }
 
 func mhcFusedExecute(ctx context.Context, c MHCConfig, ptrs []driver.DevicePtr, ops executionOps, releases []func()) (*Execution, error) {

@@ -256,7 +256,7 @@ func TestNativeMHCTwoStageReference(t *testing.T) {
 			if c.mutation == nil {
 				e, err = ExecuteMHC(context.Background(), stream, f.config, in.inputs)
 			} else {
-				ops := nativeExecutionOps(dev, stream)
+				ops := nativeExecutionOps(t.Context(), dev, stream)
 				compile := ops.compile
 				if c.mutation.name == "tail-dropped" {
 					ops.alloc = func(n int) (*executionBuffer, error) {

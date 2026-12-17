@@ -129,11 +129,11 @@ func ExecuteMHCBF16(ctx context.Context, stream *cuda.Stream, c MHCConfig, in MH
 		}
 	}
 	sources, _ := MHCBF16Source(c)
-	return mhcExecute(ctx, c, ptrs, mhcBF16Ops(dev, stream, sources), releases)
+	return mhcExecute(ctx, c, ptrs, mhcBF16Ops(ctx, dev, stream, sources), releases)
 }
 
-func mhcBF16Ops(dev *cuda.Device, stream *cuda.Stream, sources [2]FusedKernel) executionOps {
-	ops := nativeExecutionOps(dev, stream)
+func mhcBF16Ops(ctx context.Context, dev *cuda.Device, stream *cuda.Stream, sources [2]FusedKernel) executionOps {
+	ops := nativeExecutionOps(ctx, dev, stream)
 	alloc := ops.alloc
 	compile := ops.compile
 	allocations := 0

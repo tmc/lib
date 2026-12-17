@@ -133,7 +133,7 @@ func ExecuteMHC(ctx context.Context, stream *cuda.Stream, c MHCConfig, in MHCInp
 			return nil, fmt.Errorf("cudafuse: mhc input %d: %w", i, err)
 		}
 	}
-	return mhcExecute(ctx, c, ptrs, nativeExecutionOps(dev, stream), releases)
+	return mhcExecute(ctx, c, ptrs, nativeExecutionOps(ctx, dev, stream), releases)
 }
 
 func mhcExecute(ctx context.Context, c MHCConfig, ptrs []driver.DevicePtr, ops executionOps, releases []func()) (*Execution, error) {

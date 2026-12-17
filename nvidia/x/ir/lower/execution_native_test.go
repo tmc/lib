@@ -231,7 +231,7 @@ func TestLazyExecution_NativeOutputControls(t *testing.T) {
 	f := nativeLazyFixture(t)
 	for _, control := range []string{"wrong-second-operand", "omit-last-write", "write-past-tail", "omit-output-write"} {
 		t.Run(control, func(t *testing.T) {
-			ops := nativeExecutionOps(f.dev, f.stream)
+			ops := nativeExecutionOps(t.Context(), f.dev, f.stream)
 			compile := ops.compile
 			ops.compile = func(source FusedKernel) (*executionKernel, error) {
 				old := source.Source
