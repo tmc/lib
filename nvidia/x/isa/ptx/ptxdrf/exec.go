@@ -899,7 +899,6 @@ var pureOp = map[string]bool{
 	"mov": true, "cvt": true, "cvta": true, "selp": true, "slct": true, "mul24": true, "mad24": true, "brev": true, "bfind": true,
 }
 
-// eval returns the value in writes to its first operand, or unknown.
 // floatType reports whether in has a floating-point type modifier.
 func floatType(in *ptxast.Instr) bool {
 	for _, m := range in.Mods {
@@ -910,23 +909,67 @@ func floatType(in *ptxast.Instr) bool {
 	return false
 }
 
+// intType reports whether m is a scalar integer type: u, s or b of 8,
+// 16, 32 or 64 bits.
+func intType(m string) bool {
+	switch m {
+	case "u8", "u16", "u32", "u64", "s8", "s16", "s32", "s64", "b8", "b16", "b32", "b64":
+		return true
+	}
+	return false
+}
+
+// evalMods lists, per instruction eval models, the modifiers other than
+// a scalar integer type that it evaluates exactly. Any other modifier
+// changes the value in a way eval does not model (PTX 9.7.1).
+var evalMods = map[string][]string{
+	"mov": nil, "cvt": nil, "selp": nil, "neg": nil, "not": nil,
+	"and": nil, "or": nil, "xor": nil, "shl": nil, "shr": nil,
+	"min": nil, "max": nil, "div": nil, "rem": nil,
+	"add": {"sat"}, "sub": {"sat"},
+	"mul": {"lo", "hi", "wide"}, "mad": {"lo", "wide"},
+	"cvta": {"to", "global", "shared", "shared::cta", "shared::cluster", "local", "const", "param"},
+	"ld":   {"param"},
+}
+
+// modeled reports whether eval models every modifier of in.
+func modeled(in *ptxast.Instr) bool {
+	extra, ok := evalMods[in.Mnemonic]
+	if !ok {
+		return false
+	}
+	types := 0
+	for _, m := range in.Mods {
+		switch {
+		case intType(m):
+			types++
+		case !slices.Contains(extra, m):
+			return false
+		}
+	}
+	if in.Mnemonic == "cvt" {
+		return types == 2
+	}
+	return types == 1
+}
+
+// eval returns the value in writes to its first operand, or unknown.
+// Operands are read at the instruction's type, and the result is
+// exact: an instruction or modifier eval does not model gives unknown.
 func (p *prog) eval(g *group, in *ptxast.Instr) *val {
+	if !modeled(in) {
+		return unknownVal
+	}
 	arg := func(i int) *val {
 		if i >= len(in.Args) {
 			return unknownVal
 		}
 		return p.operand(g, in.Args[i])
 	}
-	switch in.Mnemonic {
-	case "mov", "cvta", "cvt", "ld", "selp":
-		// These copy bits, or check their types themselves.
-	default:
-		if floatType(in) {
-			return unknownVal
-		}
-	}
 	bits, signed := width(in)
-	lin := func(a, b *val, kb int64) *val {
+	// lin returns a + kb*b at the given width. The symbolic parts do
+	// not wrap: the checker assumes address arithmetic does not.
+	lin := func(a, b *val, kb int64, bits int) *val {
 		if a.unknown || b.unknown {
 			return unknownVal
 		}
@@ -942,18 +985,45 @@ func (p *prog) eval(g *group, in *ptxast.Instr) *val {
 		}
 		return v
 	}
+	// concrete applies f per thread to operands read at the
+	// instruction's type, when no operand has a symbolic part, and
+	// wraps the result to the given width.
+	concrete := func(f func(a, b int64) (int64, bool), out int, xs ...*val) *val {
+		for _, x := range xs {
+			if x.unknown || len(x.sym) > 0 {
+				return unknownVal
+			}
+		}
+		c := make([]int64, p.n)
+		for _, t := range g.members {
+			var a, b int64
+			a = wrap(xs[0].c[t], bits, signed)
+			if len(xs) > 1 {
+				b = wrap(xs[1].c[t], bits, signed)
+			}
+			r, ok := f(a, b)
+			if !ok {
+				return unknownVal
+			}
+			c[t] = wrap(r, out, signed)
+		}
+		return &val{c: c}
+	}
+	// mul returns a*b: at the instruction's width, or exactly at twice
+	// it for .wide.
 	mul := func(a, b *val) *val {
-		if a.unknown || b.unknown {
+		if a.unknown || b.unknown || len(a.sym) > 0 && len(b.sym) > 0 {
 			return unknownVal
 		}
-		if len(a.sym) > 0 && len(b.sym) > 0 {
+		wide := in.HasMod("wide")
+		if wide && bits >= 64 {
 			return unknownVal
 		}
 		if len(a.sym) > 0 {
 			a, b = b, a
 		}
-		// a has no symbolic part.
 		if len(b.sym) > 0 {
+			// a has no symbolic part.
 			k, ok := a.uniformOver(g.members)
 			if !ok {
 				return unknownVal
@@ -964,70 +1034,35 @@ func (p *prog) eval(g *group, in *ptxast.Instr) *val {
 			}
 			return &val{c: c, sym: scaleTerms(b.sym, k)}
 		}
-		c := make([]int64, p.n)
-		for _, t := range g.members {
-			c[t] = a.c[t] * b.c[t]
+		out := bits
+		if wide {
+			out = 2 * bits
 		}
-		if in.HasMod("wide") {
-			return &val{c: c}
-		}
-		for _, t := range g.members {
-			c[t] = wrap(c[t], bits, signed)
-		}
-		return &val{c: c}
+		return concrete(func(a, b int64) (int64, bool) { return a * b, true }, out, a, b)
 	}
-	// concrete applies f per thread when no operand has a symbolic part.
-	concrete := func(f func(a, b int64) (int64, bool), xs ...*val) *val {
-		for _, x := range xs {
-			if x.unknown || len(x.sym) > 0 {
-				return unknownVal
-			}
-		}
-		c := make([]int64, p.n)
-		for _, t := range g.members {
-			var a, b int64
-			a = xs[0].c[t]
-			if len(xs) > 1 {
-				b = xs[1].c[t]
-			}
-			r, ok := f(a, b)
-			if !ok {
-				return unknownVal
-			}
-			c[t] = wrap(r, bits, signed)
-		}
-		return &val{c: c}
-	}
-	uns := func(x int64) uint64 {
-		if bits < 64 {
-			return uint64(x) & (1<<bits - 1)
-		}
-		return uint64(x)
-	}
+	minInt := -int64(1) << (bits - 1)
+	maxInt := int64(1)<<(bits-1) - 1
 	switch in.Mnemonic {
 	case "mov", "cvta":
 		if len(in.Args) == 2 {
 			return arg(1)
 		}
 	case "cvt":
-		// A conversion between integer types keeps the value: the
-		// checker assumes address arithmetic does not wrap.
-		for _, m := range in.Mods {
-			if m[0] == 'f' || m == "rn" || m == "rz" || m == "rm" || m == "rp" || m == "rni" || m == "rzi" {
-				return unknownVal
-			}
+		if len(in.Args) != 2 {
+			return unknownVal
 		}
-		if len(in.Args) == 2 {
-			a := arg(1)
-			if a.unknown || len(a.sym) > 0 {
-				return a
-			}
-			// Narrowing to the destination type.
-			bits, signed = width(&ptxast.Instr{Mods: in.Mods[:1]})
-			return concrete(func(a, _ int64) (int64, bool) { return a, true }, a)
+		a := arg(1)
+		if a.unknown || len(a.sym) > 0 {
+			// The checker assumes address arithmetic does not wrap.
+			return a
 		}
+		// Read at the source type, then wrap to the destination type.
+		bits, signed = width(&ptxast.Instr{Mods: in.Mods[1:]})
+		src := concrete(func(a, _ int64) (int64, bool) { return a, true }, bits, a)
+		bits, signed = width(&ptxast.Instr{Mods: in.Mods[:1]})
+		return concrete(func(a, _ int64) (int64, bool) { return a, true }, bits, src)
 	case "ld":
-		if in.HasMod("param") && len(in.Args) == 2 {
+		if len(in.Args) == 2 {
 			if a, ok := in.Args[1].(*ptxast.Addr); ok {
 				if s, ok := a.Base.(*ptxast.Sym); ok {
 					if i := p.param(s.Name); i >= 0 {
@@ -1038,55 +1073,94 @@ func (p *prog) eval(g *group, in *ptxast.Instr) *val {
 				}
 			}
 		}
-	case "add":
-		if !in.HasMod("cc") {
-			return lin(arg(1), arg(2), 1)
+	case "add", "sub":
+		kb := int64(1)
+		if in.Mnemonic == "sub" {
+			kb = -1
 		}
-	case "sub":
-		if !in.HasMod("cc") {
-			return lin(arg(1), arg(2), -1)
+		if !in.HasMod("sat") {
+			return lin(arg(1), arg(2), kb, bits)
 		}
+		// .sat applies to .s32 only and clamps (PTX 9.7.1.1, 9.7.1.2).
+		if bits != 32 || !signed {
+			return unknownVal
+		}
+		return concrete(func(a, b int64) (int64, bool) {
+			return max(minInt, min(maxInt, a+kb*b)), true
+		}, bits, arg(1), arg(2))
 	case "neg":
-		return lin(p.konst(0), arg(1), -1)
+		return lin(p.konst(0), arg(1), -1, bits)
 	case "mul":
-		if in.HasMod("lo") || in.HasMod("wide") {
+		switch {
+		case in.HasMod("lo"), in.HasMod("wide"):
 			return mul(arg(1), arg(2))
-		}
-		if in.HasMod("hi") {
+		case in.HasMod("hi"):
+			if bits > 32 {
+				return unknownVal
+			}
 			return concrete(func(a, b int64) (int64, bool) {
-				if bits == 32 {
-					return (a * b) >> 32, true
+				if signed {
+					return (a * b) >> bits, true
 				}
-				return 0, false
-			}, arg(1), arg(2))
+				return int64(uint64(a) * uint64(b) >> bits), true
+			}, bits, arg(1), arg(2))
 		}
 	case "mad":
-		if in.HasMod("lo") || in.HasMod("wide") {
-			return lin(mul(arg(1), arg(2)), arg(3), 1)
+		out := bits
+		if in.HasMod("wide") {
+			out = 2 * bits
 		}
+		return lin(mul(arg(1), arg(2)), arg(3), 1, out)
 	case "shl":
 		a, s := arg(1), arg(2)
-		if k, ok := s.uniformOver(g.members); ok && len(s.sym) == 0 && k >= 0 && k < 63 {
-			return mul(a, p.konst(1<<k))
+		k, ok := s.uniformOver(g.members)
+		if !ok || len(s.sym) > 0 {
+			return unknownVal
 		}
+		// The shift amount is .u32, clamped to the width (PTX 9.7.8.7).
+		n := int64(uint32(k))
+		if n >= int64(bits) {
+			return p.konst(0)
+		}
+		return mul(a, p.konst(1<<n))
 	case "shr":
-		return concrete(func(a, b int64) (int64, bool) {
-			if b < 0 || b >= int64(bits) {
-				b = int64(bits) - 1
+		s := arg(2)
+		if s.unknown || len(s.sym) > 0 {
+			return unknownVal
+		}
+		amt := make([]int64, p.n)
+		for _, t := range g.members {
+			// The shift amount is .u32, clamped to the width (PTX
+			// 9.7.8.8): a signed shift fills with the sign bit, an
+			// unsigned one with zeros.
+			amt[t] = min(int64(uint32(s.c[t])), int64(bits))
+		}
+		a := arg(1)
+		if a.unknown || len(a.sym) > 0 {
+			return unknownVal
+		}
+		c := make([]int64, p.n)
+		for _, t := range g.members {
+			x, n := wrap(a.c[t], bits, signed), amt[t]
+			switch {
+			case signed:
+				c[t] = x >> min(n, 63)
+			case n >= 64:
+				c[t] = 0
+			default:
+				c[t] = int64(uint64(x) & mask(bits) >> n)
 			}
-			if signed {
-				return a >> b, true
-			}
-			return int64(uns(a) >> b), true
-		}, arg(1), arg(2))
+			c[t] = wrap(c[t], bits, signed)
+		}
+		return &val{c: c}
 	case "and":
-		return concrete(func(a, b int64) (int64, bool) { return a & b, true }, arg(1), arg(2))
+		return concrete(func(a, b int64) (int64, bool) { return a & b, true }, bits, arg(1), arg(2))
 	case "or":
-		return concrete(func(a, b int64) (int64, bool) { return a | b, true }, arg(1), arg(2))
+		return concrete(func(a, b int64) (int64, bool) { return a | b, true }, bits, arg(1), arg(2))
 	case "xor":
-		return concrete(func(a, b int64) (int64, bool) { return a ^ b, true }, arg(1), arg(2))
+		return concrete(func(a, b int64) (int64, bool) { return a ^ b, true }, bits, arg(1), arg(2))
 	case "not":
-		return concrete(func(a, _ int64) (int64, bool) { return ^a, true }, arg(1))
+		return concrete(func(a, _ int64) (int64, bool) { return ^a, true }, bits, arg(1))
 	case "min", "max":
 		mx := in.Mnemonic == "max"
 		return concrete(func(a, b int64) (int64, bool) {
@@ -1096,27 +1170,28 @@ func (p *prog) eval(g *group, in *ptxast.Instr) *val {
 				}
 				return b, true
 			}
-			if (uns(a) > uns(b)) == mx {
+			if (uint64(a)&mask(bits) > uint64(b)&mask(bits)) == mx {
 				return a, true
 			}
 			return b, true
-		}, arg(1), arg(2))
+		}, bits, arg(1), arg(2))
 	case "div", "rem":
 		return concrete(func(a, b int64) (int64, bool) {
-			if b == 0 {
+			if b == 0 || signed && a == minInt && b == -1 {
 				return 0, false
 			}
 			if !signed {
+				x, y := uint64(a)&mask(bits), uint64(b)&mask(bits)
 				if in.Mnemonic == "div" {
-					return int64(uns(a) / uns(b)), true
+					return int64(x / y), true
 				}
-				return int64(uns(a) % uns(b)), true
+				return int64(x % y), true
 			}
 			if in.Mnemonic == "div" {
 				return a / b, true
 			}
 			return a % b, true
-		}, arg(1), arg(2))
+		}, bits, arg(1), arg(2))
 	case "selp":
 		if len(in.Args) == 4 {
 			a, b := arg(1), arg(2)
@@ -1357,7 +1432,7 @@ func (p *prog) compare(g *group, in *ptxast.Instr, op string, a, b *val) *pval {
 	if op == "lo" || op == "ls" || op == "hi" || op == "hs" {
 		signed = false
 	}
-	if a.unknown || b.unknown || op == "" || in.HasMod("f32") || in.HasMod("f64") {
+	if a.unknown || b.unknown || op == "" || floatType(in) {
 		return p.unknownPred()
 	}
 	d := addTerms(a.sym, b.sym, -1)

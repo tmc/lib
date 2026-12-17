@@ -88,6 +88,39 @@ func TestCheckArithmetic(t *testing.T) {
 		{"and_false", "setp.eq.u32 %p6, %r1, 32;\n\tand.pred %p5, %p6, 1;"},
 		{"or_true", "setp.eq.u32 %p6, %r1, 0;\n\tor.pred %p5, %p6, 1;"},
 		{"not_negated_reg", "setp.ne.u32 %p6, %r1, 32;\n\tnot.pred %p7, %p6;\n\tand.pred %p5, %p7, %p7;"},
+		// Found by independent review: modifiers that change the
+		// value (PTX 9.7.1), operands read at their declared type,
+		// shift amounts clamped to the width (9.7.8.7, 9.7.8.8), and
+		// registers scoped to their block (5.2).
+		{"add_sat", "add.sat.s32 %r3, %r1, 2147483647;\n\tsetp.eq.s32 %p5, %r3, 2147483647;"},
+		{"sub_sat", "mov.s32 %r3, -2147483648;\n\tsub.sat.s32 %r3, %r3, %r1;\n\tsetp.eq.s32 %p5, %r3, -2147483648;"},
+		{"mad_wide", "mad.wide.u32 %rd3, %r1, 134217728, 0;\n\tsetp.eq.u64 %p5, %rd3, 4294967296;"},
+		{"mad_wide_addend", "mov.u64 %rd2, 4294967296;\n\tmad.wide.u32 %rd3, %r1, 1, %rd2;\n\tsetp.eq.u64 %p5, %rd3, 4294967328;"},
+		{"mad_wide_signed", "mov.b32 %r3, 0xffffffff;\n\tmad.wide.s32 %rd3, %r3, %r1, 0;\n\tsetp.eq.s64 %p5, %rd3, -32;"},
+		{"mul_wide_signed", "mov.b32 %r3, 0xffffffff;\n\tmul.wide.s32 %rd3, %r3, %r1;\n\tsetp.eq.s64 %p5, %rd3, -32;"},
+		{"mul_hi_signed", "mov.b32 %r3, 0xffffffff;\n\tmul.hi.s32 %r3, %r3, %r1;\n\tsetp.eq.s32 %p5, %r3, -1;"},
+		{"shr_signed_bits", "mov.b32 %r2, 0xffffffff;\n\tshr.s32 %r3, %r2, 1;\n\tsetp.eq.s32 %p5, %r3, -1;"},
+		{"shr_by_width", "mov.b32 %r2, 0x80000000;\n\tshr.u32 %r3, %r2, %r1;\n\tsetp.eq.u32 %p5, %r3, 0;"},
+		{"shr_signed_by_width", "mov.b32 %r2, 0x80000000;\n\tshr.s32 %r3, %r2, 40;\n\tsetp.eq.s32 %p5, %r3, -1;"},
+		{"shl_by_width", "shl.b32 %r3, %r1, %r1;\n\tsetp.eq.u32 %p5, %r3, 0;"},
+		{"cvt_signed_source", "mov.b32 %r2, 0xffffffff;\n\tcvt.s64.s32 %rd3, %r2;\n\tsetp.eq.s64 %p5, %rd3, -1;"},
+		{"min_signed_bits", "mov.b32 %r2, 0xffffffff;\n\tmin.s32 %r3, %r2, %r1;\n\tsetp.eq.s32 %p5, %r3, -1;"},
+		{"div_signed_bits", "mov.b32 %r2, 0xffffffe0;\n\tdiv.s32 %r3, %r2, %r1;\n\tsetp.eq.s32 %p5, %r3, -1;"},
+	}
+	// Each of these computes, in thread 32, a value the checker does
+	// not model exactly. It must be unknown, never a wrapped guess:
+	// with the predicate or its negation the store may run, so neither
+	// is vacuous. (An unknown value is a fresh symbol, and a path that
+	// forks on it may report the race.)
+	unmodeled := []struct{ name, code string }{
+		{"add_cc", "add.cc.u32 %r3, %r1, -32;\n\taddc.u32 %r3, 0, 0;\n\tsetp.eq.u32 %p5, %r3, 1;"},
+		{"add_packed", "add.u16x2 %r3, %r1, 65536;\n\tsetp.eq.u32 %p5, %r3, 32;"},
+		{"max_relu", "sub.s32 %r3, 0, %r1;\n\tmax.relu.s32 %r3, %r3, -64;\n\tsetp.eq.s32 %p5, %r3, -32;"},
+		{"mad_hi_sat", "mad.hi.sat.s32 %r3, %r1, %r1, 0;\n\tsetp.eq.s32 %p5, %r3, 0;"},
+		{"cvt_sat", "mov.s32 %r3, -32;\n\tsub.s32 %r3, %r3, %r1;\n\tcvt.sat.u8.s32 %r3, %r3;\n\tsetp.eq.u32 %p5, %r3, 0;"},
+		{"mul24", "mul24.lo.u32 %r3, %r1, 1;\n\tsetp.eq.u32 %p5, %r3, 32;"},
+		{"bfe", "bfe.u32 %r3, %r1, 5, 1;\n\tsetp.eq.u32 %p5, %r3, 1;"},
+		{"setp_f16_zero", "{\n\t.reg .b16 %h<2>;\n\tmov.b16 %h0, 0x8000;\n\tmov.b16 %h1, %r1;\n\tsetp.eq.f16 %p5, %h0, %h1;\n\t}"},
 	}
 	// prelude runs in every thread before the branch.
 	const prelude = "\tshfl.sync.idx.b32 %r4, %r1, 2, 31, -1;\n\telect.sync %r5|%p2, -1;\n"
@@ -112,6 +145,21 @@ func TestCheckArithmetic(t *testing.T) {
 		t.Run("offset_"+tt.name+"_apart", func(t *testing.T) {
 			run(t, twoThreads("\tst.shared.u32 [tile+4], 1;\n", b), Vacuous)
 		})
+	}
+	for _, tt := range unmodeled {
+		for _, guard := range []string{"@%p5", "@!%p5"} {
+			b := "\t" + tt.code + "\n\t" + guard + " st.shared.u32 [tile+8], 2;\n"
+			t.Run("unmodeled_"+tt.name+guard[1:2], func(t *testing.T) {
+				src := strings.Replace(twoThreads("\tst.shared.u32 [tile+8], 1;\n", b), "\tsetp.ne.u32 %p1, %r1, 0;\n", prelude+"\tsetp.ne.u32 %p1, %r1, 0;\n", 1)
+				rs, err := Check([]byte(src), Options{Solver: solver(t), ElectLowest: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v := rs[0].Verdict; v != Unknown && v != Racy {
+					t.Fatalf("verdict %v, want unknown or race\n%s", v, src)
+				}
+			})
+		}
 	}
 	for _, tt := range preds {
 		b := "\t" + tt.code + "\n\t@%p5 st.shared.u32 [tile+8], 2;\n"
