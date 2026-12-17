@@ -20,9 +20,9 @@
 	mov.u32 %r1, %tid.x;
 	mov.u32 %r2, smem;
 	setp.ne.s32 %p1, %r1, 0;
-	@%p1 bra fill;
+	@%p1 bra $L_fill;
 	st.bulk.weak.shared::cta [%r2], 2048, 0;
-fill:
+$L_fill:
 	bar.sync 0;
 	shl.b32 %r3, %r1, 4;
 	add.s32 %r4, %r2, %r3;

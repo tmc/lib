@@ -1,7 +1,7 @@
 // As warp_flag_store, but both paths overwrite the branch predicate
 // before they join, so the analysis merges them: the flag, true on one
 // path and false on the other, carries the warp-0 bound. Not reported.
-.version 8.0
+.version 8.6
 .target sm_100a
 .address_size 64
 

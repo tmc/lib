@@ -2,7 +2,7 @@
 // initializes a barrier and joins warp 0, which allocates and sets a
 // flag; threads above 31 clear it. The store under the flag runs in
 // warp 0 only, at a CTA stride of 32 elements. Not reported.
-.version 8.0
+.version 8.6
 .target sm_100a
 .address_size 64
 

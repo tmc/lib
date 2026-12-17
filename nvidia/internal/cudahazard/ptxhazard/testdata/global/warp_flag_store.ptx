@@ -1,7 +1,7 @@
 // Warp 0 sets a flag predicate in one branch and clears it in the other,
 // as nvcc lowers a warp-specialized role; the store under the flag runs
 // in threads below 32 only, at a CTA stride of 32 elements. Not reported.
-.version 8.0
+.version 8.6
 .target sm_100a
 .address_size 64
 

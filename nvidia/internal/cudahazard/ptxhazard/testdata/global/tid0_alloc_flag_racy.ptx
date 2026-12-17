@@ -1,6 +1,6 @@
 // tid0_alloc_flag with a CTA stride of 16 elements: warp 0's 32 threads reach the
 // next CTA's tile. Reported.
-.version 8.0
+.version 8.6
 .target sm_100a
 .address_size 64
 
