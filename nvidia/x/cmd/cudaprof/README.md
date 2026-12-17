@@ -1688,6 +1688,28 @@ cudaprof -http=127.0.0.1:8087 run.pprof        # upstream pprof web UI
 cudaprof view -html report.html run.pprof      # source, PTX and SASS side by side
 ```
 
+For a single capture with PC samples, the web UI opens on `pc_samples`.
+Choose `kernel_time` in Sample to rank launches by duration. Source can
+show host callers when recorded. Launch duration alone cannot identify
+a hot instruction. Empty metrics are hidden unless explicitly selected.
+Numeric `-sample_index` values still refer to the original capture.
+
+Device source views use the captured instruction table and the CUBIN's
+embedded PTX and Tile IR debug text when available. For host source outside
+the capture, point pprof at the matching checkout with `-source_path` and
+strip any import prefix with `-trim_path`.
+
+When the capture retains exact CUPTI counts for every sampled PC, the web
+menu also lists individual reasons under `raw_`. These subdivide the same
+samples as the grouped counters. For example, `raw_sleeping` can be part
+of `stall_other`. The `inst_executed` column counts selected samples.
+Both the web view and the following commands leave the capture unchanged.
+
+```sh
+cudaprof -top -sample_index=raw_sleeping run.pprof
+cudaprof lines -sample raw_sleeping MatMul run.pprof
+```
+
 `-top` first prints a coverage line:
 
 ```

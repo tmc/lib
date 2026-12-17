@@ -89,6 +89,14 @@ func printCaptureLines(w io.Writer, cap *cudaprof.Capture, kernel, sample, forma
 	if cap.Profile == nil {
 		return errors.New("capture has no profile")
 	}
+	if strings.HasPrefix(sample, "raw_") {
+		view := *cap
+		view.Profile = cap.Profile.Copy()
+		if err := addRawReasons(&view); err != nil {
+			return err
+		}
+		cap = &view
+	}
 	if format == "tileir" {
 		return printTileLines(w, cap.Profile, kernel, sample)
 	}

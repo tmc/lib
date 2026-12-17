@@ -116,16 +116,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("verify capture: %w", err)
 		}
-		// Materialize embedded files into a temporary directory under ~/tmp for upstream pprof
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		parent := filepath.Join(home, "tmp")
-		if err := os.MkdirAll(parent, 0755); err != nil {
-			return err
-		}
-		td, err := os.MkdirTemp(parent, "cudaprof-")
+		td, err := os.MkdirTemp("", "cudaprof-")
 		if err != nil {
 			return err
 		}
@@ -162,16 +153,7 @@ func run() error {
 				return fmt.Errorf("verify capture: %w", err)
 			}
 		} else {
-			// Materialize embedded files into a temporary directory under ~/tmp for upstream pprof
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			parent := filepath.Join(home, "tmp")
-			if err := os.MkdirAll(parent, 0755); err != nil {
-				return err
-			}
-			td, err := os.MkdirTemp(parent, "cudaprof-")
+			td, err := os.MkdirTemp("", "cudaprof-")
 			if err != nil {
 				return err
 			}
@@ -236,6 +218,16 @@ func run() error {
 	if err := preflightCapture(os.Stderr, cap); err != nil {
 		return err
 	}
+	opts := &driver.Options{Obj: tool, Fetch: fetch}
+	if !isIKETProfile {
+		cleanup, err := preparePProf(opts, cap, args)
+		if err != nil {
+			return err
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+	}
 	// State what the shares below are shares of, and refuse to rank by a total
 	// the profile cannot relate to elapsed time.
 	if !isIKETProfile {
@@ -251,7 +243,7 @@ func run() error {
 	reportProvenance(os.Stderr, cap)
 	reportMissingModuleCode(os.Stderr, cap)
 	os.Args = append(os.Args[:1], args...)
-	return driver.PProf(&driver.Options{Obj: tool, Fetch: fetch})
+	return driver.PProf(opts)
 }
 
 func pack(output, input string) (err error) {
@@ -423,7 +415,11 @@ func (f *fetcher) Fetch(src string, duration, timeout time.Duration) (*profile.P
 		}
 	}
 
-	if meta.PCSampling != nil {
+	pc, hasPC := resolveSampleIndex(p, pcSampleType)
+	if hasPC {
+		hasPC, _ = measured(p, pc)
+	}
+	if meta.PCSampling != nil || hasPC {
 		p.Comments = append(p.Comments,
 			"Profile includes hardware PC samples collected via CUPTI and attributed to SASS, PTX and source.",
 			"SASS comes from the captured CUBIN's nvdisasm output. SASS coordinates are CUBIN file offsets; PTX coordinates are text byte offsets, not device PCs.")
