@@ -310,7 +310,7 @@ func hookCalls(m *ptxast.Module) (accesses, bars int) {
 			}
 			switch sym, _ := in.Args[0].(*ptxast.Sym); {
 			case sym == nil:
-			case sym.Name == hookAccess:
+			case sym.Name == hookAccess, sym.Name == "__racedet_bulk":
 				accesses++
 			case sym.Name == hookBar:
 				bars++
@@ -498,6 +498,17 @@ func TestInstrumentHooks(t *testing.T) {
 			"st.param.b32 [racedet_p0], %racedet_addr;", "st.param.b32 [racedet_p1], 1;",
 			"st.param.b32 [racedet_p2], 2;", "st.param.b32 [racedet_p3], 14;",
 			"call __racedet_access, (racedet_p0, racedet_p1, racedet_p2, racedet_p3);"}},
+		{"st.bulk.weak.shared::cta [%r1], 1024, 0;", []string{
+			"add.u32 %racedet_addr, %r1, 0;",
+			"st.param.b32 [racedet_p0], %racedet_addr;", "st.param.b32 [racedet_p1], 1024;",
+			"st.param.b32 [racedet_p2], 14;",
+			"call __racedet_bulk, (racedet_p0, racedet_p1, racedet_p2);"}},
+		{"@%p1 st.bulk.shared::cta [%rd1+16], %rd2, 0;", []string{
+			"cvt.u32.u64 %racedet_addr, %rd1;", "add.u32 %racedet_addr, %racedet_addr, 16;",
+			"cvt.u32.u64 %racedet_size, %rd2;",
+			"st.param.b32 [racedet_p0], %racedet_addr;", "st.param.b32 [racedet_p1], %racedet_size;",
+			"st.param.b32 [racedet_p2], 14;",
+			"@%p1 call __racedet_bulk, (racedet_p0, racedet_p1, racedet_p2);"}},
 	}
 	for _, tt := range tests {
 		m, err := ptxast.ParseString(fmt.Sprintf(testModule, tt.body))
@@ -548,4 +559,77 @@ func TestInstrumentIgnores(t *testing.T) {
 			t.Errorf("%s: %d hooks, uncovered %v; want none", body, p.Accesses+p.Barriers, p.Uncovered)
 		}
 	}
+}
+
+// TestInstrumentStBulk instruments the st.bulk fixtures of ptxhazard's
+// shared-memory race rows 53 and 54: each st.bulk gets one bulk hook
+// that logs its address and size, and nothing is left uncovered.
+func TestInstrumentStBulk(t *testing.T) {
+	const dir = "../../../internal/cudahazard/ptxhazard/testdata/smemrace"
+	tests := []struct {
+		file string
+		size string // the size operand the hook passes
+	}{
+		{"row53_stbulk_alias.ptx", "1024"},
+		{"row53_stbulk_alias_fixed.ptx", "1024"},
+		{"row54_stbulk_fill.ptx", "2048"},
+		{"row54_stbulk_fill_fixed.ptx", "2048"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			b, err := os.ReadFile(filepath.Join(dir, tt.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := ptxast.Parse(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := &Instrument{Runtime: RuntimeTrace}
+			if _, err := p.Run(m); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkOrder(m); err != nil {
+				t.Error(err)
+			}
+			var sizes []string
+			for _, f := range m.Funcs() {
+				if f.Body == nil || strings.HasPrefix(f.Name, racedetName) {
+					continue
+				}
+				ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
+					blk, ok := s.(*ptxast.Block)
+					if !ok || hookCallIn(blk, "__racedet_bulk") == nil {
+						return true
+					}
+					for _, x := range blk.Stmts {
+						if in, ok := x.(*ptxast.Instr); ok && in.Mnemonic == "st" && in.HasMod("param") {
+							if a, ok := in.Args[0].(*ptxast.Addr); ok && a.Base.(*ptxast.Sym).Name == "racedet_p1" {
+								sizes = append(sizes, ptxast.FormatOperand(in.Args[1]))
+							}
+						}
+					}
+					return true
+				})
+			}
+			if !slices.Equal(sizes, []string{tt.size}) {
+				t.Errorf("bulk hook sizes %q, want [%s]", sizes, tt.size)
+			}
+		})
+	}
+}
+
+// hookCallIn returns the call to fn that ends b, or nil.
+func hookCallIn(b *ptxast.Block, fn string) *ptxast.Instr {
+	if len(b.Stmts) == 0 {
+		return nil
+	}
+	in, ok := b.Stmts[len(b.Stmts)-1].(*ptxast.Instr)
+	if !ok || in.Mnemonic != "call" {
+		return nil
+	}
+	if sym, ok := in.Args[0].(*ptxast.Sym); ok && sym.Name == fn {
+		return in
+	}
+	return nil
 }
