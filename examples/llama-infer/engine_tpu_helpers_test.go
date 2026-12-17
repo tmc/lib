@@ -10,6 +10,19 @@ import (
 	"github.com/tmc/lib/openxla"
 )
 
+func tpuUnavailable(err error) bool {
+	return errors.Is(err, ErrLibTPUNotFound) || errors.Is(err, ErrNoAddressableTPUDevices)
+}
+
+// Hardware runs require a working TPU. Elsewhere, only a missing plugin
+// or a host without addressable TPU devices can skip a test.
+func skipIfNoTPU(t *testing.T, err error) {
+	t.Helper()
+	if os.Getenv("RUN_TPU_HARDWARE_TESTS") == "" && tpuUnavailable(err) {
+		t.Skipf("TPU unavailable: %v", err)
+	}
+}
+
 func TestClassifyTPULoadError(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -35,6 +48,21 @@ func TestClassifyTPULoadError(t *testing.T) {
 			name:         "dlopen_cannot_open_libtpu_no_such_file",
 			inputErr:     errors.New("tpu: failed to load libtpu.so: libtpu.so: cannot open shared object file: No such file or directory"),
 			wantNotFound: true,
+		},
+		{
+			name:         "openxla_plugin_missing",
+			inputErr:     errors.New(`tpu: load plugin: openxla: failed to load "/usr/lib/libtpu.so": /usr/lib/libtpu.so: cannot open shared object file: No such file or directory`),
+			wantNotFound: true,
+		},
+		{
+			name:         "openxla_dependency_missing",
+			inputErr:     errors.New(`tpu: load plugin: openxla: failed to load "/usr/lib/libtpu.so": libdependency.so: cannot open shared object file: No such file or directory`),
+			wantNotFound: false,
+		},
+		{
+			name:         "openxla_permission_denied",
+			inputErr:     errors.New(`tpu: load plugin: openxla: failed to load "/usr/lib/libtpu.so": /usr/lib/libtpu.so: cannot open shared object file: Permission denied`),
+			wantNotFound: false,
 		},
 		{
 			name:         "corrupt_binary_bad_elf",

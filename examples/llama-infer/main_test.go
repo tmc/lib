@@ -10,6 +10,7 @@ import (
 func TestCrossPlatformLlamaInfer(t *testing.T) {
 	cfg := DefaultTinyLlamaConfig()
 	if err := runPlatform(context.Background(), cfg); err != nil {
+		skipIfNoTPU(t, err)
 		t.Fatalf("runPlatform failed: %v", err)
 	}
 }

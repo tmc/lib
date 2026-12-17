@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"unsafe"
@@ -13,23 +12,6 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/tmc/lib/openxla"
 )
-
-func skipIfNoTPU(t *testing.T, err error) {
-	if err == nil {
-		return
-	}
-	// Hardware testing gate: when RUN_TPU_HARDWARE_TESTS=1 is set, construction failures MUST fail the test.
-	if os.Getenv("RUN_TPU_HARDWARE_TESTS") != "" {
-		t.Fatalf("TPU engine initialization failed on enabled hardware test: %v", err)
-	}
-
-	// Only skip when libtpu is genuinely not found or no addressable devices are present on host
-	if errors.Is(err, ErrLibTPUNotFound) || errors.Is(err, ErrNoAddressableTPUDevices) {
-		t.Skipf("Skipping TPU test due to absent hardware/library: %v", err)
-	}
-	// Any ABI mismatch, compilation failure, or unexpected initialization error MUST fail the test!
-	t.Fatalf("TPU engine initialization failed unexpectedly: %v", err)
-}
 
 func TestTPUSettings(t *testing.T) {
 	if _, err := newRuntimeSettings(Config{}); err != nil {
@@ -73,11 +55,11 @@ func TestTPUEngineAvailabilityClassifier(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			isAvailable := errors.Is(tt.err, ErrLibTPUNotFound) || errors.Is(tt.err, ErrNoAddressableTPUDevices)
-			if tt.wantSkip && !isAvailable {
+			unavailable := tpuUnavailable(tt.err)
+			if tt.wantSkip && !unavailable {
 				t.Errorf("expected error %v to be recognized as absent hardware/library", tt.err)
 			}
-			if tt.wantFatal && isAvailable {
+			if tt.wantFatal && unavailable {
 				t.Errorf("expected error %v NOT to be classified as absent hardware", tt.err)
 			}
 		})
@@ -103,7 +85,10 @@ func TestTPUEngineGenerationClosed(t *testing.T) {
 func TestTPUEngineCompilation(t *testing.T) {
 	cfg := DefaultTinyLlamaConfig()
 	eng, err := GetOrCompileTPUEngine(cfg)
-	skipIfNoTPU(t, err)
+	if err != nil {
+		skipIfNoTPU(t, err)
+		t.Fatal(err)
+	}
 	if eng == nil {
 		t.Fatal("Expected non-nil engine")
 	}
@@ -121,7 +106,10 @@ func TestTPUEngineCompilation(t *testing.T) {
 func TestTPUEngineSmokeMatmul(t *testing.T) {
 	cfg := DefaultTinyLlamaConfig()
 	err := RunTPUSmokeTest(cfg)
-	skipIfNoTPU(t, err)
+	if err != nil {
+		skipIfNoTPU(t, err)
+		t.Fatal(err)
+	}
 }
 
 // mockBufferData provides distinct non-zero backing storage for buffer identification.

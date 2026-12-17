@@ -55,16 +55,16 @@ func classifyTPULoadError(err error) error {
 		if !isAbsenceReason {
 			return err
 		}
-		target := underlying
-		if colon := strings.Index(underlying, ":"); colon != -1 {
-			target = strings.TrimSpace(underlying[:colon])
-		}
-		// Target must be exactly "cannot open shared object file" (unspecified) or match libtpu.so basename
-		if target != "cannot open shared object file" {
-			base := filepath.Base(target)
-			if base != "libtpu.so" {
+		// The loader names the missing file just before the diagnostic.
+		// Earlier prefixes may name the plugin even if a dependency is missing.
+		target, _, named := strings.Cut(underlying, ": cannot open shared object file")
+		if named {
+			target = strings.TrimSpace(target[strings.LastIndexByte(target, ':')+1:])
+			if filepath.Base(target) != "libtpu.so" {
 				return err
 			}
+		} else if !strings.HasPrefix(underlying, "cannot open shared object file:") {
+			return err
 		}
 		return fmt.Errorf("%w: %v", ErrLibTPUNotFound, err)
 	}
