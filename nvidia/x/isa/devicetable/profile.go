@@ -371,6 +371,11 @@ func namedProducts(name string, ps []Profile) []Profile {
 	}
 	var named []Profile
 	for _, p := range ps {
+		// The H200 row describes SXM only. The word H200 alone
+		// would also match unlisted NVL and PCIe variants.
+		if p.Product == "H200" && (set["nvl"] || set["pcie"]) {
+			continue
+		}
 		if hasWords(set, p.Product) {
 			named = append(named, p)
 		}

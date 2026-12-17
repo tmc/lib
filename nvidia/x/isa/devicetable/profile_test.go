@@ -187,6 +187,9 @@ func TestLookupDevice(t *testing.T) {
 		{"NVIDIA H100 NVL", 9, 0, "H100 NVL", 3900},
 		{"NVIDIA H100", 9, 0, "", 0}, // SXM, PCIe and NVL differ
 		{"NVIDIA H200", 9, 0, "H200", 4800},
+		{"NVIDIA H200 SXM", 9, 0, "H200", 4800},
+		{"NVIDIA H200 NVL", 9, 0, "", 0},
+		{"H200-PCIe", 9, 0, "", 0},
 		{"NVIDIA H800", 9, 0, "", 0}, // H100 and H200 differ
 		{"NVIDIA A100-SXM4-40GB", 8, 0, "A100 SXM4 40GB", 1555},
 		{"NVIDIA A100-SXM4-80GB", 8, 0, "A100 SXM4 80GB", 2039},
@@ -223,6 +226,8 @@ func TestLookupDeviceName(t *testing.T) {
 		{"NVIDIA H100 NVL", "H100 NVL", 132},
 		{"NVIDIA H100", "", 0}, // SXM, PCIe and NVL differ
 		{"NVIDIA H200", "H200", 132},
+		{"NVIDIA H200 NVL", "", 0},
+		{"NVIDIA H200 SXM", "H200", 132},
 		{"NVIDIA A100-SXM4-80GB", "A100 SXM4 80GB", 108},
 		{"NVIDIA A100-SXM4-40GB", "A100 SXM4 40GB", 108},
 		{"NVIDIA A100 80GB PCIe", "A100 PCIe 80GB", 108},
