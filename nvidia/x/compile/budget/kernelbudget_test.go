@@ -55,6 +55,10 @@ const (
 // some of them have.
 var allArchs = []string{sm90a, sm100a, sm121a}
 
+// physicalArchs are the same devices for programs that target the
+// compute capability without the architecture-specific suffix.
+var physicalArchs = []string{"sm_90", "sm_100", "sm_121"}
+
 // A unit is one translation unit the tree compiles at run time, through
 // NVRTC or an emitter, and the targets it ships on.
 type unit struct {
@@ -189,14 +193,14 @@ func units() []unit {
 // unitsWithToolkit supplies the include directory to callers that
 // explicitly ask for toolkit headers, in the order they pass it.
 func unitsWithToolkit(include string) []unit {
-	return slices.Concat(shapeUnits(), llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(include), mkUnits(), mkGenInventory(), exampleSmallUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits(), qwen35Units(include))
+	return slices.Concat(shapeUnits(), llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(include), mkUnits(), mkGenInventory(), exampleSmallUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits(), qwen35Units(include), qwen3Units())
 }
 
 // sites returns the kernel sites, by path under root.
 func sites(t *testing.T) map[string]site {
 	t.Helper()
 	all := make(map[string]site)
-	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, mkGenSites(), exampleSmallSites, cmdSites, qwen35Sites} {
+	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, mkGenSites(), exampleSmallSites, cmdSites, qwen35Sites, qwen3Sites} {
 		for path, s := range m {
 			if _, ok := all[path]; ok {
 				t.Errorf("site %s listed twice", path)

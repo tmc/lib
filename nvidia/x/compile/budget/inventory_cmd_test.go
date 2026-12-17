@@ -131,9 +131,9 @@ func kernelrankdeviceUnits(noHeaders func() (map[string]string, error)) []unit {
 	return us
 }
 
-// cmdSites are the kernel files of commands under nvidia/internal/cmd. The
-// sites of the commands in nvidia/x/cmd are in miscSites.
+// cmdSites covers command kernels. See also miscSites.
 var cmdSites = map[string]site{
+	ceilingDir + "/ceiling.go":           {n: 7, units: []string{"cudaprof/ceiling"}},
 	"nvidia/x/obs/cudacallgraph/cuda.go": {n: 2, skip: "not a kernel: CUDA declaration recognition"},
 	"nvidia/internal/cmd/kernelrankdevice/kernels.cu": {n: 4, units: []string{
 		"kernelrankdevice/unroll1", "kernelrankdevice/unroll2", "kernelrankdevice/unroll4", "kernelrankdevice/unroll8"}},
@@ -162,6 +162,7 @@ func cmdUnits() []unit {
 				{entry: "cudaprof_probe", block: 1, launcher: "nvidia/x/cmd/cudaprof/probe.go collectProbe"},
 			},
 		},
+		ceilingUnit(),
 		cudadevicetableUnit(),
 		cudadevicetableClusterProbeUnit(),
 		cudadevicetableClusterLaunchUnit(),
@@ -225,6 +226,33 @@ func cudadevicetableClusterLaunchUnit() unit {
 		kernels: []kernel{
 			{entry: "facts_cluster_launch", block: 32,
 				launcher: "nvidia/x/cmd/cudabin/internal/devicetablecmd/cluster_launch.go cudaMeter.LaunchCluster"},
+		},
+	}
+}
+
+const ceilingDir = "nvidia/x/cmd/cudaprof/internal/ceilingcmd"
+
+func ceilingUnit() unit {
+	const launch = ceilingDir + "/ceiling.go runCeiling"
+	return unit{
+		name:   "cudaprof/ceiling",
+		archs:  physicalArchs,
+		source: goConst(ceilingDir, "microbenchCUDA"),
+		nvrtc: &nvrtcProgram{
+			name:    "ceiling_bench.cu",
+			headers: func() (map[string]string, error) { return nil, nil },
+			options: func(arch string) ([]nvrtc.Option, error) {
+				return []nvrtc.Option{nvrtc.WithPhysicalArchTarget(arch), nvrtc.WithNoCache()}, nil
+			},
+		},
+		kernels: []kernel{
+			{entry: "empty_kernel", block: 1, launcher: launch},
+			{entry: "fp32_fma_kernel", block: 256, launcher: launch},
+			{entry: "dram_read_f4", block: 256, launcher: launch},
+			{entry: "dram_write_f4", block: 256, launcher: launch},
+			{entry: "dram_copy_f4", block: 256, launcher: launch},
+			{entry: "dram_triad_f4", block: 256, launcher: launch},
+			{entry: "l2_read_f4", block: 256, launcher: launch},
 		},
 	}
 }

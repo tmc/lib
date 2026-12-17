@@ -23877,6 +23877,195 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "cudaprof/ceiling",
+		"entry": "empty_kernel",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "empty_kernel",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "empty_kernel",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "fp32_fma_kernel",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "fp32_fma_kernel",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "fp32_fma_kernel",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_read_f4",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_read_f4",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_read_f4",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_write_f4",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_write_f4",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_write_f4",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_copy_f4",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_copy_f4",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_copy_f4",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_triad_f4",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_triad_f4",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "dram_triad_f4",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "l2_read_f4",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "l2_read_f4",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "cudaprof/ceiling",
+		"entry": "l2_read_f4",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/cmd/cudaprof/internal/ceilingcmd/ceiling.go runCeiling",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "cudadevicetable/measure",
 		"entry": "stream_read_u1",
 		"arch": "sm_90a",
@@ -36833,6 +37022,1815 @@
 		"arch": "sm_121a",
 		"launcher": "examples/llama-infer/internal/qwen35/selfopt_cuda.go (*selfOptProjection).measure",
 		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_embed_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_embed_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_embed_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_embed_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_embed_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_embed_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rmsnorm_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rmsnorm_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rmsnorm_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rmsnorm_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rmsnorm_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rmsnorm_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rope_apply",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rope_apply",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_rope_apply",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_d",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_d",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_d",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_dq",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_dq",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_dq",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_dkv",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_dkv",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_attn_varlen_bwd_dkv",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_swiglu_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_swiglu_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_swiglu_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_swiglu_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_swiglu_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_swiglu_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_add_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_add_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_add_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_add_inplace_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_add_inplace_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_add_inplace_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_ce_chunk_fwd_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_ce_chunk_fwd_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_ce_chunk_fwd_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.Step",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_sum_sq_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_sum_sq_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_sum_sq_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_scale_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_scale_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_scale_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_muon_nesterov_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_muon_nesterov_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_muon_nesterov_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_transpose_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_transpose_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_transpose_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_lincomb_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_lincomb_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_lincomb_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_norm_preserving_step_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_norm_preserving_step_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_norm_preserving_step_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_adamh_dir_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_adamh_dir_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_adamh_dir_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_adam_step_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_adam_step_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_adam_step_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/cuda_trainer.go CUDATrainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_row_bits_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/score_methods.go CUDATrainer.WindowBits",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_row_bits_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/score_methods.go CUDATrainer.WindowBits",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_row_bits_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/score_methods.go CUDATrainer.WindowBits",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_max_abs_diff_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/score_methods.go CUDATrainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_max_abs_diff_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/score_methods.go CUDATrainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train",
+		"entry": "qwen3_max_abs_diff_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/score_methods.go CUDATrainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_f32_to_bf16",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.syncParamsToBF16",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_f32_to_bf16",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.syncParamsToBF16",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_f32_to_bf16",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.syncParamsToBF16",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_embed_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_embed_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_embed_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_embed_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_embed_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_embed_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_res_rmsnorm_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_res_rmsnorm_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_res_rmsnorm_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_res_rmsnorm_dual_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_res_rmsnorm_dual_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_res_rmsnorm_dual_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_bwd_dual",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_bwd_dual",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_rmsnorm_bwd_dual",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_qk_norm_rope_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_qk_norm_rope_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_qk_norm_rope_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_qk_norm_rope_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_qk_norm_rope_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_qk_norm_rope_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_swiglu_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_swiglu_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_swiglu_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_swiglu_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_swiglu_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_swiglu_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_ce_chunk_fwd_bwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_ce_chunk_fwd_bwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_ce_chunk_fwd_bwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_sum_sq_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_sum_sq_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_sum_sq_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_scale_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_scale_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_scale_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.clipGroupGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_scale_inv_norm_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_scale_inv_norm_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_scale_inv_norm_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_muon_nesterov_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_muon_nesterov_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_muon_nesterov_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_transpose_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_transpose_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_transpose_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_lincomb_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_lincomb_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_lincomb_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.muonStepOneGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_norm_preserving_step_f32",
+		"arch": "sm_90",
+		"launcher": "none: BF16Trainer uses the device norm variant",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_norm_preserving_step_f32",
+		"arch": "sm_100",
+		"launcher": "none: BF16Trainer uses the device norm variant",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_norm_preserving_step_f32",
+		"arch": "sm_121",
+		"launcher": "none: BF16Trainer uses the device norm variant",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_norm_preserving_step_dev_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_norm_preserving_step_dev_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_norm_preserving_step_dev_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_renorm_dev_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_renorm_dev_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_renorm_dev_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.normPreservingInPlaceGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_adamh_dir_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_adamh_dir_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_adamh_dir_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_adam_step_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_adam_step_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_adam_step_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.optimizerStepGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_row_bits_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_eval.go BF16Trainer.windowBitsMaterialized",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_row_bits_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_eval.go BF16Trainer.windowBitsMaterialized",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_row_bits_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_eval.go BF16Trainer.windowBitsMaterialized",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_max_abs_diff_f32",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_max_abs_diff_f32",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_max_abs_diff_f32",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_d",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_d",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_d",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_fwd",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_fwd",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_fwd",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_dq",
+		"arch": "sm_90",
+		"launcher": "none: BF16Trainer uses the fused backward kernel",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_dq",
+		"arch": "sm_100",
+		"launcher": "none: BF16Trainer uses the fused backward kernel",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_dq",
+		"arch": "sm_121",
+		"launcher": "none: BF16Trainer uses the fused backward kernel",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_dkv",
+		"arch": "sm_90",
+		"launcher": "none: BF16Trainer uses the fused backward kernel",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_dkv",
+		"arch": "sm_100",
+		"launcher": "none: BF16Trainer uses the fused backward kernel",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_dkv",
+		"arch": "sm_121",
+		"launcher": "none: BF16Trainer uses the fused backward kernel",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_fused_v2",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 66560,
+		"declared_shared_mem": 66560
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_fused_v2",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 66560,
+		"declared_shared_mem": 66560
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_fa2_bf16_hd64_bwd_fused_v2",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 256,
+		"shared_mem": 66560,
+		"declared_shared_mem": 66560
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_fwd_fallback",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_fwd_fallback",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_fwd_fallback",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.forwardHidden",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_dq_fallback",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_dq_fallback",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_dq_fallback",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_dkv_fallback",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_dkv_fallback",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_attn_varlen_bwd_dkv_fallback",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.blockBwdGPU",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_fwd_lse_dh",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 98304,
+		"declared_shared_mem": 98304
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_fwd_lse_dh",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 98304,
+		"declared_shared_mem": 98304
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_fwd_lse_dh",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 98304,
+		"declared_shared_mem": 98304
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_bwd_dw",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 98304,
+		"declared_shared_mem": 98304
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_bwd_dw",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 98304,
+		"declared_shared_mem": 98304
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_bwd_dw",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.StepAccum",
+		"block": 256,
+		"shared_mem": 98304,
+		"declared_shared_mem": 98304
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_fwd_bits",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.WindowBits",
+		"block": 256,
+		"shared_mem": 100864,
+		"declared_shared_mem": 100864
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_fwd_bits",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.WindowBits",
+		"block": 256,
+		"shared_mem": 100864,
+		"declared_shared_mem": 100864
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_cce_fwd_bits",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.WindowBits",
+		"block": 256,
+		"shared_mem": 100864,
+		"declared_shared_mem": 100864
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_max_abs_diff_u16",
+		"arch": "sm_90",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_max_abs_diff_u16",
+		"arch": "sm_100",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/train-bf16",
+		"entry": "qwen3_bf16_max_abs_diff_u16",
+		"arch": "sm_121",
+		"launcher": "nvidia/x/swepretrain/qwen3/bf16_trainer.go BF16Trainer.MaxLogitDiff",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_absmax_u32",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_absmax_u32",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_absmax_u32",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_finalize_tensor_scale",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_finalize_tensor_scale",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_finalize_tensor_scale",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_fp8_tensor",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_fp8_tensor",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_fp8_tensor",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeFP8Tensor",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_mxfp8",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeMXFP8",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_mxfp8",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeMXFP8",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_mxfp8",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeMXFP8",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_nvfp4",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeNVFP4",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_nvfp4",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeNVFP4",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen3/fp8-nvfp4",
+		"entry": "qwen3_bf16_to_nvfp4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/swepretrain/qwen3/fp8_nvfp4.go FP8LinearEngine.QuantizeNVFP4",
+		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
 	}
