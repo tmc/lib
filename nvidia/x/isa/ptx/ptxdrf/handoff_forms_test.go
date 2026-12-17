@@ -205,6 +205,14 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "prod_st_release_signal_twice", prod: edit(t, prodP1, sig1, "st.release.gpu.global.u32 [%rd2], 1;\n\tst.release.gpu.global.u32 [%rd2], 2;"), cons: consC1, want: ptxdrf.Proved},
 		{name: "cons_shared_atom_last", prod: prodP1, cons: smem(edit(t, consC1, load, load+"\n\tatom.shared.add.u32 %r3, [smem], 1;")), want: ptxdrf.Proved},
 		{name: "cons_shared_atom_first", prod: prodP1, cons: smem(edit(t, consC1, "mov.u32 %r1, %tid.x;", "atom.shared.add.u32 %r3, [smem], 1;\n\tmov.u32 %r1, %tid.x;")), want: ptxdrf.Proved},
+		// Generic accesses through parameter pointers are global: a
+		// generic atom signals, a generic ld or atom polls, and a
+		// generic ld loads the tile.
+		{name: "prod_generic_atom_signal", prod: edit(t, prodP1, sig1, "atom.release.gpu.add.u32 %r2, [%rd2], 1;"), cons: consC1, opt: named, want: ptxdrf.Proved},
+		{name: "cons_generic_poll", prod: prodP1, cons: edit(t, consC1, poll, "ld.acquire.gpu.u32 %r2, [%rd2];"), opt: named, want: ptxdrf.Proved},
+		{name: "cons_generic_atom_poll", prod: prodP2, cons: edit(t, consC2, "ld.relaxed.gpu.global.u32 %r2, [%rd2];", "atom.add.u32 %r2, [%rd2], 0;"), opt: named, want: ptxdrf.Proved},
+		{name: "cons_generic_load_first", prod: prodP1, cons: edit(t, consC1, load, "", "mov.u32 %r1, %tid.x;", "ld.f32 %f1, [%rd1];\n\tmov.u32 %r1, %tid.x;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
 		// A non-bulk cp.async reads the tile too (PTX 9.7.9.25).
 		{name: "cons_cp_async", prod: prodP1, cons: smem(edit(t, consC1, load, "cp.async.ca.shared.global [smem], [%rd1], 16;")), want: ptxdrf.Proved},
 		{name: "cons_cp_async_first", prod: prodP1, cons: smem(edit(t, consC1, "mov.u32 %r1, %tid.x;", "cp.async.ca.shared.global [smem], [%rd1], 16;\n\tmov.u32 %r1, %tid.x;")),
