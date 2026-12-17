@@ -214,6 +214,16 @@ int main(void) {
     printf("STAGE1_CORESIDENT_US=%.2f ABORTS=%u\n", ms1 * 1000.0f, h_abort);
 
     // Stage 2: Separate-stream small-grid producer->consumer handoff.
+    //
+    // Load both entries before launching either (CUDA Programming Guide,
+    // Lazy Loading). With lazy loading, the default on Linux since CUDA
+    // 12.2, a kernel is loaded at its first launch, and the load can wait
+    // for the kernels already running. The consumer launches first and
+    // spins on the producer, so the producer's load would outlast every
+    // consumer's spin budget and each tile would abort.
+    cudaFuncAttributes fattr;
+    if ((rc = check_cuda(cudaFuncGetAttributes(&fattr, tilesync_streamk_producer), "load producer", 12))) return rc;
+    if ((rc = check_cuda(cudaFuncGetAttributes(&fattr, tilesync_streamk_consumer), "load consumer", 12))) return rc;
     cudaStream_t s_prod, s_cons;
     cudaStreamCreate(&s_prod);
     cudaStreamCreate(&s_cons);
