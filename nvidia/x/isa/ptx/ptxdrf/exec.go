@@ -678,7 +678,9 @@ func (p *prog) hammock(w *world, g *group) error {
 		seen[x] = true
 		stack = append(stack, p.succs[x]...)
 	}
-	for x := range seen {
+	// Walk the region in block order, so the note names the same
+	// instruction on every run.
+	for _, x := range sortedBlocks(seen) {
 		last := len(p.ins)
 		if x+1 < len(p.first) {
 			last = p.first[x+1]
