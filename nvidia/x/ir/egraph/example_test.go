@@ -81,13 +81,18 @@ func ExampleSubByteRules() {
 
 	egraph.Saturate(eg, egraph.SubByteRules(), 5)
 
-	best, _, err := egraph.ExtractBest(eg, mul, egraph.FusedMegakernelCost{})
+	// Inspect the scaled alternative even though declarative code generation
+	// does not yet support its scale and unpacking operations.
+	plans, err := egraph.ExtractTopK(eg, mul, 2, egraph.AstSizeCost{})
 	if err != nil {
 		fmt.Printf("error: %v\n", err)
 		return
 	}
-
-	fmt.Println(best)
+	for _, plan := range plans {
+		if plan.Expr.Op == "mmaf_scaled" {
+			fmt.Println(plan.Expr)
+		}
+	}
 	// Output:
 	// (mmaf_scaled x (ptx_unswizzle_fp4_e2m1 w) scale)
 }

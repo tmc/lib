@@ -345,7 +345,8 @@ func TestLowerabilityPredicates(t *testing.T) {
 		{"tile_rmsnorm_qkv_split", false, true, true},
 		{"tile_gelu", false, true, true},
 		{"tile_geglu", false, true, true},
-		{"tile_mma_fp8", false, true, true},
+		{"tile_mma_fp8", false, false, false},
+		{"mmaf_scaled", false, false, false},
 		{"mma_anything", false, false, false},
 		{"tma_future", false, false, false},
 		{"gemma_proj", false, false, false},
@@ -395,6 +396,39 @@ func TestLowerabilityPredicates(t *testing.T) {
 	}
 }
 
+func TestUnknownTilePrecision(t *testing.T) {
+	expr := declarativeMathExpr(t, "mma")
+	if src, err := egraph.GenerateDeclarativeTile(expr, egraph.CodegenOptions{Precision: "f8e5m2"}); err == nil || src != "" {
+		t.Fatal("unsupported precision silently lowered to float")
+	}
+}
+
+func TestScaledTileCodegenReject(t *testing.T) {
+	for _, tc := range []struct {
+		op, unpack string
+	}{
+		{"tile_mma_fp8", "ptx_unpack_fp8_e4m3"},
+		{"tile_mma_fp8", "ptx_unpack_fp8_e5m2"},
+		{"mmaf_scaled", "ptx_unswizzle_fp4_e2m1"},
+	} {
+		t.Run(tc.unpack, func(t *testing.T) {
+			g := egraph.New()
+			x := g.Add(egraph.NewLeaf("x"))
+			w := g.Add(egraph.NewLeaf("w"))
+			scale := g.Add(egraph.NewLeaf("scale"))
+			unpacked := g.Add(egraph.NewNode(tc.unpack, w))
+			root := g.Add(egraph.NewNode(tc.op, x, unpacked, scale))
+			expr, _, err := egraph.ExtractBest(g, root, egraph.AstSizeCost{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if src, err := egraph.GenerateDeclarativeTile(expr, egraph.CodegenOptions{}); err == nil || src != "" {
+				t.Fatalf("generated a kernel for %v without a scaled lowering", expr)
+			}
+		})
+	}
+}
+
 func TestLowerabilityDifferential(t *testing.T) {
 	// Corpus of operators: valid CUDA ops, valid Tile IR ops, invalid ops,
 	// invented prefix ops, and decoy substring matches.
@@ -410,6 +444,8 @@ func TestLowerabilityDifferential(t *testing.T) {
 		"tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split",
 		"tile_geglu", "fused_geglu", "tile_gelu", "fused_gelu",
 		"tile_mma", "tile_mma_aligned", "mma",
+
+		// Scaled matrix operations are represented in the graph only.
 		"tile_mma_fp8", "tile_fp8_gemm", "tile_fp8", "fp8_matmul",
 		"mmaf_scaled", "tile_fp4_gemm", "tile_fp4", "fp4_matmul",
 

@@ -321,15 +321,22 @@ func TestSubByteFormatCoverageTable(t *testing.T) {
 				t.Fatalf("expected sub-byte rewrites to apply: iters=%d, merges=%d", iters, merges)
 			}
 
-			best, _, err := egraph.ExtractBest(g, root, egraph.FusedMegakernelCost{})
+			// A layout rewrite may be useful for inspection even when the
+			// backend cannot yet emit its scaled matrix operation.
+			candidates, err := egraph.ExtractTopK(g, root, 2, egraph.AstSizeCost{})
 			if err != nil {
-				t.Fatalf("ExtractBest failed: %v", err)
+				t.Fatal(err)
 			}
-
-			if best.Op != tt.wantTileOp {
-				t.Errorf("best.Op = %q, want %q (full expr: %s)", best.Op, tt.wantTileOp, best)
+			var best *egraph.Expr
+			for _, candidate := range candidates {
+				if candidate.Expr.Op == tt.wantTileOp {
+					best = candidate.Expr
+					break
+				}
 			}
-
+			if best == nil {
+				t.Fatalf("missing rewritten %s in %v", tt.wantTileOp, candidates)
+			}
 			// Verify that the PTX bit-unswizzling node is cleanly isolated in child arguments
 			foundUnswiz := false
 			var checkChildren func(e *egraph.Expr)
@@ -345,6 +352,9 @@ func TestSubByteFormatCoverageTable(t *testing.T) {
 				}
 			}
 			checkChildren(best)
+			if src, err := egraph.GenerateDeclarativeTile(best, egraph.CodegenOptions{}); err == nil || src != "" {
+				t.Errorf("generated dense kernel for packed operands: %v", best)
+			}
 
 			if !foundUnswiz {
 				t.Errorf("expected to find isolated PTX unswizzling op %q in expr: %s", tt.wantUnswizOp, best)

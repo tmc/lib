@@ -396,6 +396,8 @@ func IsLowerableCUDAOp(op string) bool {
 // operator name to CUDA Tile C++. It requires an exact match. Normalized
 // projections additionally require TileNormalizedProjection metadata and
 // symbolic operands; a matching name alone does not validate a workload.
+// SubByteRules can represent scaled FP8 and FP4 products, but the declarative
+// backend cannot yet lower their unpacking and scales.
 //
 // This package emits no Tile IR. Package
 // [github.com/tmc/lib/nvidia/x/egraph/tileirlower] lowers row
@@ -409,9 +411,7 @@ func IsLowerableTileOp(op string) bool {
 		"tile_swiglu", "fused_swiglu",
 		"tile_geglu", "fused_geglu",
 		"tile_gelu", "fused_gelu",
-		"tile_mma", "tile_mma_aligned", "mma",
-		"tile_mma_fp8", "tile_fp8_gemm", "tile_fp8", "fp8_matmul",
-		"mmaf_scaled", "tile_fp4_gemm", "tile_fp4", "fp4_matmul":
+		"tile_mma", "tile_mma_aligned", "mma":
 		return true
 	default:
 		return false

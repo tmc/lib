@@ -208,6 +208,14 @@ func GenerateDeclarativeTile(expr *Expr, opts CodegenOptions) (string, error) {
 		}
 	}
 
+	// The dense kernels take materialized matrices. Emitting one for a
+	// sub-byte rewrite would drop its unpacking, scales, and lookup tables.
+	for _, arg := range expr.Children {
+		if arg != nil && len(arg.Children) != 0 && (strings.HasPrefix(arg.Op, "ptx_") || strings.HasPrefix(arg.Op, "dequantize_")) {
+			return "", fmt.Errorf("egraph: cannot lower %s operand of %s", arg.Op, expr.Op)
+		}
+	}
+
 	elemType := "float"
 	switch opts.Precision {
 	case "float", "float32":
@@ -223,7 +231,7 @@ func GenerateDeclarativeTile(expr *Expr, opts CodegenOptions) (string, error) {
 	case "q8_0":
 		elemType = "int8_t"
 	default:
-		elemType = "float"
+		return "", fmt.Errorf("egraph: unsupported declarative tile precision %q", opts.Precision)
 	}
 
 	var sb strings.Builder
@@ -249,10 +257,6 @@ func GenerateDeclarativeTile(expr *Expr, opts CodegenOptions) (string, error) {
 		sb.WriteString(generateDeclarativeGeLU(opts.KernelName, elemType))
 	case "tile_mma", "tile_mma_aligned", "mma":
 		sb.WriteString(generateDeclarativeMMA(opts.KernelName, elemType))
-	case "tile_mma_fp8", "tile_fp8_gemm", "tile_fp8", "fp8_matmul":
-		sb.WriteString(generateDeclarativeFP8(opts.KernelName))
-	case "mmaf_scaled", "tile_fp4_gemm", "tile_fp4", "fp4_matmul":
-		sb.WriteString(generateDeclarativeFP4(opts.KernelName))
 	default:
 		return "", fmt.Errorf("egraph: no Tile IR lowering for operator %q", expr.Op)
 	}
@@ -415,48 +419,6 @@ func generateDeclarativeMMA(kernelName, elemType string) string {
     }
 }
 `, kernelName, elemType, elemType, elemType, elemType, elemType)
-}
-
-func generateDeclarativeFP8(kernelName string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
-    const float* __restrict__ A,
-    const cuda::fp8_e4m3* __restrict__ B_fp8,
-    const float* __restrict__ scale_b,
-    float* __restrict__ C,
-    int M, int N, int K
-) {
-    constexpr int TM = 16, TN = 16, TK = 32;
-    auto a = partition_view{tensor_span{assume_aligned<16>(A), extents{M, K}}, shape<TM, TK>{}};
-    auto b = partition_view{tensor_span{assume_aligned<16>(B_fp8), extents{K, N}}, shape<TK, TN>{}};
-    auto c = partition_view{tensor_span{assume_aligned<16>(C), extents{M, N}}, shape<TM, TN>{}};
-    auto sum = full<tile<float, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        sum = mma(a.load(0, k), b.load(k, 0), sum);
-    }
-    c.store(sum, 0, 0);
-}
-`, kernelName)
-}
-
-func generateDeclarativeFP4(kernelName string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
-    const float* __restrict__ A,
-    const cuda::fp4_e2m1* __restrict__ B_fp4,
-    const float* __restrict__ scale_b,
-    float* __restrict__ C,
-    int M, int N, int K
-) {
-    constexpr int TM = 16, TN = 16, TK = 64;
-    auto a = partition_view{tensor_span{assume_aligned<16>(A), extents{M, K}}, shape<TM, TK>{}};
-    auto b = partition_view{tensor_span{assume_aligned<16>(B_fp4), extents{K, N}}, shape<TK, TN>{}};
-    auto c = partition_view{tensor_span{assume_aligned<16>(C), extents{M, N}}, shape<TM, TN>{}};
-    auto sum = full<tile<float, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        sum = mma(a.load(0, k), b.load(k, 0), sum);
-    }
-    c.store(sum, 0, 0);
-}
-`, kernelName)
 }
 
 func fuseNode(node *Node) *Node {
