@@ -500,6 +500,10 @@ $L_done:
 			want: Unknown, unknown: "unroll bound reached"},
 		{name: "loop_bound_barrier_after", src: boundLoop("", "\tbar.sync 0;\n"), unroll: 1,
 			want: Unknown, unknown: "unroll bound reached"},
+		// The review's bar.red case: the result is not written exactly,
+		// so the guarded store is unknown, never vacuous.
+		{name: "bar_red_result", src: orderingHead + "\tmov.u32 %r2, 0;\n\tsetp.lt.u32 %p2, %r1, 64;\n\tbar.red.popc.u32 %r2, 0, %p2;\n\tsetp.eq.u32 %p5, %r2, 64;\n\t@%p5 st.shared.u32 [x], 2;\n\tret;\n}\n",
+			want: Unknown},
 		{name: "loop_bound_registers_after", src: boundLoop("", "\tadd.u32 %r3, %r2, 1;\n"), unroll: 1, want: Vacuous},
 	}
 	for _, tt := range tests {
