@@ -411,15 +411,11 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 			{
 				// A volatile poll is a relaxed system-scope read; the
 				// fence.acq_rel.gpu after it makes an acquire pattern.
-				// The fence follows each read: the checker's ordering
-				// paths do not use the bar.red.or result, so a fence on
-				// the success path alone leaves the abort path, which
-				// skips the load, unfenced.
-				name: "rmsnorm_1_to_N_gpu_volatile_poll",
-				prod: llamaRMSNormProdGPUPTX,
-				cons: strings.Replace(llamaRMSNormConsGPUPTX,
-					"ld.acquire.gpu.global.u64 %rd7, [%rd3];",
-					"ld.volatile.global.u64 %rd7, [%rd3];\n\tfence.acq_rel.gpu;", 1),
+				// The abort path is unfenced, but bar.red.or skips the
+				// load on it in every thread.
+				name:      "rmsnorm_1_to_N_gpu_volatile_poll",
+				prod:      llamaRMSNormProdGPUPTX,
+				cons:      strings.Replace(llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.volatile.global.u64", 1),
 				opt:       gpuOpt,
 				wantScope: ptxdrf.ScopeGPU,
 			},
