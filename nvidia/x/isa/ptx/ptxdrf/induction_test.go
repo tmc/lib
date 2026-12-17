@@ -72,7 +72,7 @@ type inductionCase struct {
 
 // TestInduction checks parameter-bounded loops under barrier induction:
 // a loop proved for every trip count, and the loops that must never be
-// proved (design note: 20261216-ptxdrf-induction-design.md, (c)).
+// proved (see the package documentation, "Loops").
 // The unknown rows are unknown today only because of the unroll bound;
 // each names the condition that keeps it unknown under induction.
 func TestInduction(t *testing.T) {

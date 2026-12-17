@@ -83,7 +83,7 @@ func (p *prog) naturalLoop(pc int) (*loop, string) {
 // loopAt returns the natural loop whose header is the instruction at
 // pc, or a reason v1 of barrier induction does not apply to it.
 //
-// The rule (design note 20261216-ptxdrf-induction-design.md) needs one
+// The rule (see the package documentation, "Loops") needs one
 // entry through the header; no nested loop; no return; no
 // synchronization other than full-CTA barriers, warp barriers and
 // fences; and a full-CTA barrier B that every path from the header to a

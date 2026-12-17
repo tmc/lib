@@ -1,3 +1,10 @@
+// The kernels orderingRing and orderingStore in this file are adapted
+// from litmus tests of Lachesis (https://github.com/builtin-pb/lachesis,
+// commit bff6b9f7), Copyright 2026 the Lachesis authors, licensed under
+// the Apache License, Version 2.0. Each names the litmus file it comes
+// from. They were changed from the litmus format to PTX entry kernels
+// and, where noted, widened to more threads.
+
 package ptxdrf
 
 import (
