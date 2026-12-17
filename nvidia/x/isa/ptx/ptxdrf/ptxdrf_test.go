@@ -57,12 +57,12 @@ func TestCheck(t *testing.T) {
 		// Clean-room fixtures of FA4 issue 3195: warp 0 reads flags the
 		// next iteration overwrites.
 		{name: "row03_flags", file: smemrace + "row03_flags.ptx", want: Racy, race: [2]int{42, 34}},
-		// The fixes loop a parameter-bounded number of times, so the
-		// unit stops at the unroll bound before accesses it cannot
-		// explore.
-		{name: "row03_flags_fixed", file: smemrace + "row03_flags_fixed.ptx", want: Unknown},
+		// The fixes loop a parameter-bounded number of times; a
+		// barrier on every path through the loop proves them by
+		// induction.
+		{name: "row03_flags_fixed", file: smemrace + "row03_flags_fixed.ptx", want: Proved},
 		{name: "row03_predicated", file: smemrace + "row03_predicated.ptx", want: Racy, race: [2]int{31, 29}},
-		{name: "row03_predicated_fixed", file: smemrace + "row03_predicated_fixed.ptx", want: Unknown},
+		{name: "row03_predicated_fixed", file: smemrace + "row03_predicated_fixed.ptx", want: Proved},
 		{name: "two_warps_one_word", file: smemrace + "phi_guard_two_warps.ptx", want: Racy, race: [2]int{26, 26}},
 
 		// A two-stage ring of bulk copies and mbarriers, over a
@@ -181,10 +181,9 @@ func TestCorpusFA4(t *testing.T) {
 			want Verdict
 		}{
 			{"bug", string(src), Racy},
-			// The fix removes the race within the unit, but the loop is
-			// bounded by a parameter: it stops at the unroll bound
-			// with accesses after it, so it is unknown, not proved.
-			{"fix", insert("\n"+label+":\n", "\n"+label+":\n\tbar.sync \t0;\n"), Unknown},
+			// The fix removes the race within the unit, and the
+			// loop's two barriers prove it for every trip count.
+			{"fix", insert("\n"+label+":\n", "\n"+label+":\n\tbar.sync \t0;\n"), Proved},
 			{"warp0_barrier", insert("\n"+label+":\n", "\n\tbar.sync \t0;\n"+label+":\n"), Racy},
 		}
 		for _, tt := range tests {

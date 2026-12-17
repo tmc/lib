@@ -118,8 +118,11 @@ type Report struct {
 	Pairs   int // conflicting pairs checked, summed over paths
 	Races   []Race
 	Unknown []Note
-	Faults  []Note // mbarrier misuse: a deadlock, or init of a valid object
-	Dropped int    // events beyond the unit: after a barrier or wait the unit does not complete
+	// Induction notes each loop proved for every trip count by barrier
+	// induction, and the assumption that proof rests on.
+	Induction []Note
+	Faults    []Note // mbarrier misuse: a deadlock, or init of a valid object
+	Dropped   int    // events beyond the unit: after a barrier or wait the unit does not complete
 
 	// Accesses counts the entry's memory-access instructions, and
 	// Excluded those of them that are in no checked pair, by reason.
