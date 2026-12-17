@@ -100,9 +100,7 @@ func run(root string, check bool) error {
 		}
 		nvidiaDir := filepath.Dir(absRoot)
 		if filepath.Base(absRoot) == "x" && isNvidiaModuleDir(nvidiaDir) {
-			if err := checkTopology(filepath.Dir(nvidiaDir), defaultTopologyConfig()); err != nil {
-				return err
-			}
+			return checkTopology(nvidiaDir, defaultTopologyConfig())
 		}
 		return nil
 	}
@@ -228,8 +226,13 @@ func defaultTopologyConfig() topologyConfig {
 // nvidia/x package doc comment.
 const compatibilityExemptionPhrase = "outside the compatibility promise"
 
-func checkTopology(repoRoot string, cfg topologyConfig) error {
-	nvidiaDir := filepath.Join(repoRoot, "nvidia")
+func checkTopology(nvidiaDir string, cfg topologyConfig) error {
+	// The module may be reached through a symlink or downloaded
+	// into a versioned directory in the module cache.
+	nvidiaDir, err := filepath.EvalSymlinks(nvidiaDir)
+	if err != nil {
+		return err
+	}
 	if err := checkXTopDirs(filepath.Join(nvidiaDir, "x"), cfg.allowedTopDirs); err != nil {
 		return err
 	}
@@ -239,7 +242,7 @@ func checkTopology(repoRoot string, cfg topologyConfig) error {
 	if err := checkDuplicateBasenames(nvidiaDir); err != nil {
 		return err
 	}
-	if err := checkExamplesNoInternalImports(filepath.Join(repoRoot, "examples")); err != nil {
+	if err := checkExamplesNoInternalImports(filepath.Join(filepath.Dir(nvidiaDir), "examples")); err != nil {
 		return err
 	}
 	if err := checkInternalImporters(nvidiaDir); err != nil {
