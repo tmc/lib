@@ -3,6 +3,7 @@ package attn
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -828,4 +829,167 @@ func TestLlama1BMegakernelTileReadyPTXDRFNative(t *testing.T) {
 			}
 		})
 	}
+}
+
+// tileWaitAbortHarness launches a consumer of the real mega_tile_wait on
+// 2 CTAs of 128 threads. Each thread past the wait counts itself in
+// reads and copies the tile into dst. With argument "signal" the slot is
+// set beforehand, so the wait succeeds; otherwise nothing signals it and
+// the wait must give up. It prints the abort record, reads, and how many
+// dst entries changed.
+const tileWaitAbortHarness = `
+#include <cstdio>
+#include <cstring>
+
+extern "C" __global__ void ptxdrf_tile_wait_abort(
+    const float* tile,
+    unsigned long long* bar_slot,
+    unsigned int* abort,
+    unsigned int* reads,
+    float* dst
+) {
+    if (mega_tile_wait<MEGA_TILE_SYS>(bar_slot + MEGA_SLOT_RMSNORM, 1u, 1u, abort, MEGA_WHERE(1, 3)) != 0u) {
+        return;
+    }
+    atomicAdd(reads, 1u);
+    dst[blockIdx.x * blockDim.x + threadIdx.x] = mega_ld_cg(tile + threadIdx.x);
+}
+
+int main(int argc, char** argv) {
+    const int grid = 2, block = 128, words = 4 + 256;
+    const bool signal = argc > 1 && strcmp(argv[1], "signal") == 0;
+    float *tile, *dst;
+    unsigned long long* slot;
+    unsigned int *abort, *reads;
+    if (cudaMalloc(&tile, block * sizeof(float)) || cudaMalloc(&dst, grid * block * sizeof(float)) ||
+        cudaMalloc(&slot, 64 * sizeof(unsigned long long)) || cudaMalloc(&abort, words * sizeof(unsigned int)) ||
+        cudaMalloc(&reads, sizeof(unsigned int))) {
+        fprintf(stderr, "cudaMalloc failed\n");
+        return 2;
+    }
+    float h[256];
+    for (int i = 0; i < block; i++) h[i] = 7.0f;
+    cudaMemcpy(tile, h, block * sizeof(float), cudaMemcpyHostToDevice);
+    for (int i = 0; i < grid * block; i++) h[i] = -1.0f;
+    cudaMemcpy(dst, h, grid * block * sizeof(float), cudaMemcpyHostToDevice);
+    unsigned long long s[64] = {0};
+    if (signal) s[MEGA_SLOT_RMSNORM] = (1ull << 32) | 1ull;
+    cudaMemcpy(slot, s, sizeof s, cudaMemcpyHostToDevice);
+    cudaMemset(abort, 0, words * sizeof(unsigned int));
+    cudaMemset(reads, 0, sizeof(unsigned int));
+    ptxdrf_tile_wait_abort<<<grid, block>>>(tile, slot, abort, reads, dst);
+    cudaError_t err = cudaDeviceSynchronize();
+    if (err != cudaSuccess) {
+        fprintf(stderr, "kernel: %s\n", cudaGetErrorString(err));
+        return 3;
+    }
+    unsigned int w[4 + 256], r;
+    cudaMemcpy(w, abort, sizeof w, cudaMemcpyDeviceToHost);
+    cudaMemcpy(&r, reads, sizeof r, cudaMemcpyDeviceToHost);
+    cudaMemcpy(h, dst, grid * block * sizeof(float), cudaMemcpyDeviceToHost);
+    int changed = 0;
+    for (int i = 0; i < grid * block; i++) changed += h[i] != -1.0f;
+    printf("ABORT");
+    for (int i = 0; i < 4 + grid; i++) printf(" %u", w[i]);
+    printf("\nREADS %u\nCHANGED %d\n", r, changed);
+    return 0;
+}
+`
+
+// TestLlama1BMegakernelTileWaitAbortNative runs mega_tile_wait on a
+// device with nothing signalling the slot: every thread must see the
+// abort, none may read the tile, and the host must decode the abort
+// record. The same launch with the slot signalled is the control.
+func TestLlama1BMegakernelTileWaitAbortNative(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_PTXDRF_NATIVE_TEST") != "1" {
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_PTXDRF_NATIVE_TEST=1 required")
+	}
+	if _, err := lock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
+	}
+	nvcc, _ := cudatest.NVCC(t)
+
+	dir := t.TempDir()
+	for name, body := range map[string]string{"cudaprofile.cuh": ring.Header, "iket.cuh": iket.Header} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := Llama32_1BConfig()
+	cfg.TileReadySync = true
+	cfg.BarrierTimeout = time.Millisecond
+	src, _, err := LlamaDecodeMegakernelSource(cfg)
+	if err != nil {
+		t.Fatalf("LlamaDecodeMegakernelSource: %v", err)
+	}
+	cuPath := filepath.Join(dir, "tile_wait_abort.cu")
+	binPath := filepath.Join(dir, "tile_wait_abort")
+	if err := os.WriteFile(cuPath, []byte(src+tileWaitAbortHarness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, nvcc, "-O2", "-arch=native", "-I", dir, "-o", binPath, cuPath)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("nvcc: %v\n%s", err, out)
+	}
+
+	run := func(t *testing.T, args ...string) (words []uint32, reads, changed int) {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, binPath, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", binPath, args, err, out)
+		}
+		t.Logf("device output:\n%s", out)
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			f := strings.Fields(line)
+			switch {
+			case len(f) > 1 && f[0] == "ABORT":
+				for _, x := range f[1:] {
+					var v uint32
+					fmt.Sscan(x, &v)
+					words = append(words, v)
+				}
+			case len(f) == 2 && f[0] == "READS":
+				fmt.Sscan(f[1], &reads)
+			case len(f) == 2 && f[0] == "CHANGED":
+				fmt.Sscan(f[1], &changed)
+			}
+		}
+		if len(words) != 6 {
+			t.Fatalf("abort record has %d words, want 6:\n%s", len(words), out)
+		}
+		return words, reads, changed
+	}
+
+	t.Run("signalled", func(t *testing.T) {
+		w, reads, changed := run(t, "signal")
+		if w[0] != 0 || w[1] != 0 {
+			t.Errorf("abort record %v: cause or where set on a signalled slot", w)
+		}
+		if reads != 256 || changed != 256 {
+			t.Errorf("reads=%d changed=%d, want 256 and 256", reads, changed)
+		}
+	})
+	t.Run("timeout", func(t *testing.T) {
+		w, reads, changed := run(t)
+		if reads != 0 || changed != 0 {
+			t.Errorf("reads=%d changed=%d after an aborted wait, want 0 and 0", reads, changed)
+		}
+		e := abortError(w, 2)
+		t.Logf("host decode: %v", e)
+		if !errors.Is(e, ErrBarrierTimeout) && !errors.Is(e, ErrSpinExhausted) {
+			t.Errorf("cause %d (%v), want deadline or spin exhausted", e.Cause, e)
+		}
+		// A CTA that starts after the other raised the cause records
+		// no epoch, so it may be listed missing at epoch 0.
+		if e.Barrier != "attn_norm" || e.Layer != 3 || e.Epoch != 1 || e.Arrived != 0 {
+			t.Errorf("decoded %+v, want attn_norm layer 3 epoch 1, 0 arrived", *e)
+		}
+		for _, m := range e.Missing {
+			if m.Epoch != 0 {
+				t.Errorf("missing CTA %d at epoch %d, want epoch 0", m.CTA, m.Epoch)
+			}
+		}
+	})
 }
