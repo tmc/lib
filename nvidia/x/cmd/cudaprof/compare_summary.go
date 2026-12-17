@@ -202,19 +202,9 @@ func (r *summaryReader) read(path string) (*summaryReport, error) {
 		}
 	}
 	r.manifests = append(r.manifests, fi)
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	var m summaryManifest
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	if err := readStrictFile(path, &m); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if dec.Decode(new(any)) != io.EOF {
-		return nil, fmt.Errorf("%s: trailing manifest data", path)
 	}
 	if len(r.manifests) > 1 && len(m.History) > 0 {
 		return nil, fmt.Errorf("%s: list all history manifests in the top-level report", path)

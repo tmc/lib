@@ -30,6 +30,8 @@ func TestCompareSummary(t *testing.T) {
 		{"uneven", `,"two.pprof"`, ""},
 		{"duplicate", "two.pprof", "one.pprof"},
 		{"unknown", "captures", "capture"},
+		{"duplicate field", `"columns":`, `"columns":["base","target"],"columns":`},
+		{"aliased field", `"name":"test"`, `"name":"other","Name":"test"`},
 		{"duplicate column", `"base"`, `"target"`},
 		{"duplicate across columns", "four.pprof", "one.pprof"},
 		{"invalid link", `"name":"test"`, `"name":"test","links":["..%2fbad.html"]`},

@@ -630,6 +630,9 @@ sorted by target minus base. A missing operation in a complete capture
 contributes zero to the mean. Launch counts are also means. The top
 kernels and time shares refer to the target.
 
+Use the field names as shown. Each manifest may be up to 64 MiB.
+Duplicate keys, including keys that differ only in case, are rejected.
+
 Capture and ops paths are relative to the manifest. The optional ops
 file accepts regular and `@launch` rules. Without it, the report groups
 kernels by name. Optional links name HTML files beside the output. A
