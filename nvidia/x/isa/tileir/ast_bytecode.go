@@ -333,6 +333,19 @@ func astVersion(v BytecodeVersion) bool {
 	return false
 }
 
+// The parser retains both a symbolic reference and its resolved location.
+// Refuse a missing or stale binding instead of silently picking one.
+func checkLocationRef(locations map[string]Location, ref string, loc Location) error {
+	if ref == "" {
+		return nil
+	}
+	want, ok := locations[strings.TrimPrefix(ref, "#")]
+	if !ok || loc != want {
+		return astUnsupported("unresolved or inconsistent location reference %s", ref)
+	}
+	return nil
+}
+
 func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 	if m == nil {
 		return nil, fmt.Errorf("tileir: nil module")
@@ -344,9 +357,6 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 	// passes on its way to tileiras, rather than by each producer.
 	if err := m.CheckOpTableVersion(version); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnsupportedASTEncoding, err)
-	}
-	if len(m.Locations) != 0 {
-		return nil, astUnsupported("debug sections")
 	}
 	bm := &BytecodeModule{Version: version, Producer: m.Producer}
 	if !versionAtLeast(version, producerVersion) {
@@ -366,8 +376,8 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			return nil, astUnsupported("nil, unnamed, or duplicate function")
 		}
 		names[fn.Name] = true
-		if fn.LocRef != "" {
-			return nil, astUnsupported("function location reference")
+		if err := checkLocationRef(m.Locations, fn.LocRef, fn.Loc); err != nil {
+			return nil, fmt.Errorf("function %s: %w", fn.Name, err)
 		}
 		if fn.OptHints != "" && !fn.Entry {
 			return nil, astUnsupported("optimization hints on non-entry function %s", fn.Name)
@@ -387,6 +397,7 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			}
 		}
 		e := &astEncoder{bm: bm, version: version, values: make(map[string]int), tokenUses: make(map[string]int)}
+		e.locations = m.Locations
 		locIndex := 0
 		if fn.Loc != (Location{}) {
 			if bm.debug == nil {
@@ -504,10 +515,11 @@ type astEncoder struct {
 	scope      []string // names in values, in definition order
 	tokenUses  map[string]int
 	returns    []Type
-	depth      int        // number of enclosing regions
-	subprogram uint64     // debug attribute of the function, or 0 if it has no location
-	reduces    int        // number of enclosing reduce regions
-	frames     []astFrame // the enclosing operations with regions, outermost first
+	depth      int                 // number of enclosing regions
+	subprogram uint64              // debug attribute of the function, or 0 if it has no location
+	locations  map[string]Location // location symbols resolved by the parser
+	reduces    int                 // number of enclosing reduce regions
+	frames     []astFrame          // the enclosing operations with regions, outermost first
 }
 
 func (e *astEncoder) define(name string, t Type) {

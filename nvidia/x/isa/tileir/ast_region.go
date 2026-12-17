@@ -36,9 +36,9 @@ var terminatorOps = map[string]bool{
 // each block as a header line "^bbN(%arg: type, ...):" followed by its
 // operations indented by two spaces, with "} {" between regions and "}"
 // after the last. Operation.Raw is never used for such an operation.
-func (op *Operation) regionString() string {
+func (op *Operation) regionString(scope string) string {
 	var b strings.Builder
-	b.WriteString(op.fields())
+	b.WriteString(op.statement())
 	b.WriteString(" {")
 	for i, r := range op.Regions {
 		if i > 0 {
@@ -69,11 +69,12 @@ func (op *Operation) regionString() string {
 			b.WriteString(":")
 			for _, inner := range blk.Operations {
 				b.WriteString("\n  ")
-				b.WriteString(strings.ReplaceAll(inner.String(), "\n", "\n  "))
+				b.WriteString(strings.ReplaceAll(inner.text(scope), "\n", "\n  "))
 			}
 		}
 	}
 	b.WriteString("\n}")
+	b.WriteString(locationSuffix(op.LocRef, op.Loc, scope))
 	return b.String()
 }
 

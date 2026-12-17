@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"path"
 	"sort"
 	"strings"
 )
@@ -28,6 +29,48 @@ func (m *Module) WriteTo(w io.Writer) (int64, error) {
 	for _, c := range m.Comments {
 		if err := writeStr(fmt.Sprintf("// %s\n", c)); err != nil {
 			return total, err
+		}
+	}
+
+	// A di_loc names the subprogram of its function. Rebuild that scope
+	// from the function's own source coordinate, keeping the display and
+	// linkage names distinct. No operation supplies a missing function line.
+	scopes := make(map[*Function]string)
+	aliasScopes := make(map[string]string)
+	for i, fn := range m.Functions {
+		loc := fn.Loc
+		if loc.Scope == "" || loc.File == "" || loc.Line <= 0 {
+			continue
+		}
+		prefix := fmt.Sprintf("tileir%d_", i)
+		for {
+			_, file := m.Locations[prefix+"file"]
+			_, unit := m.Locations[prefix+"unit"]
+			_, sub := m.Locations[prefix+"sub"]
+			if !file && !unit && !sub {
+				break
+			}
+			prefix += "_"
+		}
+		dir, base := path.Split(loc.File)
+		file, unit, sub := "#"+prefix+"file", "#"+prefix+"unit", "#"+prefix+"sub"
+		if err := writeStr(fmt.Sprintf("%s = #cuda_tile.di_file<%q in %q>\n", file, base, dir)); err != nil {
+			return total, err
+		}
+		if err := writeStr(fmt.Sprintf("%s = #cuda_tile.di_compile_unit<file = %s>\n", unit, file)); err != nil {
+			return total, err
+		}
+		if err := writeStr(fmt.Sprintf("%s = #cuda_tile.di_subprogram<file = %s, line = %d, name = %q, linkageName = %q, compileUnit = %s, scopeLine = %d>\n", sub, file, loc.Line, loc.Scope, fn.Name, unit, loc.Line)); err != nil {
+			return total, err
+		}
+		scopes[fn] = sub
+		if fn.LocRef != "" {
+			aliasScopes[strings.TrimPrefix(fn.LocRef, "#")] = sub
+		}
+		for _, op := range fn.AllOperations() {
+			if op.LocRef != "" {
+				aliasScopes[strings.TrimPrefix(op.LocRef, "#")] = sub
+			}
 		}
 	}
 
@@ -72,14 +115,15 @@ func (m *Module) WriteTo(w io.Writer) (int64, error) {
 			return total, err
 		}
 
+		scope := scopes[fn]
 		for _, op := range fn.Operations {
-			line := "    " + strings.ReplaceAll(op.String(), "\n", "\n    ") + "\n"
+			line := "    " + strings.ReplaceAll(op.text(scope), "\n", "\n    ") + "\n"
 			if err := writeStr(line); err != nil {
 				return total, err
 			}
 		}
 
-		if err := writeStr("  }\n"); err != nil {
+		if err := writeStr("  }" + locationSuffix(fn.LocRef, fn.Loc, scope) + "\n"); err != nil {
 			return total, err
 		}
 	}
@@ -98,24 +142,46 @@ func (m *Module) WriteTo(w io.Writer) (int64, error) {
 		}
 		sort.Strings(syms)
 		for _, sym := range syms {
-			loc := m.Locations[sym]
-			var locStr string
-			if loc.Column > 0 {
-				locStr = fmt.Sprintf("#%s = loc(%q:%d:%d)\n", sym, loc.File, loc.Line, loc.Column)
-			} else if loc.Line > 0 {
-				locStr = fmt.Sprintf("#%s = loc(%q:%d)\n", sym, loc.File, loc.Line)
-			} else if loc.File != "" {
-				locStr = fmt.Sprintf("#%s = loc(%q)\n", sym, loc.File)
-			} else if loc.Scope != "" {
-				locStr = fmt.Sprintf("#%s = loc(%s)\n", sym, loc.Scope)
-			}
-			if locStr != "" {
-				if err := writeStr(locStr); err != nil {
-					return total, err
-				}
+			if err := writeStr("#" + sym + " = " + locationAttr(m.Locations[sym], aliasScopes[sym]) + "\n"); err != nil {
+				return total, err
 			}
 		}
 	}
 
 	return total, nil
+}
+
+func locationSuffix(ref string, loc Location, scope string) string {
+	if ref != "" {
+		if strings.HasPrefix(ref, "loc(") {
+			return " " + ref
+		}
+		return " loc(#" + strings.TrimPrefix(ref, "#") + ")"
+	}
+	if loc == (Location{}) {
+		return ""
+	}
+	attr := locationAttr(loc, scope)
+	if strings.HasPrefix(attr, "#") {
+		return " loc(" + attr + ")"
+	}
+	return " " + attr
+}
+
+func locationAttr(loc Location, scope string) string {
+	if loc.File == "" {
+		return "loc(unknown)"
+	}
+	s := fmt.Sprintf("%q", loc.File)
+	if loc.Line > 0 {
+		s += fmt.Sprintf(":%d", loc.Line)
+		if loc.Column > 0 {
+			s += fmt.Sprintf(":%d", loc.Column)
+		}
+	}
+	s = "loc(" + s + ")"
+	if loc.Scope != "" && scope != "" {
+		s = "#cuda_tile.di_loc<" + s + " in " + scope + ">"
+	}
+	return s
 }

@@ -218,7 +218,7 @@ func (op *Operation) IsConstant() bool {
 
 // String returns op as one line of Tile IR text. It returns op.Raw, trimmed,
 // only when Raw parses to op's results, opcode, operands, attributes, type
-// and location reference; otherwise it prints those fields, which are what the
+// and location; otherwise it prints those fields, which are what the
 // encoder reads. Text and bytecode therefore never describe different
 // operations, and an operation read by the parser and left alone prints as
 // it was read.
@@ -226,21 +226,29 @@ func (op *Operation) IsConstant() bool {
 // An operation with regions prints on several lines, from its fields and
 // never from Raw: the fields, " {", each region's blocks, and "}".
 func (op *Operation) String() string {
+	return op.text("")
+}
+
+func (op *Operation) text(scope string) string {
 	if op == nil {
 		return ""
 	}
 	if len(op.Regions) > 0 {
-		return op.regionString()
+		return op.regionString(scope)
 	}
 	if op.Raw != "" && op.rawAgrees() {
 		return strings.TrimSpace(op.Raw)
 	}
-	return op.fields()
+	return op.statement() + locationSuffix(op.LocRef, op.Loc, scope)
 }
 
-// fields prints op's results, opcode, operands, attributes, type and
-// location reference on one line.
+// fields prints the fields of an operation without regions.
 func (op *Operation) fields() string {
+	return op.statement() + locationSuffix(op.LocRef, op.Loc, "")
+}
+
+// statement prints the part before any regions or location.
+func (op *Operation) statement() string {
 	var b strings.Builder
 	if len(op.Results) > 0 {
 		b.WriteString(strings.Join(op.Results, ", "))
@@ -259,9 +267,6 @@ func (op *Operation) fields() string {
 		b.WriteString(" : ")
 		b.WriteString(op.Type)
 	}
-	if op.LocRef != "" {
-		b.WriteString(" loc(#" + strings.TrimPrefix(op.LocRef, "#") + ")")
-	}
 	return b.String()
 }
 
@@ -273,5 +278,5 @@ func (op *Operation) rawAgrees() bool {
 	}
 	return slices.Equal(p.Results, op.Results) && p.OpCode == op.OpCode &&
 		slices.Equal(p.Operands, op.Operands) && p.Attributes == op.Attributes &&
-		p.Type == op.Type && p.LocRef == op.LocRef
+		p.Type == op.Type && p.LocRef == op.LocRef && (op.LocRef != "" || p.Loc == op.Loc)
 }

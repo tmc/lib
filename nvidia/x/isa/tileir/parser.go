@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -15,9 +14,6 @@ var (
 	funcHeaderHeadRe = regexp.MustCompile(`^(?:cuda_tile\.)?(entry|func)\s+@([a-zA-Z0-9_]+)\s*\(`)
 	funcStartRe      = regexp.MustCompile(`^(?:cuda_tile\.)?(?:entry|func)\b`)
 	locDefRe         = regexp.MustCompile(`^#([a-zA-Z0-9_]+)\s*=\s*(.*)`)
-	locRefRe         = regexp.MustCompile(`loc\(#([a-zA-Z0-9_]+)\)`)
-	inlineLocRe      = regexp.MustCompile(`loc\("([^"]+)"(?::(\d+)(?::(\d+))?)?\)`)
-	fusedLocRe       = regexp.MustCompile(`"([^"]+)"(?::(\d+)(?::(\d+))?)?`)
 	ssaAssignRe      = regexp.MustCompile(`^((?:%[a-zA-Z0-9_]+(?::\d+)?(?:\s*,\s*)?)+)\s*=\s*(.*)`)
 )
 
@@ -54,15 +50,14 @@ func parseLines(lines []string) (*Module, error) {
 	}
 
 	rawLocDefs := make(map[string]string)
-	files := make(map[string]string)
-	subprograms := make(map[string]string)
 
 	var curFn *Function
 	var curBlock *Block
 	var regions regionParser
 	depth := 0
 
-	for lineIdx, rawLine := range lines {
+	for lineIdx := 0; lineIdx < len(lines); lineIdx++ {
+		rawLine := lines[lineIdx]
 		lineNum := lineIdx + 1
 		trimmed := strings.TrimSpace(rawLine)
 
@@ -90,14 +85,20 @@ func parseLines(lines []string) (*Module, error) {
 		if strings.HasPrefix(trimmed, "#") {
 			if m := locDefRe.FindStringSubmatch(trimmed); len(m) > 2 {
 				sym := m[1]
-				rhs := strings.TrimSpace(m[2])
-				rawLocDefs[sym] = rhs
-
-				if strings.Contains(rhs, "#cuda_tile.di_file") {
-					files[sym] = parseDIFile(rhs)
-				} else if strings.Contains(rhs, "#cuda_tile.di_subprogram") {
-					subprograms[sym] = parseDISubprogram(rhs)
+				rhs := withoutComment(m[2])
+				// A debug attribute such as di_subprogram may span lines.
+				if strings.HasPrefix(rhs, "#cuda_tile.di_") && strings.Contains(rhs, "<") && !strings.HasSuffix(rhs, ">") {
+					parts := []string{rhs}
+					for !strings.HasSuffix(parts[len(parts)-1], ">") {
+						lineIdx++
+						if lineIdx == len(lines) {
+							return nil, fmt.Errorf("line %d: unclosed debug attribute #%s", lineNum, sym)
+						}
+						parts = append(parts, withoutComment(lines[lineIdx]))
+					}
+					rhs = strings.Join(parts, " ")
 				}
+				rawLocDefs[sym] = rhs
 			}
 			continue
 		}
@@ -113,7 +114,7 @@ func parseLines(lines []string) (*Module, error) {
 
 		// Function entry header
 		if curFn == nil {
-			if kind, name, paramsRaw, retRaw, optHints, locRef, tail, openBrace, ok := parseFuncHeader(trimmed); ok {
+			if kind, name, paramsRaw, retRaw, optHints, locText, tail, openBrace, ok := parseFuncHeader(trimmed); ok {
 				curFn = &Function{
 					Name:      name,
 					Entry:     kind == "entry",
@@ -125,10 +126,11 @@ func parseLines(lines []string) (*Module, error) {
 					curFn.Returns = parseReturns(retRaw)
 				}
 
-				if locRef != "" {
-					curFn.LocRef = locRef
-					curFn.Loc = mod.Locations[locRef]
+				// Accept a location in the header or after the closing brace.
+				if body, suffix := splitLocation(tail); suffix != "" && strings.HasSuffix(body, "}") {
+					tail, locText = body, suffix
 				}
+				curFn.LocRef, curFn.Loc = parseLocation(locText)
 
 				curBlock = &Block{Name: "^bb0"}
 				curFn.Blocks = append(curFn.Blocks, curBlock)
@@ -159,6 +161,18 @@ func parseLines(lines []string) (*Module, error) {
 			return nil, fmt.Errorf("line %d: malformed Tile IR function header", lineNum)
 		}
 
+		if curFn != nil && strings.HasPrefix(trimmed, "}") {
+			if body, suffix := splitLocation(trimmed); body == "}" && suffix != "" {
+				if n := len(regions.stack); n > 0 {
+					op := regions.stack[n-1].op
+					op.LocRef, op.Loc = parseLocation(suffix)
+				} else {
+					curFn.LocRef, curFn.Loc = parseLocation(suffix)
+				}
+				trimmed = body
+			}
+		}
+
 		if curFn != nil && regions.line(curFn, curBlock, trimmed, rawLine, lineNum) {
 			continue
 		}
@@ -172,11 +186,12 @@ func parseLines(lines []string) (*Module, error) {
 			continue
 		}
 
-		// Track block open/close
-		if strings.Contains(trimmed, "{") {
+		// A brace in a source filename does not open or close a block.
+		body, _ := splitLocation(trimmed)
+		if strings.Contains(body, "{") {
 			depth++
 		}
-		if strings.Contains(trimmed, "}") {
+		if strings.Contains(body, "}") {
 			depth--
 			if depth <= 0 && curFn != nil {
 				curFn.EndLine = lineNum
@@ -204,12 +219,14 @@ func parseLines(lines []string) (*Module, error) {
 	}
 
 	// Resolve location symbols across all definitions
-	resolveLocations(mod, rawLocDefs, files, subprograms)
+	if err := resolveLocations(mod, rawLocDefs); err != nil {
+		return nil, err
+	}
 
 	return mod, nil
 }
 
-func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, locRef, tail string, openBrace, ok bool) {
+func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, locText, tail string, openBrace, ok bool) {
 	loc := funcHeaderHeadRe.FindStringSubmatchIndex(trimmed)
 	if loc == nil {
 		return "", "", "", "", "", "", "", false, false
@@ -259,13 +276,7 @@ func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, l
 		tail = strings.TrimSpace(rest[idx+1:])
 		rest = strings.TrimSpace(rest[:idx])
 	}
-	if m := locRefRe.FindStringSubmatchIndex(rest); m != nil {
-		locRef = rest[m[2]:m[3]]
-		rest = strings.TrimSpace(rest[:m[0]] + " " + rest[m[1]:])
-	}
-	if m := inlineLocRe.FindStringSubmatchIndex(rest); m != nil {
-		rest = strings.TrimSpace(rest[:m[0]] + " " + rest[m[1]:])
-	}
+	rest, locText = splitLocation(rest)
 	if idx := strings.Index(rest, "optimization_hints"); idx >= 0 {
 		after := strings.TrimSpace(rest[idx+len("optimization_hints"):])
 		if eq, hasEq := strings.CutPrefix(after, "="); hasEq {
@@ -301,13 +312,15 @@ func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, l
 	if rest != "" && !strings.HasPrefix(rest, "//") {
 		return "", "", "", "", "", "", "", false, false
 	}
-	return kind, name, paramsRaw, retRaw, optHints, locRef, tail, openBrace, true
+	return kind, name, paramsRaw, retRaw, optHints, locText, tail, openBrace, true
 }
 
 func findTopLevelBrace(s string) int {
 	depthParen, depthAngle := 0, 0
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
+		case '"':
+			i = endQuote(s, i)
 		case '(':
 			depthParen++
 		case ')':
@@ -382,18 +395,8 @@ func parseReturns(raw string) []string {
 func parseOperation(stmt string, line int) *Operation {
 	op := &Operation{Line: line}
 
-	// Extract loc(...) if present at end of statement
-	if idx := strings.LastIndex(stmt, " loc("); idx >= 0 {
-		locPart := stmt[idx+1:]
-		if m := locRefRe.FindStringSubmatch(locPart); len(m) > 1 {
-			op.LocRef = m[1]
-		} else if m := inlineLocRe.FindStringSubmatch(locPart); len(m) > 3 {
-			l, _ := strconv.Atoi(m[2])
-			c, _ := strconv.Atoi(m[3])
-			op.Loc = Location{File: m[1], Line: l, Column: c}
-		}
-		stmt = strings.TrimSpace(stmt[:idx])
-	}
+	stmt, suffix := splitLocation(stmt)
+	op.LocRef, op.Loc = parseLocation(suffix)
 
 	// Check if this is an assignment: %res = ...
 	if m := ssaAssignRe.FindStringSubmatch(stmt); len(m) > 2 {
@@ -530,95 +533,4 @@ func splitTopLevel(s string, delim rune) []string {
 		parts = append(parts, s[start:])
 	}
 	return parts
-}
-
-func parseDIFile(s string) string {
-	idx := strings.Index(s, "<\"")
-	if idx < 0 {
-		return ""
-	}
-	content := s[idx+2:]
-	quoteEnd := strings.Index(content, "\"")
-	if quoteEnd < 0 {
-		return ""
-	}
-	filename := content[:quoteEnd]
-	inIdx := strings.Index(content, "in \"")
-	dir := ""
-	if inIdx >= 0 {
-		dirContent := content[inIdx+4:]
-		if dirEnd := strings.Index(dirContent, "\""); dirEnd >= 0 {
-			dir = dirContent[:dirEnd]
-		}
-	}
-	if dir != "" {
-		if strings.HasSuffix(dir, "/") {
-			return dir + filename
-		}
-		return dir + "/" + filename
-	}
-	return filename
-}
-
-func parseDISubprogram(s string) string {
-	idx := strings.Index(s, "name = \"")
-	if idx < 0 {
-		return ""
-	}
-	content := s[idx+8:]
-	end := strings.Index(content, "\"")
-	if end >= 0 {
-		return content[:end]
-	}
-	return ""
-}
-
-func resolveLocations(mod *Module, rawDefs, files, subprograms map[string]string) {
-	for sym, rhs := range rawDefs {
-		if m := inlineLocRe.FindStringSubmatch(rhs); len(m) > 3 {
-			l, _ := strconv.Atoi(m[2])
-			c, _ := strconv.Atoi(m[3])
-			mod.Locations[sym] = Location{File: m[1], Line: l, Column: c}
-		} else if strings.HasPrefix(rhs, "loc(") && strings.HasSuffix(rhs, ")") {
-			inner := rhs[4 : len(rhs)-1]
-			if m := fusedLocRe.FindStringSubmatch(inner); len(m) >= 2 {
-				loc := Location{File: m[1]}
-				if len(m) >= 3 && m[2] != "" {
-					l, _ := strconv.Atoi(m[2])
-					loc.Line = l
-				}
-				if len(m) >= 4 && m[3] != "" {
-					c, _ := strconv.Atoi(m[3])
-					loc.Column = c
-				}
-				mod.Locations[sym] = loc
-			}
-		}
-	}
-
-	diLocRe := regexp.MustCompile(`#cuda_tile\.di_loc<(#[a-zA-Z0-9_]+)\s+in\s+(#[a-zA-Z0-9_]+)>`)
-	for sym, rhs := range rawDefs {
-		if m := diLocRe.FindStringSubmatch(rhs); len(m) > 2 {
-			baseSym := strings.TrimPrefix(m[1], "#")
-			subSym := strings.TrimPrefix(m[2], "#")
-			baseLoc := mod.Locations[baseSym]
-			baseLoc.Scope = subprograms[subSym]
-			mod.Locations[sym] = baseLoc
-		}
-	}
-
-	for _, fn := range mod.Functions {
-		if fn.LocRef != "" && fn.Loc.File == "" {
-			if loc, ok := mod.Locations[fn.LocRef]; ok {
-				fn.Loc = loc
-			}
-		}
-		for _, op := range fn.AllOperations() {
-			if op.LocRef != "" && op.Loc.File == "" {
-				if loc, ok := mod.Locations[op.LocRef]; ok {
-					op.Loc = loc
-				}
-			}
-		}
-	}
 }
