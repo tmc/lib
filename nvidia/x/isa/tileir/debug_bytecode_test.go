@@ -351,3 +351,21 @@ func ExampleFunction_location() {
 	// k at example.com/m/k.go:3:1
 	// cuda_tile.return at example.com/m/k.go:5:1
 }
+
+func ExampleBytecodeFunction_SourceLocations() {
+	m := &tileir.Module{Functions: []*tileir.Function{{
+		Name: "k", Entry: true, Loc: tileir.Location{File: "k.go", Line: 3},
+		Operations: []*tileir.Operation{{OpCode: "cuda_tile.return", Loc: tileir.Location{File: "k.go", Line: 5}}},
+	}}}
+	bm, err := m.ToBytecode()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fn := bm.Functions[0]
+	for _, loc := range fn.SourceLocations(fn.Operations[0]) {
+		fmt.Println(loc)
+	}
+	// Output:
+	// k.go:5
+}

@@ -94,12 +94,13 @@ type BytecodeModule struct {
 	Constants [][]byte
 	Functions []*BytecodeFunction
 	Globals   []*BytecodeGlobal
-	// ASTDecodeError records unsupported module metadata. Such a module cannot
-	// be converted to an AST or re-encoded by this bounded codec.
+	// ASTDecodeError records metadata the AST cannot preserve. Valid
+	// lexical scopes and inline calls still permit raw bytecode encoding.
 	ASTDecodeError error
 
-	debug        *debugTable // Debug section of an encoded AST
-	debugSection []byte      // Debug section as decoded
+	debug        *debugTable     // Debug section of an encoded AST
+	debugSection []byte          // Debug section as decoded
+	debugVersion BytecodeVersion // version used to encode the Debug section
 }
 
 // BytecodeFunction represents a decoded function record from the function table.
@@ -120,6 +121,7 @@ type BytecodeFunction struct {
 	// BodyDecodeError is nonnil when the body is preserved as opaque bytes.
 	// Operations is then nil; no partial or guessed AST is published.
 	BodyDecodeError error
+	debugLocations  map[*Operation]*debugRecord
 }
 
 // BytecodeGlobal is a global of the global section: the fields the file
@@ -294,6 +296,7 @@ func DecodeBytecodeBytes(data []byte) (*BytecodeModule, error) {
 	debug, ok := payloads[SectionDebug]
 	if ok {
 		bm.debugSection = debug
+		bm.debugVersion = bm.Version
 		if err := parseDebugSection(debug, bm); errors.Is(err, ErrUnsupportedASTEncoding) {
 			if bm.ASTDecodeError == nil {
 				bm.ASTDecodeError = err
@@ -312,8 +315,8 @@ func DecodeBytecodeBytes(data []byte) (*BytecodeModule, error) {
 }
 
 // ToModule converts a fully decoded supported body subset into an AST Module.
-// It returns nil if any function has BodyDecodeError; raw bodies remain
-// available for byte-preserving inspection and re-encoding.
+// It returns nil if the module has an ASTDecodeError or any function
+// has a BodyDecodeError. Raw bodies remain available for inspection.
 func (bm *BytecodeModule) ToModule() *Module {
 	if bm == nil || bm.ASTDecodeError != nil {
 		return nil
@@ -800,7 +803,7 @@ func EncodeBytecode(bm *BytecodeModule) ([]byte, error) {
 	if bm == nil {
 		return nil, errors.New("tileir: nil bytecode module")
 	}
-	if bm.ASTDecodeError != nil {
+	if bm.ASTDecodeError != nil && (bm.ASTDecodeError != errDebugMetadata || bm.debugSection == nil) {
 		return nil, astUnsupported("module metadata cannot be preserved")
 	}
 
@@ -821,6 +824,9 @@ func EncodeBytecode(bm *BytecodeModule) ([]byte, error) {
 	// encoder must gate optional-parameter bitfields on it, not on the
 	// possibly-zero version the caller supplied.
 	fileVersion := BytecodeVersion{Major: major, Minor: minor, Tag: tag}
+	if (bm.debug != nil || bm.debugSection != nil) && versionAtLeast(bm.debugVersion, subprogramFlagsVersion) != versionAtLeast(fileVersion, subprogramFlagsVersion) {
+		return nil, astUnsupported("debug section for version %s cannot be written as %s", bm.debugVersion, fileVersion)
+	}
 	buf.WriteByte(major)
 	buf.WriteByte(minor)
 	var tagBytes [2]byte
@@ -1374,7 +1380,7 @@ var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
 // dim_map. It preserves typed SSA operands,
 // constant bits, supported attributes and function return types. It refuses
 // constructs outside this subset, including other region operations,
-// attention, globals, location references and unknown attributes. It writes
+// attention, globals, unresolved location references and unknown attributes. It writes
 // the locations in Function.Loc and Operation.Loc as a debug section; a
 // module with no locations has no debug section. Module names, comments and
 // SSA spelling are not wire identities.
