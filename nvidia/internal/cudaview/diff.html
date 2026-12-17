@@ -400,6 +400,7 @@ select:focus, input[type="text"]:focus {
     <span id="row-count" role="status"></span>
   </div>
 </header>
+{{.SampleEvidence.HTML}}
 {{if or .BaseLimiter .TargetLimiter .LimiterComparison}}
 <section class="limiter-banner" aria-label="Limiter verdict">
   <strong>Limiter verdict</strong>
@@ -521,6 +522,17 @@ let traceIndex=new Map();
 for(const view of linkedViews) view.onSelect=line=>{
  const matches=followTrace(view,line,linkedViews,traceIndex);
  traceBreadcrumb(line,view.tier,matches);
+ for(const [target,hits] of matches) {
+  if(target===view)continue;
+  const [first,position]=hits.entries().next().value;
+  const button=document.createElement('button');
+  button.textContent=target.tier.name+' '+first.num+(hits.size>1?' ('+hits.size+' matches)':'');
+  button.onclick=()=>{
+    target.element.scrollIntoView({block:'nearest',inline:'nearest'});
+    target.go(position);
+  };
+  document.getElementById('trace-breadcrumb').append(button);
+ }
 };
 const spillBar=installSpillBar(()=>mainListings[1],line=>!!line.new_spill,applyRowFilters);
 function inspectLine(l,t){

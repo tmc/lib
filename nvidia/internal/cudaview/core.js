@@ -53,7 +53,9 @@ function followTrace(source,line,views,index) {
       const lines=matches.get(view);
       if (lines.has(line)) continue;
       lines.set(line,position);
-      queue.push(...(line.trace_keys||[]));
+      // Sample keys already connect every frame of that PC. Following
+      // other keys on a shared IR line would link unrelated instructions.
+      if (!key.startsWith('sample:')) queue.push(...(line.trace_keys||[]));
     }
   }
   for (const view of views) {
@@ -213,7 +215,7 @@ class Listing {
       if (Number.isFinite(l.stall_pct) && l.stall_pct > 0) {
         const heat=document.createElement('span');
         heat.className='badge-reg stall-sample-badge';
-        heat.textContent=l.stall_pct.toFixed(2)+'% stall';
+        heat.textContent=(l.stall_pct<0.01?'<0.01':l.stall_pct.toFixed(2))+'% stall';
         heat.title=l.stall_tooltip||'Share of kernel PC samples';
         heat.style.setProperty('--stall-heat',Math.min(l.stall_pct,100)+'%');
         content.prepend(heat);

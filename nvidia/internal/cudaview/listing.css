@@ -29,3 +29,7 @@ body > * { flex-shrink: 0; }
 .controls select { min-width: 0; max-width: min(68vw, 44rem); }
 body > details:not(.hier-panel) { padding: 5px 16px; font-size: 13px; }
 #inspector { overflow-wrap: anywhere; }
+
+#trace-breadcrumb { display:flex; flex-wrap:wrap; gap:6px; }
+#trace-breadcrumb:empty { display:none; }
+.tier-filename { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

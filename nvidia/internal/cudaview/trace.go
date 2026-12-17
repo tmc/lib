@@ -140,9 +140,7 @@ func BindTraceLinks(tiers []PipelineTier) {
 	for _, t := range tiers {
 		hasMLIR = hasMLIR || t.Language == "mlir-raw"
 	}
-	if !bindGoSource(tiers) && !hasMLIR {
-		return
-	}
+	bindGoSource(tiers)
 	for _, tier := range tiers {
 		for i := range tier.Lines {
 			line := &tier.Lines[i]
@@ -156,6 +154,10 @@ func BindTraceLinks(tiers []PipelineTier) {
 				keys = append(keys, "src:"+key)
 			}
 			switch {
+			case tier.Language == "go" || tier.Language == "cuda" || tier.Language == "mlir":
+				if key := sourceLocationKey(SourceLocation{File: tier.FileName, Line: line.Num}); key != "" {
+					keys = append(keys, "src:"+key)
+				}
 			case tier.Language == "mlir-raw" || tier.Language == "mlir-clean":
 				if line.RawLine > 0 {
 					keys = append(keys, "raw:"+strconv.Itoa(line.RawLine))

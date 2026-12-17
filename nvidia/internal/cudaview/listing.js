@@ -106,13 +106,48 @@ async function copyRange() {
 function selectTrace(source,line) {
   const matches=followTrace(source,line,mainListings,traceIndex);
   traceBreadcrumb(line,source.tier,matches);
+  const crumb=document.getElementById('trace-breadcrumb');
+  for(const [view,hits] of matches) {
+    if(view===source)continue;
+    const first=hits.keys().next().value;
+    const a=document.createElement('a');
+    a.textContent=view.tier.name+' '+first.num+(hits.size>1?' ('+hits.size+' matches)':'');
+    a.href=lineURL(mainListings.indexOf(view),first.num);
+    crumb.append(a);
+  }
   const link=document.createElement('a');
+  if(!matches.size && source.tier.language==='sass')crumb.append(' · No recorded source mapping');
   link.textContent='Link to line '+line.num;
-  link.href='#'+new URLSearchParams({
+  link.href=lineURL(mainListings.indexOf(source),line.num);
+  crumb.append(link);
+}
+
+function lineURL(tier,line) {
+  return '#'+new URLSearchParams({
     module: document.getElementById('moduleSelect')?.selectedIndex || 0,
-    kernel: currentKernel, tier: mainListings.indexOf(source), line: line.num
+    kernel: currentKernel, tier, line
   });
-  document.getElementById('trace-breadcrumb').append(link);
+}
+
+// Index only retained sample links. The URL uses the full module listing.
+let sampleIndex;
+function sampleLinks(row) {
+  if(!sampleIndex) {
+    sampleIndex=new Map();
+    const modules=[viewData,...(viewData.modules||[]).slice(1).map(m=>m.data)];
+    modules.forEach((data,module)=>data.tiers.forEach((t,tier)=>{
+      for(const [start,end] of t.ranges||[])for(let i=start;i<end;i++){
+        const line=data.lines[i];
+        if(!line.trace_ref)continue;
+        for(const key of JSON.parse(data.sources[line.trace_ref])){
+          if(!key.startsWith('sample:'))continue;
+          if(!sampleIndex.has(key))sampleIndex.set(key,[]);
+          sampleIndex.get(key).push({label:t.name+' '+line.num,href:'#'+new URLSearchParams({module,tier,line:line.num})});
+        }
+      }
+    }));
+  }
+  return sampleIndex.get('sample:'+row.Module+':'+row.Name+':'+row.PC)||[];
 }
 
 function revealLocation() {
@@ -135,7 +170,9 @@ function revealLocation() {
   if (kernel!==currentKernel) onKernelChange(kernel);
   document.getElementById('listingSelect').selectedIndex=tier;
   document.getElementById('location').value=params.get('line');
+  for(const details of document.querySelectorAll('details.samples')) details.open=false;
   goToLine();
+  mainListings[tier].element.scrollIntoView({block:'nearest'});
 }
 
 function buildListings(tiers) {
@@ -160,7 +197,20 @@ function buildListings(tiers) {
   });
 }
 buildListings(viewData.tiers);
-onKernelChange(viewData.active_kernel||'');
+const initialKernel=viewData.active_kernel||'';
+if(initialKernel && !Object.hasOwn(viewData.kernel_tiers||{},initialKernel)){
+ const matches=(viewData.modules||[]).map((m,i)=>[m,i]).filter(([m])=>Object.hasOwn(m.data?.kernel_tiers||{},initialKernel));
+ if(matches.length===1){
+  const i=matches[0][1];
+  document.getElementById('moduleSelect').selectedIndex=i;
+  onModuleChange(i);
+ }
+}
+onKernelChange(initialKernel);
 window.addEventListener('hashchange',revealLocation);
+document.addEventListener('click',event=>{
+ const a=event.target.closest('a');
+ if(a?.hash && a.hash===location.hash && a.hash.startsWith('#module='))revealLocation();
+});
 revealLocation();
 requestAnimationFrame(()=>requestAnimationFrame(()=>{document.documentElement.dataset.initialized='true';}));
