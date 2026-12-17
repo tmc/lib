@@ -37,6 +37,9 @@ func recompileSources(cap *cudaprof.Capture, arch string, recorded map[string][]
 		return string(cap.Files[name])
 	}
 	build := func(id, name string, code cudaprof.CodeFiles) *cudaview.RecompileSource {
+		if strings.HasSuffix(code.Source, ".go") {
+			return nil
+		}
 		source := text(code.Source)
 		if strings.TrimSpace(source) == "" {
 			return nil

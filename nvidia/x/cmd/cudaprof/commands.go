@@ -74,7 +74,7 @@ To view or render control flow graphs:
   cudaprof inspect --cfg [kernel] capture.pprof
 
 To total samples by the program line each instruction came from:
-  cudaprof lines [-sample type] [-format profile|rollup|digraph|dot] [-diff other.pprof] [kernel] capture.pprof
+  cudaprof lines [-sample type] [-format profile|tileir|rollup|digraph|dot] [-diff other.pprof] [kernel] capture.pprof
 
 To view register pressure:
   cudaprof pressure [kernel] capture.pprof
@@ -421,7 +421,7 @@ func commands() []command {
 		{name: "gate", usage: gateUsage, run: func(args []string) error { return runGateCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "whatif", usage: whatifUsage, run: func(args []string) error { return runWhatIfCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "outliers", usage: outliersUsage, run: func(args []string) error { return runOutliersCommand(args[1:], os.Stdout, os.Stderr) }},
-		{name: "lines", usage: linesUsage, run: runLinesCommand},
+		{name: "lines", usage: linesUsage, run: func(args []string) error { return runLinesCommand(args[1:]) }},
 		{name: "effects", usage: effectsUsage, run: func(args []string) error { return runEffectsCommand(args[1:], os.Stdout) }},
 		{name: "certify", usage: certifyUsage, run: func(args []string) error { return runCertifyCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "pressure", usage: pressureUsage, run: runPressureCommand},

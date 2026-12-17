@@ -23,7 +23,7 @@ import (
 // sampled instruction was compiled from, next to the number of instructions
 // the line has in the capture's disassembly.
 //
-//	cudaprof lines [-sample type] [-format profile|rollup|digraph|dot] [-diff other.pprof] [kernel] capture.pprof
+//	cudaprof lines [-sample type] [-format profile|tileir|rollup|digraph|dot] [-diff other.pprof] [kernel] capture.pprof
 //
 // -format chooses the report: the per-line profile, a rollup charging each
 // line's instructions to its callers as well, or the call graph as a digraph
@@ -31,7 +31,7 @@ import (
 // also what says which files the program wrote, so an instruction that came
 // from generated text is charged to elsewhere rather than counted as a
 // program line.
-const linesUsage = "usage: cudaprof lines [-sample type] [-format profile|rollup|digraph|dot] [-diff other.pprof] [kernel] capture.pprof"
+const linesUsage = "usage: cudaprof lines [-sample type] [-format profile|tileir|rollup|digraph|dot] [-diff other.pprof] [kernel] capture.pprof"
 
 func runLinesCommand(rawArgs []string) error {
 	args, limits, err := parseReadLimits(rawArgs)
@@ -41,15 +41,15 @@ func runLinesCommand(rawArgs []string) error {
 	fs := flag.NewFlagSet("lines", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sample := fs.String("sample", "", "sample type to total (default: the profile's default type, or its per-instruction type when the default is per launch)")
-	format := fs.String("format", "profile", "report to write: profile, rollup, digraph, or dot")
+	format := fs.String("format", "profile", "report to write: profile, tileir, rollup, digraph, or dot")
 	diff := fs.String("diff", "", "compare the capture with this one, line by line")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%s: %w", linesUsage, err)
 	}
 	switch *format {
-	case "profile", "rollup", "digraph", "dot":
+	case "profile", "tileir", "rollup", "digraph", "dot":
 	default:
-		return fmt.Errorf("unknown -format %q; want profile, rollup, digraph, or dot", *format)
+		return fmt.Errorf("unknown -format %q; want profile, tileir, rollup, digraph, or dot", *format)
 	}
 	var kernel, capturePath string
 	switch fs.NArg() {
@@ -89,6 +89,9 @@ func printCaptureLines(w io.Writer, cap *cudaprof.Capture, kernel, sample, forma
 	if cap.Profile == nil {
 		return errors.New("capture has no profile")
 	}
+	if format == "tileir" {
+		return printTileLines(w, cap.Profile, kernel, sample)
+	}
 	if format == "profile" {
 		var err error
 		if sample, err = lineSample(cap.Profile, sample); err != nil {
@@ -102,6 +105,9 @@ func printCaptureLines(w io.Writer, cap *cudaprof.Capture, kernel, sample, forma
 	// hold a kernel of the same name; only samples labelled with the
 	// module's identity are its own. A sample the producer left unlabelled
 	// is given the one module that defines its symbol, if one does.
+	if err := checkModuleIDs(cap.Modules); err != nil {
+		return err
+	}
 	inferred := inferModules(cap)
 	printed := 0
 	unlabelled := 0
@@ -168,6 +174,24 @@ func moduleView(cap *cudaprof.Capture, mod cudaprof.Module) *cudaprof.Capture {
 		}
 	}
 	return &local
+}
+
+func moduleIDCounts(modules []cudaprof.Module) map[uint32]int {
+	counts := make(map[uint32]int)
+	for _, m := range modules {
+		counts[m.DriverID]++
+	}
+	return counts
+}
+
+func checkModuleIDs(modules []cudaprof.Module) error {
+	counts := moduleIDCounts(modules)
+	for _, m := range modules {
+		if m.DriverID != 0 && counts[m.DriverID] > 1 {
+			return fmt.Errorf("ambiguous module_id %d names %d loaded modules", m.DriverID, counts[m.DriverID])
+		}
+	}
+	return nil
 }
 
 // moduleLabel is the value a producer writes in a sample's "module_id"
@@ -266,7 +290,15 @@ func findKernel(dis *isasass.Disassembly, kernel string) *isasass.Function {
 // instruction table is read from the table instead, which needs no
 // nvdisasm and holds the functions the capture sampled.
 func captureDisassembly(cap *cudaprof.Capture) (*isasass.Disassembly, error) {
-	if sass, ok := capturefiles.SASS(cap); ok {
+	// An arbitrary .sass attachment may belong to another loaded image.
+	// Use the module's own listing or its digest-checked instruction table.
+	sass := cap.Files[cap.Code.SASS]
+	if len(cap.Modules) == 0 {
+		sass, _ = capturefiles.SASS(cap)
+	} else if len(cap.Modules) == 1 && cap.Modules[0].Code.SASS != "" {
+		sass = cap.Files[cap.Modules[0].Code.SASS]
+	}
+	if len(sass) != 0 {
 		dis, err := isasass.ParseString(string(sass))
 		if err != nil {
 			return nil, fmt.Errorf("parse SASS: %w", err)
@@ -291,7 +323,7 @@ func captureDisassembly(cap *cudaprof.Capture) (*isasass.Disassembly, error) {
 	if len(cubins) == 0 && len(tabled) > 0 {
 		return &isasass.Disassembly{Functions: tabled}, nil
 	}
-	if len(cubins) == 0 {
+	if len(cubins) == 0 && len(cap.Modules) == 0 {
 		if data, ok := findCUBIN(cap); ok {
 			cubins = append(cubins, data)
 		}
@@ -387,6 +419,7 @@ func lineProfile(prof *profile.Profile, a *lineinfo.Attribution, kernel, sample 
 		k := lineinfo.Site{File: filepath.Base(s.File), Line: s.Line}
 		byBase[k] = append(byBase[k], s)
 	}
+	code := &moduleCode{dis: a.Disassembly}
 	p := lineinfo.Profile{Measure: prof.SampleType[idx].Type, Sites: map[lineinfo.Site]int64{}}
 	for _, s := range prof.Sample {
 		if idx >= len(s.Value) || s.Value[idx] == 0 {
@@ -405,6 +438,27 @@ func lineProfile(prof *profile.Profile, a *lineinfo.Attribution, kernel, sample 
 			p.Foreign += n
 			continue
 		}
+		// A capture may have been projected without nvdisasm. The
+		// retained CUPTI offset still identifies the instruction, even
+		// at PC zero. Contradictory coordinates describe no known PC.
+		if pc, present, valid := sampleOffset(s); present {
+			if !valid {
+				p.Unresolved += n
+				continue
+			}
+			site, ok := code.sampleSite(f, pc)
+			if !ok {
+				p.Unresolved += n
+				continue
+			}
+			if f.site.File == "" {
+				if site.File == "" {
+					p.Other += n
+					continue
+				}
+				f.site = site
+			}
+		}
 		switch {
 		case f.site.File != "":
 			if !a.Unit.ProgramFile(f.site.File) {
@@ -413,7 +467,12 @@ func lineProfile(prof *profile.Profile, a *lineinfo.Attribution, kernel, sample 
 			}
 			site := f.site
 			if _, ok := a.SASS[site]; !ok {
-				if same := byBase[lineinfo.Site{File: filepath.Base(site.File), Line: site.Line}]; len(same) == 1 {
+				same := byBase[lineinfo.Site{File: filepath.Base(site.File), Line: site.Line}]
+				if len(same) > 1 {
+					p.Unresolved += n
+					continue
+				}
+				if len(same) == 1 {
 					site = same[0]
 				}
 			}
@@ -491,7 +550,8 @@ func measured(prof *profile.Profile, idx int) (carried, located bool) {
 			continue
 		}
 		carried = true
-		if f := deviceFrames(s); f.sass || f.site.File != "" {
+		_, _, hasPC := sampleOffset(s)
+		if f := deviceFrames(s); f.sass || f.site.File != "" || f.kernel != "" && hasPC {
 			return true, true
 		}
 	}
@@ -506,6 +566,42 @@ func sampleTypeNames(prof *profile.Profile) string {
 	return strings.Join(names, ", ")
 }
 
+// sampleSite accepts a PC only if all the coordinates retained by the
+// sampler agree with the instruction. A resolved PC can have no source.
+func (c *moduleCode) sampleSite(f frames, pc uint64) (lineinfo.Site, bool) {
+	_, ordinal, file, line := c.resolve(f.kernel, pc)
+	if ordinal == 0 || f.sassLine != 0 && f.sassLine != ordinal ||
+		f.site.File != "" && file != "" && (f.site.Line != line || filepath.Base(f.site.File) != filepath.Base(file)) {
+		return lineinfo.Site{}, false
+	}
+	return lineinfo.Site{File: file, Line: line}, true
+}
+
+// sampleOffset reads the injected agent's numeric label and the in-process
+// sampler's hexadecimal one. An absent label permits an ordinal lookup,
+// but a malformed or conflicting label cannot identify an instruction.
+func sampleOffset(s *profile.Sample) (offset uint64, present, valid bool) {
+	num, numbered := s.NumLabel[pcOffsetLabel]
+	str, labelled := s.Label[pcOffsetLabel]
+	if numbered {
+		if len(num) != 1 || num[0] < 0 {
+			return 0, true, false
+		}
+		offset = uint64(num[0])
+	}
+	if labelled {
+		if len(str) != 1 {
+			return 0, true, false
+		}
+		n, err := strconv.ParseUint(str[0], 0, 64)
+		if err != nil || numbered && n != offset {
+			return 0, true, false
+		}
+		offset = n
+	}
+	return offset, numbered || labelled, numbered || labelled
+}
+
 // frames is what a sample's stack says about the device: the kernel it
 // was in, the program line its kernel frame names, and the position of
 // its SASS frame in the disassembly.
@@ -514,10 +610,12 @@ type frames struct {
 	site     lineinfo.Site
 	sass     bool // the stack has a SASS frame, even one at no known ordinal
 	sassLine int
+	ptxLine  int
+	tile     lineinfo.Site
 }
 
 // deviceFrames reads the device frames of a sample, leaf first: the
-// kernel's SASS, PTX, and inlined frames, then the kernel frame itself,
+// kernel's SASS, PTX, Tile IR and inlined frames, then the kernel frame itself,
 // which is the first frame without a tier suffix. Frames above it belong
 // to the host.
 func deviceFrames(s *profile.Sample) frames {
@@ -535,13 +633,26 @@ func deviceFrames(s *profile.Sample) frames {
 					f.sass = true
 					f.sassLine = int(line.Line)
 				}
-			case strings.HasSuffix(name, ".PTX"), strings.HasSuffix(name, ".inlined"):
+			case strings.HasSuffix(name, ".PTX"), strings.HasSuffix(name, ".TileIR"), strings.HasSuffix(name, ".TILEIR"), strings.HasSuffix(name, ".inlined"):
+				dot := strings.LastIndexByte(name, '.')
+				base, suffix := name[:dot], name[dot+1:]
 				if f.kernel == "" {
-					f.kernel = strings.TrimSuffix(strings.TrimSuffix(name, ".PTX"), ".inlined")
+					f.kernel = base
+				}
+				if base == f.kernel && line.Line > 0 {
+					switch suffix {
+					case "PTX":
+						f.ptxLine = int(line.Line)
+					case "TileIR", "TILEIR":
+						f.tile = lineinfo.Site{File: line.Function.Filename, Line: int(line.Line)}
+					}
 				}
 			default:
 				if f.kernel == "" {
 					f.kernel = name
+				} else if name != f.kernel {
+					// No kernel source frame. This is already the host stack.
+					return f
 				}
 				file := line.Function.Filename
 				if file != "" && line.Line > 0 && !isTierFile(file) {
@@ -558,7 +669,7 @@ func deviceFrames(s *profile.Sample) frames {
 // than program source.
 func isTierFile(file string) bool {
 	switch strings.ToLower(filepath.Ext(file)) {
-	case ".sass", ".ptx", ".cubin":
+	case ".sass", ".ptx", ".cubin", ".tileir", ".tileirbc", ".mlir":
 		return true
 	}
 	return false

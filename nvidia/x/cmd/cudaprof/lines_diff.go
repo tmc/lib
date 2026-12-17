@@ -75,13 +75,23 @@ func kernelModule(cap *cudaprof.Capture, kernel string) (*cudaprof.Capture, erro
 	if kernel == "" {
 		return nil, fmt.Errorf("capture holds %d modules; name the kernel to compare", len(cap.Modules))
 	}
+	if err := checkModuleIDs(cap.Modules); err != nil {
+		return nil, err
+	}
+	var found *cudaprof.Capture
 	for _, mod := range cap.Modules {
 		local := moduleView(cap, mod)
 		dis, err := captureDisassembly(local)
 		if err != nil || findKernel(dis, kernel) == nil {
 			continue
 		}
-		return local, nil
+		if found != nil {
+			return nil, fmt.Errorf("kernel %q is ambiguous across capture modules", kernel)
+		}
+		found = local
+	}
+	if found != nil {
+		return found, nil
 	}
 	return nil, fmt.Errorf("kernel %q not in any module's disassembly", kernel)
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
@@ -24,10 +25,15 @@ const pcSampleType = "pc_samples"
 // instruction from the start of its function, as CUPTI reported it.
 const pcOffsetLabel = "pc_offset"
 
+// Tile IR debug files may be named only by a digest. Retain the embedded
+// source line alongside the frame so it is readable without a source tree.
+const tileSourceLabel = "tileir_source"
+
 // projectPCSamples adds the agent's program-counter samples to the capture's
 // profile as a sample type of their own, with the stack shape the profiler
 // writes: a leaf frame named <kernel>.SASS whose line is the instruction's
-// 1-based position in the kernel's disassembly, then the kernel's own frame
+// 1-based position in the kernel's disassembly, any PTX and Tile IR
+// coordinates recorded for that PC, then the kernel's own frame
 // carrying the program file and line that instruction came from. There are no
 // host frames above it, because the agent samples the device from a drain
 // thread and has no host stack to attribute the sample to.
@@ -148,11 +154,14 @@ func buildModuleCodes(modules []cudaprof.Module, samples []deviceCount, attachme
 			needed[s.ModuleID] = true
 		}
 	}
+	// A driver ID can recur in different processes or module generations.
+	// A sample carrying only that ID cannot choose between them.
+	ids := moduleIDCounts(modules)
 	code := make(map[uint32]*moduleCode, len(modules))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, m := range modules {
-		if m.DriverID == 0 {
+		if m.DriverID == 0 || ids[m.DriverID] != 1 {
 			continue
 		}
 		if !needed[m.DriverID] {
@@ -241,17 +250,19 @@ type pcResolved struct {
 // samples are projected without them. sampled names the functions a sample
 // resolved in, which are the ones its instruction table keeps.
 type moduleCode struct {
-	name    string
-	dis     *sass.Disassembly
-	cache   map[pcResolveKey]pcResolved
-	sampled map[string]bool
+	name      string
+	dis       *sass.Disassembly
+	cache     map[pcResolveKey]pcResolved
+	sampled   map[string]bool
+	functions map[string]*sass.Function
+	resolver  cuptix.CodeResolver
 }
 
 // disassembleModule disassembles one module image with nvdisasm. Tests on
 // hosts without nvdisasm replace it with the disassembly a GPU host would
 // produce.
 var disassembleModule = func(cubin []byte) (*sass.Disassembly, error) {
-	out, err := sass.Disassembler{}.Disassemble(context.Background(), cubin, sass.Options{PrintCode: true, SourceLines: true})
+	out, err := sass.Disassembler{}.Disassemble(context.Background(), cubin, sass.Options{PrintCode: true, SourceLines: true, PTXLines: true})
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +279,12 @@ func newModuleCode(m cudaprof.Module, cubin []byte) *moduleCode {
 		return c
 	}
 	c.dis = dis
+	// Malformed or missing optional line tables must not hide directly
+	// observed SASS instructions and their own source annotations.
+	a := lineinfo.Attribute(lineinfo.Unit{Name: m.ID}, "", dis)
+	if resolver, err := lineinfo.NewResolver(a, cubin); err == nil {
+		c.resolver = resolver
+	}
 	return c
 }
 
@@ -286,26 +303,42 @@ func (c *moduleCode) resolve(function string, offset uint64) (name string, ordin
 	if hit, ok := c.cache[key]; ok {
 		return hit.name, hit.ordinal, hit.file, hit.line
 	}
-	fn := findKernel(c.dis, function)
-	if fn == nil {
-		res := pcResolved{name: function}
-		c.cache[key] = res
-		return res.name, 0, "", 0
-	}
-	for i, in := range fn.Instructions {
-		if in.Address == offset {
-			res := pcResolved{name: fn.Name, ordinal: i + 1, file: in.SourceFile, line: in.SourceLine}
-			c.cache[key] = res
-			if c.sampled == nil {
-				c.sampled = make(map[string]bool)
+	// Unlike a CLI filter, a measured symbol must match exactly. Repeated
+	// names or offsets cannot identify which source location was sampled.
+	if c.functions == nil {
+		c.functions = make(map[string]*sass.Function)
+		for _, fn := range c.dis.Functions {
+			if _, exists := c.functions[fn.Name]; exists {
+				c.functions[fn.Name] = nil
+			} else if fn.Name != "" {
+				c.functions[fn.Name] = fn
 			}
-			c.sampled[fn.Name] = true
-			return res.name, res.ordinal, res.file, res.line
 		}
 	}
-	res := pcResolved{name: fn.Name}
+	res := pcResolved{name: function}
+	if fn := c.functions[function]; fn != nil {
+		for i, in := range fn.Instructions {
+			if in.Address != offset {
+				continue
+			}
+			if res.ordinal != 0 {
+				res = pcResolved{name: function}
+				break
+			}
+			res.ordinal = i + 1
+			if in.SourceFile != "" && in.SourceLine > 0 {
+				res.file, res.line = in.SourceFile, in.SourceLine
+			}
+		}
+	}
+	if res.ordinal != 0 {
+		if c.sampled == nil {
+			c.sampled = make(map[string]bool)
+		}
+		c.sampled[function] = true
+	}
 	c.cache[key] = res
-	return res.name, 0, "", 0
+	return res.name, res.ordinal, res.file, res.line
 }
 
 // pcBuilder appends samples to a profile, reusing a function and a location
@@ -327,6 +360,19 @@ func (b *pcBuilder) add(s deviceCount, code *moduleCode) {
 		unit = code.name
 	}
 	locs := []*profile.Location{b.location(name+".SASS", unit+".sass", int64(ordinal))}
+	var tileSource string
+	if ordinal > 0 && code.resolver != nil {
+		loc := code.resolver.ResolvePC(cuptix.ModuleID{}, name, s.Offset)
+		if loc.Resolved && loc.SASSLine == int64(ordinal) {
+			if loc.PTXLine > 0 && loc.PTXFile != "" {
+				locs = append(locs, b.location(name+".PTX", loc.PTXFile, loc.PTXLine))
+			}
+			if loc.TileLine > 0 && loc.TileFile != "" {
+				locs = append(locs, b.location(name+".TileIR", loc.TileFile, loc.TileLine))
+				tileSource = loc.TileSource
+			}
+		}
+	}
 	locs = append(locs, b.location(name, file, int64(line)))
 	sample := &profile.Sample{Location: locs, Value: make([]int64, b.width)}
 	sample.Value[b.width-1] = s.Value
@@ -334,6 +380,12 @@ func (b *pcBuilder) add(s deviceCount, code *moduleCode) {
 	sample.NumUnit = map[string][]string{pcOffsetLabel: {"bytes"}}
 	if s.ModuleID != 0 {
 		sample.Label = map[string][]string{"module_id": {strconv.FormatUint(uint64(s.ModuleID), 10)}}
+	}
+	if tileSource != "" {
+		if sample.Label == nil {
+			sample.Label = make(map[string][]string)
+		}
+		sample.Label[tileSourceLabel] = []string{tileSource}
 	}
 	b.p.Sample = append(b.p.Sample, sample)
 }

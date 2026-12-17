@@ -192,10 +192,9 @@ func (t *objectTool) mapPTX(p *profile.Profile) {
 			if line.Function.Name != fn.name {
 				continue
 			}
-			loc.Mapping, loc.Address = mapping, ptxBase+fn.instructions[0].Addr
 			for _, in := range fn.instructions {
 				if int64(in.Line) == line.Line {
-					loc.Address = ptxBase + in.Addr
+					loc.Mapping, loc.Address = mapping, ptxBase+in.Addr
 					break
 				}
 			}
@@ -234,16 +233,17 @@ func (t *objectTool) mapTileIR(p *profile.Profile) {
 			continue
 		}
 		for _, fn := range t.tileir.functions {
-			if line.Function.Name != fn.name && line.Function.Name != strings.TrimSuffix(fn.name, ".TILEIR") {
+			name := strings.TrimSuffix(fn.name, ".TILEIR")
+			if line.Function.Name != fn.name && line.Function.Name != name+".TileIR" && line.Function.Name != name {
 				continue
 			}
-			if len(fn.instructions) > 0 {
-				loc.Mapping, loc.Address = mapping, tileirBase+fn.instructions[0].Addr
-				for _, in := range fn.instructions {
-					if int64(in.Line) == line.Line {
-						loc.Address = tileirBase + in.Addr
-						break
-					}
+			if filepath.Base(line.Function.Filename) != filepath.Base(t.tileir.file) {
+				continue
+			}
+			for _, in := range fn.instructions {
+				if int64(in.Line) == line.Line {
+					loc.Mapping, loc.Address = mapping, tileirBase+in.Addr
+					break
 				}
 			}
 		}

@@ -332,6 +332,14 @@ func attachViewProfile(data *cudaview.PipelineViewData, cap *cudaprof.Capture, p
 		if err := cudaview.BindStallmap(data.Tiers, stalls); err != nil {
 			return fmt.Errorf("bind stallmap %q: %w", paths.stallmap, err)
 		}
+		// The selected Go rows are copies, unlike contiguous machine tiers.
+		for i, tier := range data.KernelTiers[kernel] {
+			if tier.Language == "go" {
+				for j, l := range tier.Lines {
+					tier.Lines[j] = data.Tiers[i].Lines[l.Num-1]
+				}
+			}
+		}
 	}
 	data.Limiter = verdict
 	if data.ActiveKernel == "" || data.ActiveKernel == kernel {
@@ -383,24 +391,9 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 	}
 
 	// 2. Discover full tier contents
-	// Tier 0: Go Source (look for workload.go, main.go, or any .go file)
-	goFileName := "workload.go"
-	goContent := ""
-	if b, ok := cap.Files[goFileName]; ok {
-		goContent = string(b)
-	} else {
-		for fname, b := range cap.Files {
-			if strings.HasSuffix(fname, ".go") && !strings.HasSuffix(fname, "_test.go") {
-				goFileName = fname
-				goContent = string(b)
-				break
-			}
-		}
-	}
-
 	// Tier 1: CUDA C++ Source
 	cuFileName := cap.Code.Source
-	if cuFileName == "" {
+	if cuFileName == "" || strings.HasSuffix(cuFileName, ".go") {
 		cuFileName = "kernels.cu"
 	}
 	cuContent := string(cap.Files[cuFileName])
@@ -433,10 +426,18 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 
 	// Tier 4: SASS
 	sassFileName := cap.Code.SASS
-	if sassFileName == "" {
+	if sassFileName == "" && len(cap.Modules) == 0 {
 		sassFileName = "kernels.sass"
 	}
 	sassContent := string(cap.Files[sassFileName])
+	var table *cudaprof.InstructionTable
+	if sassContent == "" && len(cap.Modules) == 1 {
+		var err error
+		table, err = cudaprof.ModuleInstructions(cap, cap.Modules[0])
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	data.Recompile = recompileSources(cap, data.Architecture, nvrtcOptions)
 
@@ -478,13 +479,20 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 
 	// 3. Discover kernels across PTX, SASS, CUDA C++, and Tile IR
 	kernelNames := discoverKernelNames(ptxContent, sassContent, cuContent, tileContent)
+	if table != nil {
+		for _, fn := range table.Functions {
+			if !slices.Contains(kernelNames, fn.Name) {
+				kernelNames = append(kernelNames, fn.Name)
+			}
+		}
+	}
 	data.Kernels = kernelNames
 	hierarchy, diags := captureHierarchies(cap, data.Architecture, sassContent, kernelNames)
 	data.Hierarchy = hierarchy
 	data.Diagnostics = append(data.Diagnostics, diags...)
 
 	// 4. Extract stall metrics from PC sampling data in profile (gpu.pprof)
-	stallMap, fusion := extractSASSStallMap(cap, kernelNames)
+	stallMap, fusion := extractModuleSamples(cap, kernelNames, table)
 	if fusion != nil {
 		data.Diagnostics = append(data.Diagnostics, sourceFusionCaveat(fusion))
 	}
@@ -495,13 +503,33 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 		pressureMap = extractPressureMap(disasmWithPressure)
 	}
 
-	// Build full tiers
+	// Build the machine listing before selecting the Go source: a
+	// capture may contain a host launcher as well as the kernel.
+	sassTier := buildTier("SASS", sassFileName, "sass", sassContent, stallMap, activeKernel, nil, kernelNames, pressureMap)
+	if table != nil {
+		sassTier = instructionListing(cap.Modules[0], table)
+		for i := range sassTier.Lines {
+			l := &sassTier.Lines[i]
+			if pc, err := strconv.ParseUint(l.Offset, 16, 64); err == nil {
+				info, total := stallMap.lookup(l.Kernel, pc)
+				setLineStalls(l, info, total)
+			}
+		}
+	}
+	if fusion == nil && stallMap != nil {
+		stallMap.bindSource(sassTier)
+	}
+	goFileName, diag := goSource(cap, sassTier)
+	if diag != "" {
+		data.Diagnostics = append(data.Diagnostics, diag)
+	}
+	goContent := string(cap.Files[goFileName])
 	data.Tiers = []cudaview.PipelineTier{
 		buildTier("Go", goFileName, "go", goContent, nil, "", nil, kernelNames, nil),
 		buildTier("CUDA C++", cuFileName, "cuda", cuContent, nil, "", nil, kernelNames, nil),
 		buildTier("Tile IR", tileFileName, "mlir", tileContent, nil, "", remarksList, kernelNames, nil),
 		buildTier("PTX", ptxFileName, "ptx", ptxContent, nil, "", nil, kernelNames, nil),
-		buildTier("SASS", sassFileName, "sass", sassContent, stallMap, activeKernel, nil, kernelNames, pressureMap),
+		sassTier,
 	}
 	if rawMLIR != "" {
 		raw, clean := cudaview.MLIRListings(rawMLIR, string(cap.Files[rawMLIR]), cleanMLIR, string(cap.Files[cleanMLIR]))
@@ -527,7 +555,7 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 		}
 	}
 	cudaview.BindTraceLinks(data.Tiers)
-	if rawMLIR == "" && goContent == "" && cuContent == "" && tileContent == "" && ptxContent == "" && sassContent == "" {
+	if rawMLIR == "" && goContent == "" && cuContent == "" && tileContent == "" && ptxContent == "" && len(sassTier.Lines) == 0 {
 		data.Diagnostics = append(data.Diagnostics, "this capture holds no source, Tile IR, PTX or SASS, so there is nothing to list; "+
 			"it records activity only (see cudaprof -top and cudaprof gaps), or its code was not bundled")
 	}
@@ -541,12 +569,7 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 		for i, full := range data.Tiers {
 			tiers[i] = full
 			if full.Language == "go" {
-				tiers[i].Lines = nil
-				for _, line := range full.Lines {
-					if strings.Contains(strings.ToLower(line.Text), strings.ToLower(kName)) {
-						tiers[i].Lines = append(tiers[i].Lines, line)
-					}
-				}
+				tiers[i].Lines = kernelGoLines(full, sassTier, kName, stallMap)
 				continue
 			}
 			start, end, ok := kernelSpan(full.Lines, kName, full.Language)
@@ -565,6 +588,7 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 
 type sassStallMap struct {
 	hasStalls    bool
+	source       map[pcResolveKey]sampledSource
 	byKernelPC   map[string]map[uint64]*pcStallInfo
 	kernelTotals map[string]int64
 	totalStalls  int64
@@ -581,6 +605,10 @@ type pcStallInfo struct {
 // IR, PTX -- are the ones it invalidates, and an unannotated view of them is
 // indistinguishable from a compilation that carried no line information.
 func extractSASSStallMap(cap *cudaprof.Capture, knownKernels []string) (*sassStallMap, *cudaprof.SourceFusionError) {
+	return extractModuleSamples(cap, knownKernels, nil)
+}
+
+func extractModuleSamples(cap *cudaprof.Capture, knownKernels []string, table *cudaprof.InstructionTable) (*sassStallMap, *cudaprof.SourceFusionError) {
 	if cap == nil {
 		return nil, nil
 	}
@@ -606,13 +634,17 @@ func extractSASSStallMap(cap *cudaprof.Capture, knownKernels []string) (*sassSta
 	}
 
 	var disasm *isasass.Disassembly
-	if sassBytes, ok := cap.Files[cap.Code.SASS]; ok && len(sassBytes) > 0 {
+	if table != nil {
+		disasm = table.Disassembly()
+	} else if sassBytes, ok := cap.Files[cap.Code.SASS]; ok && len(sassBytes) > 0 {
 		disasm, _ = isasass.Parse(bytes.NewReader(sassBytes))
-	} else if sassBytes, ok := cap.Files["kernels.sass"]; ok && len(sassBytes) > 0 {
+	} else if sassBytes, ok := cap.Files["kernels.sass"]; len(cap.Modules) == 0 && ok && len(sassBytes) > 0 {
 		disasm, _ = isasass.Parse(bytes.NewReader(sassBytes))
 	}
 
+	observed := &moduleCode{dis: disasm}
 	m := &sassStallMap{
+		source:       make(map[pcResolveKey]sampledSource),
 		byKernelPC:   make(map[string]map[uint64]*pcStallInfo),
 		kernelTotals: make(map[string]int64),
 	}
@@ -631,11 +663,40 @@ func extractSASSStallMap(cap *cudaprof.Capture, knownKernels []string) (*sassSta
 			}
 		}
 
+		f := deviceFrames(s)
+		offset, present, bound := sampleOffset(s)
+		if present {
+			pc = offset
+		} else {
+			// Zero is also the address on an unresolved SASS frame.
+			bound = !f.sass || loc.Address != 0 || f.sassLine > 0 && disasm != nil
+		}
+		if bound && disasm != nil && (present || f.sass) {
+			_, bound = observed.sampleSite(f, pc)
+		}
+		if bound && f.sass && (f.ptxLine > 0 || f.tile.File != "") {
+			src := sampledSource{ptx: f.ptxLine}
+			if f.tile.File != "" {
+				src.tile = fmt.Sprintf("Tile IR %s:%d", f.tile.File, f.tile.Line)
+				if text := s.Label[tileSourceLabel]; len(text) == 1 {
+					src.tile += "\n" + text[0]
+				}
+			}
+			key := pcResolveKey{kName, pc}
+			if prev, ok := m.source[key]; ok && prev != src {
+				src = sampledSource{}
+			}
+			m.source[key] = src
+		}
+
 		sampleStalls := make(map[string]int64)
 		var sampleTotal int64
 
 		if len(stallIndices) > 0 {
 			for _, idx := range stallIndices {
+				if idx >= len(s.Value) {
+					continue
+				}
 				val := s.Value[idx]
 				if val > 0 {
 					metricName := prof.SampleType[idx].Type
@@ -676,6 +737,9 @@ func extractSASSStallMap(cap *cudaprof.Capture, knownKernels []string) (*sassSta
 		m.hasStalls = true
 		m.totalStalls += sampleTotal
 		m.kernelTotals[kName] += sampleTotal
+		if !bound {
+			continue
+		}
 
 		if m.byKernelPC[kName] == nil {
 			m.byKernelPC[kName] = make(map[uint64]*pcStallInfo)
@@ -1030,18 +1094,8 @@ func buildTier(name, fileName, lang, content string, stallMap *sassStallMap, act
 					line.Offset = offsetStr
 
 					if pc, err := strconv.ParseUint(strings.TrimPrefix(offsetStr, "0x"), 16, 64); err == nil {
-						// Stall percentage
-						if stallMap != nil && stallMap.hasStalls {
-							if info, kernelTotal := stallMap.lookup(currentKernel, pc); info != nil && info.totalStalls > 0 && kernelTotal > 0 {
-								pct := float64(info.totalStalls) / float64(kernelTotal) * 100.0
-								line.StallPct = pct
-								line.StallBreakdown = make(map[string]float64, len(info.breakdown))
-								for reason, count := range info.breakdown {
-									line.StallBreakdown[reason] = float64(count) / float64(kernelTotal) * 100.0
-								}
-								line.StallTooltip = formatStallTooltip(pct, line.StallBreakdown, info.totalStalls)
-							}
-						}
+						info, total := stallMap.lookup(currentKernel, pc)
+						setLineStalls(&line, info, total)
 
 						// Register pressure
 						if pressureMap != nil {
@@ -1124,11 +1178,10 @@ func discoverKernelNames(ptxText, sassText, cuText, tileText string) []string {
 		}
 	}
 
-	// SASS function headers: Function : <name>
-	reSass := regexp.MustCompile(`(?:Function\s*:\s*|Function\s+)([a-zA-Z0-9_]+)`)
-	for _, m := range reSass.FindAllStringSubmatch(sassText, -1) {
-		if len(m) > 1 {
-			add(m[1])
+	// Both cuobjdump function headers and nvdisasm .text sections.
+	for line := range strings.Lines(sassText) {
+		if name, ok := sassSection(strings.TrimSpace(line)); ok && !strings.HasPrefix(name, ".") {
+			add(name)
 		}
 	}
 
@@ -1172,6 +1225,9 @@ func kernelSpan(lines []cudaview.PipelineLine, kernel, lang string) (start, end 
 			continue
 		}
 		if start >= 0 {
+			if lang == "sass" && name == kernel {
+				continue
+			}
 			return start, i, true
 		}
 		if name == kernel {
@@ -1222,6 +1278,14 @@ func definedFunction(line, lang string) (name string, ok bool) {
 // function's name if it begins one. It reads both cuobjdump's "Function : name"
 // and nvdisasm's "//----- .text.name -----" headers.
 func sassSection(line string) (name string, ok bool) {
+	if rest, found := strings.CutPrefix(line, ".section"); found {
+		if text, ok := strings.CutPrefix(strings.TrimSpace(rest), ".text."); ok {
+			if end := strings.IndexAny(text, ", \t"); end >= 0 {
+				text = text[:end]
+			}
+			return text, text != ""
+		}
+	}
 	if rest, found := strings.CutPrefix(line, "Function"); found {
 		fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(rest), ":"))
 		if len(fields) == 0 {

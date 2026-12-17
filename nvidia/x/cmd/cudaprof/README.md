@@ -436,6 +436,40 @@ about 10x when you only need the kernel timeline; `--pcsampling` adds
 per-line samples at 25-27 us of host cost per launch; `--stamp-env` records
 named environment variables. See `cudaprof help capture`.
 
+## Sample cuTile-Go kernels
+
+Apply `cuda.WithLineInfo` to each positioned kernel before graph creation.
+For semantic lowering in this module, enable `tileir.LowerOptions.LineInfo`
+or `tileir.AttentionOptions.LineInfo` and supply source locations on the
+graph. For offline assembly, pass `--lineinfo` to tileiras.
+
+Capture module loads and sample the device PCs on a machine with nvdisasm.
+To limit collection, start the profiler before building the graph and stop
+it after the last synchronized replay. For a target that calls the CUDA
+profiler start and stop APIs, run
+
+```sh
+cudaprof capture --graph-trace node --pcsampling-period 14 --metrics=off \
+  --capture-range=cudaProfilerApi --finalize=profiler-stop \
+  --require-complete -o run.pprof -- ./app
+cudaprof lines MatMul run.pprof
+cudaprof lines -format tileir MatMul run.pprof
+```
+
+The first report groups PC samples by program line. The second shows
+the recorded Tile IR operation, its source coordinates and the PTX line
+when available. PC samples are counts. The reports do not assign a
+kernel's elapsed time to its individual instructions.
+
+PTX ISA 9.4 uses `.loc_intermediate` and
+`.nv_intermediate_source_section` for the intermediate source.
+The cubin carries a separate `.nv.tileir.debug_line` program. Its file
+name can be a hash. The profiler stores the matching text in the
+`tileir_source` sample label so the report works offline. An instruction
+without a Tile IR location contributes to the unresolved count even
+when the compiler mapped it to a Go line. Captures made without PC
+sampling cannot supply per-line counts.
+
 ## Hardware counters
 
 A capture samples hardware counters for a few whole launches of each

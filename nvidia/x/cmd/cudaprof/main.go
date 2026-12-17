@@ -531,8 +531,26 @@ func resolveSourceLocations(p *profile.Profile, files map[string][]byte, dir str
 	if p == nil {
 		return
 	}
+	// A definition can identify a launch, but says nothing about the
+	// instruction a PC sample hit. Preserve both its resolved source
+	// and its explicit unknowns, even beside a same-named CUDA kernel.
+	device := make(map[*profile.Function]bool)
+	for _, s := range p.Sample {
+		f := deviceFrames(s)
+		_, hasPC, _ := sampleOffset(s)
+		if !f.sass && !hasPC {
+			continue
+		}
+		for _, loc := range s.Location {
+			for _, line := range loc.Line {
+				if fn := line.Function; fn != nil && fn.Name == f.kernel {
+					device[fn] = true
+				}
+			}
+		}
+	}
 	for _, fn := range p.Function {
-		if fn.Filename != "" && filepath.IsAbs(fn.Filename) && fn.StartLine > 0 {
+		if device[fn] || strings.HasSuffix(fn.Filename, ".go") || filepath.IsAbs(fn.Filename) && fn.StartLine > 0 {
 			continue
 		}
 		// Search the capture's own files first: those are the sources the
@@ -558,8 +576,8 @@ func resolveSourceLocations(p *profile.Profile, files map[string][]byte, dir str
 	}
 	for _, loc := range p.Location {
 		for i := range loc.Line {
-			if loc.Line[i].Function != nil && loc.Line[i].Line == 0 && loc.Line[i].Function.StartLine > 0 {
-				loc.Line[i].Line = loc.Line[i].Function.StartLine
+			if fn := loc.Line[i].Function; fn != nil && !device[fn] && loc.Line[i].Line == 0 && fn.StartLine > 0 {
+				loc.Line[i].Line = fn.StartLine
 			}
 		}
 	}

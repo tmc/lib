@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/cudaview"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
@@ -12,6 +13,9 @@ func buildPipelineViewData(cap *cudaprof.Capture, name, kernel string) (*cudavie
 	if len(cap.Modules) == 0 {
 		return buildSinglePipelineViewData(cap, name, kernel)
 	}
+	if err := checkModuleIDs(cap.Modules); err != nil {
+		return nil, err
+	}
 	// A sample the producer left unlabelled is given the one module that
 	// defines its symbol, if one does; see inferModules.
 	inferred := inferModules(cap)
@@ -19,7 +23,7 @@ func buildPipelineViewData(cap *cudaprof.Capture, name, kernel string) (*cudavie
 	for _, mod := range cap.Modules {
 		local := *cap
 		local.Code = mod.Code
-		local.Modules = nil
+		local.Modules = []cudaprof.Module{mod}
 		// A module name or a matching PC is insufficient to attribute observations.
 		// Keep only explicitly identified samples when multiple modules are present.
 		if len(cap.Modules) > 1 {
@@ -64,6 +68,9 @@ func recordedModuleOptions(cap *cudaprof.Capture) map[string][]string {
 
 // countInferred is the number of samples in p that inferModules labelled.
 func countInferred(p *profile.Profile) int {
+	if p == nil {
+		return 0
+	}
 	n := 0
 	for _, s := range p.Sample {
 		if v := s.Label["module_inferred"]; len(v) == 1 {
