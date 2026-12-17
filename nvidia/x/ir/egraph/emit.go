@@ -500,7 +500,7 @@ func (s Source) ReferenceGraph() (*cudair.Graph, error) {
 		switch e.Op {
 		case "add", "mul", "silu", "swish", "gelu", "rmsnorm", "gemv", "fused_rmsnorm_gemv",
 			"tile_rmsnorm_qkv", "fused_rmsnorm_qkv", "tile_rmsnorm_proj", "fused_rmsnorm_proj",
-			"tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split", "qkv_split", "concat":
+			"tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split", "tile_rmsnorm_qkv_concat", "qkv_split", "concat":
 		default:
 			return nil, fmt.Errorf("%w: operator %q e-class %d", ErrEmissionUnsupported, e.Op, e.Class)
 		}
@@ -546,7 +546,7 @@ func (s Source) ReferenceGraph() (*cudair.Graph, error) {
 				return nil, err
 			}
 			return gemv(normalized, nodes[3])
-		case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
+		case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split", "tile_rmsnorm_qkv_concat":
 			if len(nodes) != 6 {
 				return nil, fmt.Errorf("reference %s: six operands required", e.Op)
 			}
@@ -566,7 +566,17 @@ func (s Source) ReferenceGraph() (*cudair.Graph, error) {
 			if err != nil {
 				return nil, err
 			}
-			return g.AddConcatChecked([]*cudair.Node{q, k, v}, 0)
+			if e.Op == "tile_rmsnorm_qkv_concat" {
+				return g.AddConcatChecked([]*cudair.Node{q, k, v}, 0)
+			}
+			if !reflect.DeepEqual(q.Shape, k.Shape) || !reflect.DeepEqual(q.Shape, v.Shape) {
+				return nil, fmt.Errorf("reference %s: summed projections must have equal widths", e.Op)
+			}
+			kv, err := g.AddBinaryChecked("add", k, v)
+			if err != nil {
+				return nil, err
+			}
+			return g.AddBinaryChecked("add", q, kv)
 		case "qkv_split", "concat":
 			if len(nodes) < 2 {
 				return nil, fmt.Errorf("reference %s: at least two operands required", e.Op)
@@ -694,12 +704,16 @@ func (n *expressionEmitter) EmitForwardWithDependencies(name string, children []
 			} else {
 				fmt.Fprintf(&body, "    for (int row = 0; row < %d; ++row) {\n        float dot = 0.0f;\n        for (int i = 0; i < %d; ++i) {\n            float normalized = (arg0[i] * scale) * arg1[i];\n            dot += arg3[row * %d + i] * normalized;\n        }\n        output[row] = dot;\n    }\n", n.OutputWidth(), width, width)
 			}
-		case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
+		case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split", "tile_rmsnorm_qkv_concat":
 			width := n.dependencies[0].OutputWidth()
 			qRows := n.dependencies[3].shape[0]
 			kRows := n.dependencies[4].shape[0]
 			vRows := n.dependencies[5].shape[0]
 			fmt.Fprintf(&body, "    float sum = 0.0f;\n    for (int i = 0; i < %d; ++i) {\n        sum += arg0[i] * arg0[i];\n    }\n    float scale = 1.0f / sqrtf(sum / %s + arg2[0]);\n", width, floatLiteral(float32(width)))
+			if n.expression.Op != "tile_rmsnorm_qkv_concat" {
+				fmt.Fprintf(&body, "    for (int row = 0; row < %d; ++row) {\n        float q = 0.0f;\n        float k = 0.0f;\n        float v = 0.0f;\n        for (int i = 0; i < %d; ++i) {\n            float normalized = (arg0[i] * scale) * arg1[i];\n            int idx = row * %d + i;\n            q += arg3[idx] * normalized;\n            k += arg4[idx] * normalized;\n            v += arg5[idx] * normalized;\n        }\n        output[row] = q + (k + v);\n    }\n", qRows, width, width)
+				break
+			}
 			fmt.Fprintf(&body, "    for (int row = 0; row < %d; ++row) {\n        float dot = 0.0f;\n        for (int i = 0; i < %d; ++i) {\n            float normalized = (arg0[i] * scale) * arg1[i];\n            dot += arg3[row * %d + i] * normalized;\n        }\n        output[row] = dot;\n    }\n", qRows, width, width)
 			fmt.Fprintf(&body, "    for (int row = 0; row < %d; ++row) {\n        float dot = 0.0f;\n        for (int i = 0; i < %d; ++i) {\n            float normalized = (arg0[i] * scale) * arg1[i];\n            dot += arg4[row * %d + i] * normalized;\n        }\n        output[%d + row] = dot;\n    }\n", kRows, width, width, qRows)
 			fmt.Fprintf(&body, "    for (int row = 0; row < %d; ++row) {\n        float dot = 0.0f;\n        for (int i = 0; i < %d; ++i) {\n            float normalized = (arg0[i] * scale) * arg1[i];\n            dot += arg5[row * %d + i] * normalized;\n        }\n        output[%d + row] = dot;\n    }\n", vRows, width, width, qRows+kRows)
@@ -824,6 +838,8 @@ func EmitCUDA(expr *Expr, opts EmitOptions) (Source, error) {
 			case "fused_rmsnorm_gemv", "tile_rmsnorm_qkv", "fused_rmsnorm_qkv", "tile_rmsnorm_proj", "fused_rmsnorm_proj":
 				n.shape = []int{n.dependencies[3].shape[0]}
 			case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
+				n.shape = []int{n.dependencies[3].shape[0]}
+			case "tile_rmsnorm_qkv_concat":
 				n.shape = []int{n.dependencies[3].shape[0] + n.dependencies[4].shape[0] + n.dependencies[5].shape[0]}
 			case "qkv_split", "concat":
 				total := 0
