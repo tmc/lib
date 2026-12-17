@@ -360,7 +360,7 @@ func TestTopologyChecks(t *testing.T) {
 		repo, cfg := makeCleanFixture(t)
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "nn", "parity", "doc.go"), "// Package parity compares tensor and router dumps.\n"+xBanner+"package parity\n")
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "cudaprof", "parity", "doc.go"), "// Package parity renders parity-mode profile verdicts.\n"+xBanner+"package parity\n")
-		if err := checkTopology(repo, cfg); err != nil {
+		if err := checkTopology(filepath.Join(repo, "nvidia"), cfg); err != nil {
 			t.Fatalf("expected [nn/parity, obs/cudaprof/parity] pair to be allowed, got: %v", err)
 		}
 	})
