@@ -955,6 +955,26 @@ func lowerE4M3CrossPairSpecs() []lowerCrossPairSpec {
 				{"neg_qnan_payload", 0xfff8000000000001},
 				{"pos_snan", 0x7ff0000000000001},
 				{"neg_snan", 0xfff0000000000001},
+				{"half_next", math.Float64bits(math.Nextafter(0x1p-10, 1))},
+				{"neg_half_next", math.Float64bits(-math.Nextafter(0x1p-10, 1))},
+				{"even_tie_next", math.Float64bits(math.Nextafter(1.0625, 2))},
+				{"odd_tie_prev", math.Float64bits(math.Nextafter(1.1875, 1))},
+			},
+		},
+		{
+			name:     "f64_to_f8E4M3FN_sticky",
+			src:      tileir.Float64,
+			dst:      tileir.Float8E4M3,
+			rounding: "nearest_even",
+			lanes: []lowerTypedLane{
+				{"neg_above_half_sub", math.Float64bits(-(0x1p-10 + 0x1p-40))},
+				{"neg_half_tie", math.Float64bits(-0x1p-10)},
+				{"neg_even_tie_next", math.Float64bits(-math.Nextafter(1.0625, 2))},
+				{"neg_odd_tie_prev", math.Float64bits(-math.Nextafter(1.1875, 1))},
+				{"even_tie", math.Float64bits(1.0625)},
+				{"odd_tie", math.Float64bits(1.1875)},
+				{"neg_even_tie", math.Float64bits(-1.0625)},
+				{"neg_odd_tie", math.Float64bits(-1.1875)},
 			},
 		},
 		{
@@ -1257,6 +1277,26 @@ func lowerE5M2E8M0CrossPairSpecs() []lowerCrossPairSpec {
 				{"neg_qnan_payload", 0xfff8000000000001},
 				{"pos_snan", 0x7ff0000000000001},
 				{"neg_snan", 0xfff0000000000001},
+				{"half_next", math.Float64bits(math.Nextafter(0x1p-17, 1))},
+				{"neg_half_next", math.Float64bits(-math.Nextafter(0x1p-17, 1))},
+				{"even_tie_next", math.Float64bits(math.Nextafter(1.125, 2))},
+				{"odd_tie_prev", math.Float64bits(math.Nextafter(1.375, 1))},
+			},
+		},
+		{
+			name:     "f64_to_f8E5M2_sticky",
+			src:      tileir.Float64,
+			dst:      tileir.Float8E5M2,
+			rounding: "nearest_even",
+			lanes: []lowerTypedLane{
+				{"neg_above_half_sub", math.Float64bits(-(0x1p-17 + 0x1p-40))},
+				{"neg_half_tie", math.Float64bits(-0x1p-17)},
+				{"neg_even_tie_next", math.Float64bits(-math.Nextafter(1.125, 2))},
+				{"neg_odd_tie_prev", math.Float64bits(-math.Nextafter(1.375, 1))},
+				{"even_tie", math.Float64bits(1.125)},
+				{"odd_tie", math.Float64bits(1.375)},
+				{"neg_even_tie", math.Float64bits(-1.125)},
+				{"neg_odd_tie", math.Float64bits(-1.375)},
 			},
 		},
 		{name: "f8E8M0FNU_to_f8E5M2", src: tileir.Float8E8M0, dst: tileir.Float8E5M2, rounding: "nearest_even", lanes: e8m0Lanes},
@@ -1914,6 +1954,17 @@ func TestFP8InterpreterCrossAndE5M2Device(t *testing.T) {
 		const n = 32
 		for _, spec := range specs {
 			mod := buildLowerCrossPairModule(spec, int64(n))
+			// Exercise the production lowering against the single-op
+			// interpreter reference. The raw tileiras probes remain in
+			// x/isa/tileir.TestFP8CrossPairsAndE5M2Device.
+			if spec.src == tileir.Float64 && (spec.dst == tileir.Float8E4M3 || spec.dst == tileir.Float8E5M2) {
+				lowered, err := lowerElementCast(spec.name, n, spec.src, spec.dst)
+				if err != nil {
+					t.Errorf("pair=%s lower: %v", spec.name, err)
+					continue
+				}
+				mod = lowered
+			}
 			fn, stage, aerr := tryAssemble(mod, spec.name)
 			if aerr != nil {
 				t.Errorf("pair=%s assemble (%s) failed: %v", spec.name, stage, aerr)

@@ -127,3 +127,16 @@ func ExampleBuilder_MmaFScaled() {
 	// Output:
 	// [65 129 97 193]
 }
+
+func ExampleBuilder_ConvertFloat() {
+	var b tilebuild.Builder
+	b.ConvertFloat("%x", tileir.Float64, tileir.Float8E4M3, []int64{32})
+	for _, op := range b.Ops() {
+		if op.OpCode == "cuda_tile.ftof" {
+			fmt.Println(op.TypeVal.(*tileir.TileType).ElementType)
+		}
+	}
+	// Output:
+	// f32
+	// f8E4M3FN
+}

@@ -19,6 +19,30 @@ func (b *Builder) FToF(x string, ty tileir.Type) string {
 	return res
 }
 
+// ConvertFloat converts x from element type src to dst with the same shape,
+// rounding to nearest even. Like [Builder.FToF], it requires different
+// floating-point types that support nearest-even conversion.
+func (b *Builder) ConvertFloat(x string, src, dst tileir.Type, shape []int64) string {
+	if src.Kind() == tileir.KindFloat64 && (dst.Kind() == tileir.KindFloat8E4M3 || dst.Kind() == tileir.KindFloat8E5M2) {
+		// On GB10 with tileiras 13.4, direct f64 -> E4M3 can lose the
+		// low bits before rounding (2^-10 + 2^-40 becomes zero).
+		// Keep 7 fraction bits, setting the last if any bits were
+		// discarded. Every E4M3 and E5M2 midpoint needs at most 4
+		// fraction bits, so exact ties remain ties and nearby values
+		// stay on the correct side. The result fits exactly in f32
+		// throughout both FP8 ranges. NaNs keep a nonzero fraction.
+		const sticky = 1 << (52 - 7)
+		i64 := tileir.NewTile(shape, tileir.Int64)
+		bits := b.Bitcast(x, i64)
+		high := b.BitI("andi", bits, b.ConstI64("mask", -sticky, shape), i64)
+		odd := b.BitI("ori", high, b.ConstI64("sticky", sticky, shape), i64)
+		exact := b.CmpI("equal", high, bits, false, shape)
+		f := b.Bitcast(b.Select(exact, high, odd, i64), tileir.NewTile(shape, tileir.Float64))
+		x = b.FToF(f, tileir.NewTile(shape, tileir.Float32))
+	}
+	return b.FToF(x, tileir.NewTile(shape, dst))
+}
+
 // FToI emits a saturating cuda_tile.ftoi converting the floating-point
 // tile x to the integer tile type ty, read as signed or unsigned. It
 // rounds toward zero; a value out of range becomes the nearest integer

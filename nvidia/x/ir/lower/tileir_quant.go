@@ -105,7 +105,7 @@ func lowerElementCast(name string, n int, srcElem, dstElem tileir.Type) (*tileir
 		pIn := b.OffsetPtrOf(srcElem, "%X", safe, wide)
 		val, tok := b.LoadMaskedOf(srcElem, pIn, valid, pad, tok, wide)
 		if srcElem.Kind() != dstElem.Kind() {
-			val = b.FToF(val, tileir.NewTile(wide, dstElem))
+			val = b.ConvertFloat(val, srcElem, dstElem, wide)
 		}
 		pOut := b.OffsetPtrOf(dstElem, "%Out", safe, wide)
 		return b.StoreMasked(pOut, val, valid, tok)
