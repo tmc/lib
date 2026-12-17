@@ -556,6 +556,7 @@ type instCFG struct {
 }
 
 func buildInstCFG(f *ptxast.Func) *instCFG {
+	scopeRegs(f)
 	g := ptxpass.NewCFG(f)
 	ic := &instCFG{f: f}
 	ic.cta, _ = blockThreads(f)

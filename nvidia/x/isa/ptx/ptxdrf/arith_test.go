@@ -106,6 +106,9 @@ func TestCheckArithmetic(t *testing.T) {
 		{"cvt_signed_source", "mov.b32 %r2, 0xffffffff;\n\tcvt.s64.s32 %rd3, %r2;\n\tsetp.eq.s64 %p5, %rd3, -1;"},
 		{"min_signed_bits", "mov.b32 %r2, 0xffffffff;\n\tmin.s32 %r3, %r2, %r1;\n\tsetp.eq.s32 %p5, %r3, -1;"},
 		{"div_signed_bits", "mov.b32 %r2, 0xffffffe0;\n\tdiv.s32 %r3, %r2, %r1;\n\tsetp.eq.s32 %p5, %r3, -1;"},
+		{"scope_shadow", "mov.u32 %r3, 1;\n\t{\n\t.reg .b32 %r3;\n\tmov.u32 %r3, 0;\n\t}\n\tsetp.eq.u32 %p5, %r3, 1;"},
+		{"scope_shadow_range", "mov.u32 %r3, 1;\n\t{\n\t.reg .b32 %r<5>;\n\tmov.u32 %r3, 0;\n\t}\n\tsetp.eq.u32 %p5, %r3, 1;"},
+		{"scope_inner", "{\n\t.reg .b32 %r3;\n\tmov.u32 %r3, 1;\n\tsetp.eq.u32 %p5, %r3, 1;\n\t}"},
 	}
 	// Each of these computes, in thread 32, a value the checker does
 	// not model exactly. It must be unknown, never a wrapped guess:
@@ -121,6 +124,7 @@ func TestCheckArithmetic(t *testing.T) {
 		{"mul24", "mul24.lo.u32 %r3, %r1, 1;\n\tsetp.eq.u32 %p5, %r3, 32;"},
 		{"bfe", "bfe.u32 %r3, %r1, 5, 1;\n\tsetp.eq.u32 %p5, %r3, 1;"},
 		{"setp_f16_zero", "{\n\t.reg .b16 %h<2>;\n\tmov.b16 %h0, 0x8000;\n\tmov.b16 %h1, %r1;\n\tsetp.eq.f16 %p5, %h0, %h1;\n\t}"},
+		{"scope_sibling", "{\n\t.reg .b32 %t;\n\tmov.u32 %t, 0;\n\t}\n\t{\n\t.reg .b32 %t;\n\tsetp.eq.u32 %p5, %t, 32;\n\t}"},
 	}
 	// prelude runs in every thread before the branch.
 	const prelude = "\tshfl.sync.idx.b32 %r4, %r1, 2, 31, -1;\n\telect.sync %r5|%p2, -1;\n"

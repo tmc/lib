@@ -68,6 +68,7 @@ func newProg(m *ptxast.Module, f *ptxast.Func, opt Options) (*prog, error) {
 		}
 		return true
 	})
+	scopeRegs(f)
 	g := ptxpass.NewCFG(f)
 	at := make(map[*ptxast.Instr]int)
 	for _, b := range g.Blocks {
