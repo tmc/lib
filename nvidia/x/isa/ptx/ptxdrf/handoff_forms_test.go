@@ -230,6 +230,40 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "cons_generic_atom_poll", prod: prodP2, cons: edit(t, consC2, "ld.relaxed.gpu.global.u32 %r2, [%rd2];", "atom.add.u32 %r2, [%rd2], 0;"), opt: named, want: ptxdrf.Proved},
 		{name: "cons_generic_load_first", prod: prodP1, cons: edit(t, consC1, load, "", "mov.u32 %r1, %tid.x;", "ld.f32 %f1, [%rd1];\n\tmov.u32 %r1, %tid.x;"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		// A predicate computed from lane predicates by not, and, or,
+		// xor or mov, or through selp and setp, selects lanes. One
+		// that also depends on data (here %clock) does not: when it
+		// selects no lane, no thread polls.
+		{name: "lane_not", prod: prodP1, cons: lanes(t, "setp.eq.u32 %p3, %r1, 0;\n\tnot.pred %p1, %p3;"), want: ptxdrf.Proved},
+		{name: "lane_and_pred", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p3, %r1, 0;\n\tsetp.ne.u32 %p4, %r1, 1;\n\tand.pred %p1, %p3, %p4;"), want: ptxdrf.Proved},
+		{name: "lane_or_mov", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p3, %r1, 0;\n\tor.pred %p4, %p3, 0;\n\tmov.pred %p1, %p4;"), want: ptxdrf.Proved},
+		{name: "lane_xor", prod: prodP1, cons: lanes(t, "setp.eq.u32 %p3, %r1, 0;\n\txor.pred %p1, %p3, 1;"), want: ptxdrf.Proved},
+		{name: "lane_selp", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p3, %r1, 0;\n\tselp.u32 %r3, 1, 0, %p3;\n\tsetp.ne.u32 %p1, %r3, 0;"), want: ptxdrf.Proved},
+		{name: "lane_elect_not", prod: prodP1, cons: lanes(t, "elect.sync %r3|%p3, -1;\n\tnot.pred %p1, %p3;"), want: ptxdrf.Proved},
+		{name: "data_pred", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "data_or_lane_pred", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p3, %r3, 0;\n\tsetp.ne.u32 %p4, %r1, 0;\n\tor.pred %p1, %p3, %p4;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "data_plus_tid", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tadd.u32 %r3, %r3, %r1;\n\tsetp.ne.u32 %p1, %r3, 0;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "data_and_tid", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tand.b32 %r3, %r3, %r1;\n\tsetp.ne.u32 %p1, %r3, 0;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "data_selp", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p3, %r1, 0;\n\tmov.u32 %r2, %clock;\n\tselp.u32 %r3, %r2, 0, %p3;\n\tsetp.ne.u32 %p1, %r3, 0;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "data_pred_one_path", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;\n\t@%p1 bra L_pick;\n\tsetp.ne.u32 %p1, %r1, 0;\nL_pick:"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "data_pred_other_path", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;\n\t@%p4 bra L_pick;\n\tsetp.ne.u32 %p1, %r3, 0;\nL_pick:"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "const_pred", prod: prodP1, cons: lanes(t, "mov.u32 %r3, 1;\n\tsetp.ne.u32 %p1, %r3, 0;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "const_imm_pred", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p1, 1, 0;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "data_guarded_setp", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;\n\t@%p4 setp.eq.u32 %p1, %r1, 5;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "cons_data_guarded_bar", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "L_after:\n\t"+bar, "L_after:\n\t@%p4 "+bar),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}},
+		{name: "data_pred_setp_tid", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r1, %r3;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
 		// A non-bulk cp.async reads the tile too (PTX 9.7.9.25).
 		{name: "cons_cp_async", prod: prodP1, cons: smem(edit(t, consC1, load, "cp.async.ca.shared.global [smem], [%rd1], 16;")), want: ptxdrf.Proved},
 		{name: "cons_cp_async_first", prod: prodP1, cons: smem(edit(t, consC1, "mov.u32 %r1, %tid.x;", "cp.async.ca.shared.global [smem], [%rd1], 16;\n\tmov.u32 %r1, %tid.x;")),
@@ -419,4 +453,11 @@ func TestCheckTileHandoffEntries(t *testing.T) {
 // reqntid gives the entry in src a .reqntid of n threads.
 func reqntid(src string, n int) string {
 	return strings.Replace(src, ")\n{", fmt.Sprintf(")\n.reqntid %d, 1, 1\n{", n), 1)
+}
+
+// lanes returns consC1 with its lane predicate computed by pred, which
+// sets %p1.
+func lanes(t *testing.T, pred string) string {
+	t.Helper()
+	return edit(t, consC1, "%p<3>", "%p<5>", "setp.ne.u32 %p1, %r1, 0;", pred)
 }

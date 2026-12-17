@@ -2,6 +2,7 @@ package ptxdrf
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -408,17 +409,17 @@ func isGlobalAsyncProxyFence(in *ptxast.Instr) bool {
 }
 
 // isFullCTABarrier reports whether in is a CTA-wide barrier: bar.sync,
-// barrier.sync or bar.red (PTX 9.7.15.1) not guarded by a lane-selective
-// predicate, with no thread count or one that covers the cta threads
-// of the CTA (0 if unknown).
-func isFullCTABarrier(in *ptxast.Instr, lanePreds map[string]bool, cta int) bool {
+// barrier.sync or bar.red (PTX 9.7.15.1) with no guard, and with no
+// thread count or one that covers the cta threads of the CTA (0 if
+// unknown).
+func isFullCTABarrier(in *ptxast.Instr, cta int) bool {
 	if in.Mnemonic != "bar" && in.Mnemonic != "barrier" {
 		return false
 	}
 	if !in.HasMod("sync") && !in.HasMod("red") || in.HasMod("warp") || in.HasMod("cluster") || in.HasMod("arrive") {
 		return false
 	}
-	if in.Guard != nil && lanePreds[in.Guard.Pred] {
+	if in.Guard != nil {
 		return false
 	}
 	// bar.sync a{, b}; bar.red.op d, a{, b}, {!}c.
@@ -537,17 +538,14 @@ type instCFG struct {
 	dagSuccs   [][]int // succs with dominator back-edges removed
 	dom        [][]bool
 	origins    []map[string]regOrigin // register origins at entry to each instruction
-	lanePreds  map[string]bool        // predicate registers derived from %tid/%laneid/elect
+	laneGuard  []bool                 // instruction's guard predicate depends only on lane identity
 	singleLane []bool                 // true if instruction runs only on a subset of lanes
 	cta        int                    // threads per CTA from .reqntid or .maxntid, or 0
 }
 
 func buildInstCFG(f *ptxast.Func) *instCFG {
 	g := ptxpass.NewCFG(f)
-	ic := &instCFG{
-		f:         f,
-		lanePreds: make(map[string]bool),
-	}
+	ic := &instCFG{f: f}
 	ic.cta, _ = blockThreads(f)
 	first := make([]int, len(g.Blocks))
 	for bi, b := range g.Blocks {
@@ -597,6 +595,7 @@ func buildInstCFG(f *ptxast.Func) *instCFG {
 	}
 
 	ic.computeOrigins()
+	ic.computeLaneGuards()
 	ic.computeSingleLane()
 	return ic
 }
@@ -793,17 +792,9 @@ func (ic *instCFG) transferOrigin(in *ptxast.Instr, state map[string]regOrigin) 
 				}
 			}
 		}
-	case "setp":
-		if len(in.Args) >= 3 {
-			o1, _ := regOriginOf(in.Args[1], state)
-			o2, _ := regOriginOf(in.Args[2], state)
-			if o1.isTid || o2.isTid {
-				markPredRegs(in.Args[0], ic.lanePreds)
-			}
-		}
-	case "elect":
-		if len(in.Args) >= 1 {
-			markPredRegs(in.Args[0], ic.lanePreds)
+	case "setp", "elect":
+		for _, r := range destRegs(in.Args[0]) {
+			delete(state, r)
 		}
 	case "st", "red", "bra", "bar", "barrier", "fence", "membar", "cp", "ret", "exit", "trap":
 		// Does not write a general-purpose register in Args[0].
@@ -838,14 +829,137 @@ func immInt(op ptxast.Operand) (int64, bool) {
 	return im.Int()
 }
 
-func markPredRegs(op ptxast.Operand, preds map[string]bool) {
+// laneOps are the instructions whose result is a function of their
+// operands alone, so a lane-only operand set gives a lane-only result.
+var laneOps = map[string]bool{
+	"mov": true, "cvt": true, "add": true, "sub": true, "mul": true,
+	"mad": true, "and": true, "or": true, "xor": true, "not": true,
+	"shl": true, "shr": true, "min": true, "max": true, "rem": true,
+	"div": true, "neg": true, "abs": true, "selp": true, "setp": true,
+}
+
+// computeLaneGuards sets laneGuard for each instruction whose guard
+// predicate is, on every path to it, a function of lane identity
+// alone: computed from %tid, %laneid or elect.sync by laneOps, through
+// registers that hold such values and immediates. A predicate that
+// also depends on anything else, such as loaded data, is not: it may
+// select every lane or none.
+func (ic *instCFG) computeLaneGuards() {
+	n := len(ic.ins)
+	ic.laneGuard = make([]bool, n)
+	// out[i] is the set of lane-only registers after i; nil is the
+	// universal set, the start of a must analysis.
+	out := make([]map[string]bool, n)
+	in := func(i int) map[string]bool {
+		var m map[string]bool
+		if i == 0 {
+			m = map[string]bool{}
+		}
+		for _, p := range ic.preds[i] {
+			if out[p] == nil {
+				continue
+			}
+			if m == nil {
+				m = maps.Clone(out[p])
+				continue
+			}
+			for r := range m {
+				if !out[p][r] {
+					delete(m, r)
+				}
+			}
+		}
+		return m
+	}
+	for changed := true; changed; {
+		changed = false
+		for i := range n {
+			m := in(i)
+			if m == nil {
+				continue
+			}
+			laneTransfer(ic.ins[i], m)
+			if out[i] == nil || !maps.Equal(out[i], m) {
+				out[i] = m
+				changed = true
+			}
+		}
+	}
+	for i, x := range ic.ins {
+		if x.Guard == nil {
+			continue
+		}
+		if m := in(i); m != nil && m[x.Guard.Pred] {
+			ic.laneGuard[i] = true
+		}
+	}
+}
+
+// laneTransfer updates the lane-only register set lane across in.
+func laneTransfer(in *ptxast.Instr, lane map[string]bool) {
+	if len(in.Args) == 0 {
+		return
+	}
+	switch in.Mnemonic {
+	case "st", "red", "bra", "bar", "barrier", "fence", "membar", "cp", "ret", "exit", "trap":
+		return
+	}
+	dst := destRegs(in.Args[0])
+	ok := false
+	switch {
+	case in.Guard != nil:
+		// A guarded write keeps the old value in the lanes it skips.
+	case in.Mnemonic == "elect":
+		ok = true
+	case laneOps[in.Mnemonic]:
+		ok = laneOperands(in.Args[1:], lane)
+	}
+	for _, r := range dst {
+		if ok {
+			lane[r] = true
+		} else {
+			delete(lane, r)
+		}
+	}
+}
+
+// laneOperands reports whether every operand is an immediate or a
+// lane-only register, and at least one is a register.
+func laneOperands(args []ptxast.Operand, lane map[string]bool) bool {
+	reg := false
+	for _, a := range args {
+		if x, ok := a.(*ptxast.Not); ok {
+			a = x.X
+		}
+		switch x := a.(type) {
+		case *ptxast.Imm:
+		case *ptxast.Reg:
+			if !isTidReg(x.Name) && !lane[x.Name] {
+				return false
+			}
+			reg = true
+		default:
+			return false
+		}
+	}
+	return reg
+}
+
+// destRegs returns the registers op names as a destination.
+func destRegs(op ptxast.Operand) []string {
 	switch x := op.(type) {
 	case *ptxast.Reg:
-		preds[x.Name] = true
+		return []string{x.Name}
 	case *ptxast.Pair:
-		markPredRegs(x.A, preds)
-		markPredRegs(x.B, preds)
+		return append(destRegs(x.A), destRegs(x.B)...)
+	case *ptxast.Vec:
+		var out []string
+		for _, e := range x.Elems {
+			out = append(out, destRegs(e)...)
+		}
+		return out
 	}
+	return nil
 }
 
 // computeSingleLane marks instructions that execute only on a lane subset:
@@ -863,10 +977,10 @@ func (ic *instCFG) computeSingleLane() {
 	pdom := computePostDominators(n, ic.succs)
 
 	for i, in := range ic.ins {
-		if in.Guard != nil && ic.lanePreds[in.Guard.Pred] && in.Mnemonic != "bra" {
+		if ic.laneGuard[i] && in.Mnemonic != "bra" {
 			ic.singleLane[i] = true
 		}
-		if in.Mnemonic == "bra" && in.Guard != nil && ic.lanePreds[in.Guard.Pred] && len(ic.succs[i]) == 2 {
+		if in.Mnemonic == "bra" && ic.laneGuard[i] && len(ic.succs[i]) == 2 {
 			// Every node strictly between branch i and its post-dominators
 			// (reachable from i without passing through a post-dominator of i)
 			// executes under the lane-selective branch.
@@ -1156,7 +1270,7 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 				validRelFence[i] = true
 			}
 		}
-		if isFullCTABarrier(in, ic.lanePreds, ic.cta) {
+		if isFullCTABarrier(in, ic.cta) {
 			ctaBar[i] = true
 		}
 		if isGlobalAsyncProxyFence(in) {
@@ -1384,7 +1498,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 				validAcqFence[i] = true
 			}
 		}
-		if isFullCTABarrier(in, ic.lanePreds, ic.cta) {
+		if isFullCTABarrier(in, ic.cta) {
 			ctaBar[i] = true
 		}
 	}
