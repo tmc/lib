@@ -20,6 +20,10 @@ func buildPipelineViewData(cap *cudaprof.Capture, name, kernel string) (*cudavie
 	// defines its symbol, if one does; see inferModules.
 	inferred := inferModules(cap)
 	var root *cudaview.PipelineViewData
+	drivers := map[uint32]int{}
+	for _, m := range cap.Modules {
+		drivers[m.DriverID]++
+	}
 	for _, mod := range cap.Modules {
 		local := *cap
 		local.Code = mod.Code
@@ -49,10 +53,17 @@ func buildPipelineViewData(cap *cudaprof.Capture, name, kernel string) (*cudavie
 		if n := countInferred(local.Profile); n > 0 {
 			data.Diagnostics = append(data.Diagnostics, fmt.Sprintf("%d profile records are attributed to this module by kernel symbol, not by the producer (%d unattributed capture-wide: %d with a symbol in no module, %d in several)", n, inferred.Absent+inferred.Ambiguous, inferred.Absent, inferred.Ambiguous))
 		}
+		if drivers[mod.DriverID] == 1 {
+			addDebugListings(data, &local, mod)
+		}
 		if root == nil {
 			root = data
 		}
-		root.Modules = append(root.Modules, cudaview.PipelineModule{ID: mod.ID, Name: mod.Name, Data: data})
+		label := mod.Name
+		if label == "" && len(data.Kernels) == 1 {
+			label = data.Kernels[0]
+		}
+		root.Modules = append(root.Modules, cudaview.PipelineModule{ID: mod.ID, Name: label, Data: data})
 	}
 	root.Recompile = recompileSources(cap, root.Architecture, recordedModuleOptions(cap))
 	return root, nil

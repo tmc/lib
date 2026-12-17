@@ -1700,6 +1700,24 @@ to return to that module, kernel and line in the same report.
 The diff header summarizes both captures.
 The panes show the selected kernel.
 
+Open **Sample evidence** to filter captured frames, correlation labels,
+module IDs and metrics. **Same PC** filters by module, kernel and byte
+offset. A kernel can run many times. Its PC counts do not identify a
+particular launch or measure its duration. Raw CUPTI reasons overlap the
+profile buckets. For example, sleeping can contribute to stall_other.
+
+In the source viewer, choose a sampled instruction and follow the Tile IR,
+PTX or SASS line links. For single-function modules, the viewer can recover
+these listings from a matching cubin and retained instruction table.
+It checks the SASS ordinal against the recorded offset. When a line maps to
+several instructions the link selects the first and reports the count.
+
+Each evidence panel covers its input capture, even when the report
+summarizes a smaller window. The list retains up to 16,384 records and
+16 MiB of record text per input. Totals include omitted rows. Review
+exports before sharing them. They can contain file paths, labels, stack
+frames and source text.
+
 Below the overview timeline, choose Diagnostics, Tokens, Hierarchy or
 Raw records. Search the hierarchy by name or provenance. A source link
 opens its retained row. Select a timed row to zoom the timeline. The
