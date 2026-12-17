@@ -15,7 +15,8 @@ import (
 //
 // MinBytes is the phase's unavoidable minimum HBM traffic (independent of
 // algorithm); AlgBytes is the current algorithm's declared HBM traffic (when
-// zero, AlgBytes defaults to MinBytes). Keeping both side-by-side exposes
+// zero, AlgBytes defaults to MinBytes). It cannot be less than MinBytes.
+// Keeping both side-by-side exposes
 // traffic-inflating algorithms (such as 2-pass materialized cross-entropy).
 type PhaseSpec struct {
 	Name       string    `json:"name"`
@@ -95,8 +96,16 @@ func EvaluatePhase(m *Model, spec PhaseSpec) (PhaseSOL, error) {
 	if spec.Name == "" {
 		return PhaseSOL{}, errors.New("cudaroofline: phase name is required")
 	}
-	if spec.FLOPs < 0 || spec.MinBytes < 0 || spec.AlgBytes < 0 || spec.MeasuredMs <= 0 || spec.RefMs < 0 {
-		return PhaseSOL{}, fmt.Errorf("cudaroofline: phase %q has invalid negative/non-positive work or timing", spec.Name)
+	for _, v := range []float64{spec.FLOPs, spec.MinBytes, spec.AlgBytes, spec.RefMs} {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return PhaseSOL{}, fmt.Errorf("cudaroofline: phase %q work and reference time must be finite and non-negative", spec.Name)
+		}
+	}
+	if !finitePositive(spec.MeasuredMs) {
+		return PhaseSOL{}, fmt.Errorf("cudaroofline: phase %q measured time must be finite and positive", spec.Name)
+	}
+	if spec.AlgBytes != 0 && spec.AlgBytes < spec.MinBytes {
+		return PhaseSOL{}, fmt.Errorf("cudaroofline: phase %q AlgBytes %v below MinBytes %v", spec.Name, spec.AlgBytes, spec.MinBytes)
 	}
 	if spec.FLOPs == 0 && spec.MinBytes == 0 {
 		return PhaseSOL{}, fmt.Errorf("cudaroofline: phase %q must declare positive FLOPs or MinBytes", spec.Name)
@@ -110,7 +119,7 @@ func EvaluatePhase(m *Model, spec PhaseSpec) (PhaseSOL, error) {
 		return PhaseSOL{}, fmt.Errorf("cudaroofline: phase %q: %w", spec.Name, err)
 	}
 	bwGBps := m.Ceiling.PeakMemoryGBps
-	if bwGBps <= 0 || math.IsNaN(bwGBps) || math.IsInf(bwGBps, 0) {
+	if !finitePositive(bwGBps) {
 		return PhaseSOL{}, errors.New("cudaroofline: PeakMemoryGBps must be finite and positive")
 	}
 

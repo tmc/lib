@@ -256,3 +256,34 @@ func TestPhaseSOLRedMutations(t *testing.T) {
 			overMut.AchievedTFLOPS, overMut.PeakTFLOPS)
 	}
 }
+
+func TestEvaluatePhaseInvalidWork(t *testing.T) {
+	m := testGB10Model(t)
+	for _, tt := range []struct {
+		name   string
+		change func(*PhaseSpec)
+	}{
+		{"flops", func(s *PhaseSpec) { s.FLOPs = math.Inf(1) }},
+		{"minimum", func(s *PhaseSpec) { s.MinBytes = math.NaN() }},
+		{"traffic", func(s *PhaseSpec) { s.AlgBytes = math.Inf(1) }},
+		{"elapsed", func(s *PhaseSpec) { s.MeasuredMs = math.NaN() }},
+		{"reference", func(s *PhaseSpec) { s.RefMs = math.Inf(1) }},
+		{"below minimum", func(s *PhaseSpec) { s.AlgBytes = s.MinBytes - 1 }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := PhaseSpec{Name: "copy", MinBytes: 1024, MeasuredMs: 1}
+			tt.change(&spec)
+			if _, err := EvaluatePhase(m, spec); err == nil {
+				t.Errorf("EvaluatePhase accepted %+v", spec)
+			}
+		})
+	}
+	spec := PhaseSpec{Name: "copy", MinBytes: 1024, MeasuredMs: 1}
+	for _, n := range []float64{0, spec.MinBytes} {
+		spec.AlgBytes = n
+		got, err := EvaluatePhase(m, spec)
+		if err != nil || got.AlgBytes != spec.MinBytes {
+			t.Errorf("AlgBytes %v: got %v, %v; want %v, nil", spec.AlgBytes, got.AlgBytes, err, spec.MinBytes)
+		}
+	}
+}
