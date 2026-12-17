@@ -604,6 +604,45 @@ for it (cuCtxGetId, cuStreamGetId). `--by` is not supported with
 
 ## Compare
 
+Use `cudaprof compare -summary runs.json` to compare groups of repeated
+captures. Add `-html summary.html` to write a self-contained report, or
+`-json` to print the data as JSON. The flags work together. For example,
+`runs.json` can describe two runs of each implementation.
+
+```json
+{
+  "title": "Decode",
+  "columns": ["Candidate", "Baseline"],
+  "sections": [{
+    "name": "64 tokens",
+    "ops": "decode.ops",
+    "captures": [["new1.pprof", "new2.pprof"], ["old1.pprof", "old2.pprof"]],
+    "links": ["timeline.html"]
+  }]
+}
+```
+
+Give each column the same number of complete captures. Each file or
+capture directory can appear once per section, even through a different
+path. The last two columns are the target and base. Put earlier builds on
+the left. The table shows mean exclusive kernel time in milliseconds,
+sorted by target minus base. A missing operation in a complete capture
+contributes zero to the mean. Launch counts are also means. The top
+kernels and time shares refer to the target.
+
+Capture and ops paths are relative to the manifest. The optional ops
+file accepts regular and `@launch` rules. Without it, the report groups
+kernels by name. Optional links name HTML files beside the output. A
+top-level `note` or `commit` identifies the run.
+
+The report rejects incomplete windows, sampled passes, edge straddlers
+and conflicting device identities. Check the warnings for missing
+measurements, unverified isolation and unused rules. An unknown memset
+time means that idle time may include memsets. Check workload equivalence
+and output parity separately.
+
+For detailed timelines and attribution, compare a single pair.
+
 ```sh
 cudaprof compare -warmup-until=rms_norm -ops ops.txt -stages stages.txt base.pprof new.pprof
 ```

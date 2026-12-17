@@ -1,0 +1,206 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCompareSummary(t *testing.T) {
+	dir := t.TempDir()
+	for i, name := range []string{"one", "two", "three", "four"} {
+		start := uint64(1000)
+		cap := compareCapture([]rec{{subtype: "kernel", name: "k", start: start, end: start + uint64(i+1)*1000000}}, phaseStatus(900, 6000000))
+		writeTestCaptureFile(t, filepath.Join(dir, name+".pprof"), cap)
+	}
+	bad := phaseStatus(900, 6000000)
+	bad["dropped_records"] = 1
+	writeTestCaptureFile(t, filepath.Join(dir, "dropped.pprof"), compareCapture([]rec{{subtype: "kernel", name: "k", start: 1000, end: 2000}}, bad))
+	if err := os.WriteFile(filepath.Join(dir, "groups.ops"), []byte("@launch 32,1,1 128,1,1 k group A\n.* group B\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec := filepath.Join(dir, "manifest.json")
+	html := filepath.Join(dir, "summary.html")
+	manifest := `{"title":"<script>","columns":["target","base"],"sections":[{"name":"test","ops":"groups.ops","captures":[["one.pprof","two.pprof"],["three.pprof","four.pprof"]]}]}`
+	for _, tc := range []struct{ name, from, to string }{
+		{"ok", "", ""},
+		{"uneven", `,"two.pprof"`, ""},
+		{"duplicate", "two.pprof", "one.pprof"},
+		{"unknown", "captures", "capture"},
+		{"duplicate column", `"base"`, `"target"`},
+		{"duplicate across columns", "four.pprof", "one.pprof"},
+		{"invalid link", `"name":"test"`, `"name":"test","links":["..%2fbad.html"]`},
+		{"trailing data", `]}]}`, `]}]} {}`},
+		{"dropped", "one.pprof", "dropped.pprof"},
+		{"bad link", `"name":"test"`, `"name":"test","links":["../bad.html"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(spec, []byte(strings.Replace(manifest, tc.from, tc.to, 1)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			err := runCompareCommand([]string{"-summary", spec, "-html", html}, &out)
+			if tc.name != "ok" {
+				if err == nil {
+					t.Fatal("invalid manifest accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(html)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"group B", "1.50", "3.50", "-2.00"} {
+				if !strings.Contains(out.String(), want) || !strings.Contains(string(b), want) {
+					t.Fatalf("missing %s: %s", want, out.String())
+				}
+			}
+			if strings.Contains(string(b), "<script>") {
+				t.Error("unescaped title")
+			}
+		})
+	}
+}
+
+func TestCompareSummaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string) string { return filepath.Join(dir, name) }
+	for _, name := range []string{"a", "b", "c", "d"} {
+		cap := compareCapture([]rec{{subtype: "kernel", name: "k", start: 1000, end: 2000}}, phaseStatus(900, 3000))
+		writeTestCaptureFile(t, file(name), cap)
+	}
+	const manifest = `{"columns":["new","old"],"sections":[{"name":"decode","ops":"groups","captures":[["a","b"],["c","d"]]}]}`
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(file(name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("groups", "k op\n")
+	write("runs", manifest)
+	for _, tc := range []struct {
+		name string
+		link func(string, string) error
+	}{
+		{"symlink", os.Symlink},
+		{"hardlink", os.Link},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.link(file("a"), file(tc.name)); err != nil {
+				t.Skipf("cannot create %s: %v", tc.name, err)
+			}
+			for _, old := range []string{"b", "c"} {
+				write("alias", strings.Replace(manifest, `"`+old+`"`, `"`+tc.name+`"`, 1))
+				err := runCompareCommand([]string{"-summary", file("alias")}, io.Discard)
+				if err == nil || !strings.Contains(err.Error(), "repeated capture") {
+					t.Errorf("replace %s: got %v, want repeated capture", old, err)
+				}
+			}
+			err := runCompareCommand([]string{"-summary", file("runs"), "-html", file(tc.name)}, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "overwrite input") {
+				t.Fatalf("output alias: got %v, want collision", err)
+			}
+		})
+	}
+	if err := os.Mkdir(file("capture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("directory", strings.Replace(manifest, `"a"`, `"capture"`, 1))
+	if err := runCompareCommand([]string{"-summary", file("directory"), "-html", file("capture/manifest")}, io.Discard); err == nil || !strings.Contains(err.Error(), "inside capture") {
+		t.Fatalf("output inside capture: got %v", err)
+	}
+	for _, output := range []string{"a", "groups", "runs"} {
+		err := runCompareCommand([]string{"-summary", file("runs"), "-html", file(output)}, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "overwrite input") {
+			t.Errorf("output %s: got %v, want collision", output, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"base.pprof", "new.pprof"}, {"-allow-partial"}, {"-phase", "0"}, {"-max-records", "-1"},
+	} {
+		if err := runCompareCommand(append([]string{"-summary", file("runs")}, args...), io.Discard); err == nil {
+			t.Errorf("accepted conflicting arguments %v", args)
+		}
+	}
+}
+
+func TestCompareSummaryMeans(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manifest")
+	spec := `{"columns":["new","old"],"sections":[{"name":"decode","captures":[["a","b"],["c","d"]]}]}`
+	if err := os.WriteFile(path, []byte(spec), 0600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, op, device string) {
+		t.Helper()
+		cap := compareCapture([]rec{{subtype: "kernel", name: op, start: 1000, end: 2000}}, phaseStatus(900, 3000))
+		if device != "" {
+			cap.Files["capture-provenance.json"] = []byte(`{"device":"` + device + `"}`)
+		}
+		writeTestCaptureFile(t, filepath.Join(dir, name), cap)
+	}
+	write("a", "one", "")
+	write("b", "two", "A")
+	write("c", "two", "A")
+	write("d", "two", "A")
+	args := []string{"-summary", path, "-json"}
+	var buf strings.Builder
+	if err := runCompareCommand(args, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var r summaryReport
+	if err := json.Unmarshal([]byte(buf.String()), &r); err != nil {
+		t.Fatal(err)
+	}
+	table := r.Tables[0]
+	if len(table.Rows) != 2 || table.TotalDeltaMS != 0 || table.TotalKernelMS[0] != .001 {
+		t.Fatalf("unexpected totals %+v", table)
+	}
+	row := table.Rows[0]
+	if row.Name != "one" || row.MS[0] != .0005 || row.MS[1] != 0 || row.TargetLaunches != .5 || row.TargetSharePct != 50 || row.DeltaSharePct != 50 {
+		t.Fatalf("missing operation did not contribute zero: %+v", row)
+	}
+	if len(table.Unknowns) == 0 || table.Completeness[0].MemsetMS != nil || table.Completeness[0].ClocksRecorded {
+		t.Fatalf("unknown measurements reported as observed: %+v", table.Completeness[0])
+	}
+	buf.Reset()
+	if err := runCompareCommand(args[:2], &buf); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"0.50", "+0.0005", "-0.0005", "memsets unknown"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("text omits %q", want)
+		}
+	}
+	// A missing identity in the first repetition cannot mask a mismatch.
+	write("d", "two", "B")
+	if err := runCompareCommand(args, io.Discard); err == nil || !strings.Contains(err.Error(), "different devices") {
+		t.Fatalf("different devices: got %v", err)
+	}
+}
+
+func TestSummaryClocks(t *testing.T) {
+	mhz := uint32(1450)
+	sample := &gpuEdgeSample{Devices: []gpuReading{{SMClockMHz: &mhz}}}
+	for _, tc := range []struct {
+		name   string
+		clocks *compareClocks
+		want   bool
+	}{
+		{"both edges", &compareClocks{Start: sample, Stop: sample}, true},
+		{"one edge", &compareClocks{Start: sample}, false},
+		{"unavailable", &compareClocks{Start: sample, Stop: &gpuEdgeSample{Unavailable: "busy"}}, false},
+		{"empty", &compareClocks{Start: sample, Stop: &gpuEdgeSample{}}, false},
+		{"absent", nil, false},
+	} {
+		if got := summaryClocksRecorded(tc.clocks); got != tc.want {
+			t.Errorf("%s: clocks recorded = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

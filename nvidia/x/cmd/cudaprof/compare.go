@@ -112,6 +112,7 @@ const unmatchedOp = "(unmatched)"
 const stageUnstarted = "(before first boundary)"
 
 type compareOptions struct {
+	summary string
 	phase   int
 	opsPath string
 	// combines are the combine lines of the -ops file.
@@ -189,6 +190,9 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	if err != nil || paths == nil {
 		return err
 	}
+	if opts.summary != "" {
+		return runComparisonSummary(opts, stdout)
+	}
 	rules, combines, err := readOpsFile(opts.opsPath)
 	if err != nil {
 		return fmt.Errorf("compare: %w", err)
@@ -264,7 +268,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 // comparison in its message.
 const exitPartialCompare = 3
 
-const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-family-map families.tsv] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-allow-partial] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
+const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-family-map families.tsv] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-allow-partial] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]" + "\n       cudaprof compare -summary manifest.json [-html report.html] [-json]"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -277,11 +281,12 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	opts.limits = limits
 	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	fs.StringVar(&opts.summary, "summary", "", "compare repeated captures from a JSON `manifest`")
 	fs.IntVar(&opts.phase, "phase", -1, "index of the capture-range phase to compare, required when a capture has several")
 	fs.StringVar(&opts.opsPath, "ops", "", "file of `regex op` lines mapping kernel names to ops, or \"default\" for the built-in groups")
 	fs.StringVar(&opts.familyMapPath, "family-map", "", "optional TSV file (`pattern\\tfamily`) of extra kernel family rules (fallback: CUDAPROF_FAMILY_MAP)")
 	fs.BoolVar(&opts.autoOps, "auto-ops", false, "automatically align kernels by capture-time module scope, graph ID, or collective boundaries and synthesize fusion combine groups")
-	fs.StringVar(&opts.htmlPath, "html", "", "write a self-contained dual-timeline HTML comparison workbench to `FILE`")
+	fs.StringVar(&opts.htmlPath, "html", "", "write a self-contained HTML comparison to `FILE`")
 	fs.BoolVar(&opts.opsCheck, "ops-check", false, "report the kernels each -ops line won and matched, and fail when a line wins nothing")
 	fs.StringVar(&opts.stagesPath, "stages", "", "file of `regex stage` lines naming the boundaries of a repeating sequence of stages")
 	fs.BoolVar(&opts.stageEntries, "stage-entries", false, "also report each entry of each stage, in the order entered; refused when a stage's entry counts differ")
@@ -367,6 +372,15 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	if set["journal-bytes"] && opts.journalBytes <= 0 {
 		return opts, nil, fmt.Errorf("compare: invalid -journal-bytes %d", opts.journalBytes)
 	}
+	if set["summary"] {
+		for _, name := range []string{"html", "json", "max-records", "journal-bytes"} {
+			delete(set, name)
+		}
+		if opts.summary == "" || fs.NArg() != 0 || len(set) != 1 {
+			return opts, nil, errors.New("compare: use -summary manifest.json [-html report.html] [-json] without a capture pair or window options")
+		}
+		return opts, []string{opts.summary}, nil
+	}
 	if opts.by != "" && opts.by != "phase" && opts.by != "range" && opts.by != "module" {
 		return opts, nil, fmt.Errorf("compare: -by is phase, range or module, not %q", opts.by)
 	}
@@ -388,15 +402,25 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 // readOpRules reads a rules file, or returns nil rules for an empty path and
 // the built-in rules for "default". Only compare takes combine lines.
 func readOpRules(path string) (opRules, error) {
+	rules, err := readUncombinedOpRules(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := rules.requireNames(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return rules, nil
+}
+
+// readUncombinedOpRules accepts launch-shape rules, but leaves combine
+// expressions to the pairwise comparison that can attribute them.
+func readUncombinedOpRules(path string) (opRules, error) {
 	rules, combines, err := readOpsFile(path)
 	if err != nil {
 		return nil, err
 	}
 	if len(combines) > 0 {
 		return nil, fmt.Errorf("%s: line %d: combine lines are read by compare only", path, combines[0].Line)
-	}
-	if err := rules.requireNames(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return rules, nil
 }
@@ -1084,14 +1108,23 @@ func compareCaptures(base, target *cudaprof.Capture, rules opRules, stages stage
 	return c, nil
 }
 
+// checkCompareDevices rejects conflicting identities. Some captures
+// have only one of the two fields, or neither.
+func checkCompareDevices(b, t *CompareSide) error {
+	if b.Device != "" && t.Device != "" && b.Device != t.Device {
+		return fmt.Errorf("captures ran on different devices: base %q, target %q", b.Device, t.Device)
+	}
+	if b.ComputeCapability != "" && t.ComputeCapability != "" && b.ComputeCapability != t.ComputeCapability {
+		return fmt.Errorf("captures ran on different compute capabilities: base %s, target %s", b.ComputeCapability, t.ComputeCapability)
+	}
+	return nil
+}
+
 // compareSides joins two measured sides by op, by stage and by -by group.
 // Of opts it uses only stageEntries and by.
 func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts compareOptions) (*Comparison, error) {
-	if b.Device != "" && t.Device != "" && b.Device != t.Device {
-		return nil, fmt.Errorf("captures ran on different devices: base %q, target %q", b.Device, t.Device)
-	}
-	if b.ComputeCapability != "" && t.ComputeCapability != "" && b.ComputeCapability != t.ComputeCapability {
-		return nil, fmt.Errorf("captures ran on different compute capabilities: base %s, target %s", b.ComputeCapability, t.ComputeCapability)
+	if err := checkCompareDevices(b, t); err != nil {
+		return nil, err
 	}
 	c := &Comparison{Validity: Validity{}.Normalized(), Base: b, Target: t, OpStatus: "MEASURED", Cudaprof: currentBuild()}
 	c.Terms = []GapIntDelta{
@@ -1252,26 +1285,32 @@ func (c *Comparison) term(name string) GapIntDelta {
 	return GapIntDelta{Name: name}
 }
 
+// checkWindow checks the integer partition before computing any averages.
+func (s *CompareSide) checkWindow() error {
+	var ops int64
+	for _, o := range s.ops {
+		ops += o.exclusive
+	}
+	if ops != s.KernelNanos {
+		return fmt.Errorf("ops exclusive %d ns != kernel exclusive %d ns", ops, s.KernelNanos)
+	}
+	sum := ops + s.MemcpyNanos + s.MemsetNanos + s.IdleNanos + s.UnresolvedNanos
+	if sum != s.WindowNanos {
+		return fmt.Errorf("window %d ns != ops %d + memcpy %d + memset %d + idle %d + unresolved %d = %d ns",
+			s.WindowNanos, ops, s.MemcpyNanos, s.MemsetNanos, s.IdleNanos, s.UnresolvedNanos, sum)
+	}
+	return nil
+}
+
 // checkIdentity reports an error unless each window is exactly the sum of its
 // parts, on each side and in the deltas. The ops rows are summed as joined, so
 // a row lost or duplicated by the join fails here too.
 func checkIdentity(c *Comparison) error {
-	for _, s := range []struct {
-		name string
-		side *CompareSide
-	}{{"base", c.Base}, {"target", c.Target}} {
-		var ops int64
-		for _, o := range s.side.ops {
-			ops += o.exclusive
-		}
-		if ops != s.side.KernelNanos {
-			return fmt.Errorf("%s: ops exclusive %d ns != kernel exclusive %d ns", s.name, ops, s.side.KernelNanos)
-		}
-		sum := ops + s.side.MemcpyNanos + s.side.MemsetNanos + s.side.IdleNanos + s.side.UnresolvedNanos
-		if sum != s.side.WindowNanos {
-			return fmt.Errorf("%s: window %d ns != ops %d + memcpy %d + memset %d + idle %d + unresolved %d = %d ns",
-				s.name, s.side.WindowNanos, ops, s.side.MemcpyNanos, s.side.MemsetNanos, s.side.IdleNanos, s.side.UnresolvedNanos, sum)
-		}
+	if err := c.Base.checkWindow(); err != nil {
+		return fmt.Errorf("base: %w", err)
+	}
+	if err := c.Target.checkWindow(); err != nil {
+		return fmt.Errorf("target: %w", err)
 	}
 	var sum int64
 	for _, o := range c.Ops {
