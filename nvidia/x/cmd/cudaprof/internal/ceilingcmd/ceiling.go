@@ -488,7 +488,7 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 	launchUs := (msBatch * 1000.0) / float64(nLaunches)
 	log.Printf("Launch latency (200x empty): %.2f us/launch", launchUs)
 
-	smClk, maxClk, powerW := queryNvidiaSMI(gpu)
+	smClk, maxClk, powerW := queryNvidiaSMI(dev)
 
 	rec := obsmodel.DeviceCeilingRecord{
 		Version:       obsmodel.DeviceCeilingRecordVersion,
@@ -575,29 +575,48 @@ func medianElapsed(samples []float64) float64 {
 	return (samples[(n-1)/2] + samples[n/2]) / 2
 }
 
-func queryNvidiaSMI(gpu int) (smClk, maxClk uint32, powerW float64) {
-	out, err := exec.Command("nvidia-smi",
-		"-i", strconv.Itoa(gpu),
-		"--query-gpu=clocks.sm,clocks.max.sm,power.draw",
+// CUDA_VISIBLE_DEVICES can remap the CUDA ordinal. Select the same
+// physical device in nvidia-smi by UUID and verify the returned identity.
+func queryNvidiaSMI(dev driver.Device) (smClk, maxClk uint32, powerW float64) {
+	uuid, err := dev.Uuid()
+	if err != nil {
+		return 0, 0, 0
+	}
+	id := smiDeviceID(uuid)
+	if id == "" {
+		return 0, 0, 0
+	}
+	out, err := exec.Command("nvidia-smi", "-i", id,
+		"--query-gpu=uuid,clocks.sm,clocks.max.sm,power.draw",
 		"--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return 0, 0, 0
 	}
-	parts := strings.Split(strings.TrimSpace(string(out)), ",")
-	if len(parts) >= 1 {
-		if v, err := strconv.ParseUint(strings.TrimSpace(parts[0]), 10, 32); err == nil {
-			smClk = uint32(v)
-		}
+	return parseSMISample(id, string(out))
+}
+
+func smiDeviceID(uuid driver.Uuid) string {
+	u := uuid.Bytes
+	if u == [16]byte{} {
+		return ""
 	}
-	if len(parts) >= 2 {
-		if v, err := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 32); err == nil {
-			maxClk = uint32(v)
-		}
+	return fmt.Sprintf("GPU-%x-%x-%x-%x-%x", u[:4], u[4:6], u[6:8], u[8:10], u[10:])
+}
+
+func parseSMISample(id, row string) (smClk, maxClk uint32, powerW float64) {
+	row = strings.TrimSpace(row)
+	parts := strings.Split(row, ",")
+	if id == "" || len(parts) != 4 || strings.ContainsAny(row, "\r\n") || !strings.EqualFold(strings.TrimSpace(parts[0]), id) {
+		return 0, 0, 0
 	}
-	if len(parts) >= 3 {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(parts[2]), 64); err == nil {
-			powerW = v
-		}
+	if v, err := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 32); err == nil {
+		smClk = uint32(v)
+	}
+	if v, err := strconv.ParseUint(strings.TrimSpace(parts[2]), 10, 32); err == nil {
+		maxClk = uint32(v)
+	}
+	if v, err := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64); err == nil && v > 0 && !math.IsInf(v, 0) {
+		powerW = v
 	}
 	return smClk, maxClk, powerW
 }
