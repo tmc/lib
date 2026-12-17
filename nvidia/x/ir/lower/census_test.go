@@ -164,7 +164,7 @@ func TestGoldenCensus(t *testing.T) {
 			}
 			sum := sha256.Sum256(src)
 			if *updateCensus {
-				writeCensus(t, f, hex.EncodeToString(sum[:]))
+				writeCensus(t, f, hex.EncodeToString(sum[:]), compileCensusPTX(t, src))
 			}
 			data, err := os.ReadFile(censusPath(f))
 			if err != nil {
@@ -204,14 +204,10 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// writeCensus compiles golden (with its launchers' addresses taken, so
-// templated kernels are instantiated) to PTX and writes its census.
-func writeCensus(t *testing.T, golden, sum string) {
+// compileCensusPTX takes the launchers' addresses to instantiate templated kernels.
+func compileCensusPTX(t *testing.T, src []byte) []byte {
+	t.Helper()
 	nvcc := cmp.Or(os.Getenv("CUDACOMPILECHECK_NVCC"), "nvcc")
-	src, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var wrap strings.Builder
 	wrap.Write(src)
 	for i, m := range regexp.MustCompile(`(?m)^inline (?:void|cudaError_t) (\w+)`).FindAllStringSubmatch(string(src), -1) {
@@ -229,11 +225,80 @@ func writeCensus(t *testing.T, golden, sum string) {
 	if err != nil {
 		t.Fatalf("nvcc: %v\n%s", err, stderr.Bytes())
 	}
+	return ptx
+}
+
+func writeCensus(t *testing.T, golden, sum string, ptx []byte) {
 	data, err := json.MarshalIndent(goldenCensus{Source: sum, Kernels: censusPTX(ptx)}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(censusPath(golden), append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+var checkPTXOrder = flag.Bool("check-ptx-order", false, "compile golden kernels with and without memory clobbers and compare PTX")
+
+// TestPTXClobberOrder checks the four goldens that issue asynchronous copies.
+// The census alone misses an instruction moved across a copy or wait. Compile
+// both versions with the same nvcc (see TestGoldenCensus) so a compiler
+// upgrade need not reproduce another compiler's register allocation.
+func TestPTXClobberOrder(t *testing.T) {
+	for _, tt := range []struct {
+		name                string
+		copies, matrixLoads int
+	}{
+		{"moe8_attn_sliding.cu", 16, 4},
+		{"moe8_moe_w13.cu", 63, 16},
+		{"moe8_prefill_qkv.cu", 42, 24},
+		{"moe8_prefill_qkv_wgmma.cu", 42, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join("../../tile/mega/testdata/cudalower_golden", tt.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Reconstruct the pre-clobber helpers. Leave the WGMMA fences
+			// and other memory clobbers in place.
+			old := string(src)
+			for _, edit := range []struct {
+				suffix, clobber string
+				count           int
+			}{
+				{`"l"(gmem)`, ` : "memory"`, 2}, // cp.async
+				{`"r"(s)`, ` : "memory"`, 2},    // ldmatrix
+				{`"cp.async.wait_group %0;" :: "n"(n)`, ` : "memory"`, 1},
+				{`"cp.async.commit_group;"`, ` ::: "memory"`, 1},
+				{`"griddepcontrol.launch_dependents;"`, ` ::: "memory"`, 1},
+			} {
+				from := edit.suffix + edit.clobber + ");"
+				if n := strings.Count(old, from); n != edit.count {
+					t.Fatalf("found %d instances of %q, want %d", n, from, edit.count)
+				}
+				old = strings.ReplaceAll(old, from, edit.suffix+");")
+			}
+			if !*checkPTXOrder {
+				t.Skip("use -check-ptx-order to compare nvcc output")
+			}
+			before := compileCensusPTX(t, []byte(old))
+			after := compileCensusPTX(t, src)
+			// Verify that the comparison covers the expected instructions.
+			copies := bytes.Count(after, []byte("cp.async.cg.shared.global")) + bytes.Count(after, []byte("cp.async.ca.shared.global"))
+			loads := bytes.Count(after, []byte("ldmatrix.sync."))
+			if copies != tt.copies || loads != tt.matrixLoads {
+				t.Errorf("got %d copies and %d matrix loads, want %d and %d", copies, loads, tt.copies, tt.matrixLoads)
+			}
+			if !bytes.Equal(before, after) {
+				a, b := strings.Split(string(before), "\n"), strings.Split(string(after), "\n")
+				for i := 0; i < min(len(a), len(b)); i++ {
+					if a[i] != b[i] {
+						t.Fatalf("PTX changed at line %d with memory clobbers:\n- %s\n+ %s", i+1, a[i], b[i])
+					}
+				}
+				t.Fatalf("PTX length changed from %d to %d lines", len(a), len(b))
+			}
+			t.Logf("identical PTX: %d bytes, sha256 %x", len(after), sha256.Sum256(after))
+		})
 	}
 }
