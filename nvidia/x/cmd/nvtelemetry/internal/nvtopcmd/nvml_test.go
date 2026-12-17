@@ -147,3 +147,46 @@ func TestReadFields(t *testing.T) {
 		t.Fatalf("readFields = %+v, %v", v, err)
 	}
 }
+
+func TestReadFieldsIdentity(t *testing.T) {
+	const all = ^uint32(0)
+	for _, tt := range []struct {
+		name      string
+		id, scope uint32
+		want      opt[uint64]
+	}{
+		{"matching", nvml.FieldDevNvlinkThroughputDataRx, all, some[uint64](200)},
+		{"wrong field", nvml.FieldDevNvlinkThroughputDataTx, all, opt[uint64]{}},
+		{"wrong port", nvml.FieldDevNvlinkThroughputDataRx, 3, opt[uint64]{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := []nvml.FieldValue{
+				{FieldId: nvml.FieldDevNvlinkThroughputDataTx, ScopeId: all},
+				{FieldId: nvml.FieldDevNvlinkThroughputDataRx, ScopeId: all},
+			}
+			err := readFields(v, func(int32, *nvml.FieldValue) error {
+				for i := range v {
+					v[i].NvmlReturn = nvml.Success
+					v[i].Value.Data[0] = 200
+				}
+				v[1].FieldId, v[1].ScopeId = tt.id, tt.scope
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v[0].NvmlReturn != nvml.Success || v[0].Value.Uint64() != 200 {
+				t.Errorf("valid TX reply lost: %+v", v[0])
+			}
+			var c nvlinkCounters
+			now := time.Unix(100, 0)
+			c.update(fields(100, 100), 0, now)
+			if got, _ := c.update(v, 0, now.Add(time.Second)); got != tt.want {
+				t.Errorf("rate = %+v, want %+v", got, tt.want)
+			}
+			if got, _ := c.update(fields(300, 300), 0, now.Add(2*time.Second)); got != tt.want {
+				t.Errorf("next rate = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

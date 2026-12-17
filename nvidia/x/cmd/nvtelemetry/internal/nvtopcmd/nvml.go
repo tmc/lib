@@ -273,16 +273,27 @@ func (c *errorCount) update(v uint64) {
 	}
 }
 
-// readFields marks untouched output explicitly. Zero is success, and
-// some drivers skip NVLink fields marked unsupported on input.
+// readFields marks untouched and mismatched replies as unknown. Zero is
+// success, and some drivers skip fields marked unsupported on input.
 func readFields(v []nvml.FieldValue, call func(int32, *nvml.FieldValue) error) error {
 	if len(v) == 0 {
 		return nil
 	}
+	type field struct{ id, scope uint32 }
+	want := make([]field, len(v))
 	for i, f := range v {
+		want[i] = field{f.FieldId, f.ScopeId}
 		v[i] = nvml.FieldValue{FieldId: f.FieldId, ScopeId: f.ScopeId, NvmlReturn: nvml.ErrUnknown}
 	}
-	return call(int32(len(v)), &v[0])
+	if err := call(int32(len(v)), &v[0]); err != nil {
+		return err
+	}
+	for i, f := range want {
+		if v[i].FieldId != f.id || v[i].ScopeId != f.scope {
+			v[i] = nvml.FieldValue{FieldId: f.id, ScopeId: f.scope, NvmlReturn: nvml.ErrUnknown}
+		}
+	}
+	return nil
 }
 
 // read follows nvlink_refresh_cached_info. In one call it reads the
