@@ -260,6 +260,16 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeCTA, ptxdrf.ScopeCluster}},
 		{name: "scopes_two_fences", prod: edit(t, prodP2, fence, "fence.acq_rel.cta;\n\tfence.acq_rel.cluster;"), cons: edit(t, consC2, fence, "fence.acq_rel.cluster;\n\tfence.acq_rel.cta;"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}, scopes: []ptxdrf.MemScope{ptxdrf.ScopeCluster, ptxdrf.ScopeCluster}},
+		// Proxy, mbarrier_init and restricted fences are no release
+		// fence for a relaxed signal.
+		{name: "prod_proxy_fence", prod: edit(t, prodP2, fence, "fence.proxy.async.global;"), cons: consC2,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingRelease}},
+		{name: "prod_mbarrier_init_fence", prod: edit(t, prodP2, fence, "fence.mbarrier_init.release.cluster;"), cons: consC2,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingRelease}},
+		{name: "prod_restricted_fence", prod: edit(t, prodP2, fence, "fence.release.sync_restrict::shared::cta.cluster;"), cons: consC2,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingRelease}},
+		{name: "prod_no_fence", prod: edit(t, prodP2, fence, "mov.u32 %r3, 0;"), cons: consC2,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingRelease}},
 		// One broadcast finding however many loads miss the barrier.
 		{name: "cons_two_loads_no_bar", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:", load, load+"\n\tld.global.f32 %f1, [%rd1+4];"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}, nfind: 1},
