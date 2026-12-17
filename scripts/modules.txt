@@ -9,7 +9,6 @@ ebpfhost			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows
 egraphcore			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
 examples			dev		yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
 examples/costress		dev		no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
-examples/otr-chdb		dev		no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
 gguf				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
 hf/hfcache			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
 hf/hfsync			released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
