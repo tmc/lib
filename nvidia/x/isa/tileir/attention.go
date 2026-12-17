@@ -37,6 +37,10 @@ type AttentionOptions struct {
 	TileSize           int
 	Excluded           []bool
 	Absolute, Relative float64
+
+	// LineInfo embeds graph file and line coordinates in Tile IR and
+	// requests --lineinfo from AssembleSemanticMemory.
+	LineInfo bool `json:",omitempty"`
 }
 
 // AttentionLowering owns an input-bound typed online-attention kernel. Its zero
@@ -411,7 +415,12 @@ func attentionModule(roles []*graph.Node, opts AttentionOptions) (*LoweringResul
 	one64 := b.emit("constant", v64, nil, "{value = 1.0}")
 	l, u, m := zero64, zero64, ""
 	floatOp := func(code string, operands ...string) string { return b.emit(code, v64, operands, reductionNearest) }
-	exp := func(x string) string { return b.emit("exp", v64, []string{x}, "{rounding_mode = full}") }
+	shiftedExp := func(x, max string) string {
+		b.ref = &refs[3]
+		shift := floatOp("subf", x, max)
+		b.ref = &refs[4]
+		return b.emit("exp", v64, []string{shift}, "{rounding_mode = full}")
+	}
 	maximum := func(a, c string) string {
 		gt := b.emit("cmpf", maskType, []string{a, c}, reductionGreater)
 		return b.emit("select", v64, []string{gt, a, c}, "")
@@ -440,12 +449,11 @@ func attentionModule(roles []*graph.Node, opts AttentionOptions) (*LoweringResul
 		alpha := one64
 		if m != "" {
 			next = maximum(m, next)
-			alpha = exp(floatOp("subf", m, next))
+			alpha = shiftedExp(m, next)
 		}
 		pSum, pv := zero64, zero64
 		for i, s := range scores {
-			b.ref = &refs[4]
-			p := exp(floatOp("subf", s, next))
+			p := shiftedExp(s, next)
 			b.ref = &refs[5]
 			pSum = floatOp("addf", pSum, p)
 			b.ref = &refs[10]
@@ -457,7 +465,9 @@ func attentionModule(roles []*graph.Node, opts AttentionOptions) (*LoweringResul
 			wide := b.emit("ftof", v64, []string{v}, reductionNearest)
 			pv = floatOp("addf", pv, floatOp("mulf", p, wide))
 		}
+		b.ref = &refs[5]
 		l = floatOp("addf", floatOp("mulf", l, alpha), pSum)
+		b.ref = &refs[8]
 		u = floatOp("addf", floatOp("mulf", u, alpha), pv)
 		m = next
 	}
@@ -466,7 +476,10 @@ func attentionModule(roles []*graph.Node, opts AttentionOptions) (*LoweringResul
 	if m == "" {
 		out = b.emit("constant", v32, nil, reductionQuietNaN32)
 	} else {
-		out = b.emit("ftof", v32, []string{floatOp("divf", u, l)}, reductionNearest)
+		b.ref = &refs[6]
+		normalized := floatOp("divf", u, l)
+		b.ref = &refs[8]
+		out = b.emit("ftof", v32, []string{normalized}, reductionNearest)
 	}
 	b.ref = &refs[11]
 	dst := b.emit("offset", vptr, []string{bases[2], safe}, "")
@@ -478,11 +491,8 @@ func attentionModule(roles []*graph.Node, opts AttentionOptions) (*LoweringResul
 		return nil, err
 	}
 	r := &LoweringResult{Module: &Module{Name: name + "_mod", Producer: "lib/nvidia/x/tileir", Functions: []*Function{b.fn}}, Schema: schema, Grid: [3]uint32{1, 1, 1}}
-	data, err := r.Module.EncodeBytecode()
-	if err != nil {
+	if err := bindSemanticMemory(r, refs, opts.LineInfo); err != nil {
 		return nil, fmt.Errorf("tileir: online attention bytecode: %w", err)
 	}
-	r.Memory = &SemanticMemoryBinding{byteDigest: memoryDigest(data), references: refs}
-	r.Memory.contractDigest = memoryContract(r, refs)
 	return r, nil
 }

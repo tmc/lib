@@ -19,11 +19,16 @@ type SemanticMemoryArtifact struct {
 }
 
 // AssembleSemanticMemory serializes a bound pointer-memory lowering and invokes
-// tileiras.Assemble for an unsuffixed target. A successful artifact still
-// requires separately qualified compiler/device execution and caller buffers.
+// tileiras for an unsuffixed target. Lowerings built with LineInfo request
+// --lineinfo. A successful artifact still requires separately qualified
+// compiler/device execution and caller buffers.
 func AssembleSemanticMemory(ctx context.Context, r *LoweringResult, target string) (*SemanticMemoryArtifact, error) {
 	return assembleSemanticMemory(ctx, r, target, func(ctx context.Context, data []byte, target string) (*Result, error) {
-		return Assemble(ctx, data, WithGPUName(target), WithRemarks("all"))
+		opts := []Option{WithGPUName(target), WithOptLevel(3), WithRemarks("all")}
+		if r.Memory.lineInfo {
+			opts = append(opts, WithLineInfo())
+		}
+		return Assemble(ctx, data, opts...)
 	})
 }
 
@@ -91,8 +96,13 @@ func assembleSemanticMemory(ctx context.Context, r *LoweringResult, target strin
 	}
 	schema := r.Schema
 	schema.Params = append([]kernel.Param(nil), schema.Params...)
+	flags := []string{"--gpu-name=" + target, "--opt-level=3"}
+	if r.Memory.lineInfo {
+		flags = append(flags, "--lineinfo")
+	}
+	flags = append(flags, "--remarks=all", "--remark-format=yaml")
 	artifact, err := kernel.NewArtifact(kernel.KindCUBIN, result.CUBIN, entry, schema, target,
-		kernel.WithToolchain("tileiras (version unobserved)"), kernel.WithCompilerOptions([]string{"--gpu-name=" + target, "--opt-level=3", "--remarks=all", "--remark-format=yaml"}))
+		kernel.WithToolchain("tileiras (version unobserved)"), kernel.WithCompilerOptions(flags))
 	if err != nil {
 		return nil, err
 	}

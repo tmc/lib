@@ -99,8 +99,8 @@ func checkedReductionRegion(snap *graph.Snapshot, opts LowerOptions) (reductionR
 }
 
 // reductionBuilder emits one typed bytecode SSA chain and the corresponding
-// Tile C++ reference source. Semantic identity is recorded in MemorySource
-// sidecars rather than in bytecode attributes or debug locations.
+// Tile C++ reference source. MemorySource records the semantic identity
+// of each group of operations.
 type reductionBuilder struct {
 	fn     *Function
 	source strings.Builder
@@ -340,10 +340,6 @@ func lowerReductionRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringRes
 	}
 	grid := [3]uint32{uint32((int64(r.maxOutputs) + w - 1) / w), 1, 1}
 	result := &LoweringResult{Module: module, Schema: schema, Source: b.source.String(), Grid: grid}
-	data, err := module.EncodeBytecode()
-	if err != nil {
-		return nil, fmt.Errorf("tileir: ordered reduction bytecode: %w", err)
-	}
 	if errs := b.fn.verifyReductionSSA(); len(errs) != 0 {
 		return nil, fmt.Errorf("tileir: ordered reduction policy: %v", errs)
 	}
@@ -351,8 +347,9 @@ func lowerReductionRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringRes
 	for i, ref := range refs {
 		sources[i] = *ref
 	}
-	result.Memory = &SemanticMemoryBinding{byteDigest: memoryDigest(data), references: sources}
-	result.Memory.contractDigest = memoryContract(result, sources)
+	if err := bindSemanticMemory(result, sources, opts.LineInfo); err != nil {
+		return nil, fmt.Errorf("tileir: ordered reduction bytecode: %w", err)
+	}
 	return result, nil
 }
 

@@ -56,7 +56,7 @@ func matmulMemoryCandidate(snap *graph.Snapshot) bool {
 // must launch exactly Grid(1,1,1), provide distinct FP32-aligned nonaliasing
 // buffers of at least 4*M*K, 4*K*N and 4*M*N bytes without address wrap, and
 // prevent concurrent writes. This function does not allocate, compile or
-// execute device storage. Source locations remain in Memory's sidecar.
+// execute device storage.
 func LowerSemanticMatMul(snap *graph.Snapshot, opts LowerOptions) (*LoweringResult, error) {
 	if !matmulMemoryCandidate(snap) || !matmulMemoryOptions(opts) {
 		return nil, fmt.Errorf("%w: readonly contiguous FP32 matmul with dimensions 1..4 and scalar tiles required", ErrUnsupportedTileOp)
@@ -150,11 +150,8 @@ func LowerSemanticMatMul(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 	}
 	emit(2, "return", nil, nil, "", 0)
 	r := &LoweringResult{Module: &Module{Name: name + "_mod", Producer: "lib/nvidia/x/tileir", Functions: []*Function{fn}}, Schema: schema, Grid: [3]uint32{1, 1, 1}}
-	data, err := r.Module.EncodeBytecode()
-	if err != nil {
+	if err := bindSemanticMemory(r, refs, opts.LineInfo); err != nil {
 		return nil, err
 	}
-	r.Memory = &SemanticMemoryBinding{byteDigest: memoryDigest(data), references: refs}
-	r.Memory.contractDigest = memoryContract(r, refs)
 	return r, nil
 }

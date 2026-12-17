@@ -210,11 +210,8 @@ func LowerSemanticVector(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 		refs[3].Operations = []int{18, 19, 20, store}
 		refs[3].Values = []string{"%arg2", "%ptr2", "%done"}
 	}
-	data, err := r.Module.EncodeBytecode()
-	if err != nil {
+	if err := bindSemanticMemory(r, refs, opts.LineInfo); err != nil {
 		return nil, err
 	}
-	r.Memory = &SemanticMemoryBinding{byteDigest: memoryDigest(data), references: refs}
-	r.Memory.contractDigest = memoryContract(r, refs)
 	return r, nil
 }

@@ -35,12 +35,17 @@ var (
 	ErrTileCompilerUnsupported = errors.New("tileir: NVRTC does not support tile-only compilation")
 )
 
-// LowerOptions configures the translation from a validated cudair.Snapshot to tileir.Module.
+// LowerOptions configures the translation of a validated graph.Snapshot to a Module.
 type LowerOptions struct {
 	KernelName string
 	TileM      int64
 	TileN      int64
 	TileK      int64
+
+	// LineInfo embeds graph file and line coordinates in Tile IR and
+	// requests --lineinfo from AssembleSemanticMemory. It has no effect
+	// on Tile C++ source or compilation.
+	LineInfo bool
 }
 
 // LoweringResult bundles the translated Module AST, ABI schema, and source attribution.
@@ -58,10 +63,9 @@ type LoweringResult struct {
 	Vector *SemanticVectorLayout
 }
 
-// LowerSemanticRegion lowers a validated semantic region (cudair.Snapshot) to a typed Tile IR Module.
-//
-// It validates operations, maps parameter ABIs, retains semantic node IDs in operation attributes,
-// attaches Go source coordinates to Module.Locations, and validates token dependencies and shapes.
+// LowerSemanticRegion lowers a validated semantic region to a typed Tile IR Module.
+// Pointer-memory lowerings retain node identities and source locations in
+// LoweringResult.Memory. Analysis lowerings retain them in the module itself.
 func LowerSemanticRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringResult, error) {
 	if snap == nil {
 		return nil, errors.New("tileir: nil snapshot")
@@ -217,20 +221,19 @@ func LowerSemanticRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 	nodeTypes := make(map[int]Type)
 	locCounter := 0
 
-	// Helper to record source location
-	recordLoc := func(n *graph.Node) string {
-		if n == nil || n.SourceLoc.File == "" {
-			return ""
+	lines := semanticLines{fn: fn}
+	recordLoc := func(n *graph.Node, output bool) (string, Location) {
+		if opts.LineInfo {
+			return "", lines.location(n.SourceLoc, output)
+		}
+		if n.SourceLoc.File == "" {
+			return "", Location{}
 		}
 		locCounter++
 		locKey := fmt.Sprintf("loc%d", locCounter)
-		mod.Locations[locKey] = Location{
-			File:   n.SourceLoc.File,
-			Line:   n.SourceLoc.Line,
-			Column: 1,
-			Scope:  n.SourceLoc.Function,
-		}
-		return "#" + locKey
+		loc := Location{File: n.SourceLoc.File, Line: n.SourceLoc.Line, Column: 1, Scope: n.SourceLoc.Function}
+		mod.Locations[locKey] = loc
+		return "#" + locKey, loc
 	}
 
 	// 2. Load input arguments via load_view_tko
@@ -251,7 +254,7 @@ func LowerSemanticRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 		}
 		tileType := NewTile(shape, elemType)
 
-		locRef := recordLoc(inp)
+		locRef, loc := recordLoc(inp, false)
 		fn.Operations = append(fn.Operations, &Operation{
 			Line:       len(fn.Operations) + 1,
 			Results:    []string{valSSA, nextTok},
@@ -261,7 +264,7 @@ func LowerSemanticRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 			TypeVal:    tileType,
 			Attributes: fmt.Sprintf(`{semantic_id = %d, name = %q}`, inp.ID, inp.Name),
 			LocRef:     locRef,
-			Loc:        mod.Locations[strings.TrimPrefix(locRef, "#")],
+			Loc:        loc,
 		})
 		currentTok = nextTok
 		nodeSSA[inp.ID] = valSSA
@@ -274,8 +277,7 @@ func LowerSemanticRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 			continue
 		}
 
-		locRef := recordLoc(node)
-		nodeLoc := mod.Locations[strings.TrimPrefix(locRef, "#")]
+		locRef, nodeLoc := recordLoc(node, false)
 
 		switch node.Kind {
 		case graph.KindConstant:
@@ -436,7 +438,7 @@ func LowerSemanticRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 		tokCounter++
 		nextTok := fmt.Sprintf("%%tok%d", tokCounter)
 
-		locRef := recordLoc(out)
+		locRef, loc := recordLoc(out, true)
 		fn.Operations = append(fn.Operations, &Operation{
 			Line:       len(fn.Operations) + 1,
 			Results:    []string{nextTok},
@@ -446,7 +448,7 @@ func LowerSemanticRegion(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 			TypeVal:    TokenType{},
 			Attributes: fmt.Sprintf(`{semantic_id = %d, name = %q}`, out.ID, out.Name),
 			LocRef:     locRef,
-			Loc:        mod.Locations[strings.TrimPrefix(locRef, "#")],
+			Loc:        loc,
 		})
 		currentTok = nextTok
 	}

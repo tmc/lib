@@ -12,7 +12,8 @@ import (
 )
 
 // MemorySource records the semantic origin of emitted SSA values and ABI roles.
-// Locations live in this sidecar; this route does not emit debug bytecode.
+// LineInfo also records file and line coordinates in bytecode. The caller
+// frames and semantic node IDs remain in this source map.
 type MemorySource struct {
 	NodeID     int
 	Role       string
@@ -28,6 +29,7 @@ type SemanticMemoryBinding struct {
 	byteDigest     string
 	contractDigest string
 	references     []MemorySource
+	lineInfo       bool
 }
 
 // References returns detached semantic/source/ABI records.
@@ -66,7 +68,8 @@ func memoryContract(r *LoweringResult, refs []MemorySource) string {
 		Grid       [3]uint32
 		References []MemorySource
 		Vector     *SemanticVectorLayout `json:",omitempty"`
-	}{r.Module, r.Schema, r.Grid, refs, r.Vector})
+		LineInfo   bool                  `json:",omitempty"`
+	}{r.Module, r.Schema, r.Grid, refs, r.Vector, r.Memory.lineInfo})
 	return memoryDigest(data)
 }
 
@@ -186,11 +189,8 @@ func LowerSemanticMemory(snap *graph.Snapshot, opts LowerOptions) (*LoweringResu
 		{NodeID: out.ID, Role: "add", ABIIndex: -1, Operations: []int{5}, Values: []string{"%sum"}, Location: out.SourceLoc},
 		{NodeID: out.ID, Role: "output", ABIIndex: 2, Operations: []int{6}, Values: []string{"%arg2", "%stored"}, Location: out.SourceLoc},
 	}
-	data, err := r.Module.EncodeBytecode()
-	if err != nil {
+	if err := bindSemanticMemory(r, refs, opts.LineInfo); err != nil {
 		return nil, err
 	}
-	r.Memory = &SemanticMemoryBinding{byteDigest: memoryDigest(data), references: refs}
-	r.Memory.contractDigest = memoryContract(r, refs)
 	return r, nil
 }
