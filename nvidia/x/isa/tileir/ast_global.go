@@ -3,6 +3,7 @@ package tileir
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,29 @@ import (
 // symbol visibility and the constant flag of a global
 // (BytecodeWriter.cpp:1793-1813).
 var globalFlagsVersion = BytecodeVersion{Major: 13, Minor: 3}
+
+// A symbol in the textual IR is @ followed by a suffix-id or string
+// literal. The bytecode string table stores the name without quotes.
+var bareSymbol = regexp.MustCompile(`^([0-9]+|[A-Za-z_$.-][A-Za-z0-9_$.-]*)$`)
+
+func symbolName(ref string) (string, bool) {
+	s, ok := strings.CutPrefix(ref, "@")
+	if !ok {
+		return "", false
+	}
+	if strings.HasPrefix(s, "\"") {
+		name, err := strconv.Unquote(s)
+		return name, err == nil && name != ""
+	}
+	return s, bareSymbol.MatchString(s)
+}
+
+func symbolSuffix(name string) string {
+	if bareSymbol.MatchString(name) {
+		return name
+	}
+	return strconv.Quote(name)
+}
 
 // String returns g as a line of a printed module, without indentation.
 func (g *Global) String() string {
@@ -40,15 +64,26 @@ func parseGlobal(line string) (*Global, error) {
 	if colon < 0 {
 		return nil, errors.New("global has no type")
 	}
-	name, dict, _ := strings.Cut(strings.TrimSpace(rest[:colon]), " ")
-	if len(name) < 2 || name[0] != '@' {
-		return nil, fmt.Errorf("global symbol %q is not @name", name)
+	head := strings.TrimSpace(rest[:colon])
+	var ref, dict string
+	if strings.HasPrefix(head, "@\"") {
+		q, err := strconv.QuotedPrefix(head[1:])
+		if err != nil {
+			return nil, fmt.Errorf("global symbol: %w", err)
+		}
+		ref, dict = "@"+q, head[1+len(q):]
+	} else {
+		ref, dict, _ = strings.Cut(head, " ")
+	}
+	name, ok := symbolName(ref)
+	if !ok {
+		return nil, fmt.Errorf("global symbol %q is not @name", ref)
 	}
 	attrs, err := astAttributes(dict)
 	if err != nil {
 		return nil, fmt.Errorf("global %s: %w", name, err)
 	}
-	g := &Global{Name: name[1:], Type: strings.TrimSpace(rest[colon+1:])}
+	g := &Global{Name: symbolSuffix(name), Type: strings.TrimSpace(rest[colon+1:])}
 	if t, err := ParseType(g.Type); err == nil {
 		g.TypeVal = t
 	}
@@ -86,10 +121,14 @@ func parseGlobal(line string) (*Global, error) {
 // constant.
 func (bm *BytecodeModule) addGlobals(globals []*Global, names map[string]bool) error {
 	for _, g := range globals {
-		if g == nil || g.Name == "" || names[g.Name] {
+		if g == nil {
+			return astUnsupported("nil global")
+		}
+		name, ok := symbolName("@" + g.Name)
+		if !ok || names[name] {
 			return astUnsupported("nil, unnamed, or duplicate global")
 		}
-		names[g.Name] = true
+		names[name] = true
 		t, err := astType(g.TypeVal, g.Type)
 		if err != nil {
 			return err
@@ -121,7 +160,7 @@ func (bm *BytecodeModule) addGlobals(globals []*Global, names map[string]bool) e
 			return fmt.Errorf("global @%s: %w", g.Name, err)
 		}
 		bm.Globals = append(bm.Globals, &BytecodeGlobal{
-			SymbolName:    g.Name,
+			SymbolName:    name,
 			Type:          tile,
 			TypeIndex:     registerType(&bm.Types, tile),
 			ConstantIndex: index,
@@ -130,7 +169,7 @@ func (bm *BytecodeModule) addGlobals(globals []*Global, names map[string]bool) e
 			Constant:      g.Constant,
 			Private:       g.Private,
 		})
-		registerString(&bm.Strings, g.Name)
+		registerString(&bm.Strings, name)
 	}
 	return nil
 }
@@ -138,7 +177,8 @@ func (bm *BytecodeModule) addGlobals(globals []*Global, names map[string]bool) e
 // checkGetGlobal checks that get_global names a global of bm and returns
 // a pointer to its elements (CudaTile.cpp:3591-3608).
 func checkGetGlobal(bm *BytecodeModule, symbol string, result Type) error {
-	i := slices.IndexFunc(bm.Globals, func(g *BytecodeGlobal) bool { return "@"+g.SymbolName == symbol })
+	name, _ := symbolName(symbol)
+	i := slices.IndexFunc(bm.Globals, func(g *BytecodeGlobal) bool { return g.SymbolName == name })
 	if i < 0 {
 		return astUnsupported("get_global %s names no global of the module", symbol)
 	}
@@ -237,7 +277,7 @@ func moduleGlobals(bm *BytecodeModule) []*Global {
 	var globals []*Global
 	for _, g := range bm.Globals {
 		globals = append(globals, &Global{
-			Name:      g.SymbolName,
+			Name:      symbolSuffix(g.SymbolName),
 			Type:      g.Type.String(),
 			TypeVal:   g.Type,
 			Value:     g.Value,

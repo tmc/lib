@@ -352,8 +352,16 @@ func (c *targetCheck) global(op *Operation) {
 	if err != nil {
 		return
 	}
+	name, ok := symbolName(attrs["name"])
+	if !ok {
+		return
+	}
 	for _, g := range c.globals {
-		if g == nil || "@"+g.Name != attrs["name"] {
+		if g == nil {
+			continue
+		}
+		def, ok := symbolName("@" + g.Name)
+		if !ok || def != name {
 			continue
 		}
 		for _, a := range opSpecs["cuda_tile.global"].Attributes {

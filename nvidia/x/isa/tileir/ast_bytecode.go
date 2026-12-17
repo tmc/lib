@@ -854,6 +854,14 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 			}
 			continue
 		}
+		if astSymbolAttrs[a.Name] {
+			name, ok := symbolName(value)
+			if !ok {
+				return nil, astUnsupported("attribute %s %s is not a symbol @name", a.Name, value)
+			}
+			body = appendVarInt(body, uint64(registerString(&bm.Strings, name)))
+			continue
+		}
 		quoted := strings.HasPrefix(value, "\"") || strings.HasSuffix(value, "\"")
 		if quoted {
 			var err error
@@ -861,13 +869,6 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 			if err != nil {
 				return nil, astUnsupported("invalid quoted attribute %s", a.Name)
 			}
-		}
-		if astSymbolAttrs[a.Name] {
-			if quoted || len(value) < 2 || value[0] != '@' {
-				return nil, astUnsupported("attribute %s %s is not a symbol @name", a.Name, value)
-			}
-			body = appendVarInt(body, uint64(registerString(&bm.Strings, value[1:])))
-			continue
 		}
 		if astStringAttrs[a.Name] {
 			if !quoted {
@@ -1295,7 +1296,7 @@ func (d *astDecoder) op() (*Operation, error) {
 			if err != nil || index >= uint64(len(d.strings)) || d.strings[index] == "" {
 				return nil, fmt.Errorf("tileir: invalid symbol index for %s", a.Name)
 			}
-			attrs = append(attrs, a.Name+" = @"+d.strings[index])
+			attrs = append(attrs, a.Name+" = @"+symbolSuffix(d.strings[index]))
 			continue
 		}
 		if astStringAttrs[a.Name] {

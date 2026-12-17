@@ -318,3 +318,69 @@ func TestGlobalRoundTrip(t *testing.T) {
 		t.Errorf("encode at 13.2 succeeded")
 	}
 }
+
+// TestQuotedGlobal checks that quotes are part of the text syntax only.
+// A reference to @"g" and one to @g name the same symbol.
+func TestQuotedGlobal(t *testing.T) {
+	for _, tt := range []struct{ decl, ref, name, printed string }{
+		{`@"a b"`, `@"a b"`, "a b", `@"a b"`},
+		{`@"a,b"`, `@"a,b"`, "a,b", `@"a,b"`},
+		{`@"g"`, "@g", "g", "@g"},
+		{"@g", `@"g"`, "g", "@g"},
+	} {
+		t.Run(tt.decl, func(t *testing.T) {
+			text := strings.Replace(globalModule().String(), "global @g", "global "+tt.decl, 1)
+			text = strings.Replace(text, "name = @g", "name = "+tt.ref, 1)
+			m, err := tileir.ParseString(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.CheckTarget(tileir.Target{Version: v132}); err == nil || !strings.Contains(err.Error(), "constant needs Tile IR 13.3") {
+				t.Errorf("CheckTarget at 13.2: %v", err)
+			}
+			code, err := m.EncodeBytecodeVersion(v133)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dec, err := tileir.DecodeBytecodeBytes(code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := dec.Globals[0].SymbolName; got != tt.name {
+				t.Fatalf("encoded name %q, want %q", got, tt.name)
+			}
+			if dec.ASTDecodeError != nil {
+				t.Fatal(dec.ASTDecodeError)
+			}
+			back := dec.ToModule().String()
+			if !strings.Contains(back, "global "+tt.printed+" ") || !strings.Contains(back, "name = "+tt.printed+"}") {
+				t.Fatalf("decoded module:\n%s", back)
+			}
+			parsed, err := tileir.ParseString(back)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, err := parsed.EncodeBytecodeVersion(v133)
+			if err != nil || !bytes.Equal(code, again) {
+				t.Fatalf("round trip changed encoding: %v", err)
+			}
+		})
+	}
+}
+
+func TestInvalidGlobalSymbol(t *testing.T) {
+	for _, ref := range []string{`@""`, `@"g`, `@"g"junk`, `@a b`} {
+		m := globalModule()
+		m.Functions[0].Operations[1].Attributes = "{name = " + ref + "}"
+		if _, err := m.EncodeBytecodeVersion(v133); err == nil {
+			t.Errorf("encoded reference %s", ref)
+		}
+	}
+	m := globalModule()
+	g := *m.Globals[0]
+	g.Name = `"g"`
+	m.Globals = append(m.Globals, &g)
+	if _, err := m.EncodeBytecodeVersion(v133); err == nil || !strings.Contains(err.Error(), "duplicate global") {
+		t.Errorf("duplicate: %v", err)
+	}
+}
