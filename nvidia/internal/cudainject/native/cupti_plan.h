@@ -216,7 +216,9 @@ static void plan_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, co
 			atomic_store(&plan_in_range, 0);
 			return;
 		case CUPTI_DRIVER_TRACE_CBID_cuCtxSynchronize:
+#if !defined(CUDA_VERSION) || CUDA_VERSION >= 13000
 		case CUPTI_DRIVER_TRACE_CBID_cuCtxSynchronize_v2:
+#endif
 			plan_fields("sync", d, cbid, ",\"what\":\"context\"");
 			return;
 		}
@@ -509,7 +511,11 @@ static const CUpti_CallbackId plan_cbids[] = {
 	CUPTI_DRIVER_TRACE_CBID_cuFuncSetCacheConfig, CUPTI_DRIVER_TRACE_CBID_cuKernelSetCacheConfig,
 	CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop,
 	CUPTI_DRIVER_TRACE_CBID_cuStreamSynchronize, CUPTI_DRIVER_TRACE_CBID_cuStreamSynchronize_ptsz,
-	CUPTI_DRIVER_TRACE_CBID_cuCtxSynchronize, CUPTI_DRIVER_TRACE_CBID_cuCtxSynchronize_v2, CUPTI_DRIVER_TRACE_CBID_cuEventSynchronize,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxSynchronize,
+#if !defined(CUDA_VERSION) || CUDA_VERSION >= 13000
+	CUPTI_DRIVER_TRACE_CBID_cuCtxSynchronize_v2,
+#endif
+	CUPTI_DRIVER_TRACE_CBID_cuEventSynchronize,
 	CUPTI_DRIVER_TRACE_CBID_cuEventRecord, CUPTI_DRIVER_TRACE_CBID_cuEventRecord_ptsz,
 	CUPTI_DRIVER_TRACE_CBID_cuEventRecordWithFlags, CUPTI_DRIVER_TRACE_CBID_cuEventRecordWithFlags_ptsz,
 	CUPTI_DRIVER_TRACE_CBID_cuStreamWaitEvent, CUPTI_DRIVER_TRACE_CBID_cuStreamWaitEvent_ptsz,

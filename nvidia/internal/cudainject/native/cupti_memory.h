@@ -396,7 +396,7 @@ static void memory_timeline_callback(CUpti_CallbackDomain domain, CUpti_Callback
    const cudaMallocFromPoolAsync_v11020_params *p = data->functionParams;
    op = "alloc"; api = "cudaMallocFromPoolAsync"; alloc_kind = "pool";
    bytes = (uint64_t)p->size;
-   if (p->devPtr != NULL) address = (uint64_t)(uintptr_t)(*p->devPtr);
+   if (p->ptr != NULL) address = (uint64_t)(uintptr_t)(*p->ptr);
    pool = (uint64_t)(uintptr_t)p->memPool;
    stream = (uint64_t)(uintptr_t)p->stream;
    break;

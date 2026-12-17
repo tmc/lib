@@ -4,6 +4,8 @@
  * qualified CUDA toolkit; it is deliberately separate from the portable C11
  * bootstrap and from Go collector/decoder packages.
  */
+/* CUDA 13.1's cupti_profiler_target.h uses bool without including it. */
+#include <stdbool.h>
 #include <cupti.h>
 #include <cupti_activity.h>
 #include <cupti_pcsampling.h>

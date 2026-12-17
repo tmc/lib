@@ -111,6 +111,11 @@ func TestMemoryTimelineHooks(t *testing.T) {
 			t.Errorf("cuMemAllocFromPoolAsync: pool = 0, want non-zero")
 		}
 	}
+	if ev, ok := seenAPI["cudaMallocFromPoolAsync"]; ok {
+		if ev.Address != 0x700000 || ev.Pool != 0x4444 || ev.Bytes != 10<<20 {
+			t.Errorf("cudaMallocFromPoolAsync: address=%#x pool=%#x bytes=%d, want 0x700000 0x4444 10485760", ev.Address, ev.Pool, ev.Bytes)
+		}
+	}
 	if ev, ok := seenAPI["cuMemAlloc_v2"]; ok && ev.GraphCapture {
 		t.Errorf("cuMemAlloc_v2 outside stream capture unexpectedly tagged graph_capture=true")
 	}

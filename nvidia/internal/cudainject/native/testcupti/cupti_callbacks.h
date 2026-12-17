@@ -492,7 +492,7 @@ typedef struct {CUstream hStream; int mode;} cuStreamBeginCapture_v2_params;
 typedef struct {void **devPtr; size_t size;} cudaMalloc_v3020_params;
 typedef struct {void *devPtr;} cudaFree_v3020_params;
 typedef struct {void **devPtr; size_t size; CUstream hStream;} cudaMallocAsync_v11020_params;
-typedef struct {void **devPtr; size_t size; cudaMemPool_t memPool; CUstream stream;} cudaMallocFromPoolAsync_v11020_params;
+typedef struct {void **ptr; size_t size; cudaMemPool_t memPool; CUstream stream;} cudaMallocFromPoolAsync_v11020_params;
 typedef struct {void *devPtr; CUstream hStream;} cudaFreeAsync_v11020_params;
 typedef struct {cudaMemPool_t *memPool; const void *poolProps;} cudaMemPoolCreate_v11020_params;
 typedef struct {cudaMemPool_t memPool;} cudaMemPoolDestroy_v11020_params;
