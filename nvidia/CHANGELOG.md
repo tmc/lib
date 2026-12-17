@@ -4,6 +4,25 @@ All notable changes to `github.com/tmc/lib/nvidia` are documented in this file.
 Versioning and compatibility rules are defined in [VERSIONING.md](VERSIONING.md)
 and [doc.go](doc.go).
 
+## Unreleased
+
+- Profiler reports link sampled PCs to Go, Tile IR, PTX, and SASS when
+  source information is available. Offline reports retain the selected
+  sample across navigation and show host stacks, raw PC evidence, and
+  capture limits. The `cudaprof` command lives in the separate `x/cmd` module.
+- Capture retains memory events. Profiler accounting includes graph replays
+  that lack usable node timings and avoids counting timed nodes twice.
+  Telemetry rejects mismatched field and port replies.
+- Paged attention checks the extent of each sequence's block table.
+  Qwen3 training honors the configured end token and rejects attention
+  heads wider than the CUDA kernel supports.
+- The experimental `x/` packages include FP8 rounding, NaN, and partial-warp
+  fixes, changes to CUDA kernel source constants, and a Tile IR conversion
+  from f32 to tf32. Graph extraction accounts for shared nodes once.
+- Roofline reports identify each phase's precision. Ceiling records require
+  the stated units and a maximum SM clock for tensor peaks. Phase analysis
+  rejects nonfinite work or timings and traffic below the declared minimum.
+
 ## v0.1.4
 
 Host-verified correctness, locking, CI hardening, and new profiling/hotswap/training

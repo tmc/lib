@@ -7,9 +7,10 @@ build time.
 ## Repository layout
 
 There is no root module. Each directory below is an independent Go module.
-Published release tags (`<dir>/vX.Y.Z`) exist for `nvidia` (`nvidia/v0.1.0`..`v0.1.2`),
-`nvidia/x/cmd/cudahotswapmcp` (`v0.1.0`, `v0.1.2`), `ebpfhost`, `egraphcore`, `gguf`,
-`lldb`, `rocm`, and `treesitter`; the others are unreleased.
+The public repository has release tags for `nvidia` (`v0.1.0` through `v0.1.4`),
+`nvidia/x/cmd/cudahotswapmcp` (`v0.1.0` and `v0.1.2`), `ebpfhost`, `egraphcore`,
+`gguf`, and `treesitter`. Each tag starts with the module directory, as in
+`nvidia/v0.1.4`. See the [tag ledger](scripts/tags.txt) for the commit of each tag.
 
 | Module | Import path | Description |
 |---|---|---|
