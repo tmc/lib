@@ -50,6 +50,11 @@ type overviewTimeline struct {
 }
 
 type timelineSummary struct {
+	// KernelCount is the historical count of all timeline activities.
+	// Keep the wire field intact. Only native records retain subtypes.
+	Launches          int     `json:"-"`
+	Copies            int     `json:"-"`
+	OtherActivities   int     `json:"-"`
 	SpanNanos         int64   `json:"span_ns"`
 	SpanText          string  `json:"span_text"`
 	GPUActiveNanos    int64   `json:"gpu_active_ns"`
@@ -232,6 +237,7 @@ func buildOverviewTimelineWithCapture(cap *cudaprof.Capture, records timeline.Re
 	deviceIntervals := make(map[uint32][]rawInterval)
 	streamMap := make(map[deviceStreamKey][]timelineKernel)
 	totalKernels := 0
+	var launches, copies int
 
 	for i, a := range records.Activities {
 		if a.Start < 0 || a.End <= a.Start {
@@ -239,6 +245,12 @@ func buildOverviewTimelineWithCapture(cap *cudaprof.Capture, records timeline.Re
 		}
 		updateBounds(a.Start, a.End)
 		totalKernels++
+		switch a.Subtype {
+		case "kernel":
+			launches++
+		case "memcpy":
+			copies++
+		}
 		deviceIntervals[a.Device] = append(deviceIntervals[a.Device], rawInterval{start: a.Start, end: a.End})
 
 		parent := ""
@@ -284,6 +296,9 @@ func buildOverviewTimelineWithCapture(cap *cudaprof.Capture, records timeline.Re
 	}
 
 	tl := finalizeOverviewTimeline(minStart, maxEnd, rawScopes, streamMap, deviceIntervals, totalKernels, batchCount, report, nvtxTokenJumps, multiProcess, procNames)
+	tl.Summary.Launches = launches
+	tl.Summary.Copies = copies
+	tl.Summary.OtherActivities = totalKernels - launches - copies
 	tl.attachHostData(host)
 	var mr *multiRankInfo
 	if host != nil && host.MultiRank != nil {

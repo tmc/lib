@@ -1682,6 +1682,35 @@ existing `.pftrace` file serves it directly without re-exporting.
 
 ## Viewing
 
+Save a local report with the command that matches the question.
+
+| Question | Command |
+| --- | --- |
+| Where did the recorded work run? | `cudaprof overview -html timeline.html run.pprof` |
+| Which observations are available? | `cudaprof trace summary -html evidence.html run.pprof` |
+| How did the instructions change? | `cudaprof view -diff next.pprof -html diff.html run.pprof` |
+| Which operations changed? | `cudaprof compare -html ops.html run.pprof next.pprof` |
+
+These files open offline. In the overview and comparison timelines,
+focus the chart and use + or − to zoom, the arrow keys to pan or Home
+to reset. Press Enter or Space on a sortable comparison or fleet column.
+In the source viewer, press Enter in search or the line/address field
+to reveal the matching tier. Select an instruction and copy **Link to line**
+to return to that module, kernel and line in the same report.
+The diff header summarizes both captures.
+The panes show the selected kernel.
+
+Below the overview timeline, choose Diagnostics, Tokens, Hierarchy or
+Raw records. Search the hierarchy by name or provenance. A source link
+opens its retained row. Select a timed row to zoom the timeline. The
+device activity count includes copies. Subtype counts appear only for
+identified activities. JSON retains records omitted by the HTML limits.
+
+Trace summary shows the collector state and limits alongside the evidence.
+Open **Full evidence and raw references** to inspect the underlying records.
+Use `-json` for scripts. Missing intervals cannot be recovered from
+aggregate samples.
+
 ```sh
 cudaprof -top run.pprof                        # kernel totals
 cudaprof -http=127.0.0.1:8087 run.pprof        # upstream pprof web UI

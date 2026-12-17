@@ -138,6 +138,7 @@ func TestOverviewTimelineScopesKernelsAndIdleGap(t *testing.T) {
 	html := out1.String()
 	for _, want := range []string{
 		`id="tl-canvas"`,
+		`aria-label="Timeline. Plus and minus zoom, arrows pan, Home resets."`,
 		`id="tl-reset"`,
 		`id="tl-largest-gap"`,
 		`id="tl-token-select"`,
@@ -276,5 +277,33 @@ func TestOverviewTimelineTokenLabelsDisambiguated(t *testing.T) {
 	}
 	if !strings.Contains(tl.Tokens[0].Label, "#1") || !strings.Contains(tl.Tokens[1].Label, "#2") {
 		t.Fatalf("expected numbered token labels, got %q and %q", tl.Tokens[0].Label, tl.Tokens[1].Label)
+	}
+}
+
+func TestTimelineActivityCounts(t *testing.T) {
+	records := timeline.Records{Activities: []timeline.Activity{
+		{Subtype: "kernel", Start: 1, End: 2},
+		{Subtype: "memcpy", Start: 2, End: 3},
+		{Subtype: "memset", Start: 3, End: 4},
+		{Subtype: "kernel", Start: 4, End: 4},
+	}}
+	report := cudaprof.AnalyzeOverview(records, "driver", nil)
+	tl := buildOverviewTimeline(records, report, nil)
+	s := tl.Summary
+	if s.Launches != 1 || s.Copies != 1 || s.OtherActivities != 1 || s.KernelCount != 3 {
+		t.Fatalf("activity counts: %+v", s)
+	}
+	var buf bytes.Buffer
+	if err := writeOverviewHTML(&buf, overviewResult{Overview: report, Raw: overviewRaw(records, report), timeline: &tl}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Device activities <strong>3</strong>", "Kernels <strong>1</strong>",
+		"Copies <strong>1</strong>", "Other activities <strong>1</strong>",
+		`href="#records"`, `id="record-filter"`, `id="hierarchy"`,
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q", want)
+		}
 	}
 }

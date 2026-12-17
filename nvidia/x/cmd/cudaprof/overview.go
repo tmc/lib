@@ -257,7 +257,7 @@ var overviewHTML = template.Must(template.New("overview").Funcs(template.FuncMap
 	"metricsRelSpan": metricsRelSpan,
 	"demangle":       demangleText,
 }).Parse(`<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>Token and operation overview</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Capture}} · Overview</title>
 <style>
 body{font:15px system-ui,-apple-system,sans-serif;margin:2rem auto;max-width:1440px;padding:0 1rem;color:#111827;background:#fff}
 table{border-collapse:collapse;width:100%;font-size:13px}
@@ -288,6 +288,7 @@ code{overflow-wrap:anywhere}
 .tl-src-line-focus{background:#fef3c7;border-left:3px solid #d97706;padding-left:calc(.75rem - 3px)}
 .tl-src-lno{min-width:42px;color:#94a3b8;user-select:none;text-align:right;padding-right:.75rem}
 .tl-src-txt{white-space:pre}
+.tl-section h2{margin-top:0}
 .tl-section{margin:1.25rem 0 1.75rem;padding:1rem;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb}
 .tl-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}
 .tl-pills{display:flex;flex-wrap:wrap;gap:.45rem}
@@ -306,7 +307,7 @@ code{overflow-wrap:anywhere}
 .tl-swatch{display:inline-block;width:11px;height:11px;border-radius:2px}
 .tl-swatch-gap{background:rgba(220,38,38,.2);border:1px dashed #dc2626}
 .tl-note{font-size:12px;color:#4b5563;margin:.4rem 0 0}
-.tl-tooltip{position:fixed;z-index:1000;pointer-events:none;display:none;max-width:420px;padding:.55rem .7rem;border-radius:6px;background:#111827;color:#f9fafb;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.22)}
+.tl-tooltip{position:fixed;z-index:1000;pointer-events:none;display:none;max-width:min(420px,90vw);box-sizing:border-box;padding:.55rem .7rem;border-radius:6px;background:#111827;color:#f9fafb;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.22)}
 .tl-tooltip-title{font-weight:600;word-break:break-word;margin-bottom:.2rem}
 .tl-tooltip-meta{color:#d1d5db;white-space:pre-line}
 tr.raw-row{cursor:pointer}
@@ -319,7 +320,8 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 .diag-panel>summary::-webkit-details-marker{display:none}
 .diag-panel>summary::before{content:"\25B6";font-size:11px;color:#64748b;transition:transform .12s ease}
 .diag-panel[open]>summary::before{transform:rotate(90deg)}
-.diag-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:.85rem;margin-top:.85rem}
+.diag-grid > *{min-width:0;overflow-x:auto}
+.diag-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:.85rem;margin-top:.85rem}
 .diag-card{background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:.75rem .9rem}
 .diag-card-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.4rem;margin-bottom:.45rem}
 .diag-card-head h3{margin:0;font-size:14px;color:#0f172a}
@@ -337,18 +339,60 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 .diag-table th{background:#f8fafc;color:#334155;font-weight:600}
 .diag-num{text-align:right;font-variant-numeric:tabular-nums}
 .diag-list{margin:.35rem 0 0;padding-left:1.2rem;font-size:12px;color:#334155}
+#evidence-nav{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid #bdcbd2;margin-top:16px}
+#evidence-nav a{font-weight:500;color:#35454e;padding:8px 12px;text-decoration:none;border-bottom:3px solid transparent}
+#evidence-nav a:hover{background:#f1f6f7}
+#evidence-nav [aria-current]{border-color:#007d9c;color:#006d85}
+.evidence-pane{scroll-margin-top:58px}
+.evidence-pane h2{margin:12px 0 6px}
+.evidence-pane p{margin:6px 0;line-height:1.45}
+.evidence-pane details{margin:0;padding:6px 10px;border:0;border-bottom:1px solid #dae2e6}
+.evidence-pane details[open]{border-left:2px solid #007d9c}
+.evidence-pane summary:hover{background:#eef6f8}
+.evidence-pane details details{margin-left:6px}
+.evidence-pane a{color:#006d85}
+.tree-label{font:13px ui-monospace,monospace}
+.tree-kind{font-weight:600;color:#465b66}
+.tree-time{font-variant-numeric:tabular-nums;color:#006d85;margin-right:12px;float:right}
+.tree-origin{font-size:12px;color:#54636b}
+.tree-nodes,.raw-scroll,#tokens{max-height:56vh;overflow:auto;overscroll-behavior:contain}
+.raw-scroll{border:1px solid #d6dfe4;scroll-padding-top:46px}
+.raw-scroll table{table-layout:fixed;min-width:810px}
+.raw-scroll td,.raw-scroll th{border:0;border-bottom:1px solid #dde5e9;padding:7px 9px;vertical-align:top}
+.raw-scroll th{position:sticky;top:0;background:#edf3f6;z-index:1}
+.raw-scroll th:first-child{width:17%}
+.raw-scroll th:nth-child(3){width:32%}
+.raw-scroll td:nth-child(3){font:12px/1.5 ui-monospace,monospace}
+.raw-scroll tr:nth-child(even){background:#f8fafb}
+.raw-scroll tr:target td,.raw-scroll tr.tl-highlight td{background:#fff2c6}
+.record-tools:not([hidden]){display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}
+.record-tools input{flex:1;min-width:155px;max-width:420px;border:1px solid #aabac2;padding:6px;font:inherit}
+.record-tools output{color:#53636d}
+@media(max-width:680px){
+  #evidence-nav a{padding:6px 8px;font-size:13px}
+  .tree-time{display:block;float:none}
+  .evidence-pane details details{margin-left:0;padding-right:0}
+  .raw-scroll table{min-width:0}
+  .raw-scroll thead{position:absolute;clip-path:inset(50%);height:1px;overflow:hidden}
+  .raw-scroll tr:not([hidden]){display:grid;grid-template-columns:1fr 1fr;padding:8px;border-bottom:1px solid #ccd7dc}
+  .raw-scroll td{border:0;padding:3px 4px;font-size:12px}
+  .raw-scroll td:nth-child(3){grid-column:1/-1;grid-row:1;color:#006d85;font-weight:600}
+  .raw-scroll td[data-label]::before{content:attr(data-label);display:block;color:#52636c;font-size:11px}
+}
 .feat-section{margin:1.25rem 0 1.75rem;padding:.85rem 1rem;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb}
 .feat-pills{display:flex;flex-wrap:wrap;gap:.3rem}
 .feat-used{background:#dcfce7;color:#166534;border-color:#86efac}
 .feat-avail{background:#f1f5f9;color:#475569;border-color:#cbd5e1}
 .feat-unused{background:#fef3c7;color:#92400e;border-color:#fcd34d}
-</style>
+` + reportCSS + `</style>
+<body>
+<div class="report-head"><strong>cudaprof</strong><span>Overview</span></div>
 <h1>Token and operation overview</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Timestamp domain: {{.Overview.TimestampDomain}}</p>
 <p class="gates">GPU isolation: <strong>{{.Isolation.State}}</strong>; {{.Isolation.Limits}}<br>Collector completeness: <strong>{{.Completeness}}</strong>; stationarity: {{.Stationarity}}; correctness: {{.Correctness}}. Summary generation establishes no causal attribution or workload qualification.</p>
-{{with .CollectorReceipt}}<p>Target outcome: {{.Outcome}}; exit code: {{.TargetExitCode}}; signal: {{.TargetSignal}}; collector finalized: {{.CollectorFinalized}}; dropped records: {{.DroppedRecords}}.</p>{{else}}<p>No retained collector receipt.</p>{{end}}
+{{with .CollectorReceipt}}<p>Target outcome: {{.Outcome}}; exit code: {{.TargetExitCode}}{{if .TargetSignal}}; signal: {{.TargetSignal}}{{end}}; collector finalized: {{.CollectorFinalized}}; dropped records: {{.DroppedRecords}}.</p>{{else}}<p>No retained collector receipt.</p>{{end}}
 <details class="limits-box"><summary>Diagnostic scope &amp; limits ({{len .Overview.Limits}} notes; unmatched activity records: {{len .Overview.Unmatched}}; unpaired markers: {{.Overview.UnpairedMarkers}})</summary><ul>{{range .Overview.Limits}}<li>{{.}}</li>{{end}}</ul></details>
 <section class="tl-section" id="overview-timeline">
-<h2>Interactive timeline</h2>
+<h2>Timeline</h2>
 {{if .Timeline.Empty}}
 <p class="tl-note">No timeline intervals recorded (empty or refused capture).</p>
 {{else}}
@@ -367,7 +411,12 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     <span class="tl-pill{{if gt .Timeline.Summary.SignificantGaps 0}} tl-pill-warn{{end}}">Largest gap <strong>{{.Timeline.Summary.LargestGapText}}</strong>{{if gt .Timeline.Summary.SignificantGaps 0}} ({{.Timeline.Summary.SignificantGaps}} &ge;1 ms){{end}}</span>
     <span class="tl-pill">Tokens <strong>{{.Timeline.Summary.TokenCount}}</strong></span>
     <span class="tl-pill">Batches <strong>{{.Timeline.Summary.BatchCount}}</strong></span>
-    <span class="tl-pill">Kernels <strong>{{.Timeline.Summary.KernelCount}}</strong></span>
+    {{with .Timeline.Summary}}
+    {{if .Launches}}<span class="tl-pill">Kernels <strong>{{.Launches}}</strong></span>{{end}}
+    {{if .Copies}}<span class="tl-pill">Copies <strong>{{.Copies}}</strong></span>{{end}}
+    {{if .OtherActivities}}<span class="tl-pill">Other activities <strong>{{.OtherActivities}}</strong></span>{{end}}
+    <span class="tl-pill">Device activities <strong>{{.KernelCount}}</strong></span>
+    {{end}}
     {{with .Timeline.GoBuild}}<span class="tl-pill tl-pill-go">Go <strong>{{.GoVersion}}</strong>{{if .MainModule}} &middot; {{.MainModule}}{{end}}</span>{{end}}
     {{if or (eq .Timeline.HostLang "python") (eq .Timeline.HostLang "mixed")}}<span class="tl-pill tl-pill-py">Python <strong>{{len .Timeline.Sources}}</strong> sites</span>{{end}}
     {{if gt (len .Timeline.HostProcesses) 1}}<span class="tl-pill">PIDs <strong>{{len .Timeline.HostProcesses}}</strong> ({{range $i, $p := .Timeline.HostProcesses}}{{if $i}}, {{end}}{{$p.Role}}{{end}})</span>{{end}}
@@ -389,7 +438,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   {{range .Timeline.Ranks}}<span class="tl-pill tl-pill-rank"><strong>{{.Label}}</strong> duty {{pct .DutyPct}} &middot; NVLink {{pct .ExposedCommPct}}{{if .GPUUUID}} &middot; <code>{{.GPUUUID}}</code>{{end}}</span>{{end}}
 </div>
 {{end}}
-<div class="tl-wrap"><canvas id="tl-canvas" height="220"></canvas></div>
+<div class="tl-wrap"><canvas tabindex="0" aria-label="Timeline. Plus and minus zoom, arrows pan, Home resets." id="tl-canvas" height="220"></canvas></div>
 <div class="tl-legend">
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#c2410c"></i>NVTX batch</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#0284c7"></i>NVTX token</span>
@@ -408,7 +457,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   {{if gt (len .Timeline.SkewEvents) 0}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#e11d48"></i>Cross-Rank Skew</span>{{end}}
   {{if eq .Timeline.HostLang "go"}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Host &middot; Go call site</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{else if or (eq .Timeline.HostLang "python") (eq .Timeline.HostLang "mixed")}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Scheduler</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#8b5cf6"></i>Tokenizer</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#e11d48"></i>ZMQ/IPC</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>GIL/Wait</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#0284c7"></i>PyTorch Dispatch</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{end}}
 </div>
-<p class="tl-note">Wheel to zoom, drag to pan, double-click to reset. Click any bar to highlight its raw record below{{if gt (len .Timeline.Sources) 0}} and inspect its source{{end}}; click any table row to zoom the timeline.{{if .Timeline.Downsampled}} Dense intervals coalesced for responsiveness ({{.Timeline.Summary.RenderedKernels}}/{{.Timeline.Summary.KernelCount}} kernel bands, {{.Timeline.Summary.RenderedScopes}}/{{.Timeline.Summary.ScopeCount}} scopes).{{end}}</p>
+<p class="tl-note">Wheel or +/− to zoom, drag or use arrow keys to pan, double-click or press Home to reset. Click any bar to highlight its raw record below{{if gt (len .Timeline.Sources) 0}} and inspect its source{{end}}; click any table row to zoom the timeline.{{if .Timeline.Downsampled}} Dense intervals coalesced for responsiveness ({{.Timeline.Summary.RenderedKernels}}/{{.Timeline.Summary.KernelCount}} activity bands, {{.Timeline.Summary.RenderedScopes}}/{{.Timeline.Summary.ScopeCount}} scopes).{{end}}</p>
 <div class="tl-status" id="tl-status"></div>
 {{if gt (len .Timeline.Sources) 0}}
 <div class="tl-src-drawer" id="tl-src-drawer">
@@ -423,6 +472,14 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 <div class="tl-tooltip" id="tl-tooltip"><div class="tl-tooltip-title" id="tl-tt-title"></div><div class="tl-tooltip-meta" id="tl-tt-meta"></div></div>
 {{end}}
 </section>
+<nav id="evidence-nav" aria-label="Capture details">
+  <a href="#diagnostics">Diagnostics</a>
+  <a href="#tokens">Tokens</a>
+  <a href="#hierarchy">Hierarchy</a>
+  <a href="#records">Raw records ({{len .BoundRaw}})</a>
+  <a href="#overview-timeline">↑ Timeline</a>
+</nav>
+<section id="diagnostics" class="evidence-pane">
 {{template "diagnostics" .Diagnostics}}
 {{if .KernelFeatures}}
 <section class="feat-section" id="overview-arch-features">
@@ -442,13 +499,35 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   </table>
 </section>
 {{end}}
+</section>
+<section id="tokens" class="evidence-pane">
 <h2>Observed tokens</h2>{{$origin := .Timeline.OriginNanos}}{{range .BoundTokens}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
 <h2>Inferred kernel-marker intervals</h2><p>These are separate diagnostic intervals, with no observed delivery or materialization.</p>{{range .BoundInferred}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
-<h2>Phase → token → layer → operation → activity</h2><p>Each parent computes unique contributing records; do not sum parents and children. Activity union intervals remain separate by device and journal.</p>{{template "node" .BoundHierarchy}}
-<h2>Referenced raw records</h2>{{if gt .OmittedRaw 0}}<p class="tl-note">Showing {{len .BoundRaw}} of {{len .Raw}} referenced raw records (all ranges plus longest activities; {{.OmittedRaw}} omitted from HTML, full set retained in JSON output).</p>{{end}}<table><tr><th>Journal / kind / index</th><th>Raw record sequence</th><th>Name / original metadata</th><th>Start ns</th><th>End ns</th><th>Process / thread</th></tr>{{range .BoundRaw}}<tr id="{{refID .Reference}}" class="raw-row" data-ref-id="{{refID .Reference}}" data-rel-start="{{relNS $origin .Start}}" data-rel-end="{{relNS $origin .End}}"><td>{{.Reference.Journal}} / {{.Reference.Kind}} / {{.Reference.Index}}</td><td>{{if .Sequence}}{{.Sequence}}{{else}}unavailable for derived range{{end}}</td><td>{{.Name}}</td><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Process}} / {{.Thread}}</td></tr>{{end}}</table>
+</section>
+<section id="hierarchy" class="evidence-pane">
+<h2>Phase → token → layer → operation → activity</h2><p>Each parent computes unique contributing records; do not sum parents and children. Activity union intervals remain separate by device and journal.</p><div class="record-tools" hidden>
+  <label for="tree-filter">Find in hierarchy</label>
+  <input type="search" id="tree-filter" placeholder="Operation, kernel or provenance">
+  <output id="tree-count" for="tree-filter"></output>
+</div>
+<div class="tree-nodes">{{template "node" .BoundHierarchy}}</div>
+</section>
+<section id="records" class="evidence-pane">
+<h2>Referenced raw records</h2>{{if gt .OmittedRaw 0}}<p class="tl-note">Showing {{len .BoundRaw}} of {{len .Raw}} referenced raw records (all ranges plus longest activities; {{.OmittedRaw}} omitted from HTML, full set retained in JSON output).</p>{{end}}
+<div class="record-tools" hidden>
+  <label for="record-filter">Find records</label>
+  <input type="search" id="record-filter" placeholder="Name, journal, sequence or timestamp">
+  <output id="record-count" for="record-filter"></output>
+</div>
+<div class="raw-scroll" tabindex="0" aria-label="Referenced raw records">
+<table><thead><tr><th>Journal / kind / index</th><th>Raw record sequence</th><th>Name / original metadata</th><th>Start ns</th><th>End ns</th><th>Process / thread</th></tr></thead><tbody>{{range .BoundRaw}}<tr id="{{refID .Reference}}" class="raw-row" data-ref-id="{{refID .Reference}}" data-rel-start="{{relNS $origin .Start}}" data-rel-end="{{relNS $origin .End}}"><td>{{.Reference.Journal}} / {{.Reference.Kind}} / {{.Reference.Index}}</td><td>{{if .Sequence}}{{.Sequence}}{{else}}unavailable for derived range{{end}}</td><td>{{.Name}}</td><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Process}} / {{.Thread}}</td></tr>{{end}}</tbody></table></div>
+</section>
 {{define "refs"}}{{range .}}<a href="#{{refID .}}">{{.Journal}}:{{.Kind}}:{{.Index}}</a> {{end}}{{end}}
 {{define "metrics"}}<p>Summed kernel work: {{.KernelSumNanos}} ns / {{.KernelCount}} kernels; sum of per-journal host unions: {{.HostUnionNanos}} ns. {{with .GPUSpan}}Single-device/journal GPU span: {{.Start}}–{{.End}} ns.{{else}}Single-device/journal GPU span unavailable.{{end}}</p><details><summary>Recorded activity unions and host intervals</summary>{{range $device,$spans:=.GPUUnion}}<p>Device {{$device}}: {{range $spans}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p>{{end}}{{if gt .OmittedUnions 0}}<p class="tl-note">+{{.OmittedUnions}} additional activity union spans omitted from HTML (retained in JSON).</p>{{end}}<p>Host scopes: {{range .HostRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p>{{if gt .OmittedHost 0}}<p class="tl-note">+{{.OmittedHost}} additional host intervals omitted from HTML (retained in JSON).</p>{{end}}</details>{{end}}
-{{define "node"}}<details><summary>{{.Kind}}: {{.Label}} [{{.Provenance}}]</summary>{{template "metrics" .Metrics}}<p>Sources: {{template "refs" .References}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p>{{if gt .OmittedChildren 0}}<p class="tl-note">Showing top {{len .Children}} children by duration ({{.OmittedChildren}} omitted from HTML, full hierarchy retained in JSON).</p>{{end}}{{range .Children}}{{template "node" .}}{{end}}</details>{{end}}
+{{define "node"}}<details class="tree-node"><summary>
+<span class="tree-time">{{fmtNS .Metrics.KernelSumNanos}} summed</span>
+<span class="tree-kind">{{.Kind}}</span> <span class="tree-label">{{.Label}}</span> <span class="tree-origin">[{{.Provenance}}]</span>
+</summary>{{template "metrics" .Metrics}}<p>Sources: {{template "refs" .References}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p>{{if gt .OmittedChildren 0}}<p class="tl-note">Showing top {{len .Children}} children by duration ({{.OmittedChildren}} omitted from HTML, full hierarchy retained in JSON).</p>{{end}}{{range .Children}}{{template "node" .}}{{end}}</details>{{end}}
 {{define "diagnostics"}}
 <details class="diag-panel" id="overview-diagnostics"{{if .HasAny}} open{{end}}>
   <summary>
@@ -581,8 +660,85 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   </div>
 </details>
 {{end}}
-{{if not .Timeline.Empty}}
 <script type="text/javascript">
+(function(){
+  const nav = document.getElementById("evidence-nav");
+  const filter = document.getElementById("record-filter");
+  const rows = Array.from(document.querySelectorAll("tr.raw-row"));
+  const labels = ["Journal / kind / index", "Sequence", "", "Start (ns)", "End (ns)", "Process / thread"];
+  const text = rows.map(row => {
+    Array.from(row.cells).forEach((cell, i) => {
+      if (labels[i]) cell.dataset.label = labels[i];
+    });
+    return row.textContent.toLowerCase();
+  });
+  function update() {
+    const q = filter.value.trim().toLowerCase();
+    let count = 0;
+    rows.forEach((row, i) => {
+      row.hidden = !text[i].includes(q);
+      if (!row.hidden) count++;
+    });
+    document.getElementById("record-count").textContent = count + " of " + rows.length;
+  }
+  filter.parentElement.hidden = false;
+  filter.addEventListener("input", update);
+  update();
+
+  // The hierarchy and raw table have independent size limits.
+  for (const link of document.querySelectorAll('.evidence-pane a[href^="#raw-"]')) {
+    if (!document.getElementById(link.hash.slice(1))) {
+      link.replaceWith(link.textContent + " (omitted from HTML)");
+    }
+  }
+
+  const treeFilter = document.getElementById("tree-filter");
+  const nodes = Array.from(document.querySelectorAll(".tree-node"));
+  const names = nodes.map(node => node.firstElementChild.textContent.toLowerCase());
+  treeFilter.parentElement.hidden = !nodes.length;
+  treeFilter.addEventListener("input", () => {
+    const q = treeFilter.value.trim().toLowerCase();
+    let count = 0;
+    nodes.forEach((node, i) => {
+      node.hidden = !names[i].includes(q);
+      if (!node.hidden) count++;
+    });
+    // Work up from each match, opening just the path to it.
+    for (let i = nodes.length - 1; q && i >= 0; i--) {
+      const parent = nodes[i].parentElement.closest(".tree-node");
+      if (!nodes[i].hidden && parent) {
+        parent.hidden = false;
+        parent.open = true;
+      }
+    }
+    document.getElementById("tree-count").textContent = q ? count + " matches" : "";
+  });
+
+  function showPane(id) {
+    for (const pane of document.querySelectorAll(".evidence-pane")) pane.hidden = pane.id !== id;
+    for (const a of nav.querySelectorAll("a")) {
+      if (a.hash === "#" + id) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    }
+  }
+  function follow() {
+    const target = document.getElementById(location.hash.slice(1));
+    const pane = target?.closest(".evidence-pane");
+    if (!pane) return;
+    showPane(pane.id);
+    if (target.matches(".raw-row")) {
+      if (target.hidden) { filter.value = ""; update(); }
+      target.scrollIntoView({block:"center"});
+    } else nav.scrollIntoView({block:"start"});
+  }
+  showPane("diagnostics");
+  window.addEventListener("hashchange", follow);
+  nav.addEventListener("click", event => {
+    if (event.target.hash === "#overview-timeline") return;
+    if (event.target.hash === location.hash) { event.preventDefault(); follow(); }
+  });
+  follow();
+{{if not .Timeline.Empty}}
 (function(){
   "use strict";
   var DATA = {{.TimelineJSON}};
@@ -605,7 +761,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   var skewEvents = DATA.skew_events || [];
   var streamsInit = DATA.streams || [];
   var hasProcStreams = streamsInit.some(function(s) { return s && (s.process || s.process_name); });
-  var LABEL_W = (ranks.length >= 2 || hasProcStreams) ? 220 : 168;
+  var LABEL_W;
   var AXIS_H = 26;
   var ROW_H = 22;
   var ROW_GAP = 4;
@@ -665,7 +821,8 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   function clampView(s, e) {
     var minW = Math.min(totalSpan, 100);
     var w = Math.max(minW, Math.min(totalSpan, e - s));
-    if (s < 0) { s = 0; e = w; }
+    s = Math.max(0, s);
+    e = s + w;
     if (e > totalSpan) { e = totalSpan; s = Math.max(0, totalSpan - w); }
     viewStart = s;
     viewEnd = e;
@@ -693,6 +850,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   function draw() {
     var dpr = window.devicePixelRatio || 1;
     var cssW = canvas.parentElement.clientWidth || 900;
+    LABEL_W = Math.min(Math.floor(cssW / 3), (ranks.length >= 2 || hasProcStreams) ? 220 : 168);
     canvas.style.height = totalH + "px";
     canvas.width = Math.floor(cssW * dpr);
     canvas.height = Math.floor(totalH * dpr);
@@ -723,7 +881,8 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     ctx.lineTo(cssW, AXIS_H);
     ctx.stroke();
 
-    var tickCount = Math.max(4, Math.min(10, Math.floor(plotW / 110)));
+    var tickCount = Math.max(1, Math.min(10, Math.floor(plotW / 110)));
+    var tickEnd = LABEL_W;
     ctx.font = "11px system-ui,sans-serif";
     ctx.textBaseline = "middle";
     for (var ti = 0; ti <= tickCount; ti++) {
@@ -736,7 +895,10 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       ctx.stroke();
       ctx.fillStyle = "#475569";
       var lbl = fmtTick(t, span);
-      var lx = Math.min(cssW - 60, Math.max(LABEL_W + 2, tx + 3));
+      var width = ctx.measureText(lbl).width;
+      var lx = Math.min(cssW - width - 4, Math.max(LABEL_W + 2, tx - width/2));
+      if (lx < tickEnd) continue;
+      tickEnd = lx + width + 6;
       ctx.fillText(lbl, lx, AXIS_H / 2);
     }
 
@@ -964,7 +1126,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
           x: bin.x1, y: ky, w: bw, h: ROW_H, type: "kernel",
           streamLabel: st.label,
           item: {
-            name: bin.count > 1 ? (bin.count + " kernels (" + bin.family + ")") : bin.first.name,
+            name: bin.count > 1 ? (bin.count + " activities (" + bin.family + ")") : bin.first.name,
             family: bin.family,
             start_ns: bin.start_ns,
             end_ns: bin.end_ns,
@@ -1081,7 +1243,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       ttTitle.textContent = it.name;
       lines.push("Family: " + it.family + "  |  " + hit.streamLabel);
       lines.push("Start: +" + fmtDur(it.start_ns) + "  |  Duration: " + fmtDur(it.end_ns - it.start_ns));
-      if (it.count && it.count > 1) lines.push("Coalesced kernels: " + it.count);
+      if (it.count && it.count > 1) lines.push("Coalesced activities: " + it.count);
       if (it.parent) lines.push("Parent scope: " + it.parent);
       if (it.site_id && sources[it.site_id]) {
         var ks = sources[it.site_id];
@@ -1187,17 +1349,37 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       return;
     }
     setStatus("");
+    if (location.hash !== "#" + refID) history.replaceState(null, "", "#" + refID);
+    follow();
+
     var p = el.parentElement;
     while (p) {
       if (p.tagName === "DETAILS") p.open = true;
       p = p.parentElement;
     }
     el.classList.add("tl-highlight");
-    el.scrollIntoView({behavior: "smooth", block: "center"});
+
   }
 
   // Mouse interactions: wheel zoom, drag pan, hover tooltip, click highlight
   var dragging = false, moved = false, dragStartX = 0, dragViewStart = 0, dragViewEnd = 0;
+
+  canvas.addEventListener("keydown", function(ev) {
+    var span = viewEnd - viewStart;
+    var center = (viewStart + viewEnd) / 2;
+    switch (ev.key) {
+    case "Home": document.getElementById("tl-reset").click(); break;
+    case "ArrowLeft": clampView(viewStart - span/4, viewEnd - span/4); break;
+    case "ArrowRight": clampView(viewStart + span/4, viewEnd + span/4); break;
+    case "+": case "=": case "-":
+      var half = Math.min(totalSpan, Math.max(100, span * (ev.key === "-" ? 1.5 : 0.65))) / 2;
+      clampView(center - half, center + half);
+      break;
+    default: return;
+    }
+    ev.preventDefault();
+    draw();
+  });
 
   canvas.addEventListener("wheel", function(ev) {
     ev.preventDefault();
@@ -1351,11 +1533,15 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   // Clicking a table row or token zoom button zooms the timeline to that interval
   var rows = document.querySelectorAll("tr.raw-row");
   for (var ri = 0; ri < rows.length; ri++) {
+    rows[ri].tabIndex = 0;
+    rows[ri].addEventListener("keydown", function(ev) {
+      if (ev.key === "Enter") this.click();
+    });
     rows[ri].addEventListener("click", function() {
       var s = Number(this.getAttribute("data-rel-start"));
       var e = Number(this.getAttribute("data-rel-end"));
       var id = this.getAttribute("data-ref-id") || "";
-      if (isFinite(s) && isFinite(e) && e >= s) {
+      if (isFinite(s) && isFinite(e) && e > s) {
         var prev = document.querySelectorAll(".tl-highlight");
         for (var j = 0; j < prev.length; j++) prev[j].classList.remove("tl-highlight");
         this.classList.add("tl-highlight");
@@ -1392,8 +1578,9 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   window.addEventListener("resize", draw);
   draw();
 })();
-</script>
 {{end}}
+})();
+</script>
 </html>`))
 
 func writeOverviewHTML(w io.Writer, result overviewResult) error {
