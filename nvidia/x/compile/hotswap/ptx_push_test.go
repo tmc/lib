@@ -791,7 +791,7 @@ func TestPushPTXSASSLintTextAdmissionFailsClosedOnEmptyOrMismatchedEntry(t *test
 			name:      "unparseable_garbage",
 			ptxasText: "unrelated log output without kernel headers",
 			sassText:  "no function header here",
-			wantSub:   "no sasslint report matched entry",
+			wantSub:   "no kernels parsed for entry",
 		},
 		{
 			name: "mismatched_kernel_name",
