@@ -1,0 +1,42 @@
+name a check I15a (execution precedence of a completed step vs visibility): a bulk read completed by wait_group.read, then a default (.release.cta) remote arrive on the peer's barrier; the peer's DSMEM overwrite after its wait never reaches the read
+records ledger ac9 (a completed bulk read before writes another CTA issues after observing the waiter's later signal, any scope: HW B H; T403, T507, T5015), ac10 (relayed hops: T1034, T575, T611, T644); PTX S:7099-7108 (.cta scopes on both ends exclude the other CTA: no synchronization, so PTX gives no order)
+status HW0 B H (an order from hardware); PTX: racy (no morally strong pair)
+note Census I15. Pair: the reader's access (a bulk read whose completion its thread observed in I15a, a pending generic load in I15b); the handback (a default .release.cta remote arrive, the peer's default .acquire.cta wait loop, then st.shared::cluster) is the same. PTX's causality orders neither (the scopes exclude each other's CTA); the machines order the completed read only. Kernel: the .cta-scoped remote handbacks K:c70-blackwell-gemm:1995 and :3174-3175 (mapa, mbarrier.arrive.shared::cluster), and K:c70-blackwell-gemm:5277-5286 (wait::ld, before-fence, mapa and a default remote arrive to the TMEM-empty barrier), and across CTAs K:m1-cluster-multicast:299-300.
+note Substitutions: the records' completed reads are bulk stores and DSMEM copies (T403, T507, T5015) and their writers' overwrites their own; here the completed read is a bulk reduction's (add.f32, completed by wait_group.read 0) and the overwrite a generic st.shared::cluster, a combination no record ran; unseen holds until one does.
+expect unseen
+program bad
+note Program bad (PTX): the remote arrive (default .release.cta) and rank 0's wait loop (default .acquire.cta) have scopes excluding each other's CTA, so they are not morally strong and do not synchronize (S:7097-7108, S:7278-7280); in every run rank 1's bulk reduction read of s (async proxy) and rank 0's later st.shared::cluster to s conflict unordered: a data race (S:7116-7119).
+grid 2
+cluster 2
+decl .global .align 16 .b8 g[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 s[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  mov.u32 %r7, s;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  mov.u32 %r2, 0x40000000;
+  st.shared::cluster.u32 [%r8], %r2;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, 0x3f800000;
+  st.shared.v4.u32 [s], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mov.u32 %r5, bar;
+  mapa.shared::cluster.u32 %r6, %r5, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [g], [s], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group.read 0;
+  mbarrier.arrive.shared::cluster.b64 _, [%r6];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+final g = 0x40000000

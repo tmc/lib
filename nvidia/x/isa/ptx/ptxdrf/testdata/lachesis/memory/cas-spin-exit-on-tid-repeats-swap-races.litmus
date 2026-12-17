@@ -1,0 +1,25 @@
+name A CAS loop exiting when the old value equals %tid.x (1) swaps 0 to 2 on every pass, so a peer resetting the lock sees a second swap and its plain store to [race] races the loop thread's
+status PTX S:27535-27543, S:26343-26353, S:7116-7119; ptxas 13.3 sm_103a exit=0
+note In thread 0 1 (%tid.x = 1), atom.cas.b32 %r1, [lock], 0, 2 swaps 0 to 2 and returns %r1 = 0 != %tid.x, so the loop repeats after changing [lock]. When thread 1 0 observes [lock] == 2, resets [lock] = 0, observes the second swap [lock] == 2, plain-stores [race] = 1 and releases thread 0 1 with [lock] = 1, the two plain stores to [race] are unordered and race (S:7116-7119). Bad.
+note Kept as the witness of a finding against relchk: RelFront.loopOf checks the exit test at tid = 0 and folds the loop to casSpin, dropping the second 0->2 swap and missing the data race.
+expect bad
+grid 2
+block 2
+decl .global .u32 lock;
+decl .global .u32 race;
+thread 0 1
+  L:
+  atom.relaxed.gpu.global.cas.b32 %r1, [lock], 0, 2;
+  mov.u32 %r3, %tid.x;
+  setp.eq.u32 %p1, %r1, %r3;
+  @!%p1 bra L;
+  st.global.u32 [race], 2;
+thread 1 0
+  setp.eq.u32 %p2, 0, 1;
+  ld.acquire.gpu.global.u32 %r0, [lock];
+  setp.eq.u32 %p0, %r0, 2;
+  @%p0 st.release.gpu.global.u32 [lock], 0;
+  @%p0 ld.acquire.gpu.global.u32 %r2, [lock];
+  @%p0 setp.eq.u32 %p2, %r2, 2;
+  @%p2 st.global.u32 [race], 1;
+  st.relaxed.gpu.global.u32 [lock], 1;

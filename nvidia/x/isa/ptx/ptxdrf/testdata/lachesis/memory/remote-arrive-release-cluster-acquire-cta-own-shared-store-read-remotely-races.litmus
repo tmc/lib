@@ -1,0 +1,36 @@
+name Two-CTA cluster: weak st.shared to the writer's own word, then a remote mbarrier.arrive.release.cluster; the peer's default (.acquire.cta) wait then weak ld.shared::cluster of the writer's word races
+records T237 (arm 5); hardware/index/release-acquire.md:7
+status CO · B: 0 stale of 106,193,920,000 words on B300 (ptxas emits MEMBAR.ALL.GPU before the release.cluster arrive; arm 0 relaxed-arrive calibration 46,987,515,729 stale of 106,193,920,000 in the same run). PTX: the .cta wait's scope does not include the peer-CTA writer (S:7099-7108), so the release and acquire patterns are not morally strong and do not synchronize (S:7278-7280), leaving the writer's weak st.shared and the reader's weak ld.shared::cluster unordered (a data race, S:7116-7119)
+note Companion to memory/remote-arrive-release-cta-acquire-cta-own-shared-store-read-remotely-stale (T045b arm 0, .release.cta arrive) and memory/remote-arrive-release-cluster-acquire-cta-weak-dsmem-store-stale (T114, remote st.shared::cluster into the reader): here rank 1 writes its own shared word (st.shared.u32) and arrives remotely on rank 0's barrier with mbarrier.arrive.release.cluster.shared::cluster.b64, while rank 0 waits with the default .acquire.cta mbarrier.try_wait.parity.shared::cta.b64 (T237 test.cu:123; S:29944-29951) and loads rank 1's word remotely via mapa.shared::cluster.u32 and ld.shared::cluster.u32.
+note Rank 0 initializes its count-one barrier and publishes it with fence.mbarrier_init.release.cluster and a cluster barrier; rank 1 initializes its shared word to 0 before that cluster barrier so the reader never reads a never-written word (D82). Both CTAs close with a cluster barrier round, matching T237 test.cu:141, so rank 1's shared memory outlives rank 0's remote load (S:1666-1669). Simplifications of T237 test.cu:76-143: 32 lanes per CTA writing and reading 32 bank-conflicted words across repeated rounds with a return ack barrier become one thread per CTA, one word, and one round.
+note Source branch, commit 716c1d2753281229a665956556d9919ad755bf33.
+expect bad
+grid 2
+cluster 2
+local .shared .b64 bar;
+local .shared .u32 data;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  mov.u32 %r4, data;
+  mapa.shared::cluster.u32 %r5, %r4, 1;
+  ld.shared::cluster.u32 %r1, [%r5];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  st.shared.u32 [data], 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r1, 1;
+  st.shared.u32 [data], %r1;
+  mov.u32 %r6, bar;
+  mapa.shared::cluster.u32 %r7, %r6, 0;
+  mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%r7];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 0

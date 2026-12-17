@@ -1,0 +1,18 @@
+name Peer rank 1 stores a global word and exits without arriving at barrier.cluster; rank 0's barrier.cluster unblocks on rank 1's exit without ordering rank 1's weak store
+records PTX S:26587-26588, S:26910-26911, S:26921-26924, S:7116-7119
+status PTX (S:26587-26588: barriers exclusively waiting on arrivals from exited threads are always released; S:26910-26911: barrier.cluster.wait waits for the non-exited threads of the cluster; S:26921-26924: the wait makes visible only accesses prior to the preceding barrier.cluster.arrive, which rank 1 never executes)
+note Grid 2, cluster 2: rank 1 writes g = 1 weakly and exits without arriving at barrier.cluster; rank 0 arrives and waits at barrier.cluster, unblocks once rank 1 exits, and can still read g = 0.
+note Program bad (PTX): rank 1's weak store and rank 0's weak load of g conflict and nothing relates them in causality order (S:7116-7119), as in collectives/exited-thread-store-not-ordered-by-bar-sync.litmus (bar.sync, one CTA).
+expect allowed
+program bad
+grid 2
+cluster 2
+decl .global .u32 g;
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  ld.global.u32 %r1, [g];
+thread 1 0
+  st.global.u32 [g], 1;
+  exit;
+reads 0 0

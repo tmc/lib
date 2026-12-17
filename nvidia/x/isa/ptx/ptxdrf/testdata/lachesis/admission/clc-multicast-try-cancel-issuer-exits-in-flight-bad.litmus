@@ -1,0 +1,28 @@
+name Multicast try_cancel issuer CTA exits while its own multicast response and complete-tx are in flight
+records PTX S:30367-30368; twin of admission/clc-multicast-try-cancel-issuer-waits-before-exit-clean.litmus; open-fault list item 22 (origin/, notes/open-faults.md)
+status PTX
+note PTX S:30367-30368 makes .multicast::cluster::all undefined if any CTA in the cluster is exited. Here CTA 0 issues the multicast request after the cluster barrier and exits immediately without waiting for its own copy of the multicast write/signal.
+expect bad
+grid 2
+cluster 2
+block 1
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 mb;
+decl .global .u32 out;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mb], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mb], 16;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.multicast::cluster::all.b128 [resp], [mb];
+thread 1 0
+  mbarrier.init.shared::cta.b64 [mb], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mb], 16;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  WAIT:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p0, [mb], 0;
+  @!%p0 bra WAIT;
+  st.global.u32 [out], 1;
+  barrier.cluster.arrive.release;
+final out = 1

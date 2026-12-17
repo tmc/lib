@@ -1,0 +1,19 @@
+name LB across SMs with a failing atom.acq_rel.gpu.global.cas before st.relaxed.gpu (T272 row 4): compiler-ordered on all three targets, both reading 1 never seen
+records T272 (row 4); hardware/index/release-acquire.md:5; hardware/index/compiler.md:12; L1219 DSD1442
+status CO · B (sm_80, sm_90a SASS): 0 of 10,656,000 instances against 177,639 (ld.relaxed.gpu) and 186,701 (atom.relaxed.gpu.add 0); CCTL.IVALL waits on the CAS scoreboard before STG on sm_80, sm_90a and sm_103a
+note Placement kept: two CTAs, one thread each. Compare value 2 is never stored, so the CAS always fails and writes back the value it read (cas(r,s,t) = (r == s) ? t : r, S:27543; the record used 0xFFFFFFF0 and 0xFFFFFFF1); without a release on the stores, PTX's base causality does not forbid (1,1).
+expect unseen
+program clean
+note Program clean (PTX): all accesses to x and y are 4-byte .gpu-scope global operations, morally strong across the grid (S:7093-7108, S:7118-7129).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  atom.acq_rel.gpu.global.cas.b32 %r0, [x], 2, 3;
+  st.relaxed.gpu.global.u32 [y], 1;
+thread 1 0
+  atom.acq_rel.gpu.global.cas.b32 %r0, [y], 2, 3;
+  st.relaxed.gpu.global.u32 [x], 1;
+reads 0 1
+reads 1 1
+values 0 1 2 3

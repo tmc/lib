@@ -1,0 +1,24 @@
+name Rank 1 arrives with .relaxed.cta on rank 0's count-1 mbarrier through mapa; rank 0 waits for phase 0 with an acquire.cta try_wait loop, then invalidates the mbarrier: the arrive and the invalidation race
+records PTX S:7099-7108 S:7116-7119 S:7247-7257 S:29197-29209 S:29496-29499
+status PTX: the arrive's .cta scope does not include rank 0's thread (S:7101-7103), so the arrive and rank 0's wait are not morally strong. The wait reading the arrive is then no observation (S:7247-7257) and orders nothing, and no causality relates the arrive to the invalidation. mbarrier.inval has no .sem and no .scope (S:29197-29209), so the two conflicting operations on the mbarrier's word race (S:7116-7119). D-C1 (Model.lean Exec.AtomicWith) makes an mbarrier word's steps atomic whatever their scopes, on records of arrives, expect_tx, complete_tx and commits (T069, T745, T810, T826). Event.lean Upd.obj excludes Upd.inval, so D-C1 does not cover mbarrier.inval and the race is caught (bad [race]). No machine is expected to show harm: the wait has seen the phase complete.
+note Found by fresh scrutiny (probe p9; control p9c, the same program with ld.shared.u64 for the inval: bad [race, invalid]), in the family of a collaborator's digest1 item 4 (mbarrier-inval-weak-race). Caught by Upd.obj excluding Upd.inval.
+expect bad
+grid 2
+cluster 2
+decl .global .u32 ready;
+local .shared .align 8 .b64 mb;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mb], 1;
+  st.release.cluster.global.u32 [ready], 1;
+  L0:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p0, [mb], 0;
+  @!%p0 bra L0;
+  mbarrier.inval.shared::cta.b64 [mb];
+thread 1 0
+  L1:
+  ld.acquire.cluster.global.u32 %r8, [ready];
+  setp.ne.u32 %p8, %r8, 1;
+  @%p8 bra L1;
+  mov.u32 %r0, mb;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%r1];

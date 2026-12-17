@@ -1,0 +1,21 @@
+name A release store to another word, then a relaxed store to the flag, is no release pattern on the flag: the acquire poll that reads the relaxed store synchronizes with nothing, and the data load races with the data store
+records PTX S:7147-7155 (a release operation on M followed by a strong write on M: both on M), S:7265-7280, S:7116-7119 (data race)
+status PTX (S:7153)
+note a check, the near miss of memory/pattern-release-then-relaxed-store-same-flag-carries: the release store names another word. The reading it is a near miss of: a release operation followed by a strong write on any location is a release pattern. It races under that reading too, whose first operation, on another word, is not morally strong with the acquire (S:7278-7280); release-store-other-location-then-relaxed-flag-no-release-pattern-race separates it.
+expect bad
+note Program bad (PTX): the flag's relaxed store heads no release pattern (no release operation or fence before it on the flag), so nothing orders thread 0's weak data store before thread 1's weak data load; they conflict and are not morally strong (S:7116-7119).
+grid 2
+decl .global .u32 data;
+decl .global .u32 other;
+decl .global .u32 flag;
+thread 0 0
+  st.global.u32 [data], 1;
+  st.release.gpu.global.u32 [other], 1;
+  st.relaxed.gpu.global.u32 [flag], 2;
+thread 1 0
+  LP:
+  ld.acquire.gpu.global.u32 %r1, [flag];
+  setp.ne.u32 %p1, %r1, 2;
+  @%p1 bra LP;
+  ld.global.u32 %r2, [data];
+reads 1 2 0

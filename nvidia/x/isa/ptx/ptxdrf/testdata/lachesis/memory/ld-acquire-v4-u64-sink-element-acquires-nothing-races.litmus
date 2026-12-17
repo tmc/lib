@@ -1,0 +1,17 @@
+name ld.acquire.gpu.global.v4.u64 {%rd1, _, _, _}, [v]: the sink element v[1] is not read (S:17902-17910), so the acquire reads only v[0], observes no release, and the plain accesses to data race
+status PTX S:17902-17910, S:7116-7119 (race), S:7174-7182 (an acquire pattern on M needs an acquire operation on M, alone or after a strong read of M)
+note Thread 0 stores data, then releases v[1]. Thread 1 reads v[1] relaxed and, seeing 1, issues ld.acquire.v4.u64 whose only read element is v[0] (the sinks read nothing); v[0] is never released, so nothing orders thread 0's store to data before thread 1's load of data: a race (bad). A model that turns the sink element into an acquire read of v[1] reads the release and certifies the program clean (witness kept from).
+expect bad
+grid 2
+block 1
+decl .global .u32 data = 0;
+decl .global .align 32 .u64 v[4] = {0, 0, 0, 0};
+thread 0 0
+  st.global.u32 [data], 1;
+  st.release.gpu.global.u64 [v+8], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u64 %rd0, [v+8];
+  setp.eq.u64 %p1, %rd0, 1;
+  @%p1 ld.acquire.gpu.global.v4.u64 {%rd1, _, _, _}, [v];
+  @%p1 ld.global.u32 %r2, [data];
+reads 1 1 _ 0

@@ -1,0 +1,19 @@
+name Flag across CTAs set by red.relaxed.gpu.add with no fence before it, consumed by an atom.acquire.gpu CAS spin: the data read after the spin races
+records PTX: release patterns (S:7147-7160: a relaxed write with no release fence before it is none), synchronizes (S:7278-7280), data race (S:7116-7119); twin of memory/flag-fence-acq-rel-red-relaxed-acquire-cas-spin-reads-data (K:c47-ampere-streamk:2027, :2032, :1598-1603) without thread 0's fence.acq_rel.gpu
+status PTX
+note Thread 0 (CTA 0) writes x and adds 1 to the flag with red.relaxed.gpu; thread 1 (CTA 1) spins on atom.acquire.gpu CAS of the flag from 1 to 0, then reads x. Thread 0 has no release pattern (S:7147-7160), so the CAS's acquire synchronizes with nothing of it, and its store of x and thread 1's load conflict unordered: a data race (S:7116-7119). The wrong reading this file separates: an acquire reading a relaxed atomic's write publishes the writer's earlier stores.
+note Simplifications as in the twin.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 flag;
+thread 0 0
+  st.global.u32 [x], 1;
+  red.relaxed.gpu.global.add.s32 [flag], 1;
+thread 1 0
+  L1:
+  atom.acquire.gpu.global.cas.b32 %r0, [flag], 1, 0;
+  setp.ne.u32 %p1, %r0, 1;
+  @%p1 bra L1;
+  ld.global.u32 %r1, [x];
+reads 1 1 0

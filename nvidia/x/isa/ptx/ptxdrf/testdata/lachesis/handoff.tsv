@@ -1,44 +1,238 @@
 # file	verdict	finding kinds	why the verdict does not follow the program label
-fences/sb3-fence-sc-gpu-gpu-cta-cross-cta-r2-zero.litmus	race	semaphore-mismatch,no-tile-access	shape: store buffering, not message passing
-memory/lb-relaxed-gpu-cross-cta.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
-memory/lb-relaxed-gpu-load-feeds-aligned-shared-store-two-ctas.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
-mbarrier/cp-async-weak-tx-vs-peer-arrive-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/remote-release-cluster-data-relaxed-arrive-dsmem-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/remote-release-cluster-data-relaxed-arrive-dsmem-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/relay-release-cta-acquire-cta-two-stores-reordered.litmus	race	underscoped-sync,no-tile-access	shape: the .cta flag passes inside CTA 0; the cross-CTA flag is relaxed
-proxies/global-fold-d69-reduction-wait-after-release-stale.litmus	race	missing-async-proxy	
-fences/relay-release-cta-flag-then-bulk-copy-peer-reads-stale.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/lb-relaxed-gpu-load-feeds-misaligned-shared-store-two-ctas.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing; the bug is a misaligned store
+admission/clc-multicast-peer-observes-failure-then-issues-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/clc-multicast-try-cancel-issuer-exits-in-flight-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/clc-multicast-try-cancel-issuer-waits-before-exit-clean.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/clc-try-cancel-after-wait-cancels-nothing-before.litmus	vacuous	no-tile-access,no-tile-access	
+admission/clc-try-cancel-again-after-observed-failure-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/clc-try-cancel-claim-until-failure-each-tile-once.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/clc-try-cancel-claimed-cluster-never-runs-its-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/clc-two-cta-cluster-never-cancels-own-cluster.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/remote-relaxed-store-awaited-by-peer-before-exit-clean.litmus	vacuous	no-tile-access,no-tile-access	
 admission/remote-store-after-start-round-to-exited-peer-cta.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+admission/remote-store-before-peer-cta-started-bad.litmus	vacuous	no-tile-access,no-tile-access	shape: the CTAs synchronize in a cluster; no global tile access
 admission/remote-store-to-exited-peer-cta.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 async/bulk-completion-not-barrier-received-shared-store-remote-read.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/dsmem-bidirectional-bulk-copy-both-partly-own.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 async/dsmem-bidirectional-bulk-copy-swap.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/peer-bulk-copy-acquire-cta-wait-loads-copy.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/peer-bulk-copy-default-wait-loads-copy.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/peer-bulk-copy-global-test-wait-acquire-cta-loads-copy.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/peer-bulk-copy-into-exiting-cta-lifetime.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/peer-bulk-copy-no-wait-own-bulk-store-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/peer-bulk-copy-remote-relaxed-arrive-last-acquire-cta-wait-loads-copy.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+async/tensormap-cta-scope-proxy-fences-across-ctas.litmus	race	no-tile-access,load-before-acquire	
+collectives/barrier-cluster-exited-peer-cta-unblocks-without-order.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+collectives/divergent-aligned-bar-stalled-third-lane-bad.litmus	race	semaphore-mismatch,no-tile-access	shape: the bug is a divergent barrier.sync.aligned inside CTA 0; the cross-CTA flag passes no data
+collectives/dsmem-store-fence-release-cta-as-last-instruction-bar-sync-load-races.litmus	vacuous	no-tile-access,no-tile-access	shape: the CTAs synchronize in a cluster; no global tile access
+collectives/warp-lanes-meet-one-line-past-message-clean.litmus	race	store-after-signal,no-tile-access	stricter: with no SemParam the store of a second flag y after the signal is taken as a tile store
+collectives/warp-lanes-meet-two-lines-past-relaxed-flag-bad.litmus	race	store-after-signal,no-tile-access	
+fences/2plus2w-second-store-release-cluster.litmus	race	underscoped-sync,semaphore-mismatch	
 fences/fence-mbarrier-init-after-reinit-relaxed-cluster-barrier-dsmem-store-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 fences/fence-mbarrier-init-after-reinit-relaxed-cluster-barrier-global-store-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+fences/lone-fence-sc-gpu-release-pattern-mp-clean.litmus	race	semaphore-mismatch	shape: with no SemParam a relaxed store after a release fence is not a signal
+fences/lone-fence-sc-with-release-store-races-repaired.litmus	proved		
+fences/mp-fence-release-gpu-relaxed-flag-acquire-poll.litmus	race	semaphore-mismatch	shape: with no SemParam a relaxed store after a release fence is not a signal
+fences/mp-release-gpu-relaxed-poll-fence-acquire-gpu.litmus	proved		
+fences/red-then-fence-acq-rel-heads-no-acquire-stale-data.litmus	vacuous	no-tile-access	
+fences/relay-release-cta-flag-then-bulk-copy-peer-reads-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
+fences/relay-release-cta-flag-then-bulk-copy-peer-reads-stale.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
+fences/restricted-proxy-release-cta-global-store-relaxed-arrive-peer-reads-stale.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
+fences/sb-fence-sc-gpu-cross-cta.litmus	race	semaphore-mismatch,no-tile-access	shape: store buffering, not message passing
+fences/sb-membar-gl-cross-cta.litmus	race	semaphore-mismatch,no-tile-access	shape: store buffering, not message passing
+fences/sb3-fence-sc-gpu-gpu-cta-cross-cta-r2-zero.litmus	race	semaphore-mismatch,no-tile-access	shape: store buffering, not message passing
+inherent/I15a-completed-bulk-read-then-cta-handback-overwrite-not-read.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 inherent/I15b-pending-generic-read-then-cta-handback-overwrite-read-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 inherent/I15b-pending-generic-read-then-cta-handback-overwrite-read.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+inherent/I15e-opening-relaxed-cluster-round-then-dsmem-store-clean.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+inherent/I15f-no-opening-round-dsmem-store-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+inherent/I16b-init-no-fence-peer-remote-arrive-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+inherent/I1a-cluster-barrier-default-arrive-publishes.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+inherent/I2a-release-gpu-flag-other-cta-publishes.litmus	proved		gap: poll value; one ld.acquire with no wait loop is taken as a wait for the signal
+inherent/I2b-release-cta-flag-other-cta-does-not-publish.litmus	race	underscoped-sync	
+inherent/I8a-completion-carries-copy-writes-twin-fence-acq-rel.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
+inherent/I8a-completion-carries-copy-writes.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/acquire-wait-orders-inval-reuse-clean.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 mbarrier/arrive-token-field-unnamed-guards-racing-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: each CTA synchronizes through its own mbarrier, not through one global semaphore
 mbarrier/arrive-token-high-word-nonzero-guards-racing-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: each CTA synchronizes through its own mbarrier, not through one global semaphore
 mbarrier/arrive-token-nonzero-guards-racing-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: each CTA synchronizes through its own mbarrier, not through one global semaphore
 mbarrier/arrive-token-pending-field-guards-racing-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: each CTA synchronizes through its own mbarrier, not through one global semaphore
 mbarrier/arrive-token-word-unnamed-guards-racing-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: each CTA synchronizes through its own mbarrier, not through one global semaphore
+mbarrier/count-one-2+2w-tokens-none-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 mbarrier/count-one-2+2w-tokens-none.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/cp-async-weak-tx-vs-peer-arrive-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/cross-cta-cta-scope-arrives-one-word-atomic-clean.litmus	vacuous	no-tile-access,no-tile-access	
+mbarrier/init-cluster-none-relaxed-peer-bulk-copy-complete-tx.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/init-cluster-none-relaxed-peer-remote-arrive.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/inval-after-remote-cta-arrive-races.litmus	vacuous	no-tile-access,no-tile-access	shape: the CTAs synchronize in a cluster; no global tile access
+mbarrier/peer-release-own-relaxed-cluster-relay-cta-wait-acquire-fence.litmus	race	load-before-acquire	shape: the CTAs synchronize through a remote mbarrier arrive in a cluster; the load is ordered by the mbarrier wait, which is not a global poll
+mbarrier/peer-release-own-relaxed-cluster-relay-cta-wait-races.litmus	race	load-before-acquire	
+mbarrier/relaxed-wait-hides-inval-reuse-race-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/remote-cta-arrive-after-cluster-acq-rel-fence-shared-data.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/remote-cta-arrive-after-cluster-release-fence.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+mbarrier/remote-cta-arrive-after-restricted-release-fence-own-shared-data.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/atom-add-f32-absorbing-two-ctas.litmus	vacuous	no-tile-access,no-tile-access	
+memory/atom-cta-scope-from-two-ctas-on-peer-shared-word-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/bulk-copy-completion-then-fence-acquire-cluster-reload-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/bulk-copy-completion-then-fence-acquire-cluster-reload-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/bulk-reduce-add-f32-bulk-lost-update.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: both CTAs reduce into one word, not message passing
+memory/bulk-reduce-add-f32-mixed-red-lost-update.litmus	race	no-tile-access,semaphore-mismatch	shape: both CTAs reduce into one word, not message passing
+memory/bulk-reduce-add-u32-mixed-red-race.litmus	race	no-tile-access,semaphore-mismatch	shape: both CTAs reduce into one word, not message passing
+memory/carried-counter-two-polls-gates-post-loop-race-bad.litmus	vacuous	no-tile-access,no-tile-access	outside the model: the racing pair is a consumer store after its poll and a producer load after its signal; no tile store
+memory/cas-outer-reg-comparand-exit-on-match-acquires-forbidden.litmus	proved		
+memory/cas-spin-exit-on-tid-repeats-swap-races.litmus	race	store-after-signal,no-tile-access	
+memory/cluster-window-ld-shared-cta-on-own-mapa-address-rank-1.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/corr-relaxed-cta-cross-cta.litmus	race	semaphore-mismatch,no-tile-access	shape: coherence of .cta accesses across CTAs, not message passing
+memory/counter-atom-add-relaxed-gpu-acquire-poll-data-races.litmus	race	missing-release,weak-consumer-poll	
+memory/counter-atom-add-release-gpu-acquire-poll-reads-data.litmus	race	weak-consumer-poll	stricter: with no SemParam the consumer's own atom.add.release on the counter is taken as a poll, and it does not acquire
+memory/counter-barrier-arrive-before-other-warp-contribution-reads-stale-twin-cta-sync-release-arrive.litmus	vacuous	no-tile-access	
+memory/counter-barrier-arrive-before-other-warp-contribution-reads-stale.litmus	vacuous	no-tile-access	shape: a software grid barrier on atomics; no tile store
+memory/counter-barrier-equality-wait-overtaken-by-next-phase-hangs-twin-at-least-wait.litmus	vacuous	no-tile-access,no-tile-access	
+memory/counter-barrier-equality-wait-overtaken-by-next-phase-hangs.litmus	vacuous	no-tile-access,no-tile-access	liveness: the bug is a hang
+memory/counter-kernel-atom-cta-scope.litmus	race	store-after-signal,underscoped-sync,semaphore-mismatch	
+memory/counter-kernel-last-test-minus-two.litmus	race	store-after-signal,semaphore-mismatch	
+memory/counter-kernel-nc-partial-load.litmus	race	store-after-signal,semaphore-mismatch	
+memory/counter-kernel-no-acquire-fence.litmus	race	store-after-signal,semaphore-mismatch	
+memory/counter-kernel-no-release-fence.litmus	race	store-after-signal,missing-release,semaphore-mismatch	
+memory/counter-kernel-release-fence-cta-scope.litmus	race	store-after-signal,underscoped-sync,semaphore-mismatch	
+memory/counter-kernel.litmus	race	store-after-signal,semaphore-mismatch	shape: a last-block reduction in which each CTA both signals and polls one counter
+memory/decl-b128-shared-is-16-bytes-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is a shared-variable extent; the racing global stores have no semaphore
+memory/decl-hex-array-extent-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is a shared-variable extent; the racing global stores have no semaphore
+memory/decl-vec-v4-u32-is-16-bytes-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is a shared-variable extent; the racing global stores have no semaphore
+memory/exit-reads-second-location-skips-acquire-races-bad.litmus	race	weak-consumer-poll	
+memory/failed-cas-release-relays-obs-race-repaired.litmus	proved		
+memory/flag-fence-acq-rel-red-relaxed-acquire-cas-spin-reads-data.litmus	proved		
+memory/flag-red-relaxed-no-fence-acquire-cas-spin-data-races.litmus	race	missing-release	
+memory/last-arriver-membar-gl-atom-inc-membar-gl-reads-partial.litmus	proved		
+memory/last-arriver-membar-gl-atom-inc-no-reader-membar-races.litmus	race	weak-consumer-poll	
+memory/lb-acquire-gpu-load-before-relaxed-gpu-store.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/lb-atom-acq-rel-cas-fail-before-store.litmus	race	store-after-signal,no-tile-access	shape: load buffering, not message passing
+memory/lb-relaxed-gpu-cross-cta.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/lb-relaxed-gpu-exit-guard.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/lb-relaxed-gpu-load-feeds-aligned-shared-store-two-ctas.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/lb-relaxed-gpu-load-feeds-misaligned-shared-store-two-ctas.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing; the bug is a misaligned store
+memory/lb-relaxed-gpu-one-shot-nonzero-branch-gate.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/lb-two-strong-loads-sub-dep.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/lb-weak-branch-to-self-store-repoll-arm.litmus	race	semaphore-mismatch,weak-consumer-poll	
+memory/lb-weak-load-one-shot-nonzero-branch-gate.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: load buffering, not message passing
+memory/ld-acquire-v4-u64-sink-element-acquires-nothing-races.litmus	race	weak-consumer-poll	
+memory/ld-v4-u64-sink-element-not-read-no-race.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the conflicting element is not read (a sink operand), not message passing
+memory/local-two-ctas-same-tid-cross-read-forbidden.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: .local accesses of two CTAs, not message passing
+memory/local-two-ctas-same-tid-no-race.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: .local accesses of two CTAs, not message passing
+memory/lock-cas-acq-rel-gpu-exch-unlock-no-lost-update.litmus	race	store-after-signal,load-before-acquire	shape: a lock, not a one-way hand-off; each CTA loads and stores in its critical section
+memory/lock-cas-relaxed-gpu-exch-unlock-races.litmus	race	store-after-signal,load-before-acquire,weak-consumer-poll	
+memory/manual-atomicity-inc-cta-gpu-lost-update.litmus	vacuous	no-tile-access,no-tile-access	shape: a lost update between atomics of two scopes; no tile access
+memory/manual-atomicity-inc-sys-lost-update.litmus	vacuous	no-tile-access,no-tile-access	
+memory/manual-corr-relaxed-sys.litmus	race	semaphore-mismatch,no-tile-access	shape: coherence of relaxed accesses, not message passing
+memory/manual-lb-data-deps.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: load buffering, not message passing
+memory/manual-mp-fence-sys.litmus	race	semaphore-mismatch	shape: with no SemParam a relaxed store after a fence is not a signal; the bug is the single flag read, which the checker does not check (gap: poll value)
+memory/manual-sb-fence-acq-rel-sys.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: store buffering, not message passing
+memory/mp-narrow-store-wide-load-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
+memory/mp-nc-flag-fence-acq-rel-stale.litmus	race	semaphore-mismatch	shape: ld.global.nc is not a poll, so the consumer has none; the bug is that the flag read is weak
+memory/mp-received-then-trap-bad.litmus	vacuous	no-tile-access	shape: the racing data accesses are relaxed, not weak tile accesses; the bug follows a trap
+memory/mp-received-trap-if-stale-clean.litmus	vacuous	no-tile-access	
+memory/mp-relaxed-flag-fence-acq-rel-stale.litmus	proved		gap: poll value; one relaxed read and an acquire fence with no wait loop are taken as a wait for the signal
+memory/mp-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
+memory/mp-relaxed-poll-same-line-weak-reload-plain-ordered-prime.litmus	vacuous	no-tile-access,no-tile-access	outside the model: the racing pair is a weak load against the other CTA's relaxed store; no weak tile store
+memory/mp-relaxed-poll-same-line-weak-reload-plain.litmus	race	semaphore-mismatch,no-tile-access	shape: the racing pair is a weak load against the other CTA's relaxed store, not a tile hand-off
+memory/mp-release-acquire-gpu.litmus	proved		gap: poll value; one ld.acquire with no wait loop is taken as a wait for the signal
+memory/mp-release-cta-acquire-gpu-cross-cta.litmus	race	underscoped-sync	
+memory/mp-release-gpu-flag-membar-cta-volatile-poll-stale.litmus	race	load-before-acquire	
+memory/mp-release-gpu-flag-membar-cta-weak-read-races.litmus	race	underscoped-sync	
 memory/mp-remote-flag-release-cta-acquire-cta-cluster-stale-plain.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/mp-wide-store-narrow-load-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
+memory/mp-zero-valued-release-acquire.litmus	proved		gap: poll value; the load is guarded on the flag still holding its initial 0
+memory/packed-red-f16x2-halves-different-order.litmus	race	no-tile-access,semaphore-mismatch	shape: both CTAs reduce into one word, not message passing
+memory/pattern-observed-bulk-read-no-fence-acquire-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the data passes by a bulk copy completing on a per-CTA mbarrier, not through one global semaphore
+memory/pattern-observed-bulk-read-then-fence-acquire-carries.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the data passes by a bulk copy completing on a per-CTA mbarrier, not through one global semaphore
+memory/pattern-relaxed-poll-then-acquire-load-same-flag-carries.litmus	race	weak-consumer-poll	stricter: the relaxed spin is taken as the poll; the later ld.acquire of the same flag carries the synchronization
+memory/pattern-relaxed-poll-then-acquire-other-location-races.litmus	race	weak-consumer-poll	
+memory/pattern-release-other-location-then-relaxed-store-races.litmus	race	store-after-signal	
+memory/pattern-release-then-relaxed-store-same-flag-carries.litmus	race	store-after-signal	stricter: with no SemParam the relaxed store of 2 to the flag after the release is taken as a tile store; the release sequence carries it
+memory/poll-failed-weak-store-races.litmus	vacuous	no-tile-access	gap: the race is on the semaphore itself (a weak store to the flag); the checker does not check the semaphore's own accesses
+memory/relaxed-cta-flag-between-gpu-fences-no-prime-races.litmus	race	semaphore-mismatch	shape: with no SemParam a relaxed store after a fence is not a signal; the bug is the .cta-scoped flag store
+memory/relaxed-cta-flag-between-gpu-fences-stale-data.litmus	race	semaphore-mismatch,load-before-acquire	
+memory/relaxed-cta-flag-store-gpu-atomic-relay-gpu-load-stale-data.litmus	proved		gap: the race is on the semaphore itself (a .cta store against a .gpu load); the checker does not check the semaphore's own accesses
+memory/relaxed-flag-read-then-acquire-load-other-location-no-acquire-pattern-race.litmus	race	semaphore-mismatch,weak-consumer-poll	
 memory/relay-cta-handoff-relaxed-arrive-dsmem-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/relay-cta-handoff-relaxed-arrive-dsmem-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/relay-release-cta-acquire-cta-two-stores-reordered.litmus	race	underscoped-sync,no-tile-access	shape: the .cta flag passes inside CTA 0; the cross-CTA flag is relaxed
+memory/release-store-other-location-then-relaxed-flag-no-release-pattern-race.litmus	race	store-after-signal	
 memory/remote-arrive-after-own-shared-load-unconsumed-overwritten-early-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-arrive-after-own-shared-load-unconsumed-overwritten-early.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/remote-arrive-release-cluster-acquire-cta-own-shared-store-read-remotely-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/remote-arrive-release-cluster-acquire-cta-weak-dsmem-store-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/remote-arrive-release-cluster-acquire-cta-weak-dsmem-store-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-arrive-release-cta-weak-dsmem-store-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-arrive-release-cta-weak-dsmem-store-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/remote-release-cluster-data-relaxed-arrive-dsmem-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/remote-release-cluster-data-relaxed-arrive-dsmem-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-shared-load-then-default-arrive-overwritten-late-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-shared-load-then-default-arrive-overwritten-late.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/rmw-direct-fenced-red-acquire-poll-stale.litmus	race	load-before-acquire	
+memory/rmw-non-morally-strong-reads-co-later-write.litmus	race	semaphore-mismatch,no-tile-access	shape: a race on one word between a .cta store and a .gpu atom, not message passing
+memory/rmw-relay-exch-cta-scope-reader-cta-shared-word-no-prime-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/rmw-relay-exch-cta-scope-reader-cta-shared-word-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+memory/rmw-relay-of-cta-flag-write-carries-release-fence-clean.litmus	race	underscoped-sync,underscoped-sync,no-tile-access	stricter: the signals are .cluster scoped, which covers both CTAs of one cluster, but MinScope defaults to .gpu
+memory/rmw-relay-red-cta-scope-writer-cta-no-prime-races.litmus	race	underscoped-sync	
+memory/rmw-relay-red-cta-scope-writer-cta-stale.litmus	race	underscoped-sync,load-before-acquire	
+memory/selector-branch-to-spin-on-released-value-exits.litmus	vacuous	no-tile-access,no-tile-access	
+memory/spin-acquire-mutated-outer-reg-exits-early-races-bad.litmus	proved		gap: poll value; the spin exits on the flag's initial value
+memory/spin-acquire-outer-reg-target-orders-forbidden.litmus	proved		
+memory/spin-address-rewritten-after-load-races.litmus	proved		gap: poll value; the spin polls g, not the signaled flag, and with no SemParam the semaphore symbols are not compared
+memory/spin-comparand-rewritten-after-load-races.litmus	proved		gap: poll value; the spin exits on the flag's initial value
+memory/spin-fixed-line-after-load-acquire-reads-data.litmus	proved		
+memory/spin-fixed-line-after-load-relaxed-races.litmus	race	weak-consumer-poll	
+memory/strong-poll-same-word-weak-reload-plain-ordered-prime.litmus	vacuous	no-tile-access,no-tile-access	
+memory/strong-poll-same-word-weak-reload-plain.litmus	race	semaphore-mismatch,no-tile-access	shape: the racing pair is a weak load against the other CTA's relaxed store of the polled word, not a tile hand-off
+memory/sym-high-byte-acquire-ordered-clean.litmus	race	store-after-signal,no-tile-access	
+memory/sym-high-byte-lb-race-bad.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/sym-two-reads-acquire-no-lb-clean.litmus	race	store-after-signal	shape: each CTA both signals and polls
+memory/sym-two-reads-lb-race-bad.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+memory/tear-st-v2-b64-ld-v4-b32-global.litmus	race	semaphore-mismatch,no-tile-access	shape: a tearing pair of vector accesses, not message passing
+memory/tear-v2-u32-generic-global.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: a tearing pair of vector accesses, not message passing
+memory/tear-v2-u32-global.litmus	race	semaphore-mismatch,no-tile-access	shape: a tearing pair of vector accesses, not message passing
+memory/tear-v4-u32-global.litmus	race	semaphore-mismatch,no-tile-access	shape: a tearing pair of vector accesses, not message passing
+memory/weak-word-load-low-byte-from-weak-store-torn.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: an unsynchronized store and load, not message passing
+open-faults/cell-tear-steers-race-bad-repaired.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+open-faults/cell-tear-steers-race-thin-air-witness.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
+operands/atom-add-u64-wide-operand-kept-races.litmus	race	store-after-signal,semaphore-mismatch	
+operands/atom-cas-b32-wide-immediate-chopped-races.litmus	race	store-after-signal,no-tile-access	
+operands/atom-inc-u32-wide-immediate-chopped-races.litmus	race	store-after-signal,semaphore-mismatch	
+operands/cvt-s16-into-b32-register-sign-extends-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is operand semantics (sign extension); the racing stores have no semaphore
+operands/cvta-global-to-shared-displaced-past-window-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+operands/cvta-shared-cta-of-peer-address-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+operands/cvta-shared-cta-own-address-second-cta-clean.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: each CTA accesses its own shared memory; no cross-CTA message
+operands/cvta-shared-symbol-offset-past-slot.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: a generic store to a shared address in the cluster window, not through one global semaphore
+operands/cvta-to-shared-cta-of-peer-generic-address-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+operands/cvta-to-shared-global-displaced-past-window-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+operands/ld-s32-into-b64-register-sign-extends-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is operand semantics (sign extension); the racing stores have no semaphore
+operands/param-pointer-stores-justify-each-other.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: each CTA stores through a parameter pointer; no semaphore
+operands/red-inc-u32-wide-immediate-chopped-races.litmus	race	store-after-signal,semaphore-mismatch	
+operands/shr-u32-wide-immediate-count-chopped-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is operand semantics (shift count); the racing stores have no semaphore
+operands/st-shared-cta-of-peer-address-undefined.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/bulk-completion-peer-no-proxy-fence.litmus	race	missing-async-proxy	
+proxies/bulk-completion-peer-shared-proxy-fence.litmus	race	missing-async-proxy	
+proxies/bulk-reduce-completion-peer-global-proxy-fence.litmus	race	missing-async-proxy,no-tile-access	stricter: the checker requires fence.proxy.async.global in the producer before the signal; this program orders the bulk reduction otherwise
 proxies/clc-relay-release-cluster-unwaited-peer-cta-remote-read-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/clc-request-then-own-cluster-barrier-peer-remote-read-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/global-bulk-reduction-behind-disjoint-queue-wait-relaxed-relay.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/global-fold-d69-reduction-wait-after-release-stale.litmus	race	missing-async-proxy	
+proxies/global-store-gpu-flag-peer-proxy-fence-bulk-copy.litmus	proved		
+proxies/remote-reader-cta-proxy-fence-default-arrive-acquire-wait-refill-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/remote-reader-cta-proxy-fence-default-arrive-refill-held.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/remote-restricted-thread-release-relaxed-arrive-refill-held.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/remote-t1444-exit-no-handoff-overwrite-reaches-copy-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 proxies/remote-t1444-exit-no-handoff-overwrite-reaches-copy.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/tensormap-cta-scope-release-acquire-cross-sm.litmus	race	no-tile-access,load-before-acquire	
 proxies/writes-xcta-remote-store-after-release-arrive-peer-bulk-store-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/writes-xcta-remote-store-both-proxy-fences-peer-bulk-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/writes-xcta-remote-store-reader-cta-proxy-fence-peer-bulk-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 proxies/writes-xcta-remote-store-relaxed-arrive-peer-bulk-store-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/writes-xcta-remote-store-release-cluster-unfenced-peer-bulk-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+proxies/writes-xcta-remote-store-writer-cta-proxy-fence-peer-bulk-store.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 queries/false-acquire-query-publishes-nothing-ca-reload-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/mp-narrow-store-wide-load-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
-memory/mp-wide-store-narrow-load-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
-admission/remote-relaxed-store-awaited-by-peer-before-exit-clean.litmus	vacuous	no-tile-access,no-tile-access	
-memory/atom-add-f32-absorbing-two-ctas.litmus	vacuous	no-tile-access,no-tile-access	
-memory/counter-barrier-equality-wait-overtaken-by-next-phase-hangs.litmus	vacuous	no-tile-access,no-tile-access	liveness: the bug is a hang
+tcgen05/mixed-cta-group-1-and-2-alloc-refused-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+tcgen05/paired-follower-ld-wait-ld-cluster-remote-arrive-unfenced-next-mma-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+tcgen05/paired-follower-ld-wait-ld-default-remote-arrive-fenced-next-mma-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+tcgen05/paired-follower-ld-wait-ld-default-remote-arrive-unfenced-next-mma-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
+tcgen05/paired-follower-ld-wait-ld-relaxed-cluster-remote-arrive-fenced-next-mma-not-read.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore

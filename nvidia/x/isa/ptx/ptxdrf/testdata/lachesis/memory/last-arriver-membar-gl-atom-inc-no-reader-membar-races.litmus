@@ -1,0 +1,21 @@
+name Last-arriver reduction across CTAs with the reader's membar.gl dropped: the last arriver's load of the other CTA's partial races with its store
+records PTX: membar is fence.sc (S:27074-27076), an atom without .sem or .scope is .relaxed.gpu (S:27292-27299), Fence-SC order relates fence.sc operations (S:7261-7262, S:7270-7271), acquire patterns (S:7174-7186), data race (S:7116-7119); kernel K:d05-last-block-reduce.no-acquire:116-119 (st.global.f32 of the partial, membar.gl, atom.global.inc.u32, with the membar.gl after the inc removed) and K:pt-reduce-last-arriver.no-acquire:3839 (the readers' membar.gl removed); twin of memory/last-arriver-membar-gl-atom-inc-membar-gl-reads-partial
+status PTX
+note Thread 0 (CTA 0) stores 1 to p0, executes membar.gl and increments the counter by atom.global.inc.u32 with bound 2 (%nctaid.x); thread 1 (CTA 1) increments the counter and, when its inc returned 1, loads p0, with no fence between. The kernel corpus carries this as the negative variant of both last-arriver kernels.
+note Thread 0's membar.gl has no fence.sc to be ordered with in Fence-SC order, so it synchronizes with nothing that way (S:7270-7271); read as a release fence heading a release pattern with its inc (S:7157-7158), it would still need an acquire pattern in thread 1, and thread 1's relaxed inc is followed by no acquire operation or fence (S:7174-7186), so even reading thread 0's inc it orders nothing after it. The store and the load of p0 conflict, are weak, and are unordered in causality order: a data race (S:7116-7119). Bad.
+note Simplifications as in the twin: one u32 word, the constant 1, thread 1's own partial and the CTA-wide broadcast of the last flag dropped.
+expect bad
+grid 2
+decl .global .u32 p0;
+decl .global .u32 count;
+thread 0 0
+  st.global.u32 [p0], 1;
+  membar.gl;
+  atom.global.inc.u32 %r0, [count], 2;
+thread 1 0
+  atom.global.inc.u32 %r0, [count], 2;
+  setp.ne.u32 %p1, %r0, 1;
+  @%p1 bra DONE;
+  ld.global.u32 %r1, [p0];
+  DONE:
+reads 1 1 _

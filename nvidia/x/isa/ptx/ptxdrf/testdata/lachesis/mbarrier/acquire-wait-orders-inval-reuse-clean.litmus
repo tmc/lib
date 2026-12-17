@@ -1,0 +1,30 @@
+name Repaired twin: a release remote arrive observed by an acquiring cluster wait orders the arrive before the post-inval reuse of gate
+records PTX S:7099-7108, S:7116-7119, S:7254-7256, S:7278-7280, S:29944-29947; twin of mbarrier/relaxed-wait-hides-inval-reuse-race-bad.litmus; open-fault list item 7 (origin/, notes/open-faults.md)
+status PTX
+note The one change: the handoff on gate made release-acquire at cluster scope, thread 1's remote arrive .release.cluster, thread 0's own arrive .relaxed.cluster and its wait .acquire.cluster (.relaxed.cluster, .relaxed.cta and .relaxed.cluster in the witness). If thread 1's arrive completes the phase the wait reads it; if thread 0's arrive does, that arrive, morally strong with thread 1's (both .cluster, S:7099-7108), reads it and relays it in observation order (S:7254-7256). Either way thread 1's release arrive synchronizes with the acquiring wait (S:7278-7280), so it is ordered before thread 0's inval and its st.relaxed.cta on gate, and no two accesses race (S:7116-7119).
+expect allowed
+program clean
+grid 2
+cluster 2
+local .shared .align 8 .b64 gate;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [gate], 2;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mbarrier.arrive.relaxed.cluster.shared::cta.b64 _, [gate];
+  WAIT:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p0, [gate], 0;
+  @!%p0 bra WAIT;
+  mbarrier.inval.shared::cta.b64 [gate];
+  st.relaxed.cta.shared::cta.u64 [gate], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, gate;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%r1];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;

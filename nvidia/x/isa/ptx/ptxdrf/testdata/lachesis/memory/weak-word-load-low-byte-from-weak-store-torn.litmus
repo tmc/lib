@@ -1,0 +1,15 @@
+name A weak u32 load beside a weak u32 store of 0x01010101 returns 1: its low byte from the store, its other bytes from the initial zero
+records PTX S:6813-6830, S:7389-7390, S:7419-7427; a check defect 1 (job report, December 10)
+status PTX
+note Bytes are the unit of memory (S:6815, S:6829-6830), and a write precedes a read in communication order if the read returns any byte it wrote (S:7389-7390); only morally strong operations are performed with single-copy atomicity (S:7419-7427), and a weak store and a weak load are not morally strong. So the load may return the store's low byte 0x01 and x's initial zero in its other three bytes: 1.
+note The checker gives a read's bytes with the same writers one source together (rfOpts), so it never tries this read; having found the race, it prints the outcome not found with that reason (Found.torn), not forbidden.
+expect allowed
+program bad
+note Program bad (PTX): the two threads' weak store and weak load of x overlap, unordered (S:7116-7119).
+grid 2
+decl .global .u32 x;
+thread 0 0
+  st.global.u32 [x], 0x01010101;
+thread 1 0
+  ld.global.u32 %r0, [x];
+reads 1 1

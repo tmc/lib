@@ -1,0 +1,12 @@
+name ld.global.v4.u64 {_, %rd1, _, _}: a sink element's location is not read (S:17902-17910), so the store to x[0] races with nothing and the program is clean
+status PTX S:17902-17910 (the sink '_' "indicates that data from corresponding memory location is not read"), S:7116-7119; no hardware record
+note Thread 1 writes x[0]; thread 0's vector load names x[0] only through a sink element, which reads nothing, so no two accesses to x[0] conflict. Clean by PTX's text; the expectation has no machine record (chk-sound6 expectations study, December 9). A model reading the sink element as a load of x[0] calls the program racy (witness kept from, where EVT's decode read each element).
+expect allowed
+program clean
+grid 2
+decl .global .align 32 .u64 x[4];
+thread 0 0
+  ld.relaxed.gpu.global.v4.u64 {_, %rd1, _, _}, [x];
+thread 1 0
+  st.global.u64 [x], 1;
+final x:8 = 1

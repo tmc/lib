@@ -1,0 +1,19 @@
+name Store buffering across CTAs with membar.gl between each store and load: both loads reading 0 is forbidden (membar.gl is fence.sc.gpu)
+records PTX: membar is fence.sc and the level .gl is the scope .gpu on sm_70 and later (S:27074-27076, S:27110-27112), Fence-SC order relates morally strong fence.sc operations (S:7261-7262) and one preceding another synchronizes with it (S:7270-7271), Fence-SC order cannot contradict causality order (S:7412-7414), a read cannot read a write that precedes, in coherence order, a write causally before it (S:7576-7577), PTX's store-buffering litmus test with fence.sc (S:7628-7662); twin of fences/sb-fence-sc-gpu-cross-cta (T290: fence.sc.gpu removed store buffering across SMs where fence.sc.cta left it; hardware/index/fences.md:11)
+status PTX
+note membar.gl read as fence.acq_rel.gpu, or its level read as .cta, admits the outcome (an acquire-release fence orders nothing between a store and a later load of another location; two .cta fences of two CTAs are not morally strong, so not related by Fence-SC order): this test separates both readings.
+expect forbidden
+program clean
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  st.relaxed.gpu.global.u32 [x], 1;
+  membar.gl;
+  ld.relaxed.gpu.global.u32 %r0, [y];
+thread 1 0
+  st.relaxed.gpu.global.u32 [y], 1;
+  membar.gl;
+  ld.relaxed.gpu.global.u32 %r1, [x];
+reads 0 0
+reads 1 0

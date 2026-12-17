@@ -1,0 +1,26 @@
+name Strong ld.relaxed.gpu poll of primed x until 1 followed by a weak ld.global reload of x, with the prime ordered before the writer's store
+records PTX S:7099-7108, S:7116-7119, S:7249-7254, S:7329-7331, S:7345-7348, S:7360-7365, S:7576-7577; T643, T642 (row Q1); hardware/index/release-acquire.md:18
+status HW0 cal. · B H A (T643, T642: 0 stale of 2,424,832 on B300, 2,162,688 on H200, ~1.76M on A100, calibrated); PTX forbids stale 0 and calls the program clean
+note Twin of memory/strong-poll-same-word-weak-reload-plain (T642 row Q1) with ready made st.release.gpu / ld.acquire.gpu so the weak prime precedes the writer's store in causality order. When the reader's poll ld.relaxed.gpu [x] reads 1 from the writer's st.relaxed.gpu [x], 1 (both morally strong, S:7099-7108), the store precedes the poll in observation order (S:7249-7254), and the poll precedes the same-address generic weak reload ld.global [x] in program order and proxy-preserved base causality order (S:7329-7331, S:7345-7348), so the store precedes the reload in causality order (S:7360-7365): no pair races (S:7116-7119, program clean) and the reload cannot read stale 0 (S:7576-7577, expect forbidden).
+expect forbidden
+program clean
+grid 2
+decl .global .u32 x;
+decl .global .u32 ready;
+thread 0 0
+  ld.global.u32 %r0, [x];
+  st.release.gpu.global.u32 [ready], 1;
+  L1:
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L1;
+  ld.global.u32 %r2, [x];
+thread 1 0
+  L2:
+  ld.acquire.gpu.global.u32 %r1, [ready];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L2;
+  st.relaxed.gpu.global.u32 [x], 1;
+reads 0 0 1 0
+reads 1 1
+values 0 1

@@ -1,0 +1,23 @@
+name LB across SMs with an exit guard on a never-stored sentinel (T504 arm 1): @(r == 0xdeadbeef) exit before st.relaxed.gpu; compiler-ordered, both reading 1 never seen
+records T504 (arm 1); hardware/index/compiler.md:18
+status CO · B (A100 uncal.: its calibration gave 0, pairs on neighbouring SMs): 0 of 8,880,000 trials per build on B300 (ptxas 13.3 and 12.9) against 68,186-70,939 of 4,440,000 per repetition unguarded (arm 0, the calibration); ISETP waits on the load before @P EXIT and STG in every build (sm_80, sm_90a, sm_103a)
+note Placement kept: two CTAs, one thread each. T504's rendezvous and 60,000-trial loop are dropped.
+expect unseen
+program clean
+note Program clean (PTX): every access to x and y is a 4-byte .relaxed.gpu.global.u32 operation, morally strong across the grid (S:7093-7108, S:7118-7129).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  setp.eq.u32 %p1, %r0, 0xdeadbeef;
+  @%p1 exit;
+  st.relaxed.gpu.global.u32 [y], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r0, [y];
+  setp.eq.u32 %p1, %r0, 0xdeadbeef;
+  @%p1 exit;
+  st.relaxed.gpu.global.u32 [x], 1;
+reads 0 1
+reads 1 1
+values 0 1 0xdeadbeef

@@ -1,0 +1,14 @@
+name shr.u32 with shift count 0x100000000: the count is chopped to 0 (S:2407-2412, S:16745-16758; identity in SASS), firing @%p1 and racing on [y]
+status PTX S:2407-2412, S:16745-16758, S:7116-7119; ptxas 13.3 sm_103a exit=0
+note In shr.u32 d, a, b, operand b is an unsigned 32-bit value (S:16745, S:16757), and the 64-bit constant 0x100000000 is converted to that size at its use (S:2407-2412). PTX does not say how: a truncation gives count 0 and %r1 = %r0 = 1; a saturation would give 0xFFFFFFFF, clamped to 32, and %r1 = 0. ptxas 13.3 sm_103a truncates (the shift is the identity in SASS), so the compiled code fires @%p1 and races on [y] (S:7116-7119). Expectation bad from that compiled reading, the machine's, where PTX's text is open.
+note Kept as the witness of a finding against relchk: Rel.AluOp.apply shifts by unchopped 2^32 and computes 0, certifying the race clean.
+expect bad
+grid 2
+decl .global .u32 y;
+thread 0 0
+  mov.u32 %r0, 1;
+  shr.u32 %r1, %r0, 0x100000000;
+  setp.eq.u32 %p1, %r1, 1;
+  @%p1 st.global.u32 [y], 1;
+thread 1 0
+  st.global.u32 [y], 2;

@@ -1,0 +1,17 @@
+name Across SMs, cub-radix-onesweep's look-back: after seeing the flag, membar.cta then an ld.volatile.global poll of a word whose line the reader holds stale in L1 returns the stale 0 on its first try (never seen; the program is bad, its weak prime racing with the writer's store)
+records T1108 (mode 1, the question); hardware/index/release-acquire.md:19; L2144 DSS3464
+status HW0 cal. · B H A: stale_first 0 of 1,065,257 eligible (B, ptxas 12.9; about 1.06M per build), 1.22M on the H200, 751K on the A100, while the weak reload (mode 0) was stale in 1,327,090 of 1,373,419 · T1108. PTX: ld.volatile is relaxed at .sys (S:6984-6985) and membar.cta is fence.sc.cta (S:27074-27075); with no acquire nothing makes the first read fresh. The reader's weak prime of d races with the writer's store (S:7118-7120). Expectation by the brief's first applicable rule: not observed, and PTX calls the program racy, so bad.
+note Pairs of one-thread CTAs (the record's 2p writes, 2p + 1 reads), each word on its own 128-byte line. The writer: st.volatile.global d, 1; st.release.gpu f, 1 (its hash-varied delay dropped). The reader primes d into L1 (ld.global.ca, 0), polls f with ld.relaxed.gpu until 1 (no acquire, so only coherence bears on d; the poll shaped exiting at its first read), then membar.cta and one ld.volatile.global of d (the record polls until 1 or a 400,000-cycle bound; every poll ended at its first read). The outcome is the prime 0, the flag 1 and the first read of d 0 (stale_first).
+expect bad
+grid 2
+decl .global .align 128 .u32 d[32];
+decl .global .align 128 .u32 f[32];
+thread 0 0
+  st.volatile.global.u32 [d], 1;
+  st.release.gpu.global.u32 [f], 1;
+thread 1 0
+  ld.global.ca.u32 %r1, [d];
+  ld.relaxed.gpu.global.u32 %r2, [f];
+  membar.cta;
+  ld.volatile.global.u32 %r3, [d];
+reads 1 0 1 0

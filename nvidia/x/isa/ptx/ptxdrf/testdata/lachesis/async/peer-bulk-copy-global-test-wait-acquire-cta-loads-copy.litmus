@@ -1,0 +1,44 @@
+name A peer CTA's bulk copy from global memory into this CTA's tile, completing on this CTA's barrier, observed by an .acquire.cta test_wait loop: the later ld.shared never reads the word from before the copy
+records T105 (mode 0); T070 (the shared-source form); hardware/index/async.md:9; hardware/ledger/orders-async.md ac2, ac5; PTX S:20688-20691 (a completed phase lets every participating thread access the tracked results), S:21326-21330 (complete-tx on the mbarrier releases at cluster scope), S:45132-45134 (a completion's signal is triggered by the system on the mbarrier object), S:29945-29952 (the wait's scope)
+status HW0 cal. · B (sm_103a, ptxas 13.3): 0 of 6,291,456 words stale after the wait; the detector (a read before an .acquire.cluster wait) found 196,608 of 196,608 tiles stale, widened by the producer's 4,096-clock delay (weak; delay not separated); SASS: the .acquire.cta query is SYNCS.PHASECHK.TRANS64 with no CCTL, the loads after the loop's exit (CO)
+note T105 (test.cu), 48 two-CTA clusters, one CTA per SM, 512 copies a launch, 8 launches; here one copy, thread 0 of each CTA, a 16-byte tile for the 128-byte one. Rank 1 initializes its count-one barrier and publishes it with fence.mbarrier_init.release.cluster and the cluster barrier; it zeroes its tile behind fence.proxy.async.shared::cta and arrives with expect_tx (default .release.cta) on its own barrier; after a second cluster barrier rank 0 copies src from global memory into rank 1's tile on rank 1's barrier (mapa), and rank 1 polls test_wait.parity.acquire.cta until true, then loads word 0. Both end at the cluster barrier, as the record's closing cl.sync() keeps the target's storage. Dropped: the producer's 4,096-clock delay, the record's poll timeout (trap), its %smid stamps; cg cluster.sync() is the non-aligned barrier.cluster.arrive and wait run by the one thread of each CTA.
+note Outcome: rank 1's load returns 0, the word from before the copy. Kernels: every TMA consumer whose tile a peer CTA fills and whose wait is at the default scope (all in-scope mbarrier waits are .cta).
+expect forbidden
+program clean
+note Program clean (PTX): the zeroing precedes the copy's write through fence.proxy.async.shared::cta, the cluster barrier and the copy following its issuer's earlier instructions (S:27078-27083, S:26921-26924, S:7229-7230); the copy's write precedes the load through the phase's completion observed by the acquiring wait (S:20688-20691, S:20841-20843), the complete-tx performed at the barrier, which the wait's .cta scope covers (Exec.ctaOf).
+grid 2
+cluster 2
+decl .global .align 16 .u32 src[4] = {7, 7, 7, 7};
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+values 0 7
+thread 0 0
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  mov.u32 %r3, tile;
+  mapa.shared::cluster.u32 %r4, %r3, 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r4], [src], 16, [%r2];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r0, 0;
+  st.shared.v4.u32 [tile], {%r0, %r0, %r0, %r0};
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.test_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r5, [tile];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 1 0

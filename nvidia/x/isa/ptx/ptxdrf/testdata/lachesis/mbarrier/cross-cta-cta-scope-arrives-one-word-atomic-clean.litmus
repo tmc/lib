@@ -1,0 +1,28 @@
+name Two CTAs of a cluster arrive with .relaxed.cta on rank 0's count-2 mbarrier, rank 0 locally and rank 1 remotely through mapa, unordered by causality and not morally strong: under D-C1 the two arrives are atomic with each other and do not race
+records PTX S:7099-7120 S:7429-7436 S:29491-29499; T745 and its H200 run R102; T069; hardware/index/mbarrier.md:5; D-C1 (Model.lean Exec.AtomicWith)
+status HW0 cal. · B H (T745: .cta- and .cluster-scoped, release and relaxed, remote, local and own-window arrives racing on one word in eight-CTA clusters left no phase stuck, early or drifted in 6.9e8 rounds on B and 2.0e8 on H; skip and duplicate controls caught in every trial). By PTX's text alone the arrives race: they conflict, are not morally strong (a .cta scope does not include the other CTA's thread, S:7101-7103) and causality does not relate them (S:7116-7119). D-C1 (looser, an order from hardware; the maintainers ok, December 6) makes an mbarrier word's operations atomic with each other whatever their scopes.
+note From a collaborator digest1 (#571;, cross-cta-mbarrier-arrive-cta-scope-races.litmus), which expected bad by S:7113-7120 and called D-C1 unmarked in EVT. a check: right by PTX's text, superseded by D-C1, whose departure mark EVT had lost. The mark is restored at Exec.AtomicWith. The expectation is now allowed with the program clean, on T745. The program is unchanged. Simplification against T745: 2 CTAs, one arrive each, no waiter on the barrier.
+expect allowed
+program clean
+grid 2
+cluster 2
+decl .global .u32 ready;
+decl .global .u32 done;
+local .shared .b64 mb;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mb], 2;
+  st.release.cluster.global.u32 [ready], 1;
+  mbarrier.arrive.relaxed.cta.shared::cta.b64 %rd0, [mb];
+  L0:
+  ld.acquire.cluster.global.u32 %r9, [done];
+  setp.ne.u32 %p9, %r9, 1;
+  @%p9 bra L0;
+thread 1 0
+  L1:
+  ld.acquire.cluster.global.u32 %r8, [ready];
+  setp.ne.u32 %p8, %r8, 1;
+  @%p8 bra L1;
+  mov.u32 %r0, mb;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%r1];
+  st.release.cluster.global.u32 [done], 1;

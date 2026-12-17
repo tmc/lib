@@ -1,0 +1,16 @@
+name ld.global.s32 into 64-bit %rd1 sign-extends -1 to 0xffffffffffffffff (S:8673-8677, Table 28; SASS SHF.R.S32.HI R7, RZ, 0x1f, R2), firing @%p1 and racing on [y]
+status PTX S:8673-8677 (Table 28: s32 into b64 is sext), S:17805-17820, S:7116-7119; ptxas 13.3 sm_103a exit=0
+note [x] holds 0xffffffff (-1 in .s32). ld.global.s32 %rd1, [x] has signed integer instruction type .s32 and .b64 destination %rd1, so PTX sign-extends it to 0xffffffffffffffff (S:8673-8677; SASS emits SHF.R.S32.HI R7, RZ, 0x1f, R2 for the high word). Bad.
+note Kept as the witness of a finding against relchk: RelFront.accessOf drops s32 vs u32 and zero-extends, missing @%p1 and certifying the data race on [y] clean.
+expect bad
+grid 2
+decl .global .u32 x = 0xffffffff;
+decl .global .u32 y;
+thread 0 0
+  ld.global.s32 %rd1, [x];
+  shr.u64 %rd2, %rd1, 32;
+  cvt.u32.u64 %r1, %rd2;
+  setp.eq.u32 %p1, %r1, 0xffffffff;
+  @%p1 st.global.u32 [y], 1;
+thread 1 0
+  st.global.u32 [y], 2;

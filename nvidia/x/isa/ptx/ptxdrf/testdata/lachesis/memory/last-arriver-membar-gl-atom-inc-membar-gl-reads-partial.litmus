@@ -1,0 +1,24 @@
+name Last-arriver reduction across CTAs: partial stored, membar.gl, atom.inc on the counter, membar.gl; the CTA whose inc returns the last count reads the other CTA's partial, never stale
+records PTX: membar is fence.sc and membar.gl's level is .gpu (S:27074-27076, S:27110-27112), an atom without .sem or .scope is .relaxed.gpu (S:27292-27299), inc (S:27492, S:27540), Fence-SC order relates morally strong fence.sc operations (S:7261-7262) and one preceding another synchronizes with it (S:7270-7271), Fence-SC order cannot contradict causality order (S:7412-7414), causality (S:7574, S:7576-7577); kernel K:d05-last-block-reduce:116 (st.global.f32 of the CTA's partial), :117 (membar.gl), :118-119 (atom.global.inc.u32 on the counter, bound %nctaid.x), :120 (membar.gl), :121-122 (the last arriver is the CTA whose inc returns %nctaid.x - 1), :123-128 (the last flag through st.shared, bar.sync, ld.shared), :142 (ld.global.f32 of the partials); K:pt-reduce-last-arriver:3811 (st.global.f32), :3814 (membar.gl), :3815 (bar.sync), :3826 (atom.global.add.u32), :3831-3835 (the last flag), :3839 (membar.gl before the partials are read)
+status PTX
+note Two CTAs of one thread each. Thread 0 (CTA 0) stores 1 to its partial p0, executes membar.gl, and increments the counter by atom.global.inc.u32 with bound 2 (the kernel's %nctaid.x, two CTAs). Thread 1 (CTA 1) increments the counter, executes membar.gl, and when its inc returned 1 (%nctaid.x - 1: it arrived last) loads p0. Outcome: thread 1's inc returns 1 and its load of p0 returns 0.
+note The two membar.gl are fence.sc.gpu operations of two CTAs on one GPU, so morally strong and ordered by Fence-SC order (S:7261-7262). If thread 0's fence precedes thread 1's, it synchronizes with it (S:7270-7271), the store of p0 precedes the load in causality order, and the load cannot read the initial 0 (S:7576-7577). If thread 1's fence precedes thread 0's, thread 1's inc precedes thread 0's inc in causality order, and cannot read the value 1 that only thread 0's inc writes (S:7574). Forbidden either way. The same argument holds whether or not fence.sc also forms the release and acquire patterns of S:7157-7158 and S:7184 (PTX's definitions of release and acquire operations name only the .release, .acquire and .acq_rel qualifiers, S:6923-6929).
+note Simplifications: one u32 word and the constant 1 for the kernel's f32 partial; thread 1's own partial and thread 0's (non-last) path are dropped, the outcome needing only the last arriver's load; the kernel's broadcast of the last flag through st.shared and bar.sync to the CTA's threads (K:d05-last-block-reduce:124-128) is dropped, the arriving thread loading p0 itself, which keeps the chain from the membar to the load in program order. pt-reduce-last-arriver has the same pair across its CTA barriers (its writers' membar.gl, then bar.sync, then the counter; the counter, the flag's bar.sync, then the readers' membar.gl). Pair: memory/last-arriver-membar-gl-atom-inc-no-reader-membar-races drops thread 1's membar.gl, as the kernels' no-acquire variants do.
+expect forbidden
+program clean
+note Program clean (PTX): the only conflicting accesses are the store and the load of p0, and the load runs only when thread 1's inc returned 1, where the store happens before it as above; the two incs are atomic and morally strong (S:7097-7108). No two conflicting accesses are unordered (S:7116-7119).
+grid 2
+decl .global .u32 p0;
+decl .global .u32 count;
+thread 0 0
+  st.global.u32 [p0], 1;
+  membar.gl;
+  atom.global.inc.u32 %r0, [count], 2;
+thread 1 0
+  atom.global.inc.u32 %r0, [count], 2;
+  membar.gl;
+  setp.ne.u32 %p1, %r0, 1;
+  @%p1 bra DONE;
+  ld.global.u32 %r1, [p0];
+  DONE:
+reads 1 1 0

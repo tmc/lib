@@ -1,0 +1,25 @@
+name Polling the next word of x's own line (relaxed, no acquire), with the reader's L1 prime ordered before the writer's store: the weak reload still races with the writer's store
+records PTX S:7116-7119, S:7149-7151, S:7176-7178, S:7278-7280; twin of memory/mp-relaxed-poll-same-line-weak-reload-plain (T643; hardware/index/release-acquire.md:18) with ready made release/acquire
+status PTX: with ready promoted to st.release.gpu / ld.acquire.gpu so the reader's weak prime of xy[0] precedes the writer's store in causality order, the relaxed poll of xy[1] still forms no acquire pattern (S:7174-7186), so the weak reload of xy[0] races with the writer's st.relaxed.gpu (S:7116-7119), bad.
+note Repaired twin of memory/mp-relaxed-poll-same-line-weak-reload-plain (kept unchanged as it holds T643's st.relaxed.gpu / ld.relaxed.gpu ready handshake), removing the prime's data race so only the reload's race remains.
+expect bad
+grid 2
+decl .global .align 128 .u32 xy[2];
+decl .global .u32 ready;
+thread 0 0
+  ld.global.u32 %r0, [xy];
+  st.release.gpu.global.u32 [ready], 1;
+  L1:
+  ld.relaxed.gpu.global.u32 %r1, [xy+4];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L1;
+  ld.global.u32 %r2, [xy];
+thread 1 0
+  L2:
+  ld.acquire.gpu.global.u32 %r1, [ready];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L2;
+  st.relaxed.gpu.global.u32 [xy], 1;
+  st.release.gpu.global.u32 [xy+4], 1;
+reads 0 0 1 0
+reads 1 1

@@ -1,0 +1,146 @@
+name Cross-SM .cta-scoped tensormap::generic release and acquire (T5008 part 1): lowers like .gpu on ptxas 12.9-13.4, though PTX requires mutually in-scope proxy fences (PTX: a race)
+records T5008 (part 1); hardware/index/tensor-maps.md:19
+status CO · B H: 0 stale of 454,656 per build on B300 (ptxas 12.9-13.4) and H200 (dropping the acquire left every trial stale; .cta tensormap acquire emits the same CCTL.E.C.LDCU.IV.DEEP; UTMACCTL.IV as .gpu)
+note Placement kept: writer warp in CTA 0 exports map pointing to src0 (1s), signals ready, waits for CTA 1 to warm its tensormap cache, replaces map's global_address to src1 (2s) with fence.proxy.tensormap::generic.release.cta and st.release.gpu [flag], 1; reader lane in CTA 1 polls flag with ld.acquire.gpu, runs fence.proxy.tensormap::generic.acquire.cta [map], 128 and reloads. Bad: a .release proxy fence orders across threads only through a release sequence synchronizing with an acquire sequence holding an .acquire proxy fence (S:27104-27106), and a release pattern synchronizes with an acquire pattern only when its first operation and the acquire pattern's last are morally strong (S:7277-7280), which .cta fences in different CTAs are not (S:7099-7104), so .cta tensormap fences in different CTAs leave the generic map write and tensormap-proxy read unordered (a cross-proxy race).
+expect bad
+grid 2
+block 32
+decl .global .align 128 .b8 map[128];
+decl .global .align 16 .u32 src0[4] = {1, 1, 1, 1};
+decl .global .align 16 .u32 src1[4] = {2, 2, 2, 2};
+decl .global .u32 step1;
+decl .global .u32 step2;
+decl .global .u32 flag;
+local .shared .align 128 .u32 desc[32];
+local .shared .align 16 .u32 tile[4];
+local .shared .align 8 .b64 bar;
+thread 0 0
+  W0:
+  mov.u32 %r31, %tid.x;
+  shl.b32 %r30, %r31, 2;
+  mov.u32 %r28, desc;
+  add.u32 %r29, %r28, %r30;
+  st.shared.u32 [%r29], 0;
+  bar.warp.sync 0xffffffff;
+  setp.eq.u32 %p15, %r31, 0;
+  @!%p15 bra W0_EXP;
+  mov.u64 %rd2, src0;
+  cvta.global.u64 %rd3, %rd2;
+  tensormap.replace.tile.global_address.shared::cta.b1024.b64 [desc], %rd3;
+  tensormap.replace.tile.rank.shared::cta.b1024.b32 [desc], 0;
+  tensormap.replace.tile.box_dim.shared::cta.b1024.b32 [desc], 0, 4;
+  tensormap.replace.tile.global_dim.shared::cta.b1024.b32 [desc], 0, 4;
+  tensormap.replace.tile.element_stride.shared::cta.b1024.b32 [desc], 0, 1;
+  tensormap.replace.tile.elemtype.shared::cta.b1024.b32 [desc], 2;
+  tensormap.replace.tile.interleave_layout.shared::cta.b1024.b32 [desc], 0;
+  tensormap.replace.tile.swizzle_mode.shared::cta.b1024.b32 [desc], 0;
+  tensormap.replace.tile.fill_mode.shared::cta.b1024.b32 [desc], 0;
+  W0_EXP:
+  bar.warp.sync 0xffffffff;
+  tensormap.cp_fenceproxy.global.shared::cta.tensormap::generic.release.gpu.sync.aligned [map], [desc], 128;
+  bar.warp.sync 0xffffffff;
+  @!%p15 bra W0_END;
+  st.release.gpu.global.u32 [step1], 1;
+  S2:
+  ld.acquire.gpu.global.u32 %r0, [step2];
+  setp.eq.u32 %p1, %r0, 0;
+  @%p1 bra S2;
+  mov.u64 %rd10, src1;
+  cvta.global.u64 %rd11, %rd10;
+  tensormap.replace.tile.global_address.global.b1024.b64 [map], %rd11;
+  fence.proxy.tensormap::generic.release.cta;
+  st.release.gpu.global.u32 [flag], 1;
+  W0_END:
+thread 0 1
+  bra W0;
+thread 0 2
+  bra W0;
+thread 0 3
+  bra W0;
+thread 0 4
+  bra W0;
+thread 0 5
+  bra W0;
+thread 0 6
+  bra W0;
+thread 0 7
+  bra W0;
+thread 0 8
+  bra W0;
+thread 0 9
+  bra W0;
+thread 0 10
+  bra W0;
+thread 0 11
+  bra W0;
+thread 0 12
+  bra W0;
+thread 0 13
+  bra W0;
+thread 0 14
+  bra W0;
+thread 0 15
+  bra W0;
+thread 0 16
+  bra W0;
+thread 0 17
+  bra W0;
+thread 0 18
+  bra W0;
+thread 0 19
+  bra W0;
+thread 0 20
+  bra W0;
+thread 0 21
+  bra W0;
+thread 0 22
+  bra W0;
+thread 0 23
+  bra W0;
+thread 0 24
+  bra W0;
+thread 0 25
+  bra W0;
+thread 0 26
+  bra W0;
+thread 0 27
+  bra W0;
+thread 0 28
+  bra W0;
+thread 0 29
+  bra W0;
+thread 0 30
+  bra W0;
+thread 0 31
+  bra W0;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  S1:
+  ld.acquire.gpu.global.u32 %r0, [step1];
+  setp.eq.u32 %p1, %r0, 0;
+  @%p1 bra S1;
+  mov.u64 %rd4, map;
+  cvta.global.u64 %rd5, %rd4;
+  fence.proxy.tensormap::generic.acquire.gpu [%rd5], 128;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  cp.async.bulk.tensor.1d.shared::cta.global.mbarrier::complete_tx::bytes [tile], [%rd5, {0}], [bar];
+  TW0:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p2, [bar], 0;
+  @!%p2 bra TW0;
+  ld.shared.u32 %r1, [tile];
+  fence.proxy.async.shared::cta;
+  st.release.gpu.global.u32 [step2], 1;
+  SF:
+  ld.acquire.gpu.global.u32 %r2, [flag];
+  setp.eq.u32 %p3, %r2, 0;
+  @%p3 bra SF;
+  fence.proxy.tensormap::generic.acquire.cta [%rd5], 128;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  cp.async.bulk.tensor.1d.shared::cta.global.mbarrier::complete_tx::bytes [tile], [%rd5, {0}], [bar];
+  TW1:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p4, [bar], 1;
+  @!%p4 bra TW1;
+  ld.shared.u32 %r3, [tile];
+reads 0 1
+reads 32 1 1 1 1
+values 0 1 2

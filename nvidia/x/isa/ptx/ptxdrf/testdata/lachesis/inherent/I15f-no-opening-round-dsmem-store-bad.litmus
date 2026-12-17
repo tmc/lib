@@ -1,0 +1,20 @@
+name a check I15f (execution precedence beside causality: the opening): the same store with no opening round: nothing makes sure rank 0's shared memory exists before rank 1 writes it, so the program is bad by PTX's text
+records PTX S:1666-1669 (the executing CTA must make sure the peer CTA's shared memory exists before communicating with it); CTDES2's P20b
+status PTX
+note Census I15 (phase 2). Pair: I15e with the first (relaxed) round removed from both threads; the closing default round stays, so the closing side of the lifetime holds and only the opening differs. A model reading lifetimes off causality alone faults I15e as well (the relaxed round publishes nothing); a model checking no opening certifies this program.
+expect bad
+grid 2
+cluster 2
+local .shared .u32 m;
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  ld.shared.u32 %r2, [m];
+thread 1 0
+  mov.u32 %r1, 1;
+  mov.u32 %r4, m;
+  mapa.shared::cluster.u32 %r5, %r4, 0;
+  st.shared::cluster.u32 [%r5], %r1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 1

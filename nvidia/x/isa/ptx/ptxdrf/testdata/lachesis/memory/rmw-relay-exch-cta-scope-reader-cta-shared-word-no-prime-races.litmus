@@ -1,0 +1,42 @@
+name A .cta-scope exch relay in the reader's CTA on a word of the reader's shared memory without Q's unsynchronized prime: outside PTX's chain at its first hop, so c and d race
+records PTX S:7099-7108, S:7116-7119, S:7247-7257, S:7278-7280; twin of memory/rmw-relay-exch-cta-scope-reader-cta-shared-word-stale (T1482 rows exch_pr_wsdg_q, exch_pr_wsdg_qf, exch_pr_wsdg_qs) without Q's unsynchronized prime
+status PTX: O's atom.relaxed.cta.exch in CTA 0 is morally strong with Q's .cluster acquire in CTA 0 but not with X's .cluster red from CTA 1 (S:7099-7108), so X's write reaches Q through no morally strong observation chain (S:7247-7257) and both c and d race (S:7116-7119), bad.
+note Repaired twin of memory/rmw-relay-exch-cta-scope-reader-cta-shared-word-stale (kept unchanged as it holds T1482's unsynchronized cache prime of d after the opening cluster barrier), leaving only the .cta relay scope fault.
+expect bad
+grid 2
+block 64
+cluster 2
+decl .global .u32 d;
+local .shared .align 4 .u32 c;
+thread 0 0
+  st.shared.u32 [c], 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LQ:
+  ld.acquire.cluster.shared::cta.u32 %r1, [c];
+  setp.ne.u32 %p1, %r1, 2;
+  @%p1 bra LQ;
+  ld.global.u32 %r2, [d];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 0 32
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LO:
+  ld.relaxed.cluster.shared::cta.u32 %r0, [c];
+  setp.ne.u32 %p1, %r0, 1;
+  @%p1 bra LO;
+  atom.relaxed.cta.shared::cta.exch.b32 %r1, [c], 2;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, c;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  st.global.u32 [d], 1;
+  fence.acq_rel.cluster;
+  red.relaxed.cluster.shared::cluster.add.u32 [%r1], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 2 0

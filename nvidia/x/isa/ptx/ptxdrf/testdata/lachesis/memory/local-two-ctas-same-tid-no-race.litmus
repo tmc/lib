@@ -1,0 +1,22 @@
+name Two threads with the same tid in different CTAs write and reload the same .local variable without racing
+records PTX S:2911-2919, S:3066-3069
+status PTX
+note Thread (0, 0) in CTA 0 writes 13 to .local a and reloads it; thread (1, 0) in CTA 1 writes 31 to .local a with no synchronization and reloads it.
+note Each thread across the grid has its own .local storage (Table 7, S:2911-2919; S:3066-3069), keyed by both CTA and thread index, so there is no data race and each thread reads its own store.
+expect allowed
+program clean
+grid 2
+block 1
+decl .global .u32 y0;
+decl .global .u32 y1;
+local .local .align 4 .u32 a;
+thread 0 0
+  st.local.u32 [a], 13;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y0], %r1;
+thread 1 0
+  st.local.u32 [a], 31;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y1], %r1;
+final y0 = 13
+final y1 = 31

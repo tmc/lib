@@ -1,0 +1,29 @@
+name Relaxed cluster wait after scope-missing relaxed CTA arrive must not order remote relaxed arrive before post-inval reuse
+records PTX S:7099-7108, S:7116-7119, S:29946-29947; twin of mbarrier/acquire-wait-orders-inval-reuse-clean.litmus; open-fault list item 7 (origin/, notes/open-faults.md)
+status PTX
+note Every mbarrier operation on gate is .relaxed (S:29946-29947: .relaxed provides no memory ordering). When thread 1's remote .relaxed.cluster arrive precedes thread 0's local .relaxed.cta arrive, thread 1's arrive and thread 0's post-inval st.relaxed.cta on gate race (S:7116-7119), yet Exec.Obs + Exec.Cause order them without checking release/acquire (#984, #1008).
+expect bad
+grid 2
+cluster 2
+local .shared .align 8 .b64 gate;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [gate], 2;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mbarrier.arrive.relaxed.cta.shared::cta.b64 _, [gate];
+  WAIT:
+  mbarrier.try_wait.parity.relaxed.cluster.shared::cta.b64 %p0, [gate], 0;
+  @!%p0 bra WAIT;
+  mbarrier.inval.shared::cta.b64 [gate];
+  st.relaxed.cta.shared::cta.u64 [gate], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, gate;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r1];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;

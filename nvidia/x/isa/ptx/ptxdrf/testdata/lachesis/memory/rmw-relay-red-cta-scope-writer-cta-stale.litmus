@@ -1,0 +1,27 @@
+name A .cta-scope red relay in the writer's CTA (outside PTX's chain at its second hop): the acquirer's reload of d stale
+records T1482 (rows red_pw_wgdg_q, red_pw_wgdg_qf; hardware/INDEX.md)
+status PTX: O's red.relaxed.cta is morally strong with X's .gpu red (one CTA) but not with Q's .gpu acquire in another CTA (S:7099-7108), so no observation reaches Q (S:7247-7257) and Q's read of c races with O's red (S:7116-7119). HW0 on the reader side, CO · B (0 stale in every build and the JIT; the writer-side calibrations fired too rarely to calibrate: 8 stale of 1.39G in 3 of 764 rows; X's fence lowers to MEMBAR.ALL.GPU; ERRBAR; CGAERRBAR; CCTL.IVALL before its red; O's red is REDG.E.ADD.STRONG.SM)
+note X is CTA 0 thread 0, O CTA 0 thread 32 (another warp of X's CTA), Q CTA 1 thread 0, with no cluster (simplified: in T1482 X and O are rank 0 and Q rank 2 of a 3-CTA cluster). O polls c relaxed at .gpu until 1 (the poll is no hop), then adds 1 with red.relaxed.cta. Q primes d, polls c with ld.acquire.gpu until 2 and reloads d. Q's loads of d are plain ld.global here (`.ca` in T1482; a cache operator does not change memory consistency behavior, S:16856-16858). One trial, no flood.
+expect bad
+grid 2
+block 64
+decl .global .u32 d;
+decl .global .u32 c;
+thread 0 0
+  st.global.u32 [d], 1;
+  fence.acq_rel.gpu;
+  red.relaxed.gpu.global.add.u32 [c], 1;
+thread 0 32
+  LO:
+  ld.relaxed.gpu.global.u32 %r0, [c];
+  setp.ne.u32 %p1, %r0, 1;
+  @%p1 bra LO;
+  red.relaxed.cta.global.add.u32 [c], 1;
+thread 1 0
+  ld.global.u32 %r0, [d];
+  LQ:
+  ld.acquire.gpu.global.u32 %r1, [c];
+  setp.ne.u32 %p1, %r1, 2;
+  @%p1 bra LQ;
+  ld.global.u32 %r2, [d];
+reads 2 0 2 0

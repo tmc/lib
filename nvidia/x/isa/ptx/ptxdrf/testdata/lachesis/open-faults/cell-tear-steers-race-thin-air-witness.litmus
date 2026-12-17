@@ -1,0 +1,17 @@
+name Cross-CTA .cta-scope store 0x0101 lacks moral strength, so a torn %r1 = 1 would gate the store it reads from and race on x; PTX forbids the cycle (search witness)
+records PTX S:7099-7119, S:7421-7427, S:7472-7531 (No Thin Air)
+status PTX; the model admits the cycle (D-NTA: torn byte 0 from 0x0101, bytes 1-3 from init 0, bad [race]); Tools/Check.lean rfOpts never tries the torn read and reports clean
+note Program clean (PTX): thread 0's store runs only if its load of f reads 1, which only thread 1's gated store writes, and that store runs only if thread 1's load of x reads 1, which only a torn read of thread 0's store gives: a run storing anything is self-satisfying through the branches on the loads and the threads' communication, which No Thin Air forbids (S:7472-7477; no store here is made "unconditionally", S:7526-7531), as in lb-weak-load-one-shot-nonzero-branch-gate (litmus/memory). So in every run neither store executes and no two accesses conflict (S:7116-7119). The label was the model's verdict (D-NTA); the file stays as the checker's witness of its thin-air cut: the model admits the cycle and the search does not try the torn read.
+expect unseen
+program clean
+grid 2
+decl .global .u32 x = 0;
+decl .global .u32 f = 0;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [f];
+  setp.eq.u32 %p0, %r0, 1;
+  @%p0 st.relaxed.cta.global.u32 [x], 0x0101;
+thread 1 0
+  ld.relaxed.cta.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 1;
+  @%p1 st.relaxed.gpu.global.u32 [f], 1;

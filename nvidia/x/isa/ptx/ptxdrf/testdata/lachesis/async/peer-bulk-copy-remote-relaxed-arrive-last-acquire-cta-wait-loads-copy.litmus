@@ -1,0 +1,37 @@
+name A peer's bulk copy completes on the receiver's count-two barrier and the issuer's remote relaxed arrive is the other arrival; the receiver's default .acquire.cta wait sees the copy's bytes whichever update completes the phase
+status PTX
+note The wait's word history may run init, expect_tx (own), complete_tx, remote relaxed arrive: the wait reads the remote arrive, which reads the copy's signal; the signal is performed at the barrier's CTA, which the .cta wait covers. In the other order the wait reads the signal.
+expect forbidden
+program clean
+grid 2
+cluster 2
+decl .global .align 16 .b8 src[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mov.u32 %r5, bar;
+  mapa.shared::cluster.u32 %r6, %r5, 1;
+  mov.u32 %r7, tile;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r8], [src], 16, [%r6];
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r6];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, 5;
+  st.shared.u32 [tile], %r0;
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [bar], 2;
+  mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 %rd0, [bar], 16;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r2, [tile];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 1 5

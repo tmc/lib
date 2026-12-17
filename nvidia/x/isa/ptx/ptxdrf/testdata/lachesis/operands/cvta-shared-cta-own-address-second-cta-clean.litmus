@@ -1,0 +1,24 @@
+name The second CTA of a cluster converts its own shared address with cvta.shared::cta and back, and both addresses name its word
+records PTX S:19571-19573, S:3283-3291
+status PTX
+note The twin of cvta-shared-cta-of-peer-address-bad: rank 1's variable lies in its own CTA's part of the cluster's window, so the conversion is defined there too, not only in the CTA of rank 0.
+expect allowed
+program clean
+grid 2
+cluster 2
+block 1
+decl .global .u32 y = 99;
+local .shared .align 4 .u32 s;
+thread 0 0
+  st.shared.u32 [s], 5;
+thread 1 0
+  mov.u32 %r1, s;
+  cvt.u64.u32 %rd1, %r1;
+  cvta.shared::cta.u64 %rd2, %rd1;
+  st.u32 [%rd2], 7;
+  ld.shared.u32 %r2, [s];
+  cvta.to.shared::cta.u64 %rd3, %rd2;
+  ld.shared.u32 %r3, [%rd3];
+  add.u32 %r3, %r3, %r2;
+  st.global.u32 [y], %r3;
+final y = 14

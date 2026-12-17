@@ -1,0 +1,16 @@
+name Two stores per thread across SMs, the second a st.release.cluster (no cluster launch): final (x, y) = (1, 2)
+records T145 (T145b); hardware/index/fences.md:10; L1030 L1032 L1230
+status HW0 · B H (0 of 1.2e9); PTX permits it T145b launches no clusters, so the .cluster store and the other CTA's store are not morally strong (S:7097-7108) and race (S:7118-7120). Expectation by the brief's first applicable rule: not observed, and PTX calls the program racy, so bad.
+note Each side is thread 0 of a one-thread CTA on its own SM (T145b runs lane 0 of 8 warps per CTA pair, each instance after an atomic rendezvous and a random delay; one instance here). The outcome final (x, y) = (1, 2) means each thread's second store lost to the other's first. Without a cluster launch each CTA is its own cluster, so the .cluster stores of different CTAs are not morally strong.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  st.relaxed.gpu.global.u32 [x], 1;
+  st.release.cluster.global.u32 [y], 1;
+thread 1 0
+  st.relaxed.gpu.global.u32 [y], 2;
+  st.release.cluster.global.u32 [x], 2;
+final x = 1
+final y = 2

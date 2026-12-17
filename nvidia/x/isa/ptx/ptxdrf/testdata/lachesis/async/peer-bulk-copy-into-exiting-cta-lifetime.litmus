@@ -1,0 +1,28 @@
+name Rank 0 bulk-copies 16 bytes into rank 1's shared tile, completing on rank 1's barrier; rank 1 arms the barrier with expect_tx and exits without waiting: the copy's write into rank 1's shared memory may complete after rank 1 exits (bad)
+records PTX S:1667-1669; T734 (hardware/index/admission-exit.md:8, a remote store, not a copy)
+status PTX: the executing CTA must make sure the peer CTA has not exited before completing the shared memory operation (S:1667-1669); the copy rank 0 issues writes rank 1's shared memory and rank 1 does not wait for it. T734 (HW+, B H) faulted the launch for a remote st.shared::cluster still pending at the destination's exit; no record tests a pending bulk copy.
+note The same program as peer-bulk-copy-no-wait-own-bulk-store-races with rank 1's bulk store and its last round dropped, so no race decides it. The wrong readings it separates: an asynchronous copy's access counts as made by the CTA whose memory it touches, not by its issuer's; a remote access need not complete before the home CTA exits.
+expect bad
+grid 2
+cluster 2
+decl .global .align 16 .u32 src[4] = {7, 7, 7, 7};
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  mov.u32 %r3, tile;
+  mapa.shared::cluster.u32 %r4, %r3, 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r4], [src], 16, [%r2];
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;

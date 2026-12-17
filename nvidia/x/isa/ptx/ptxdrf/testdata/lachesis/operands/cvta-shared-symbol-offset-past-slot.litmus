@@ -1,0 +1,16 @@
+name A shared symbol's offset past every shared byte the layout covers is refused by name, even within the signed 32-bit range
+records PTX S:19571-19573 (cvta .shared: the address must belong to the space ::cta names, else undefined), S:3283-3288 (.shared is .shared::cta), S:5592-5595 (var+immOff)
+status PTX
+note From a collaborator's need-dup1 check. s+2^24 is not an address of CTA 0's shared window: PTX leaves the conversion undefined (S:19571-19573). At ba0b3e745 the decode took the offset (it bounded a global's alone) and the generic address 2^40 + 0x400 + 2^24 named CTA 1's s; the checker judged the program bad for another reason (a store to a peer CTA that may have exited). Front.varAddr refuses by name an offset of 2^18 or more from any variable (D-LAY, S:5592-5595, S:19571-19573; T1010, T1011), past every byte the layout gives the variable's space (Vars.of). Accepted side: cvta-shared-symbol-offset-in-range.litmus.
+expect bad
+grid 2
+cluster 2
+decl .global .align 4 .u32 out;
+local .shared .align 4 .u32 s;
+thread 0 0
+  cvta.shared.u64 %rd0, s+16777216;
+  st.release.cluster.u32 [%rd0], 7;
+thread 1 0
+  ld.acquire.cluster.shared::cta.u32 %r0, [s];
+  st.global.u32 [out], %r0;
+final out = 7

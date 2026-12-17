@@ -1,0 +1,41 @@
+name A peer CTA in the cluster observing a multicast failed try_cancel response and then issuing its own try_cancel faults
+records PTX S:30362-30365 (multicast::cluster::all writes the response and signals the mbarrier of every CTA in the cluster), S:30378-30379 (an executing CTA that observed the failed completion of a try_cancel must not execute a subsequent try_cancel), S:30430-30454 (cluster multicast example); context T202, T901, T1078, T1113 (multicast try_cancel in 2- and 4-CTA clusters)
+status PTX
+note Grid 2, cluster 2 (one two-CTA cluster). CTA 0 issues try_cancel with .multicast::cluster::all (which fails, writing the failed response and signalling [mbar0] in both CTA 0 and CTA 1, S:30362-30365). CTA 1 waits on its [mbar0], loads its [resp0] (observing the failed completion of a try_cancel instruction, S:30378-30379), and then issues its own try_cancel on [resp1]/[mbar1]. Exec.RetryCancel faults with try_cancel, separating G.ctaOf rd = G.ctaOf i2 from requiring G.ctaOf i1 = G.ctaOf i2.
+expect bad
+grid 2
+cluster 2
+decl .global .u32 done;
+local .reg .b128 %rq<2>;
+local .shared .align 16 .b8 resp0[16];
+local .shared .align 16 .b8 resp1[16];
+local .shared .align 8 .b64 mbar0;
+local .shared .align 8 .b64 mbar1;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mbar0], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mbar0], 16;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.multicast::cluster::all.b128 [resp0], [mbar0];
+  LW0:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [mbar0], 0;
+  @!%p1 bra LW0;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [mbar0], 1;
+  mbarrier.init.shared::cta.b64 [mbar1], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mbar0], 16;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW1:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [mbar0], 0;
+  @!%p1 bra LW1;
+  ld.shared.b128 %rq0, [resp0];
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mbar1], 16;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp1], [mbar1];
+  LW2:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [mbar1], 0;
+  @!%p1 bra LW2;
+  st.global.u32 [done], 1;
+final done = 1

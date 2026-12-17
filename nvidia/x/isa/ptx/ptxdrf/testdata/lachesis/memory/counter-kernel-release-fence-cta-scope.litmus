@@ -1,0 +1,51 @@
+name As memory/counter-kernel, but the fence before the atom is fence.acq_rel.cta: its release does not reach the other CTA's acquire, so the last arriver's load of the other's partial races
+records PTX's text; twin of memory/counter-kernel; T1504 (this program 0 wrong of 5,000 launches; the same change to `LastArriver.text` 0 wrong of 123,550 launches (81,550 beside a global flood), 0 of 42,000 with CTA-scaled store delays)
+status PTX
+note The change: fence.acq_rel.gpu is fence.acq_rel.cta. The release pattern it forms with the atom is at CTA scope, which does not include the other CTA's thread, so it is not morally strong with that thread's acquire pattern (S:7099-7104), and a release pattern synchronizes only with an acquire pattern whose last operation is morally strong with its first (S:7278-7280): it synchronizes with nothing there; the first arriver's store to partial and the last arriver's load of it are unrelated in causality order, a data race (S:7116-7119). The fault it must show: race.
+note Everything else as in memory/counter-kernel (the kernel, its simplifications and its launch).
+expect bad
+grid 2
+decl .global .align 4 .u32 inp[2] = {1, 2};
+decl .global .align 4 .u32 partial[2];
+decl .global .align 4 .u32 counter;
+decl .global .align 4 .u32 out;
+thread 0 0
+  ENTRY:
+  mov.u32 %r1, %tid.x;
+  setp.ne.s32 %p1, %r1, 0;
+  @%p1 bra $L__BB0_4;
+  mov.u64 %rd1, inp;
+  mov.u64 %rd2, partial;
+  mov.u64 %rd3, counter;
+  mov.u64 %rd4, out;
+  mov.u32 %r2, %ctaid.x;
+  mul.wide.u32 %rd5, %r2, 4;
+  add.s64 %rd6, %rd1, %rd5;
+  ld.global.u32 %r7, [%rd6];
+  add.s64 %rd7, %rd2, %rd5;
+  st.global.u32 [%rd7], %r7;
+  fence.acq_rel.cta;
+  atom.relaxed.gpu.global.add.s32 %r3, [%rd3], 1;
+  fence.acquire.gpu;
+  mov.u32 %r4, %nctaid.x;
+  add.s32 %r5, %r4, -1;
+  setp.ne.s32 %p2, %r3, %r5;
+  @%p2 bra $L__BB0_4;
+  mov.u32 %r8, 0;
+  mov.u32 %r6, 0;
+  $L__BB0_2:
+  setp.ge.u32 %p3, %r6, %r4;
+  @%p3 bra $L__BB0_3;
+  mul.wide.u32 %rd8, %r6, 4;
+  add.s64 %rd9, %rd2, %rd8;
+  ld.global.u32 %r9, [%rd9];
+  add.s32 %r8, %r8, %r9;
+  add.s32 %r6, %r6, 1;
+  bra $L__BB0_2;
+  $L__BB0_3:
+  st.global.u32 [%rd4], %r8;
+  $L__BB0_4:
+  ret;
+thread 1 0
+  bra ENTRY;
+final out = 3

@@ -1,0 +1,37 @@
+name Lane 1, past an acquired message, branches on the message's data to lane 0's bar.warp.sync; stale data would take it to another one
+records PTX S:26852-26863 (bar.warp.sync), S:7569-7579 (causality)
+status PTX
+note Lane 1 acquires x: where it reads 0 it goes to lane 0's line, where it reads 1 the data z is 1 past the message, so it goes there too: both lanes always meet at one line. A search that judges a run ended by lane 0's fault at the meeting, before lane 1 has recorded what it offers there, reports lanes at two lines from a stale z no execution has. Bad twin: warp-lanes-meet-two-lines-past-relaxed-flag-bad.
+expect unseen
+program clean
+grid 2
+block 2
+decl .global .u32 x;
+decl .global .u32 y;
+decl .global .u32 z;
+thread 0 0
+  S:
+  mov.u32 %r0, %tid.x;
+  setp.eq.u32 %p0, %r0, 0;
+  @%p0 bra GOOD;
+  ld.acquire.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra GOOD;
+  ld.relaxed.gpu.global.u32 %r2, [z];
+  P:
+  ld.relaxed.gpu.global.u32 %r3, [y];
+  setp.ne.u32 %p3, %r3, 1;
+  @%p3 bra P;
+  setp.eq.u32 %p2, %r2, 1;
+  @%p2 bra GOOD;
+  bar.warp.sync 0xffffffff;
+  exit;
+  GOOD:
+  bar.warp.sync 0xffffffff;
+  exit;
+thread 0 1
+  bra S;
+thread 1 0
+  st.relaxed.gpu.global.u32 [z], 1;
+  st.release.gpu.global.u32 [x], 1;
+  st.relaxed.gpu.global.u32 [y], 1;

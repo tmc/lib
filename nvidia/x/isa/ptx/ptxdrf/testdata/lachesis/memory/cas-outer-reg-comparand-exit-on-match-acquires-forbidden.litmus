@@ -1,0 +1,22 @@
+name atom.cas spin comparing against a loop-invariant outer comparand register forbids stale post-loop load
+records PTX S:27512-27520, S:27535-27543, S:7178-7186; K:c47-ampere-streamk:1601-1603
+status PTX
+note The spin as K:c47-ampere-streamk:1596-1603 spells it: the comparand a register set before the loop, the swap value 0 moved into a register inside it, atom.acquire.gpu.global.cas.b32.
+note Exiting `L` requires `%r0 == %r8 == 1`, synchronizing the `atom.acquire.gpu` CAS with `st.release.gpu [lock], 1` and forbidding stale `data == 0` (`forbidden, program clean`).
+expect forbidden
+program clean
+grid 2
+decl .global .u32 data;
+decl .global .u32 lock;
+thread 0 0
+  st.global.u32 [data], 1;
+  st.release.gpu.global.u32 [lock], 1;
+thread 1 0
+  mov.u32 %r8, 1;
+  L:
+  mov.u32 %r7, 0;
+  atom.acquire.gpu.global.cas.b32 %r0, [lock], %r8, %r7;
+  setp.ne.u32 %p0, %r0, %r8;
+  @%p0 bra L;
+  ld.global.u32 %r1, [data];
+reads 1 1 0

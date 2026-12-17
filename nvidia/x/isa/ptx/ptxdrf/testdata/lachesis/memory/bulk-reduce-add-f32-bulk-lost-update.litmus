@@ -1,0 +1,33 @@
+name Two CTAs on different SMs each reduce one 16-byte block of 1.0s onto x: element 0 ends 1.0 (an update lost)
+records T903 T904; hardware/index/atomicity.md:10; PTX S:21600-21604, S:7431-7437; kernel K:pt-tma-scatter-add-bulk-reduce:83,90-92,170-182
+status HW0 cal. · B H: 0 lost or added in 20 of 20 trials per row at 592-way; a plain read-modify-write lost about 99%. PTX: each bulk reduction is element-wise atomic at its default .relaxed.sys (S:21600-21604), so no update is lost
+note The record's 592 CTAs each issue 64 bulk reductions; here two CTAs, one each. The source block is written by generic stores, then fence.proxy.async.shared::cta (the record's issuer does the same). 0x3F800000 is 1.0, 0x40000000 is 2.0.
+note The kernel derives its destination row from an index loaded from memory, so different CTAs may reduce into the same element. The existing mixed-proxy race twin is memory/bulk-reduce-add-f32-mixed-red-lost-update.
+expect forbidden
+program clean
+note Program clean (PTX): the sources are CTA-private and both generic fills precede their async-proxy reads through the issuer's fence (S:20834-20839). The overlapping destination updates are same-proxy .relaxed.sys RMWs (S:7093-7108, S:21600-21604) and must both take effect (S:7431-7437).
+grid 2
+decl .global .align 16 .f32 x[4];
+local .shared .align 16 .f32 s[4];
+thread 0 0
+  mov.f32 %f1, 0f3F800000;
+  st.shared.f32 [s], %f1;
+  st.shared.f32 [s+4], %f1;
+  st.shared.f32 [s+8], %f1;
+  st.shared.f32 [s+12], %f1;
+  fence.proxy.async.shared::cta;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [x], [s], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+thread 1 0
+  mov.f32 %f1, 0f3F800000;
+  st.shared.f32 [s], %f1;
+  st.shared.f32 [s+4], %f1;
+  st.shared.f32 [s+8], %f1;
+  st.shared.f32 [s+12], %f1;
+  fence.proxy.async.shared::cta;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [x], [s], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+final x = 0x3F800000
+values 0 0x3F800000 0x40000000

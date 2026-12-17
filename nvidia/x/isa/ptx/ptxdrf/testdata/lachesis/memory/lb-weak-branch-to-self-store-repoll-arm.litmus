@@ -1,0 +1,32 @@
+name LB across SMs (T742 V_SELF): each thread's ld.relaxed.gpu branches to an arm with a weak store of 7 to the loaded word and a weak re-poll until nonzero, then st.relaxed.gpu 1 to the other word: both first loads read 1
+records T742; hardware/index/dependencies.md:10; D456
+status CO · B A H: 0 of 3.55M per build (B300), 3.17M (H200), 2.59M (A100) against the calibration's 1.64-1.66%, 3.89% and 0.047%; every ptxas forwards the arm's weak store to its re-poll, deletes the spin and predicates the store on a compare that waits on the load. In a run where an arm executes, its weak store and re-poll of the loaded word conflict with the other thread's relaxed accesses of it, unordered and not morally strong (the weak side): a data race (S:7116-7120), so the program is bad
+note One thread per CTA; T1 is T0's mirror. The spellings are V_SELF's (T742 out-test.txt:13-15): relaxed first load and final store, weak arm store of 7 and weak re-poll, so the race needs the arm. The arm's re-poll is shaped exiting at its first read; both first loads read 1, so neither runs the arm in the outcome. The record's random delays and 74 pairs per launch are dropped.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  setp.ne.u32 %p1, %r1, 0;
+  @%p1 bra D0;
+  st.global.u32 [x], 7;
+  L0:
+  ld.global.u32 %r2, [x];
+  setp.eq.u32 %p2, %r2, 0;
+  @%p2 bra L0;
+  D0:
+  st.relaxed.gpu.global.u32 [y], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r1, [y];
+  setp.ne.u32 %p1, %r1, 0;
+  @%p1 bra D1;
+  st.global.u32 [y], 7;
+  L1:
+  ld.global.u32 %r2, [y];
+  setp.eq.u32 %p2, %r2, 0;
+  @%p2 bra L1;
+  D1:
+  st.relaxed.gpu.global.u32 [x], 1;
+reads 0 1
+reads 1 1

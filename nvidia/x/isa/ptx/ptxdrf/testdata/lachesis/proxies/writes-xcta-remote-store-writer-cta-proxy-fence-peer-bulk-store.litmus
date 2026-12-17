@@ -1,0 +1,44 @@
+name The writer CTA's fence.proxy.async.shared::cluster between its remote store and its .release.cluster arrive: the peer's bulk store after its acquiring wait reads the store
+records T1469 (row wfence; hardware/tests/xcta-proxy-fence/test.cu); hardware/index/proxies-writes.md:12
+status HW0 cal., not separated (0 of 43.0M trials, as was the unfenced row; the relaxed-arrive calibration fired under the remote-store flood only) · B only
+note Placement kept: T1469's direct rows: two-CTA clusters (cluster 2, grid 2), one lane in each CTA (the record's lane 0 of warp 0). The writer (rank 0) stores into the reader's tile by st.shared::cluster.v4, runs fence.proxy.async.shared::cluster, arrives with mbarrier.arrive.release.cluster.shared::cluster on the reader's FULL; the reader (rank 1) waits with mbarrier.try_wait.parity.acquire.cluster, bulk-stores the tile to global (cp.async.bulk.global.shared::cta.bulk_group, commit, wait). Simplified: the record's 256 bytes (16 v4 stores) are one v4 store of 16 bytes; its 1,024 trials and EMPTY back-handoff are one trial; floods, wait_group.read and the record's 4-CTA placement (ranks r and r + 2 on two TPCs) dropped, the 2-CTA one kept; the old value is 2, primed by the reader with fence.proxy.async.shared::cta before the start barrier, in place of the previous trial's value; dst starts at the canary 7; both lanes meet at a final cluster barrier (the kernel's own, non-aligned here with one lane per CTA).
+note Outcome: dst word 0 holds the old 2, so the completed bulk store read the tile before the writer's store of 1.
+note Expectation unseen, though PTX's text read literally forbids the outcome (program clean, below): the suite keeps forbidden files for orders the central kernels need, and the record never saw the outcome while its calibrations fired; its unfenced row also gave 0, so it cannot tell whether the fence counts. A one-word variant of the model states the forbidden reading.
+expect unseen
+program clean
+note Program clean (PTX): the writer's fence.proxy.async.shared::cluster (whose state space holds the peer's tile) lies on the base causality path from the store through the release arrive and the acquiring wait to the bulk read (S:7343-7354, the alias rule read for fence.proxy.async, S:20837-20839), and a proxy fence's effect composes with that synchronization (S:27092-27096). A proposed rule counts only a fence in the CTA whose async proxy the crossing meets, so it would judge this program bad; T1469 cannot separate the two: its unfenced row also gave 0.
+grid 2
+cluster 2
+decl .global .align 16 .u32 dst[4] = {7, 7, 7, 7};
+local .shared .align 8 .b64 full;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r7, tile;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  mov.u32 %r9, full;
+  mapa.shared::cluster.u32 %r10, %r9, 1;
+  mov.u32 %r1, 1;
+  st.shared::cluster.v4.u32 [%r8], {%r1, %r1, %r1, %r1};
+  fence.proxy.async.shared::cluster;
+  mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%r10];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r1, 2;
+  st.shared.v4.u32 [tile], {%r1, %r1, %r1, %r1};
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [full], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LF:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LF;
+  cp.async.bulk.global.shared::cta.bulk_group [dst], [tile], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+final dst = 2

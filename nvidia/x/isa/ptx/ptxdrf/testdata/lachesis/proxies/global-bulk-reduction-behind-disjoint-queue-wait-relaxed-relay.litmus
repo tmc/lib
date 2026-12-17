@@ -1,0 +1,40 @@
+name Bulk reduction behind a disjoint queue completed by wait_group 0 then a relaxed remote mbarrier relay before a peer CTA's generic overwrite (T1085, PTX: a race)
+records T1085; hardware/index/proxies-global.md:13
+status HW0 cal. · B H: 0 late of 5.06M on B300 (ptxas 12.9-13.3; unwaited calibration 99.3-99.998% late) and 0 of 1.67M on H200 behind 128 or 512 KiB of reductions to other addresses on the same bulk_group queue
+note Placement kept: two-CTA cluster. Global target x starts at 5s and disjoint head starts at 0s; rank 0 queues cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 on head and on x (adding 1s), completes by cp.async.bulk.wait_group 0, and arrives .relaxed.cluster on rank 1's go; rank 1 waits .relaxed.cluster on go and overwrites x with 7s via weak st.global.v4.u32. Bad: the relaxed mbarrier relay gives no causality order and neither CTA runs fence.proxy.async.global, so rank 0's async-proxy bulk reduction and rank 1's weak generic store race (S:7118-7120, S:7343-7354). Outcome: x ends at 8 (the reduction's +1 landing after rank 1's 7).
+expect bad
+grid 2
+cluster 2
+decl .global .align 16 .u32 head[4];
+decl .global .align 16 .u32 x[4] = {5, 5, 5, 5};
+local .shared .align 16 .b8 stage[16];
+local .shared .align 8 .b64 go;
+thread 0 0
+  mov.u32 %r2, 1;
+  st.shared.v4.u32 [stage], {%r2, %r2, %r2, %r2};
+  fence.proxy.async.shared::cta;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 [head], [stage], 16;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 [x], [stage], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+  mov.u32 %r5, go;
+  mapa.shared::cluster.u32 %r6, %r5, 1;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r6];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [go], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LG:
+  mbarrier.try_wait.parity.relaxed.cluster.shared::cta.b64 %p1, [go], 0;
+  @!%p1 bra LG;
+  mov.u32 %r1, 7;
+  st.global.v4.u32 [x], {%r1, %r1, %r1, %r1};
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+final x = 8
+values 0 1 5 6 7 8

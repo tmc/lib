@@ -1,0 +1,45 @@
+name a check I8a (the completion edge is not cumulative over the issuer): the peer that acquires the copy's completion sees the copy's own write (no proxy fence: the completion is the async proxy's exit into the generic proxy); twin with fence.acq_rel.cluster in place of fence.mbarrier_init.release.cluster
+records PTX S:20688-20691 and S:21281-21285 (the copy's complete-tx on the barrier; a completed phase makes its tracked copy's result accessible to the waiters), S:20841-20844 (the completion's implicit generic-async proxy fence), S:7240-7244; ledger ac2, ac5 (PTX; HW0 B H)
+status PTX (the original's forbidden, kept: the full fence only adds order); not run on hardware
+note Original status (I8a-completion-carries-copy-writes.litmus): PTX; HW0 B H
+note Census I8. Pair: one program, two outcomes: I8a asks the tile stale (5), I8b the issuer's word d stale (0). Rank 0 stores d then issues a 16-byte global-to-peer bulk copy completing on rank 1's barrier; rank 1 waits .acquire.cluster. The record's load flood is dropped. A fence.release.cluster before the issue would carry d (S:7162-7165; async/bulk-completion-fence-release-cluster-carries-issuer-store.litmus). Kernel: every TMA consumer, K:c70-blackwell-gemm:1466 then :1519-1520.
+note Twin of inherent/I8a-completion-carries-copy-writes.litmus with the kernels' prologue edit: each of its 1 fence.mbarrier_init.release.cluster becomes fence.acq_rel.cluster (edit, as first --edit lowered it), nothing else changed. PTX: fence.acq_rel orders every access of its thread in acquire and release patterns (S:27030-27039), fence.mbarrier_init only the thread's prior mbarrier.init operations (S:27046-27049), so the edit only adds order.
+note Expectation forbidden as the original's: every order the original's fence gives the twin's fence gives too, and the outcome PTX forbids for the original it forbids here. The full fence also orders the fencing thread's earlier accesses (mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 %rd0, [bar], 16; st.shared.u32 [tile], %r0) before its later operations.
+note Edits from T300 (test.cu, test-d.cu): the record's observer runs fence.acq_rel.cluster after its successful try_wait.acquire.cluster and then loads d; here that fence is dropped (the observer is PTX's fence-free acquiring wait, the weaker form, where the stale d is the record's result in the stronger, fenced one), and a tile read is added for I8a's outcome.
+expect forbidden
+program clean
+note Program clean (PTX): d's accesses are .relaxed.gpu, morally strong (S:7097-7108); rank 1's sentinel store precedes rank 0's bulk copy into it through fence.proxy.async.shared::cta and the default cluster round (S:27081-27097, S:26921-26924, S:7229-7230); the copy's write precedes rank 1's ld.shared through its barrier's completion under an .acquire.cluster wait (S:20689-20691, S:20841-20843); rank 1's init precedes the copy's generic-proxy complete-tx through fence.acq_rel.cluster and that round (S:27030-27039, S:21285).
+grid 2
+cluster 2
+decl .global .align 16 .b8 src[16];
+decl .global .u32 d;
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mov.u32 %r5, bar;
+  mapa.shared::cluster.u32 %r6, %r5, 1;
+  mov.u32 %r7, tile;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  st.relaxed.gpu.global.u32 [d], 1;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r8], [src], 16, [%r6];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, 5;
+  st.shared.u32 [tile], %r0;
+  fence.proxy.async.shared::cta;
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 %rd0, [bar], 16;
+  fence.acq_rel.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.shared.u32 %r2, [tile];
+  ld.relaxed.gpu.global.u32 %r1, [d];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 1 5 _

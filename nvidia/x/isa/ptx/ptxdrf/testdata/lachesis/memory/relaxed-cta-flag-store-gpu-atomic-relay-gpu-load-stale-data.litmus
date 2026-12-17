@@ -1,0 +1,23 @@
+name A release fence then a relaxed .cta flag store, relayed by a same-CTA thread's .gpu atomic to a peer CTA's relaxed .gpu load then acquire fence: PTX's observation chain synchronizes the fences, so the peer never reads the data from before the store
+records PTX S:7252-7256 (observation order: each hop morally strong, through an atomic Z), S:7278-7280 (synchronization: a write in the release pattern observed by a read in the acquire pattern, the fences morally strong), S:7116-7119 (the flag store and load conflict and are not morally strong: a data race)
+status PTX. No record.
+note fresh reader (rmw-relay-cta-write). The flag store (CTA 0, .cta) and the atomic (CTA 0, .gpu) are morally strong, as are the atomic and the load (.gpu both), so the store precedes the load in observation order; the store and the load are not morally strong, so they race on flag, and the program is bad (program line).
+note Exec.Obs keeps PTX's rule here: on ordinary memory each hop is morally strong and the observed write and read need not be (its second way reaches only an object's word), so the fences synchronize and the outcome is forbidden. draft departure D-ENDS (the observed write and read morally strong, for every chain) withheld this synchronization and admitted the outcome (a MISS there); a check dropped it. The program is bad either way.
+expect forbidden
+program bad
+grid 2
+block 2
+decl .global .u32 data;
+decl .global .u32 flag;
+thread 0 0
+  st.global.u32 [data], 1;
+  fence.acq_rel.gpu;
+  st.relaxed.cta.global.u32 [flag], 1;
+thread 0 1
+  atom.relaxed.gpu.global.add.u32 %r0, [flag], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r1, [flag];
+  fence.acq_rel.gpu;
+  ld.global.u32 %r2, [data];
+reads 1 1
+reads 2 2 0

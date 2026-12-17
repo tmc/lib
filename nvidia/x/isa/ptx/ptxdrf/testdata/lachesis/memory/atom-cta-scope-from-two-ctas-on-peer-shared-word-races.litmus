@@ -1,0 +1,26 @@
+name Two CTAs of a cluster each atom.add.relaxed.cta one word of rank 0's shared memory: not morally strong, a data race
+records PTX S:7099-7108 (morally strong: each strong, with a scope including the thread executing the other), S:7116-7119 (data race), S:3277-3290 (.shared accessible to every CTA of the cluster)
+status PTX
+note Rank 0's thread initializes w, then after a cluster barrier both rank 0's thread and rank 1's thread (through mapa) atom.shared::cluster.add.relaxed.cta the word. Rank 1's .cta scope does not include rank 0's thread (nor rank 0's include rank 1's), so the two conflicting atomics are not morally strong, and nothing orders them: a data race. The scope is read at the threads' places, not at the word's home CTA.
+note Twin (one change: both .relaxed.cluster) is judged clean, as is expected; so is each mixed pair judged bad (one .cta, the other .cluster, either way). Judged bad [race] at ccab04622 (progs/me2).
+expect bad
+grid 2
+cluster 2
+block 32
+local .shared .align 4 .u32 w;
+thread 0 0
+  st.shared.u32 [w], 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r1, w;
+  atom.shared::cluster.add.relaxed.cta.u32 %r2, [%r1], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r1, w;
+  mapa.shared::cluster.u32 %r3, %r1, 0;
+  atom.shared::cluster.add.relaxed.cta.u32 %r2, [%r3], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;

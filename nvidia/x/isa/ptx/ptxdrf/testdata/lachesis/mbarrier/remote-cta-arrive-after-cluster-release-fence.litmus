@@ -1,0 +1,32 @@
+name A cluster-scope release fence before a remote relaxed .cta arrive lends the arrive no scope: the peer's .acquire.cluster wait observes the phase, yet the store before the fence races with its later load
+records PTX S:7099-7108 (moral strength: each scope includes the other's thread), S:7157-7160 (a release fence followed by a strong write), S:7252-7254 (observation order: the write and the read morally strong), S:7278-7280 (synchronization), S:29493-29502 (an arrive's scope), S:29956-29965 (the phase rule: releasing arrivals only); T1483 (rows fr_cta_g_f0, fr_cta_g_f1; hardware/INDEX.md); check of change C
+status PTX. One phase, one arrival: the fence and the wait cover each other, but the relaxed .cta arrive (in rank 1) and the wait (in rank 0) do not, so no release pattern reaches the wait; the arrival is relaxed, so the phase rule for releasing arrivals gives nothing
+note program unchanged. Rank 0 initializes its count-one barrier; after a cluster barrier rank 1 stores data, executes fence.release.cluster and arrives relaxed at .cta on rank 0's barrier through mapa; rank 0 waits with an .acquire.cluster try_wait loop and loads data. Outcome: rank 0 reads 0. The race is the judgment (bad). The B300 never read stale (T1483: 0 of 14.8M trials per build), but by compiled order: a remote .cta arrive and a .cluster one are the same instruction, and the fence drains the store.
+note Decided by Exec.Obs: the arrive's hop to the wait is not morally strong (S:7252-7254), and through the barrier's history the wait observes only an arrival morally strong with it (the arrive's and the wait's scopes, S:29496-29497, S:29949-29950). Change C as first drafted (scope-free hops through the barrier's word, D-C1) certified the program.
+expect bad
+grid 2
+cluster 2
+decl .global .u32 data;
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  WAIT:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra WAIT;
+  ld.global.u32 %r1, [data];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, bar;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  st.global.u32 [data], 1;
+  fence.release.cluster;
+  mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%r1];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 0

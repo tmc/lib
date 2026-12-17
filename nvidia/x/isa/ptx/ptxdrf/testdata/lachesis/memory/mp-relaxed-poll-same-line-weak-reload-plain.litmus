@@ -1,0 +1,26 @@
+name Polling the next word of x's own line (relaxed, no acquire), the weak reload of primed x was never stale; plain ld.global for the record's ld.global.ca
+records T643; hardware/index/release-acquire.md:18
+status HW0 cal. · B H A (0 of 2,424,832 on B); PTX permits it (an order beyond PTX: a strong load refreshes the reader's whole L1 line) The weak reload races with the writer's store (S:7118-7120). Expectation by the brief's first applicable rule: not observed, and PTX calls the program racy, so bad.
+note x and y are adjacent words of one array, as T643 puts the flag in x's own line. Each poll is shaped exiting at its first read.
+note The record's `ld.global.ca` loads are plain `ld.global` here (a cache operator does not change memory consistency behavior, S:16856-16858).
+expect bad
+grid 2
+decl .global .align 128 .u32 xy[2];
+decl .global .u32 ready;
+thread 0 0
+  ld.global.u32 %r0, [xy];
+  st.relaxed.gpu.global.u32 [ready], 1;
+  L1:
+  ld.relaxed.gpu.global.u32 %r1, [xy+4];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L1;
+  ld.global.u32 %r2, [xy];
+thread 1 0
+  L2:
+  ld.relaxed.gpu.global.u32 %r1, [ready];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L2;
+  st.relaxed.gpu.global.u32 [xy], 1;
+  st.release.gpu.global.u32 [xy+4], 1;
+reads 0 0 1 0
+reads 1 1

@@ -1,0 +1,17 @@
+name Repaired twin: .gpu-scope relaxed accesses on x preserve single-copy atomicity so %r1 = 1 never occurs and no race arises
+records PTX S:7099-7108, S:7421-7427
+status PTX
+expect forbidden
+program clean
+grid 2
+decl .global .u32 x = 0;
+decl .global .u32 f = 0;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [f];
+  setp.eq.u32 %p0, %r0, 1;
+  @%p0 st.relaxed.gpu.global.u32 [x], 0x0101;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 1;
+  @%p1 st.relaxed.gpu.global.u32 [f], 1;
+reads 0 1

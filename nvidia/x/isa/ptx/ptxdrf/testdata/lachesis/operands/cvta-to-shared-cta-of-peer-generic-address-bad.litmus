@@ -1,0 +1,29 @@
+name A cvta.to.shared::cta of a peer CTA's generic address is undefined
+records PTX S:19565-19573, S:3283-3288
+status PTX
+note Thread 0 of rank 0 takes rank 1's cluster address (mapa), converts it to a generic one with cvta.shared::cluster, which is defined, and back with cvta.to.shared::cta, whose window holds only its own CTA's bytes: "the resulting address is undefined in cases where the generic address does not fall within the address window of the specified state space". It then reads through the result.
+expect bad
+grid 2
+cluster 2
+block 1
+decl .global .u32 y = 99;
+local .shared .align 4 .u32 s;
+thread 0 0
+  mov.u32 %r1, s;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  cvt.u64.u32 %rd1, %r2;
+  cvta.shared::cluster.u64 %rd2, %rd1;
+  cvta.to.shared::cta.u64 %rd3, %rd2;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  ld.shared::cluster.u32 %r3, [%rd3];
+  st.global.u32 [y], %r3;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+thread 1 0
+  st.shared.u32 [s], 7;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+final y = 7

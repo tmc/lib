@@ -1,0 +1,16 @@
+name Non-morally-strong st.relaxed.cta and cross-CTA atom.relaxed.gpu.add: Exec.Atomicity's co w r conjunct removes the racy execution with %r0 == 1 and final x == 1
+records PTX S:7101-7104 S:7116-7119 S:7128-7129 S:7431-7438 S:7538-7542
+status PTX: uniform-size data race (S:7101-7104, S:7116-7119); not run
+note CTA 0's .cta store and CTA 1's .gpu atomic are not morally strong (S:7101-7104) and are unordered in causality, so every run races (program bad, S:7116-7119, as in memory/manual-atomicity-inc-cta-gpu-lost-update); no hardware record tests this outcome (expect unseen).
+note Exec.Atomicity's extra G.co w r conjunct (Model/Model.lean, SURFACE.md S:7431-7437) removes only executions in which the pair races (here co: W0(0) -> A(writes 3) -> W1(writes 1) with rf(W1, A)), so the model judges the program bad [race] with outcome forbidden (%r0 == 1 and final x == 1).
+expect unseen
+program bad
+grid 2
+decl .global .u32 x;
+thread 0 0
+  st.relaxed.cta.global.u32 [x], 1;
+thread 1 0
+  atom.relaxed.gpu.global.add.u32 %r0, [x], 2;
+values 0 1 2 3
+reads 1 1
+final x = 1

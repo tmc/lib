@@ -1,0 +1,57 @@
+name try_cancel claimed until a request fails processes each tile once: tile 1 is processed (two clusters)
+records PTX S:30336-30344, S:30378-30379 (no request after an observed failure)
+status PTX
+note Grid 2, cluster 1. Every listed CTA that starts processes its own tile (out[t] = t + 1); CTA 0 then claims until a request fails (two requests, unrolled: a loop branching back is not one the checker bounds, its response read speculated), processing each claimed cluster's tile. Outcome: tile 1 never processed; every run processes it once, CTA 1 or CTA 0 after cancelling it, and no run races.
+expect forbidden
+program clean
+grid 2
+cluster 1
+decl .global .align 4 .b8 out[16];
+local .reg .b128 %rq<2>;
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 mbar;
+thread 0 0
+  mov.u32 %r0, %ctaid.x;
+  mov.u64 %rd1, out;
+  mul.wide.u32 %rd2, %r0, 4;
+  add.u64 %rd3, %rd1, %rd2;
+  add.u32 %r1, %r0, 1;
+  st.global.u32 [%rd3], %r1;
+  mbarrier.init.shared::cta.b64 [mbar], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mbar], 16;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp], [mbar];
+  W0:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [mbar], 0;
+  @!%p1 bra W0;
+  ld.shared.b128 %rq0, [resp];
+  fence.proxy.async.shared::cta;
+  clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 %p2, %rq0;
+  @!%p2 bra END;
+  clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %r0, %rq0;
+  mul.wide.u32 %rd2, %r0, 4;
+  add.u64 %rd3, %rd1, %rd2;
+  add.u32 %r1, %r0, 1;
+  st.global.u32 [%rd3], %r1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mbar], 16;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp], [mbar];
+  W1:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [mbar], 1;
+  @!%p1 bra W1;
+  ld.shared.b128 %rq0, [resp];
+  fence.proxy.async.shared::cta;
+  clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 %p2, %rq0;
+  @!%p2 bra END;
+  clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %r0, %rq0;
+  mul.wide.u32 %rd2, %r0, 4;
+  add.u64 %rd3, %rd1, %rd2;
+  add.u32 %r1, %r0, 1;
+  st.global.u32 [%rd3], %r1;
+  END:
+thread 1 0
+  mov.u32 %r0, %ctaid.x;
+  mov.u64 %rd1, out;
+  mul.wide.u32 %rd2, %r0, 4;
+  add.u64 %rd3, %rd1, %rd2;
+  add.u32 %r1, %r0, 1;
+  st.global.u32 [%rd3], %r1;
+final out+4 = 0

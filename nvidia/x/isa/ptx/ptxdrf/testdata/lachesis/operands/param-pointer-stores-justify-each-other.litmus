@@ -1,0 +1,30 @@
+name Two CTAs each store data through a pointer parameter; neither store can reach a parameter, so each parameter load returns its argument (question 1)
+records none: PTX's text (kernel parameters are read-only, S:2921-2924, S:3110-3115); a check question 1 (the t04 sketch)
+status PTX
+note The central pattern of a kernel storing through a pointer parameter (K:t04's `out[i] = in[i]`), cut to two CTAs: thread (c, 0) loads parameter p<c>, an offset (a litmus file's parameter starts as 0), adds it to g<c>'s address as a kernel adds an index to a pointer, loads 8 bytes of data from h<c> and stores them there. The data are chosen so that the sums are window addresses: 2^32 (g0's address) + h1's 2^42 + 2^19 - 2^32 is p1's window address and 2^32 + 2^18 (g1's) + h0's 2^42 - 2^32 is p0's, where the model's .param window placed them until a check (`paramGeneric` + each parameter's .param address, 2^18 and 2^19, `Front.Vars.of`).
+note Outcome: thread 0's parameter load returns h1's data and thread 1's h0's, so thread 0 stores to p1's window address and thread 1 to p0's. With the window, each store's address can come from the other's store into the parameter: weak accesses order nothing across CTAs, and the model does not state PTX's No Thin Air (D-NTA, the maintainers: "keep allowing it"), so thread 0's store writes p1 and thread 1's p0, each load reading the other's store. That execution writes two parameter bytes, a fault (`Exec.Invalid`), so the program was judged bad.
+note Expectation forbidden and program clean, by PTX's text: parameters are "addressable, read-only variables declared in the .param state space" (S:3110-3115), per grid and read-only (S:2921-2924), so each load returns its argument; the two threads store to different globals and read globals no thread writes, so no run races (S:7116-7119) or faults. Since a check a .global or generic address in the .param window names no byte (D-PWIN, `Front.Vars.locateIn`): no event writes a parameter, so no store has a first writer to justify it.
+expect forbidden
+program clean
+grid 2
+decl .param .u64 p0;
+decl .param .u64 p1;
+decl .global .u64 g0;
+decl .global .u64 g1;
+decl .global .u64 h0 = 4393751543808;
+decl .global .u64 h1 = 4393752068096;
+values 4393751543808 4393752068096
+thread 0 0
+  ld.param.u64 %rd1, [p0];
+  mov.u64 %rd3, g0;
+  add.u64 %rd4, %rd1, %rd3;
+  ld.global.u64 %rd2, [h0];
+  st.global.u64 [%rd4], %rd2;
+thread 1 0
+  ld.param.u64 %rd1, [p1];
+  mov.u64 %rd3, g1;
+  add.u64 %rd4, %rd1, %rd3;
+  ld.global.u64 %rd2, [h1];
+  st.global.u64 [%rd4], %rd2;
+reads 0 4393752068096 4393751543808
+reads 1 4393751543808 4393752068096

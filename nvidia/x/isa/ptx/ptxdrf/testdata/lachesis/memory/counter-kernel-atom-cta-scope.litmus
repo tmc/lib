@@ -1,0 +1,51 @@
+name As memory/counter-kernel, but the atom is .cta where the arrivers are in two CTAs: the two atoms are not morally strong, so they race on the counter
+records PTX's text; twin of memory/counter-kernel; T1504 (this program 0 wrong of 5,000 launches; the same change to `LastArriver.text` 0 wrong of 123,550 launches (81,550 beside a global flood))
+status PTX
+note The change: atom.relaxed.gpu is atom.relaxed.cta. The two atoms, in two CTAs, are not morally strong (each scope must include the other thread, S:7099-7104), so they conflict without atomicity (both may read 0, and no thread is the last) and are unrelated in causality order, a data race (S:7116-7119). The fault it must show: race.
+note Everything else as in memory/counter-kernel (the kernel, its simplifications and its launch).
+expect bad
+grid 2
+decl .global .align 4 .u32 inp[2] = {1, 2};
+decl .global .align 4 .u32 partial[2];
+decl .global .align 4 .u32 counter;
+decl .global .align 4 .u32 out;
+thread 0 0
+  ENTRY:
+  mov.u32 %r1, %tid.x;
+  setp.ne.s32 %p1, %r1, 0;
+  @%p1 bra $L__BB0_4;
+  mov.u64 %rd1, inp;
+  mov.u64 %rd2, partial;
+  mov.u64 %rd3, counter;
+  mov.u64 %rd4, out;
+  mov.u32 %r2, %ctaid.x;
+  mul.wide.u32 %rd5, %r2, 4;
+  add.s64 %rd6, %rd1, %rd5;
+  ld.global.u32 %r7, [%rd6];
+  add.s64 %rd7, %rd2, %rd5;
+  st.global.u32 [%rd7], %r7;
+  fence.acq_rel.gpu;
+  atom.relaxed.cta.global.add.s32 %r3, [%rd3], 1;
+  fence.acquire.gpu;
+  mov.u32 %r4, %nctaid.x;
+  add.s32 %r5, %r4, -1;
+  setp.ne.s32 %p2, %r3, %r5;
+  @%p2 bra $L__BB0_4;
+  mov.u32 %r8, 0;
+  mov.u32 %r6, 0;
+  $L__BB0_2:
+  setp.ge.u32 %p3, %r6, %r4;
+  @%p3 bra $L__BB0_3;
+  mul.wide.u32 %rd8, %r6, 4;
+  add.s64 %rd9, %rd2, %rd8;
+  ld.global.u32 %r9, [%rd9];
+  add.s32 %r8, %r8, %r9;
+  add.s32 %r6, %r6, 1;
+  bra $L__BB0_2;
+  $L__BB0_3:
+  st.global.u32 [%rd4], %r8;
+  $L__BB0_4:
+  ret;
+thread 1 0
+  bra ENTRY;
+final out = 3

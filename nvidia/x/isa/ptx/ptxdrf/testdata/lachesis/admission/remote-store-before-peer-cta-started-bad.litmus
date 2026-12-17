@@ -1,0 +1,21 @@
+name Two-CTA cluster: rank 0 stores into rank 1's shared memory before checking rank 1 has started (even though rank 1 waits before exiting): the program is bad
+records PTX S:1666-1669; context: T734 (hardware/index/admission-exit.md:8), the exit side, whose store followed a start round (cr(), test.cu:19, called at :42) and whose destination exited at once
+status PTX (S:1666-1669: the executing CTA has to make sure that the shared memory of the peer CTA exists before communicating with it via shared memory, and that the peer CTA has not exited before completing the shared memory operation; isolates the start-side obligation from admission/remote-store-to-exited-peer-cta)
+note Grid 2, cluster 2: rank 0 immediately writes rank 1's s via mapa + st.shared::cluster.u32 and only afterwards releases done = 1, which rank 1 acquires before exiting. Exit is ordered after the remote store, so the sole fault is rank 0 accessing rank 1's DSMEM before establishing rank 1 has started.
+note No record ran this program: T734 kept the start round and let rank 1 exit at once; the expectation rests on S:1666-1669 alone.
+note Sibling of inherent/I15f-no-opening-round-dsmem-store-bad, whose peer is kept alive by a closing barrier.cluster round; here a release/acquire flag closes instead, with no cluster barrier at all.
+expect bad
+grid 2
+cluster 2
+decl .global .u32 done;
+local .shared .u32 s;
+thread 0 0
+  mov.u32 %r1, s;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  st.shared::cluster.u32 [%r2], 1;
+  st.release.cluster.global.u32 [done], 1;
+thread 1 0
+  W:
+  ld.acquire.cluster.global.u32 %r3, [done];
+  setp.eq.u32 %p1, %r3, 0;
+  @%p1 bra W;

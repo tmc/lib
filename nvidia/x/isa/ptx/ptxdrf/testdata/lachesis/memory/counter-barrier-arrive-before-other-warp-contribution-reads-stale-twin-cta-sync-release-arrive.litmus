@@ -1,0 +1,35 @@
+name Split CTAs' counter barrier with the fix: the compute warps' barrier, then thread 0's fence.acq_rel.gpu and relaxed red.add, and an acquiring at-least spin, so a peer that sees the full count reads every contribution
+records NVIDIA/cutlass#3763 (the fix: cutlass::GenericBarrier arrive_inc and wait_lt), NVIDIA/cutlass#3764; S:7147-7158, S:7174-7184 (release and acquire patterns), S:7249-7256 (observation order through atomic read-modify-writes), S:7278-7280 (a release pattern synchronizes with an acquire pattern), S:7273-7274 (bar.sync synchronizes), S:27290-27300 (atom defaults), S:7118-7119
+status PTX clean; HW+ B300 (the reports: with the fix's barrier inlined, the forced delays before both atomics gave no race failure in 60 runs)
+note Twin of memory/counter-barrier-arrive-before-other-warp-contribution-reads-stale, differing only in the wait lambda, which becomes GenericBarrier<Sync>::arrive_inc then wait_lt (include/cutlass/barrier.h): every compute thread meets the named barrier (Sync::sync()), thread 0 executes fence.acq_rel.gpu and red.relaxed.gpu.global.add.s32 on the counter, spins on ld.acquire.gpu.global.b32 while the value is below S, and the compute threads meet the named barrier again; the __threadfence() calls are gone. Placement, values, simplifications, the plain read of the maximum and the outcome as in the broken test: CTA 1 thread 0's spin exits on 2 and it reads its own 2, missing CTA 0 warp 1's 5.
+note Program clean (PTX): in each CTA the barrier orders its warps' atom.max before thread 0's fence.acq_rel.gpu (S:7273-7274), which with the relaxed red forms a release pattern (S:7147-7158); a peer's acquiring load that reads the count S reads the last of the S adds, so it observes every CTA's add through the chain of atomic adds (S:7249-7256) and synchronizes with each CTA's release (S:7278-7280); its barrier then orders that before its compute threads' reads. So every atom.max precedes every read of the maximum in causality order, the atomics are morally strong among themselves, and no conflicting pair is unordered (S:7118-7119). The outcome (a read missing a contribution) is forbidden; Stream-K's fixup in the central kernels uses the same pair (K:cutlass-sm100-streamk:6044-6057, bar.sync then fence.acq_rel.gpu and red.relaxed.gpu.global.add.s32; :5875-5893, ld.acquire.gpu.global.b32 spins).
+expect forbidden
+program clean
+grid 2
+block 64
+decl .global .s32 mx;
+decl .global .u32 lock;
+thread 0 0
+  bar.sync 1, 64;
+  fence.acq_rel.gpu;
+  red.relaxed.gpu.global.add.s32 [lock], 1;
+  bar.sync 1, 64;
+thread 0 32
+  atom.global.max.s32 %r0, [mx], 5;
+  bar.sync 1, 64;
+  bar.sync 1, 64;
+thread 1 0
+  atom.global.max.s32 %r0, [mx], 2;
+  bar.sync 1, 64;
+  fence.acq_rel.gpu;
+  red.relaxed.gpu.global.add.s32 [lock], 1;
+  L10:
+  ld.acquire.gpu.global.b32 %r2, [lock];
+  setp.lt.s32 %p1, %r2, 2;
+  @%p1 bra L10;
+  bar.sync 1, 64;
+  ld.global.u32 %r3, [mx];
+thread 1 32
+  bar.sync 1, 64;
+  bar.sync 1, 64;
+reads 2 _ _ 2 2

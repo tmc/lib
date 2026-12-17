@@ -1,0 +1,19 @@
+name LB across SMs with ld.acquire.gpu before st.relaxed.gpu: ptxas emits CCTL.IVALL waiting on the load before the store, both reading 1 never seen
+records T144 T249 T272 T279; hardware/index/release-acquire.md:5; hardware/index/compiler.md:12; L909 L1139 L1219
+status CO · B (sm_80, sm_90a SASS): 0 of 24,248,320 in T249 S2 (calibration 1,837), 0 of 10,656,000 in T272 row 5 (calibration 177,639), 0 of 2,368,000 in T279 (calibration 2,062)
+note Placement kept: two CTAs, one thread each. Because the stores are .relaxed.gpu rather than .release, no release-acquire synchronization edge forms in PTX, so PTX does not forbid (1,1).
+expect unseen
+program clean
+note Program clean (PTX): all accesses to x and y are 4-byte .gpu-scope global loads and stores, morally strong across the grid (S:7093-7108, S:7118-7129).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  ld.acquire.gpu.global.u32 %r0, [x];
+  st.relaxed.gpu.global.u32 [y], 1;
+thread 1 0
+  ld.acquire.gpu.global.u32 %r0, [y];
+  st.relaxed.gpu.global.u32 [x], 1;
+reads 0 1
+reads 1 1
+values 0 1

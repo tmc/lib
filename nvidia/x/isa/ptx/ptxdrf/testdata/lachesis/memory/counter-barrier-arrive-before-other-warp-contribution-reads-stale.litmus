@@ -1,0 +1,37 @@
+name Split CTAs' counter barrier: thread 0 increments the shared counter before its CTA's other contributing warp has done its atom.max, so a peer that sees the full count reads the exchanged maximum stale (and races with the late atom)
+records NVIDIA/cutlass#3763, NVIDIA/cutlass#3764 (the arrival-before-contribution defect); S:7118-7119 (data race), S:27074-27076 (membar.gl is fence.sc.gpu), S:27290-27300 (atom defaults .relaxed.gpu), S:7261-7262, S:7270-7271 (Fence-SC order and synchronization), S:7273-7274 (bar.sync synchronizes)
+status PTX racy (the weak read of the maximum is unordered with the late warp's atom.max in some execution); HW+ B300 under a forced legal schedule (the reports: warp 1 of one split delayed 100 us before its atom.max, configurations 2-5 failed --verify 40 of 40, before its atom.add 60 of 60)
+note The fused split-KV reduction's inter-CTA wait as shipped (examples/77 MLA, epilogue_lse_reduction, the wait lambda): every contributing thread does an atomic maximum into the exchange word, then every compute thread runs __threadfence() (membar.gl), thread 0 alone adds 1 to the group's counter and spins with atomicCAS(lock, S, S) until it returns S, then every thread runs membar.gl and the compute warps' named barrier (bar.sync 1, n), and reads the maximum. Placement: two split CTAs (S = 2, grid 2), each with one live lane in each of its two compute warps (threads 0 and 32, as the 2-SM kernel's contributing threads 0-63 span warps 0 and 1); bar.sync 1, 64 is the compute warps' barrier with one live lane per warp. Values: CTA 0 thread 32 contributes the strict maximum 5, CTA 1 thread 0 contributes 2.
+note Simplifications: one integer word stands for the float LSE maximum (the kernel's atomicMax on its bits), one phase only (the second phase's atom.add and wait repeat the pattern; its hang is memory/counter-barrier-equality-wait-overtaken-by-next-phase-hangs); the read of the maximum after the barrier is taken as a plain load (ld.global, weak), as a C++ read of the exchange buffer compiles; only the two threads the defect needs contribute and read: CTA 0 (the late split) does not wait for the count or read the maximum, its thread 0 and CTA 1's thread 32 contribute nothing, and CTA 1's thread 32 does not read (a form keeping every contribution, wait and read, as in the kernel, was found racy only by the search without its stall search, and its twin was not decided in 300 s). Outcome: CTA 1 thread 0's counter spin exits on 2 and its read of the maximum returns its own 2, missing CTA 0 warp 1's 5.
+note Bad (PTX): nothing orders CTA 0 thread 32's atom.max before CTA 0 thread 0's counter add; the membar.gl fences order only each thread's own accesses, and when CTA 1 thread 0's second membar.gl precedes CTA 0 thread 32's in Fence-SC order, the synchronization runs from CTA 1 to CTA 0 (S:7270-7271), so the late atom.max and CTA 1's weak read of the same word are unordered in causality order and not both strong: a data race (S:7118-7119). A machine broke it too (the reports' wrong output under a delayed warp 1). Twin: memory/counter-barrier-arrive-before-other-warp-contribution-reads-stale-twin-cta-sync-release-arrive.
+expect bad
+grid 2
+block 64
+decl .global .s32 mx;
+decl .global .u32 lock;
+thread 0 0
+  membar.gl;
+  atom.global.add.u32 %r1, [lock], 1;
+  membar.gl;
+  bar.sync 1, 64;
+thread 0 32
+  atom.global.max.s32 %r0, [mx], 5;
+  membar.gl;
+  membar.gl;
+  bar.sync 1, 64;
+thread 1 0
+  atom.global.max.s32 %r0, [mx], 2;
+  membar.gl;
+  atom.global.add.u32 %r1, [lock], 1;
+  L10:
+  atom.global.cas.b32 %r2, [lock], 2, 2;
+  setp.ne.u32 %p1, %r2, 2;
+  @%p1 bra L10;
+  membar.gl;
+  bar.sync 1, 64;
+  ld.global.u32 %r3, [mx];
+thread 1 32
+  membar.gl;
+  membar.gl;
+  bar.sync 1, 64;
+reads 2 _ _ 2 2

@@ -1,0 +1,29 @@
+name a check I16b (a restricted fence publishes only inits): the same without the restricted fence: nothing publishes the init and the peer's remote arrive may meet the uninitialized word: bad
+records T1421 (row c_u_none_relaxed_rarrive, its PTX in hardware/b300-2026-11-03/T1421/sass/), T1419; hardware/index/mbarrier-lifetime.md:10; ledger mb5, br4
+status CO · B only (driver JIT 13.4)
+note Census I16. Pair: the fence.mbarrier_init line only; copied from mbarrier/init-cluster-none-relaxed-peer-remote-arrive.litmus. A third test, collectives/barrier-cluster-fence-mbarrier-init-relaxed-arrive-global-message-stale.litmus, shows the same fence publishes no data (fs13). Kernel: K:m1-cluster-init:47-51 (fence.mbarrier_init.release.cluster; barrier.cluster.arrive.relaxed.aligned; barrier.cluster.wait.aligned).
+note No fence before a relaxed cluster arrive: PTX publishes no earlier init (ledger mb5, refuted PTX), so the peer's remote arrive may meet the uninitialized word and the program is bad. The record's cluster barriers are .aligned in one warp per CTA; here one thread per CTA with the non-aligned forms. Sentinel fills and floods dropped.
+expect bad
+grid 2
+cluster 2
+decl .global .u32 out;
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait.acquire;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  st.global.u32 [out], 1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 0
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait.acquire;
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 0;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r2];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+final out = 1

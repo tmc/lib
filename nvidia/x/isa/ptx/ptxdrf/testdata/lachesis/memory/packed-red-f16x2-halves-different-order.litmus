@@ -1,0 +1,17 @@
+name Packed red.gpu.global.add.noftz.f16x2 of {-2048, -2048} and {1, 1} onto {2048, 2048} across SMs: the two halves taking opposite orders ({1, 0} = 0x00003c00) was never seen
+records T1183; hardware/index/atomicity.md:14; L2214 DSS3595; kernel K:c47-ampere-streamk:3376; context: T1175 (built, not run, superseded by T1183)
+status HW0 cal., weak · B H A: 0 unequal of 19,398,656 pairs per row on B300 (both whole-pair orders {0, 0} and {1, 1} in millions; scalar split-natural control unequal in 14.2-14.7%), 0 of 17,301,504 on H200 (split 17.5%), 0 of 14,155,776 on A100 (split 33.3%). PTX defines .f16x2 reductions element-wise (S:27886-27888), permitting unequal halves
+note Placement kept: contributor 0 in CTA 0, contributor 1 in CTA 1 (T1183 ran in place of T1175, which never ran, to ensure cross-SM pairs). 0x6800 is +2048.0, 0xe800 is -2048.0, 0x3c00 is +1.0 in IEEE-754 binary16.
+expect unseen
+program clean
+note Program clean (PTX): both operations are .relaxed.gpu.global.add.noftz.f16x2 RMWs on the same two 16-bit elements of x, morally strong across the grid (S:7093-7108, S:7118-7129, S:27886-27888).
+grid 2
+decl .global .u32 x = 0x68006800;
+thread 0 0
+  mov.b32 %r1, 0xe800e800;
+  red.gpu.global.add.noftz.f16x2 [x], %r1;
+thread 1 0
+  mov.b32 %r1, 0x3c003c00;
+  red.gpu.global.add.noftz.f16x2 [x], %r1;
+final x = 0x00003c00
+values 0 0x00003c00 0x3c000000 0x3c003c00 0x68006800 0xe800e800

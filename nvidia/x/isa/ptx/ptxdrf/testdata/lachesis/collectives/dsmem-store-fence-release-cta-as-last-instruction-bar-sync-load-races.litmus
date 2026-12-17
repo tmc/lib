@@ -1,0 +1,34 @@
+name A .cta release fence as a thread's last instruction after a DSMEM store forms no release pattern: warp 1's barrier.sync 0 completes on the exit, then it loads the peer CTA's word: the store and the load race
+records PTX S:26586-26588, S:26702-26706, S:7157-7160, S:7116-7119; T174 T470 T395 (hardware context only)
+status PTX (S:26586-26588: exit ends the thread; S:26702-26706: barrier.sync waits for the non-exited threads; S:7157-7160: a fence forms a release pattern only with a strong write after it in program order; S:7116-7119: a data race). Hardware context, not a record of this program: an exit publishes no earlier store (ledger br5, T174, T470), and fence.proxy.async.shared::cta's MEMBAR.ALL.CTA did not complete a peer store (T395)
+note Variant of collectives/fence-release-as-last-instruction-bar-sync-load-races.litmus with a DSMEM store (job a check, endFenceDsmem_certified). CTA 1 initializes its word, releases ready, and stays live until warp 1 of CTA 0 releases done.
+note PTX lets the exit release the barrier and the accesses then race; the model stops earlier, at the barrier (D-EX, stricter).
+expect bad
+grid 2
+cluster 2
+block 64
+decl .global .u32 ready;
+decl .global .u32 done;
+local .shared .u32 s;
+thread 0 0
+  LR:
+  ld.acquire.cluster.global.u32 %r5, [ready];
+  setp.eq.u32 %p0, %r5, 0;
+  @%p0 bra LR;
+  mov.u32 %r3, s;
+  mapa.shared::cluster.u32 %r4, %r3, 1;
+  st.shared::cluster.u32 [%r4], 1;
+  fence.release.cta;
+thread 0 32
+  barrier.sync 0;
+  mov.u32 %r3, s;
+  mapa.shared::cluster.u32 %r4, %r3, 1;
+  ld.shared::cluster.u32 %r1, [%r4];
+  st.release.cluster.global.u32 [done], 1;
+thread 1 0
+  st.shared.u32 [s], 0;
+  st.release.cluster.global.u32 [ready], 1;
+  LD:
+  ld.acquire.cluster.global.u32 %r6, [done];
+  setp.eq.u32 %p1, %r6, 0;
+  @%p1 bra LD;

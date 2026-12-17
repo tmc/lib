@@ -1,0 +1,38 @@
+name The issuer's own cluster-barrier arrive after its non-multicast try_cancel request does not order the response before a peer CTA's remote read after that barrier: the read races with the response
+records T1541 (run 3's x_barnw, the issuer's arrive after its request; runs 4 and 5 x_barnw, its arrive before it; its repaired twin: proxies/clc-request-wait-then-own-cluster-barrier-peer-remote-read-old-slot)
+status HW0 · B (ptxas 12.9, 13.3, JIT; run 3): 0 stale of 1,233,661-1,238,358 per build, the issuer's arrive compiled MEMBAR.ALL.CTA; MEMBAR.ALL.GPU; CGAERRBAR; UCGABAR_ARV behind its UGETNEXTWORKID; with that arrive moved before the request (runs 4 and 5) the same relay read the marker in 9.74-24.81% (HW+)
+note Simplified from T1541 probe2 (two-CTA clusters, grid 4: cluster 1 cancellable; 96 threads, whole warps): one lane per CTA; the issuer is its own observer (the record's warp 1 waits and arrives, its other warps arrive at once); the rounds non-aligned by single lanes; ISSUED, the clocks, the store-back and reference read dropped. Rank 0's lane writes the 16-byte marker (7 in each half), inits the mbarrier, fences and arms it with expect_tx 16; a cluster barrier; it issues the request. Rank 1's lane reads rank 0's slot with ld.shared::cluster.v2.b64 after the next cluster barrier. Outcome: the remote read returns the whole marker.
+note Expectation bad: an arrive is no completion mechanism for the request (S:30359-30360), so nothing orders the response's async-proxy write before the peer's generic read: a data race (S:7116-7119). The B300 never showed it in this shape, its arrive's lowering or the request's tracking ordering it.
+expect bad
+grid 4
+cluster 2
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 mbar;
+thread 0 0
+  mov.b64 %rd0, 7;
+  st.shared.v2.b64 [resp], {%rd0, %rd0};
+  mbarrier.init.shared::cta.b64 [mbar], 1;
+  fence.mbarrier_init.release.cluster;
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [mbar], 16;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp], [mbar];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  LI:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [mbar], 0, 10000000;
+  @!%p1 bra LI;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 0
+  mov.u32 %r5, resp;
+  mapa.shared::cluster.u32 %r6, %r5, 0;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  ld.shared::cluster.v2.b64 {%rd1, %rd2}, [%r6];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+reads 1 0x00000000000000070000000000000007

@@ -1,0 +1,16 @@
+name Manual atomicity 1: two atom.sys.inc in different CTAs never lose an update
+records PTX manual Litmus Test 1 (S:7439-7453)
+status PTX: morally strong RMWs are atomic, FINAL x == 2
+note The manual omits the inc limit and the state space; 2 permits both increments from zero (S:27237-27242), `.global` names the global symbol (S:5624-5627).
+note Completeness order kept (approved: order completeness "reduced to only a few that are very very common and must be granted"): RMW atomicity: two atomic increments never lose an update. Central kernels relying on it: K:d06-triton-ln-bwd-lock:329 (atom.acq_rel.gpu.cas lock), K:fi-radix-topk:330 (atom.shared.add).
+expect forbidden
+program clean
+note Program clean (PTX): the two atom.sys.inc (default .relaxed, S:27292-27294) are morally strong (S:7097-7108), so they do not race (S:7116-7119).
+grid 2
+decl .global .u32 x;
+thread 0 0
+  atom.sys.global.inc.u32 %r0, [x], 2;
+thread 1 0
+  atom.sys.global.inc.u32 %r0, [x], 2;
+values 0 1 2
+final x = 1

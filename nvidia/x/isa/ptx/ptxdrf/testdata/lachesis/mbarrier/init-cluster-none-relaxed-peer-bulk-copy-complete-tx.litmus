@@ -1,0 +1,27 @@
+name After init and a relaxed cluster barrier, a cluster peer's bulk copy signals complete_tx on the fresh barrier: nothing publishes the init to the copy's signal, which may meet the uninitialized word: bad
+records PTX S:26929-26931 (.relaxed cluster arrive: no ordering for prior accesses), S:28747-28748 (an mbarrier operation other than init on an uninitialized object is undefined), S:28727-28731 (mbarrier.complete_tx among the mbarrier operations), S:21281-21285 (the copy performs a complete-tx operation on its mbarrier, through the generic proxy), S:27198-27201 (PTX's own prologue puts fence.mbarrier_init.release.cluster between the init and a relaxed cluster arrive); T1421 (rows c_u_none_relaxed_rcopyg and c_u_none_relaxed_rcopy, PTX in hardware/b300-2026-11-03/T1421/sass/), T1419; hardware/index/mbarrier-lifetime.md:10; ledger mb5
+status PTX; hardware never met the pre-init bytes (CO · B only, driver JIT 13.4; T1419, T1421)
+note a check, aimed at a model that puts a barrier's init before every signal of its word without a causality path (variant 34). The asynchronous twin of mbarrier/init-cluster-none-relaxed-peer-remote-arrive.litmus (I16b): the peer's signal is its bulk copy's complete_tx (S:21281-21284) instead of a remote arrive; the expect_tx is the initializer's own, so only the copy's signal lacks a path from the init.
+note No fence before a relaxed cluster arrive: the arrive gives no ordering for the init before it (S:26929-26931), so nothing orders the init before the peer copy's complete-tx operation on the barrier, which may meet the uninitialized object: undefined (S:28747-28748), so the program is bad. The unqualified clause "A barrier.cluster.arrive operation synchronizes with a barrier.cluster.wait operation" (S:7276) would order the init before the copy; the instruction's own text excludes the relaxed arrive's prior accesses (S:26929-26931), and PTX's example adds the fence for that reason (S:27198-27201); ledger mb5 marks a relaxed round publishing the init refuted in PTX. Simplified from T1421's rcopyg row: there rank 1 issues the remote expect_tx and the global-to-rank-0 copy, here rank 0 its own expect_tx; in the record warp 0 of rank 0 inits and lane 0 of warp 1 waits with try_wait.parity.acquire.cluster, rank 1's expect_tx is .release.cluster, and each CTA re-inits for 128 trials and invalidates at the end; here one thread per CTA inits, arrives and waits at the default .acquire.cta, with the non-aligned cluster barrier forms; the record's sentinel fills, floods and bounded waits dropped.
+expect bad
+grid 2
+cluster 2
+decl .global .align 16 .b8 slot[16];
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait.acquire;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+thread 1 0
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait.acquire;
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 0;
+  mov.u32 %r3, tile;
+  mapa.shared::cluster.u32 %r4, %r3, 0;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r4], [slot], 16, [%r2];

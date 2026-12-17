@@ -1,0 +1,24 @@
+name Repaired twin: acquire loads and gated release stores prevent load-buffering cycle and keep z race-free
+records PTX S:7116-7119, S:7278-7280; twin of memory/sym-two-reads-lb-race-bad.litmus
+status PTX
+note Guarding both release stores on the acquire loads keeps x == 0 and y == 0 in every execution, so [z] is never accessed concurrently.
+expect forbidden
+program clean
+grid 2
+block 1
+decl .global .u32 x;
+decl .global .u32 y;
+decl .global .u32 z;
+thread 0 0
+  ld.acquire.gpu.global.u32 %r0, [x];
+  ld.acquire.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p0, %r1, 42;
+  @%p0 st.release.gpu.global.u32 [y], 42;
+  @%p0 st.global.u32 [z], 1;
+thread 1 0
+  ld.acquire.gpu.global.u32 %r2, [y];
+  ld.acquire.gpu.global.u32 %r3, [y];
+  setp.eq.u32 %p1, %r3, 42;
+  @%p1 st.release.gpu.global.u32 [x], 42;
+  @%p1 ld.global.u32 %r4, [z];
+final z = 1

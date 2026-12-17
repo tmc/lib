@@ -1,0 +1,47 @@
+name Reader lane's fence.proxy.async.shared::cta before a default (.release.cta) remote arrive races with the peer CTA's bulk refill even when the refiller waits with .acquire.cluster
+records PTX S:7099-7104 (scope of moral strength), S:27088-27096 (proxy fence composes with synchronization), S:29939-29947 (acquiring mbarrier.try_wait); repaired twin of proxies/remote-reader-cta-proxy-fence-default-arrive-refill-held (T142c, T424, T465c, T465d)
+status PTX (not run: T465's refiller waited with .relaxed.cluster plus fence.acquire.cluster, kept in remote-reader-cta-proxy-fence-default-arrive-refill-held)
+note Repaired twin of proxies/remote-reader-cta-proxy-fence-default-arrive-refill-held (#1253): T465's refiller waits on empty with mbarrier.try_wait.parity.relaxed.cluster followed by fence.acquire.cluster, which forms no acquire pattern in PTX (S:29939-29947) or the model (D-RQ), so that file also races on the refiller's wait even if rank 1 arrives .release.cluster. Replacing rank 0's wait with mbarrier.try_wait.parity.acquire.cluster leaves rank 1's default (.release.cta) remote arrive as the sole fault: its .release.cluster twin is clean.
+expect bad
+grid 2
+cluster 2
+decl .global .align 16 .u32 src0[4];
+decl .global .align 16 .u32 src1[4] = {1, 1, 1, 1};
+local .shared .align 8 .b64 full;
+local .shared .align 8 .b64 empty;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mbarrier.init.shared::cta.b64 [empty], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r5, full;
+  mapa.shared::cluster.u32 %r6, %r5, 1;
+  mov.u32 %r7, tile;
+  mapa.shared::cluster.u32 %r8, %r7, 1;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r8], [src0], 16, [%r6];
+  LE:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p1, [empty], 0;
+  @!%p1 bra LE;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r8], [src1], 16, [%r6];
+thread 1 0
+  mbarrier.init.shared::cta.b64 [full], 1;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r5, empty;
+  mapa.shared::cluster.u32 %r6, %r5, 0;
+  LF:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LF;
+  fence.acquire.cta;
+  ld.shared.u32 %r1, [tile];
+  fence.proxy.async.shared::cta;
+  mbarrier.arrive.shared::cluster.b64 _, [%r6];
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [full], 16;
+  LF2:
+  mbarrier.try_wait.parity.shared::cta.b64 %p2, [full], 1;
+  @!%p2 bra LF2;
+reads 1 1
+values 0 1

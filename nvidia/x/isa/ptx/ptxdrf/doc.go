@@ -359,6 +359,11 @@
 //     the signal (8.6). Equal. Holds.
 //     TestCheckTileHandoffMutations/M7_*.
 //   - Paths are CFG paths, feasible or not. Stricter. Holds.
+//   - Not checked: that a poll waits for the signal, that is, reads it
+//     before the consumer goes on. One acquire read with no wait loop,
+//     or a loop that exits on the semaphore's initial value, is taken
+//     as a wait. Nor are the semaphore's own accesses checked for
+//     races. TestLachesisHandoff rows marked "gap".
 //
 // # Where a mechanized proof would be needed
 //

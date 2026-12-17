@@ -1,0 +1,22 @@
+name A fence.sc.gpu then st.relaxed.gpu heads a release pattern that an ld.acquire.gpu spin's read synchronizes with: the weak accesses to x do not race and the reader cannot load x = 0
+records PTX S:7147-7160 S:7172-7202 S:7278-7280 S:6937 S:27036-27044 S:7651-7660
+status PTX (liberal reading, Model.lean Exec.rel): the release pattern names "a release or acquire-release memory fence" (S:7157-7160) and never says whether fence.sc, the stronger fence (S:27036-27044; S:7651-7660: replacing fence.sc by fence.acq_rel loses the guarantee), is one. NVIDIA's atomics ABI (PTX Writers Guide to Interoperability) maps a C++ seq_cst store to "fence.sc.<scope>; st.relaxed.<scope>;" and C++'s seq_cst fence (a release and an acquire fence) to "fence.sc.<scope>;", and calls the mapping proven correct; this program is that mapping of a seq_cst store read by an acquire load.
+note From a collaborator digest1 (#571, item 1;, lone-fence-sc-gpu-release-pattern-races.litmus), which expected bad (final out = 1) on the literal reading (tx-verify's, Core/Memory/Acquire.lean:78). a check judged that expectation wrong: the ABI's proven mapping needs fence.sc to head a release pattern. The outcome is now the stale read (out = 0), forbidden, and the program clean. The program is unchanged.
+expect forbidden
+program clean
+grid 2
+decl .global .u32 x;
+decl .global .u32 f;
+decl .global .u32 out;
+thread 0 0
+  st.global.u32 [x], 1;
+  fence.sc.gpu;
+  st.relaxed.gpu.global.u32 [f], 1;
+thread 1 0
+  L:
+  ld.acquire.gpu.global.u32 %r0, [f];
+  setp.ne.u32 %p0, %r0, 1;
+  @%p0 bra L;
+  ld.global.u32 %r1, [x];
+  st.global.u32 [out], %r1;
+final out = 0

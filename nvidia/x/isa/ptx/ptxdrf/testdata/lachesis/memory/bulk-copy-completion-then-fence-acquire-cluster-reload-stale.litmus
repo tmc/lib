@@ -1,0 +1,36 @@
+name Two-CTA cluster: the writer stores x = 1, fence.proxy.async, and bulk-copies x's 16 bytes into the receiver's shared memory (complete_tx on its barrier); the receiver's try_wait.acquire.cta, fence.acquire.cluster; the copy holds 1, the reload of x returns 0
+records T472 T476; hardware/index/release-acquire.md:14; D372
+status HW0 · B H: 0 stale behind fence.acquire.cluster (CCTL.IVALL). PTX: the complete-tx is ordered only with the copy's own accesses and does not order the issuer's earlier instructions (S:7240-7244) The receiver's weak loads of x race with the writer's weak store, which the copy's completion does not order (S:7118-7120, S:7240-7244). Expectation by the brief's first applicable rule: not observed, and PTX calls the program racy, so bad.
+note The record's receiver primes its L1 with x; here its first load reads the old 0 (the stale value), then the barrier is initialized and published by fence.mbarrier_init.release.cluster and a default barrier.cluster round before the copy. The receiver arrives with expect_tx 16. The wait is shaped exiting at its first true answer.
+note Simplifications of T472 (test.cu:59-123): the record's prime-dependent READY handshake (the receiver's mbarrier.arrive.release.cluster on the writer's barrier, which the writer waits on before its store) is the default barrier.cluster round here, which orders the prime before the writer's store alike; the record's closing cluster_sync is dropped (the receiver's wait already outlives the copy). The record's st.relaxed.gpu store is kept; its ld.global.ca prime and reload are plain ld.global here (a cache operator does not change memory consistency behavior, S:16856-16858), weak loads either way. One trial; the record's tid 0 of 128-thread CTAs is the one thread of each CTA here.
+expect bad
+grid 2
+cluster 2
+decl .global .align 16 .u32 x[4];
+local .shared .b64 bar;
+local .shared .align 16 .u32 buf[4];
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r1, 1;
+  st.relaxed.gpu.global.u32 [x], %r1;
+  fence.proxy.async;
+  mov.u32 %r4, buf;
+  mapa.shared::cluster.u32 %r5, %r4, 1;
+  mov.u32 %r6, bar;
+  mapa.shared::cluster.u32 %r7, %r6, 1;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r5], [x], 16, [%r7];
+thread 1 0
+  ld.global.u32 %r1, [x];
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  LW:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  fence.acquire.cluster;
+  ld.shared.u32 %r2, [buf];
+  ld.global.u32 %r3, [x];
+reads 1 0 1 0

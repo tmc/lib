@@ -1,0 +1,34 @@
+name The same without the wait: a peer CTA's bulk copy into this CTA's tile and this CTA's own bulk store of the tile race
+note The tile is not zeroed first (its bytes leftover, so a read of them is a fault too), the bulk group not waited, no outcome. The copy's write lands in this CTA's shared memory and is performed there (Exec.ctaOf), so it and this CTA's bulk read are of one proxy and one thread block (ProxyPreserved, S:7350-7351); the copy's signal on this CTA's barrier is performed there too, so the .cta wait synchronizes with it.
+expect bad
+grid 2
+cluster 2
+decl .global .align 16 .u32 src[4] = {7, 7, 7, 7};
+decl .global .align 16 .u32 dst[4] = {0, 0, 0, 0};
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+values 0 7
+thread 0 0
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  mov.u32 %r3, tile;
+  mapa.shared::cluster.u32 %r4, %r3, 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r4], [src], 16, [%r2];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 16;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  cp.async.bulk.global.shared::cta.bulk_group [dst], [tile], 16;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+

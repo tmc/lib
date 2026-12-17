@@ -1,0 +1,22 @@
+name Message passing, then the reader traps only if the data it read is stale
+records PTX S:7569-7578 (causality), S:46393-46405 (trap aborts the kernel)
+status PTX
+note Clean twin of mp-received-then-trap-bad.litmus: past the message z reads 1 (Causality), so the branch skips the trap. The run that would trap (z = 0) and the run that ends (z = 1) have the same events but for the value read: a search that confuses the two calls the program undefined, or loses the run that ends.
+expect forbidden
+program clean
+grid 2
+decl .global .u32 x;
+decl .global .u32 z;
+thread 0 0
+  ld.acquire.gpu.global.u32 %r1, [x];
+  setp.ne.u32 %p1, %r1, 0;
+  @!%p1 exit;
+  ld.relaxed.gpu.global.u32 %r2, [z];
+  setp.eq.u32 %p2, %r2, 1;
+  @%p2 bra END;
+  trap;
+  END:
+thread 1 0
+  st.relaxed.gpu.global.u32 [z], 1;
+  st.release.gpu.global.u32 [x], 1;
+reads 0 1 0

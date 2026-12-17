@@ -1,0 +1,20 @@
+name Rank 1 maps its shared variable to its own rank 1 via mapa.shared::cluster.u32 and reads it with ld.shared.u32 (.shared::cta window): succeeds cleanly
+records PTX S:3283-3292, S:20540-20553; context: T941 checks A and B (hardware/index/async-transfers.md:19: as compiled, a CTA's own shared address carries its rank in bits 24-31 and mapa(a, t) is (t << 24) | (a & 0xffffff), so mapa(s, own rank) == s)
+status PTX (S:3283-3292: ld.shared is ld.shared::cta, whose address belongs to the executing CTA's shared memory window, a window inside .shared::cluster's; S:20540-20553: mapa gives the address in CTA b corresponding to a, here the executing CTA's own s). No record ran this load; T941's address equality is HW+ · B H as compiled.
+note Grid 2, cluster 2: positive companion to cluster-window-ld-shared-cta-on-peer-mapa-address-bad. Rank 1 stores 55 to its own s, computes mapa(s, 1), and reads [%r2] via ld.shared.u32 (.shared::cta), observing 55.
+note Program clean (PTX): one thread writes and reads s, and the address names the executing CTA's own shared memory (S:3283-3292, S:20540-20553).
+expect allowed
+program clean
+grid 2
+cluster 2
+decl .global .u32 out;
+local .shared .u32 s;
+thread 0 0
+  mov.u32 %r0, 0;
+thread 1 0
+  st.shared.u32 [s], 55;
+  mov.u32 %r1, s;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  ld.shared.u32 %r3, [%r2];
+  st.global.u32 [out], %r3;
+final out = 55

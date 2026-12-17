@@ -1,0 +1,27 @@
+name a check I15e (execution precedence beside causality: the opening): rank 1 stores into rank 0's shared memory after a relaxed cluster barrier round, then a default round closes; the program is clean and rank 0 reads the store
+records PTX S:1666-1669 (the executing CTA must make sure the peer CTA's shared memory exists before communicating with it), S:26909-26937 (barrier.cluster.wait waits for every non-exited thread's arrive; .relaxed orders no memory); CTDES2's P20 (CUTLASS's opening: barrier.cluster.arrive.relaxed, barrier.cluster.wait, then DSMEM access)
+status PTX
+note Census I15 (phase 2). The relaxed round publishes nothing, so only execution precedence (the wait returns after the peer's arrive, made after the peer CTA started) makes the store an access to existing shared memory. The closing default round publishes the store and keeps rank 0 alive until it lands. One thread per CTA, the non-aligned forms, as in collectives/barrier-cluster-relaxed-arrive-global-message-stale.litmus. Pair: I15f drops the opening round.
+note The runner's allowed passes when the outcome is admitted, faulting or not, so the expectation alone cannot separate a model that faults this opening; the separating verdict is the runner's program clean or bad, which PTX's text makes clean.
+expect allowed
+program clean
+note Program clean (PTX): rank 1 stores into rank 0's m only after the opening round's wait, which returns after rank 0's arrive, so m exists (S:26910-26911, S:1666-1669); the closing default round (.release arrive, .acquire wait) orders the store before rank 0's load and keeps rank 0 alive until it completes (S:7276, S:26921-26924, S:26933-26937).
+grid 2
+cluster 2
+local .shared .u32 m;
+thread 0 0
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  ld.shared.u32 %r2, [m];
+thread 1 0
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait;
+  mov.u32 %r1, 1;
+  mov.u32 %r4, m;
+  mapa.shared::cluster.u32 %r5, %r4, 0;
+  st.shared::cluster.u32 [%r5], %r1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 1

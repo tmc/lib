@@ -1,0 +1,22 @@
+name Two threads with the same tid in different CTAs cannot read each other's .local variable
+records PTX S:2911-2919, S:3066-3069
+status PTX
+note Twin of memory/local-two-ctas-same-tid-no-race: CTA 0 thread 0 writes 13 to .local a and CTA 1 thread 0 writes 31 to .local a.
+note Forbidden (PTX Table 7, S:2911-2919; S:3066-3069): CTA 0 thread 0 cannot observe CTA 1 thread 0's store to .local a.
+expect forbidden
+program clean
+grid 2
+block 1
+decl .global .u32 y0;
+decl .global .u32 y1;
+local .local .align 4 .u32 a;
+thread 0 0
+  st.local.u32 [a], 13;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y0], %r1;
+thread 1 0
+  st.local.u32 [a], 31;
+  ld.local.u32 %r1, [a];
+  st.global.u32 [y1], %r1;
+final y0 = 31
+final y1 = 31

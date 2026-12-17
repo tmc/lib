@@ -1,0 +1,31 @@
+name A generic global store and a GPU release/acquire flag, then the peer's fence.proxy.async.global before its bulk read: the peer's tile holds the store
+records PTX S:27078-27096 (a proxy fence orders a prior access via one proxy and a subsequent access via the other, within its thread; its effect composes with other synchronization), S:7147-7151 and S:7174-7178 (release and acquire operations), S:7278-7280 (synchronizes with), S:7329-7341 (base causality), S:7576-7577 (Causality), S:20841-20843 (the copy's completion is followed by an implicit generic-async proxy fence), S:29956-29961 (the acquiring wait's ordering); related: hardware/index/proxies-global.md:6 (T1437: the reader-side proxy-fence row was gated and did not run), proxies/bulk-completion-peer-global-proxy-fence.litmus (T1446 a_main, the same reader after a bulk store: HW0 cal. · B)
+status PTX
+note a check: the proxy fence in the reading thread, after its acquire (a fence in the writer's thread instead, across CTAs, is left open: PTX's text points both ways, S:27092-27096 and S:7343-7354). The store precedes the flag's release in program order, the release synchronizes with the peer's acquire, and the acquire precedes the proxy fence, which orders the peer's prior accesses through the generic proxy before its later async-proxy read: tile = 0 after flag = 1 is forbidden.
+expect forbidden
+program clean
+note Program clean (PTX): the flag's accesses are strong at .gpu scope in one GPU; the writer's store and the peer's bulk read are ordered by the flag and the peer's proxy fence in every finished run; the bulk copy's write of the tile and the peer's ld.shared are ordered by the copy's completion on the mbarrier and the acquiring wait (S:20841-20843, S:29956-29961); the mbarrier's init precedes its arrive and the copy in the peer's program order (S:7228-7230).
+grid 2
+decl .global .align 16 .u32 x[4];
+decl .global .u32 flag;
+local .shared .align 8 .b64 bar;
+local .shared .align 16 .b8 tile[16];
+thread 0 0
+  mov.u32 %r1, 1;
+  st.global.u32 [x], %r1;
+  st.release.gpu.global.u32 [flag], %r1;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  LP:
+  ld.acquire.gpu.global.u32 %r1, [flag];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra LP;
+  fence.proxy.async.global;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [bar], 16;
+  cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [tile], [x], 16, [bar];
+  LW:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p2, [bar], 0;
+  @!%p2 bra LW;
+  ld.shared.u32 %r2, [tile];
+reads 1 1 0
+values 0 1

@@ -1,0 +1,17 @@
+name .shared .v4 .u32 x is 16 bytes (S:4115-4130), so [x+4] is inside x, the shared y stays 0, and thread 0's store to z races with thread 1's
+status PTX S:4115-4130 (.v4 vectors, aligned to their overall size), S:7116-7119 (race)
+note As memory/decl-b128-shared-is-16-bytes-races, with a vector declaration; a front end dropping .v4 (4 bytes) makes [x+4] y's bytes in a packed layout (witness kept from).
+expect bad
+grid 2
+decl .shared .v4 .u32 x;
+decl .shared .u32 y;
+decl .global .u32 z;
+thread 0 0
+  st.shared.u32 [y], 0;
+  st.shared.u32 [x+4], 1;
+  ld.shared.u32 %r1, [y];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 st.global.u32 [z], 1;
+thread 1 0
+  st.global.u32 [z], 2;
+final z = 2

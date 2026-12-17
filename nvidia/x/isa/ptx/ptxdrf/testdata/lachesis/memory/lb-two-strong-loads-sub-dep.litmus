@@ -1,0 +1,25 @@
+name LB across SMs with two strong ld.relaxed.gpu loads of the same word feeding st (r0 - r1 + 1): neither NVVM nor ptxas merges the loads, and both reading 1 was never seen
+records T117 (shape S1); hardware/index/dependencies.md:6; hardware/index/compiler.md:30; C-nta-102 DSC832
+status HW0 cal. · B: 0 of 24,248,320 trials (two loads differed 44,324 times; S0 independent-store control load-buffered 1,635 of 24,248,320 in the same run; SASS keeps two LDG.E.STRONG.GPU)
+note Placement kept: two CTAs, one thread each. T117's per-pair rendezvous, skew and store-stress threads are dropped. PTX lets an implementation break syntactic dependencies (S:7527-7531), so PTX does not forbid the outcome.
+expect unseen
+program clean
+note Program clean (PTX): every access to x and y is a 4-byte .relaxed.gpu.global.u32 operation, morally strong across the grid (S:7093-7108), so no run has a data race (S:7118-7129).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  sub.u32 %r2, %r0, %r1;
+  add.u32 %r2, %r2, 1;
+  st.relaxed.gpu.global.u32 [y], %r2;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r0, [y];
+  ld.relaxed.gpu.global.u32 %r1, [y];
+  sub.u32 %r2, %r0, %r1;
+  add.u32 %r2, %r2, 1;
+  st.relaxed.gpu.global.u32 [x], %r2;
+reads 0 1 1
+reads 1 1 1
+values 0 1 2

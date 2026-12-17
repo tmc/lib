@@ -1,0 +1,36 @@
+name A kernel mixing tcgen05.alloc.cta_group::1 and tcgen05.alloc.cta_group::2 violates PTX's single-cta_group-per-kernel rule and is refused
+records T623; hardware/index/tcgen05-alloc.md:11 (PTX S:41557-41558 requires all tcgen05 instructions in a kernel to specify the same .cta_group; ptxas 12.9 and 13.0-13.3 rejected mixed ::1 and ::2 kernels at assembly)
+status CO · B (ptxas error: Multiple cta_group values in same kernel)
+note Two-CTA cluster whose entry contains both tcgen05.alloc.cta_group::2 (when %ctaid.x < 2) and a dead-branch tcgen05.alloc.cta_group::1, matching T623's mixed-qualifier kernel check. PTX S:41557-41558 forbids mixing .cta_group::1 and .cta_group::2 in one kernel, and Front/Async.lean (kernelGroup) refuses the module.
+note Simplification: one launched lane per CTA (lanes 1-31 unlisted, so not launched).
+expect bad
+grid 2
+cluster 2
+block 1
+decl .global .u32 out;
+local .shared .align 4 .b32 s0;
+local .shared .align 4 .b32 s1;
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [s0], 32;
+  ld.shared.u32 %r0, [s0];
+  setp.eq.u32 %p1, 0, 1;
+  @!%p1 bra SKIP0;
+  tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [s1], 32;
+  ld.shared.u32 %r1, [s1];
+  tcgen05.dealloc.cta_group::1.sync.aligned.b32 %r1, 32;
+  SKIP0:
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.dealloc.cta_group::2.sync.aligned.b32 %r0, 32;
+  st.global.u32 [out], 1;
+thread 1 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [s0], 32;
+  ld.shared.u32 %r0, [s0];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.dealloc.cta_group::2.sync.aligned.b32 %r0, 32;
+final out = 1

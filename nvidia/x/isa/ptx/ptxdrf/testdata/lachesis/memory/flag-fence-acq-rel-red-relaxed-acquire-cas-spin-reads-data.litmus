@@ -1,0 +1,23 @@
+name Flag across CTAs released by fence.acq_rel.gpu then red.relaxed.gpu.add, consumed by an atom.acquire.gpu CAS spin that resets it: the data read after the spin is never stale
+records PTX: release pattern by a fence then a strong write (S:7157-7158), acquire operation (S:7176-7178), observation order (S:7252-7254), synchronizes (S:7278-7280), causality (S:7576-7577); kernel K:c47-ampere-streamk:2027 (fence.acq_rel.gpu), :2032 (red.relaxed.gpu.global.add.s32 on the flags array), :1598-1603 (the consumer's spin: atom.acquire.gpu.global.cas.b32 expecting the count and writing 0; the same at :4577-4581)
+status PTX
+note Coverage map: c47's stream-K fixup flags, whose consumer acquires through a CAS that also resets the flag. The suite's fenced-red file (memory/rmw-direct-fenced-red-acquire-poll-stale) acquires by a single ld.acquire, with no poll loop; here the acquire is the kernel's CAS spin. Thread 0 (CTA 0) writes x, runs fence.acq_rel.gpu and adds 1 to the flag with red.relaxed.gpu; thread 1 (CTA 1) spins on atom.acquire.gpu CAS of the flag from 1 to 0, then reads x. Outcome: the CAS reads 1 and the load of x returns 0.
+note The fence followed by the strong red is a release pattern (S:7157-7158), the CAS an acquire operation (S:7176-7178); the CAS reads the red's write and the two .gpu atomics in two CTAs of one GPU are morally strong (S:7097-7108), so the release pattern synchronizes with the CAS (S:7278-7280); x's store then precedes x's load in causality order, which cannot read the initial 0 (S:7576-7577). Forbidden.
+note Simplifications: one thread per CTA (the kernel's bar.sync 0 before the fence, K:c47-ampere-streamk:2022, gathers the CTA's partials, here one store); one peer, so the expected count is 1; the spin is shaped to exit at its first read. Pair: memory/flag-red-relaxed-no-fence-acquire-cas-spin-data-races drops only the fence.
+expect forbidden
+program clean
+note Program clean (PTX): thread 1 loads x only after its CAS reads 1, which only the red writes, and that read synchronizes as above, so the accesses to x are ordered (S:7116-7119). The flag's accesses are atomics of one scope, morally strong.
+grid 2
+decl .global .u32 x;
+decl .global .u32 flag;
+thread 0 0
+  st.global.u32 [x], 1;
+  fence.acq_rel.gpu;
+  red.relaxed.gpu.global.add.s32 [flag], 1;
+thread 1 0
+  L1:
+  atom.acquire.gpu.global.cas.b32 %r0, [flag], 1, 0;
+  setp.ne.u32 %p1, %r0, 1;
+  @%p1 bra L1;
+  ld.global.u32 %r1, [x];
+reads 1 1 0

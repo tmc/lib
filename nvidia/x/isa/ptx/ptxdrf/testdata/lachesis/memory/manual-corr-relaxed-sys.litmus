@@ -1,0 +1,16 @@
+name Manual CoRR: after reading the new value a second relaxed.sys read cannot read the initial one
+records PTX manual Litmus Test CoRR (S:7544-7566)
+status PTX: IF %r0 == 1 THEN %r1 == 1
+note The threads are in different CTAs (the manual does not place them); qualifier order as the instruction syntax gives it (S:17783-17802).
+note Completeness order kept (approved: order completeness "reduced to only a few that are very very common and must be granted"): coherence of reads (CoRR): a later read of a location never returns an older value. Central kernels relying on it: K:d13-marlin-ticket:2139 and K:c47-ampere-streamk:3364 (polls re-reading one flag).
+expect forbidden
+program clean
+note Program clean (PTX): every access is .relaxed.sys, so each conflicting pair is morally strong (S:7097-7108) and none races (S:7116-7119).
+grid 2
+decl .global .u32 x;
+thread 0 0
+  st.relaxed.sys.global.u32 [x], 1;
+thread 1 0
+  ld.relaxed.sys.global.u32 %r0, [x];
+  ld.relaxed.sys.global.u32 %r1, [x];
+reads 1 1 0

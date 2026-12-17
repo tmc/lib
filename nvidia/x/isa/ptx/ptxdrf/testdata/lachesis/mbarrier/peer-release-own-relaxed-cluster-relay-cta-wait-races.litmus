@@ -1,0 +1,43 @@
+name A peer CTA's .release.cluster arrive, then a relaxed .cluster arrive of the waiter's own CTA completing the phase, then an .acquire.cta wait: each hop is morally strong, but the release (in the peer) and the .cta wait are not, so no synchronization (S:7278-7280); the stale read races
+records PTX S:7099-7108, S:7116-7119, S:7249-7257, S:7278-7280, S:29956-29961
+status PTX
+note a check. Rank 1 stores x, arrives .release.cluster on rank 0's count-two barrier, then releases a flag; rank 0 lane 0 acquires the flag, then arrives relaxed.cluster (the phase's last arrival); rank 0 lane 32 waits .acquire.cta, then loads x. Observation order holds through the relay (both hops morally strong), but the release pattern's first operation and the acquire pattern's last are not morally strong (the wait's .cta scope misses rank 1).
+expect bad
+grid 2
+cluster 2
+block 33
+decl .global .u32 x = 0;
+decl .global .u32 flag = 0;
+local .shared .align 8 .b64 F;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [F], 2;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LP:
+  ld.acquire.gpu.global.u32 %r4, [flag];
+  setp.eq.u32 %p2, %r4, 0;
+  @%p2 bra LP;
+  mbarrier.arrive.relaxed.cluster.shared::cta.b64 %rd0, [F];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 0 32
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [F], 0;
+  @!%p1 bra LW;
+  ld.global.u32 %r1, [x];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r2, F;
+  mapa.shared::cluster.u32 %r3, %r2, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  st.global.u32 [x], 1;
+  mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%r3];
+  st.release.gpu.global.u32 [flag], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 1 0

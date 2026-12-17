@@ -1,0 +1,15 @@
+name atom.cas.b32 with comparand 0x100000000: the operand is chopped to 32-bit 0 (S:2407-2412; ptxas IMAD.MOV.U32 R6, RZ, RZ, RZ), the swap succeeds and the plain stores to [y] race
+status PTX S:2407-2412, S:27537-27543, S:7116-7119; ptxas 13.3 sm_103a exit=0 (ATOMG.E.CAS compares R6 = RZ = 0)
+note Operand b of atom.cas.b32 has type .b32 (S:27275-27278); ptxas 13.3 truncates 0x100000000 to 32-bit 0 (R6 = RZ), matching [x] = 0 and writing 1 to [x] (S:27539). Thread 1 reads [x] == 1 relaxed and plain-stores [y], racing with thread 0's plain store to [y] (S:7116-7119). Bad. PTX converts the constant to 32 bits without saying how (S:2407-2412); the expectation rests on ptxas's truncation, the machine's reading where the text is open.
+note Kept as the witness of a finding against relchk: the .b32 comparand 0x100000000 is not chopped to 32 bits, so the swap fails and the race on [y] is missed.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  atom.relaxed.gpu.global.cas.b32 %r0, [x], 0x100000000, 1;
+  st.global.u32 [y], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 1;
+  @%p1 st.global.u32 [y], 2;

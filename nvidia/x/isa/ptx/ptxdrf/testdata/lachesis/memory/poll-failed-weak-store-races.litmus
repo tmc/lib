@@ -1,0 +1,19 @@
+name A polling loop's failed poll races a weak store of its flag: T1 stores 2 weakly then releases 1; T0's first acquiring poll reads the weak 2, its loop then polls until 1
+records S:7116-7119 (a data race: conflicting, not morally strong, unordered); PTX only, no hardware record; the witness (its design.md, lines 78 and 641)
+status PTX: the failed poll reading the weak 2 races with it (the weak store is ordered before T0's poll only through the release store, which the failed poll does not read)
+note The loop's first poll is unrolled before it, so the failed poll is a read of its own (the runner bounds a thread's answered reads by its read lines); the weak store writes 2, not the initial 0, so the failed poll's answer names it.
+expect bad
+grid 2
+decl .global .u32 f;
+thread 0 0
+  ld.acquire.gpu.global.u32 %r0, [f];
+  LP:
+  ld.acquire.gpu.global.u32 %r1, [f];
+  setp.ne.u32 %p1, %r1, 1;
+  @%p1 bra LP;
+thread 1 0
+  mov.u32 %r2, 2;
+  st.global.u32 [f], %r2;
+  mov.u32 %r3, 1;
+  st.release.gpu.global.u32 [f], %r3;
+reads 0 2 1

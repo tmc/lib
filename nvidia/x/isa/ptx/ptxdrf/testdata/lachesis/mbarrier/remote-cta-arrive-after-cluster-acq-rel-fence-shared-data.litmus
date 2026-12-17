@@ -1,0 +1,34 @@
+name A cluster-scope acq_rel fence before a remote relaxed .cta arrive: the owner's .acquire.cluster wait observes the phase, yet the remote store into its shared memory races with its later load
+records T1483 (rows fa_cta_s_f0, fa_cta_s_f1; hardware/INDEX.md)
+status PTX: the fence and the wait cover each other, but the relaxed .cta arrive (rank 1) and the wait (rank 0) are not morally strong (S:7099-7108), so no release pattern reaches the wait (S:7247-7257, S:7278-7280); the arrive is relaxed, so the phase rule gives nothing (S:29956-29965); the store and the load race (S:7116-7119). HW0 cal. (row f1 in both placements, row f0 with the arriver on the owner's TPC), CO · B (0 stale of 14.8M trials per build, five ptxas builds and the JIT; the unfenced calibration fn_cta_s_f1 up to 14,798,854 of 14.8M offline and 14,800,000 under the JIT; the fence lowers to MEMBAR.ALL.CTA; MEMBAR.ALL.GPU; ERRBAR; CGAERRBAR; CCTL.IVALL before the arrive; T1483 has no .cluster control for the acq_rel fence, but the .cta arrive is SYNCS.ARRIVE.TRANS64.RED.A1T0, the .cluster arrive's instruction in the release-fence rows)
+note T1483's shape, one trial: rank 0 (the record's C) initializes its count-one barrier and zeroes its data word; after a cluster barrier rank 1 (A) stores 1 to rank 0's data through mapa (st.shared::cluster), executes fence.acq_rel.cluster and arrives relaxed at .cta on rank 0's barrier; rank 0 waits with an .acquire.cluster try_wait loop and loads data. Outcome: rank 0 reads 0. Simplified: no SIG_A rendezvous (one trial) and no flood.
+expect bad
+grid 2
+cluster 2
+local .shared .align 8 .b64 bar;
+local .shared .align 4 .u32 data;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  st.shared.u32 [data], 0;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  WAIT:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra WAIT;
+  ld.shared.u32 %r1, [data];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mov.u32 %r0, bar;
+  mapa.shared::cluster.u32 %r1, %r0, 0;
+  mov.u32 %r2, data;
+  mapa.shared::cluster.u32 %r3, %r2, 0;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  st.shared::cluster.u32 [%r3], 1;
+  fence.acq_rel.cluster;
+  mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%r1];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 0

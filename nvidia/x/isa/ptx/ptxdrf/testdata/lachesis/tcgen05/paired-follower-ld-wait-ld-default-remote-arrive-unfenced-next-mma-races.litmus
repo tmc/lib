@@ -1,0 +1,114 @@
+name Paired cta_group::2 follower completes tcgen05.ld with wait::ld, then hands its accumulator back to the leader with a default (.release.cta) remote mbarrier.arrive; the leader's default (.acquire.cta) try_wait loop is followed directly by the next paired tcgen05.mma (no fence of any kind): CUTLASS's 2x1SM GEMM accumulator hand-back
+records CUTLASS 57e3cfb (as built for SGLang's FP8 matmul, ksearch k5-sgl-fp8-gemm sg1-m256.ptx:2266-2423, MMA warp :1646-1727): epilogue/collective/sm100_epilogue_tma_warpspecialized.hpp:880-889 (copy t2r, fence_view_async_tmem_load = tcgen05.wait::ld, acc_pipeline.consumer_release), pipeline/sm100_pipeline.hpp:242-276 and arch/barrier.h:870-883 (umma_arrive_2x1SM_sm0: default mbarrier.arrive.shared::cluster on the even CTA's EMPTY word through `addr & 0xFEFFFFFF`), gemm/collective/sm100_mma_warpspecialized.hpp:675 and arch/barrier.h:405-425 (producer_acquire: default try_wait.parity.shared::cta loop), then cute::gemm's tcgen05.mma; T936 mode 5 (c70's form: 0 of 7.4G values per build and repetition, ptxas 12.9 and 13.0-13.3, calibrated by mode 6 at 6-7%), T1553 row Q (SGLang's form, kind::f8f6f4); PTX S:7099-7104, S:7012-7014 and S:7278-7280 (.cta-scoped operations of two CTAs are not morally strong, so the release and acquire patterns do not synchronize; the waits form the memory model's acquire pattern, S:29940-29942), S:29489-29500, S:29944-29951, S:29959-29961 (try_wait's guarantee covers the CTA's threads and excludes async operations), S:41249-41250 and S:41024-41026 (the standard mechanisms apply to tcgen05; a thread must fence its Tensor Memory accesses to order them with other threads'), S:41255-41265 and S:45052-45062 (the tcgen05 fences order tcgen05 operations only across the scope of the execution ordering they compose with; without the after-fence a later tcgen05 instruction may be hoisted above the wait), S:41343-41361 (PTX's pattern for this hand-off: wait::ld, before-fence, arrive.relaxed.cluster; try_wait.relaxed.cluster, after-fence, mma); counter-text S:29971-29974 (accesses after the wait "not performed and not visible to" accesses before other participants' release arrives), read, and by its fresh checker independently, as not reaching a cross-CTA .cta-scoped wait (S:7012-7014, S:29940-29942) or an MMA issued without the after-fence; sibling with the leader's fence.acquire.cluster: tcgen05/paired-follower-ld-wait-ld-cta-remote-arrive-fence-acquire-cluster-next-mma (unseen)
+status PTX racy · HW0 cal. · B (T936 mode 5, five ptxas builds; T1553 Q, ptxas 13.3 and 12.9): as compiled the epilogue's remote arrive issues only after the last LDTM's data is in registers and the leader's UTC*MMA.2CTA follows its TRYWAIT loop's exit
+note Two-CTA cluster, paired 32-column allocation at base 0. Both CTAs fill their 128-byte zero-stride f16 1.0 tiles and prime lane 0 column 0 to 0, then meet at a fenced cluster barrier. Follower (rank 1) loads column 0 with tcgen05.ld and completes it with tcgen05.wait::ld (CUTLASS's fence_view_async_tmem_load), then hands back with CUTLASS's default mbarrier.arrive.shared::cluster on the leader's empty barrier (no tcgen05.fence::before_thread_sync). Leader (rank 0) waits in CUTLASS's default mbarrier.try_wait.parity loop on empty and issues the next paired M = 256, N = 16, K = 16 kind::f16 tcgen05.mma (idesc 0x10040010, writing 16.0 = 0x41800000 in both CTAs) with no fence.acquire.cluster and no tcgen05.fence::after_thread_sync, multicast-committed to done. Outcome: the follower's completed load reads the next MMA's 0x41800000.
+note Bad: the follower's tcgen05.ld and the leader's MMA write of the same cell are conflicting Tensor Memory accesses that nothing orders (S:41249-41250, S:41024-41026), so they race by PTX's text (S:7116-7119); B300 never showed the overwrite (records above), and the as-compiled order there is the scoreboard and the loop exit, not PTX's.
+note Simplification: one launched lane per CTA (lanes 1-31 unlisted, so not launched), 32 columns at base 0, N = 16 zero-stride f16 1.0 tiles (CUTLASS's kernel: kind::f8f6f4, M = 128 per the descriptor, x32 loads, every epilogue thread arriving), the leader's barrier reached by mapa.shared::cluster where CUTLASS clears address bit 24, and priming to 0 in place of the previous tile's MMA. The suspend-time hint of CUTLASS's try_wait is omitted.
+note Checker (evtchk at origin/reset 9ce363dc2a; rerun): `bad [race]`, unchecked, 116 s, in the search's first execution. The setup's fenced cluster barrier after the paired alloc, and the fenced teardown (before-fence, cluster barrier, after-fence, dealloc), keep the race on the hand-back. Without them, the program without the follower's load raced too: its priming tcgen05.st was unordered with the peer's paired alloc, and its dealloc was unfenced.
+note Which race: evtchk names a race's two events only for a race its check re-runs, which it does not here (the allocation's trimmed cells), so the race is placed by contrast, each variant run as `bad` so that its search stops at its first race. This program races in its first execution; none of these raced within its time limit: the same program without the follower's tcgen05.ld (17 programs, 9 executions in 1200 s); with the load moved to column 16, which the MMA does not write, every store kept and column 16 primed too (16 programs in 1200 s); with T1553 row F2's hand-back, both tcgen05 fences with .release.cluster and .acquire.cluster (32 programs, 16 executions in 5400 s). Of the accesses the load overlaps at column 0, each but the leader's MMA write meets the moved load in the same way at column 16 (the paired grant and free span both columns; the follower's priming store has its column-16 twin), so the race is the follower's load against the leader's MMA write. None of these searches finished: this rests on the programs each reached.
+note Contrasts on this setup: scope alone, tcgen05/paired-follower-ld-wait-ld-cluster-remote-arrive-unfenced-next-mma-races; fences alone, tcgen05/paired-follower-ld-wait-ld-default-remote-arrive-fenced-next-mma-races; PTX's relaxed pattern, tcgen05/paired-follower-ld-wait-ld-relaxed-cluster-remote-arrive-fenced-next-mma-not-read. With the cluster scope and only one of the two fences the program races in its first execution too (runs).
+expect bad
+grid 2
+cluster 2
+block 1
+decl .global .u32 out1;
+local .shared .align 1024 .b8 matrix[128];
+local .shared .align 8 .b64 empty;
+local .shared .align 8 .b64 done;
+local .shared .align 4 .b32 taddr;
+local .reg .b16 %rs<2>;
+thread 0 0
+  mov.u32 %r0, 0;
+  mbarrier.init.shared::cta.b64 [empty], 1;
+  mbarrier.init.shared::cta.b64 [done], 1;
+  mov.u32 %r10, 0x3C003C00;
+  st.shared.v4.u32 [matrix], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+16], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+32], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+48], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+64], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+80], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+96], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+112], {%r10, %r10, %r10, %r10};
+  fence.proxy.async.shared::cta;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [taddr], 32;
+  tcgen05.fence::before_thread_sync;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.fence::after_thread_sync;
+  ld.shared.u32 %r0, [taddr];
+  mov.u32 %r5, 0;
+  tcgen05.st.sync.aligned.32x32b.x1.b32 [%r0], {%r5};
+  tcgen05.wait::st.sync.aligned;
+  tcgen05.fence::before_thread_sync;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.fence::after_thread_sync;
+  LO:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [empty], 0;
+  @!%p1 bra LO;
+  mov.u32 %r2, matrix;
+  shr.u32 %r2, %r2, 4;
+  cvt.u64.u32 %rd1, %r2;
+  or.b64 %rd1, %rd1, 0x400000000000;
+  mov.b32 %r1, 0x10040010;
+  setp.ne.u32 %p0, 0, 0;
+  tcgen05.mma.cta_group::2.kind::f16 [%r0], %rd1, %rd1, %r1, %p0;
+  mov.u16 %rs0, 3;
+  tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [done], %rs0;
+  LD0:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p2, [done], 0;
+  @!%p2 bra LD0;
+  tcgen05.fence::after_thread_sync;
+  tcgen05.fence::before_thread_sync;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.fence::after_thread_sync;
+  tcgen05.dealloc.cta_group::2.sync.aligned.b32 %r0, 32;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [done], 1;
+  mov.u32 %r10, 0x3C003C00;
+  st.shared.v4.u32 [matrix], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+16], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+32], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+48], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+64], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+80], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+96], {%r10, %r10, %r10, %r10};
+  st.shared.v4.u32 [matrix+112], {%r10, %r10, %r10, %r10};
+  fence.proxy.async.shared::cta;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [taddr], 32;
+  tcgen05.fence::before_thread_sync;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.fence::after_thread_sync;
+  ld.shared.u32 %r0, [taddr];
+  mov.u32 %r5, 0;
+  tcgen05.st.sync.aligned.32x32b.x1.b32 [%r0], {%r5};
+  tcgen05.wait::st.sync.aligned;
+  tcgen05.fence::before_thread_sync;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.fence::after_thread_sync;
+  tcgen05.ld.sync.aligned.32x32b.x1.b32 {%r4}, [%r0];
+  tcgen05.wait::ld.sync.aligned;
+  mov.u32 %r6, empty;
+  mapa.shared::cluster.u32 %r7, %r6, 0;
+  mbarrier.arrive.shared::cluster.b64 _, [%r7];
+  st.global.u32 [out1], %r4;
+  LD1:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p2, [done], 0;
+  @!%p2 bra LD1;
+  tcgen05.fence::after_thread_sync;
+  tcgen05.fence::before_thread_sync;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  tcgen05.fence::after_thread_sync;
+  tcgen05.dealloc.cta_group::2.sync.aligned.b32 %r0, 32;
+reads 0 0
+reads 1 0
+final out1 = 0x41800000

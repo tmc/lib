@@ -1,0 +1,28 @@
+name After init and a cluster barrier (none-relaxed), a cluster peer's remote arrive counts on the fresh barrier: the initializer's try_wait loop exits
+records T1421 (row c_u_none_relaxed_rarrive, its PTX in hardware/b300-2026-11-03/T1421/sass/), T1419; hardware/index/mbarrier-lifetime.md:10; ledger mb5, br4
+status CO · B only (driver JIT 13.4)
+note No fence before a relaxed cluster arrive: PTX publishes no earlier init (ledger mb5, refuted PTX), so the peer's remote arrive may meet the uninitialized word and the program is bad. The record's cluster barriers are .aligned in one warp per CTA; here one thread per CTA with the non-aligned forms. Sentinel fills and floods dropped.
+expect bad
+grid 2
+cluster 2
+decl .global .u32 out;
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait.acquire;
+  LW:
+  mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  st.global.u32 [out], 1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 0
+  barrier.cluster.arrive.relaxed;
+  barrier.cluster.wait.acquire;
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 0;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r2];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+final out = 1

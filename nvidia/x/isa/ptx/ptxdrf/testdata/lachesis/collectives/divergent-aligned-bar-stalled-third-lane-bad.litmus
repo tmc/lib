@@ -1,0 +1,38 @@
+name Divergent barrier.sync.aligned across lanes 0 and 1 of warp 0 while lane 2 stalls spinning on an unwritten flag
+records T025 T088; PTX S:26734-26737
+status PTX
+note CTA 1 stores sel = 1. In CTA 0 (block 3), lane 0 reaches CLEAN (barrier.sync.aligned 0); lane 1 loads sel and, when sel = 1, stores go = 1 and joins CLEAN, or, when sel = 0, branches to BAR1 (barrier.sync.aligned 1) leaving go = 0; lane 2 spins on go != 0 before CLEAN.
+note When lane 1 reads sel = 0, lanes 0 and 1 reach two .aligned barriers on a condition the CTA does not share, undefined (S:26734-26737), while lane 2 spins for good. The undefined run is a prefix in which lane 2 has made no step (Prog.Undefined), so a search that skips the prefixes of a warp meeting some lane never reaches calls the program clean.
+expect bad
+grid 2
+block 3
+decl .global .u32 sel;
+thread 0 0
+  WARP0:
+  mov.u32 %r0, %tid.x;
+  setp.eq.u32 %p1, %r0, 1;
+  @%p1 bra LANE1;
+  setp.eq.u32 %p2, %r0, 2;
+  @%p2 bra WAIT;
+  bra CLEAN;
+  LANE1:
+  ld.relaxed.gpu.global.u32 %r1, [sel];
+  setp.eq.u32 %p3, %r1, 0;
+  @%p3 bra BAR1;
+  bra CLEAN;
+  BAR1:
+  barrier.sync.aligned 1;
+  exit;
+  WAIT:
+  ld.relaxed.gpu.global.u32 %r2, [sel];
+  setp.eq.u32 %p4, %r2, 0;
+  @%p4 bra WAIT;
+  CLEAN:
+  barrier.sync.aligned 0;
+  exit;
+thread 0 1
+  bra WARP0;
+thread 0 2
+  bra WARP0;
+thread 1 0
+  st.relaxed.gpu.global.u32 [sel], 1;

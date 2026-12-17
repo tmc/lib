@@ -1,0 +1,25 @@
+name Strong ld.relaxed.gpu poll of primed x until 1 followed by a weak ld.global reload of x (T642 row Q1): unordered weak prime races in PTX
+records T642 (row Q1), T643; hardware/index/release-acquire.md:18; Spin
+status HW0 cal. · B H A: 0 stale of 2,424,832 informative trials per build on B300 (ptxas 12.9 and 13.0-13.3; CAL polling another line read stale in 2,423,995-2,424,832; T643 and T642 also 0 stale on H200 and A100). The reader's weak prime ld.global [x] across the relaxed ready handshake conflicts with the writer's st.relaxed.gpu [x] with no causality order (S:7118-7120), whereas the weak reload after the strong poll of the same address x is ordered once the poll reads 1 (S:7249-7254, S:7360-7365); PTX calls the program racy (bad) for the unordered weak prime
+note Placement kept: reader in CTA 0, writer in CTA 1. T642's Q1 uses plain ld.global for the reload and ld.global.ca for the prime; here both weak loads are plain ld.global (cache operators do not change consistency, S:16856-16858, matching memory/mp-relaxed-poll-same-line-weak-reload-plain). Polls exit on their first matching read.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 ready;
+thread 0 0
+  ld.global.u32 %r0, [x];
+  st.relaxed.gpu.global.u32 [ready], 1;
+  L1:
+  ld.relaxed.gpu.global.u32 %r1, [x];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L1;
+  ld.global.u32 %r2, [x];
+thread 1 0
+  L2:
+  ld.relaxed.gpu.global.u32 %r1, [ready];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra L2;
+  st.relaxed.gpu.global.u32 [x], 1;
+reads 0 0 1 0
+reads 1 1
+values 0 1

@@ -1,0 +1,23 @@
+name Counter barrier across CTAs: each CTA's atom.add.release.gpu, the last arriver's ld.acquire.gpu poll reads its own add, then the other CTA's data
+records PTX: observation order through an atomic RMW (S:7249-7256), release and acquire patterns (S:7147-7149, S:7174-7176), synchronizes (S:7278-7280); kernel K:d04-grid-sync:106 (atom.add.release.gpu.u32), :111 (ld.acquire.gpu.u32 poll loop)
+status PTX
+note The cooperative-groups grid barrier of d04-grid-sync: every CTA adds to one global counter with atom.add.release.gpu, then polls it with ld.acquire.gpu until all have arrived, then reads what the other CTAs wrote. Thread 0 (CTA 0) writes x and arrives; thread 1 (CTA 1) arrives and polls until the counter is 2, then reads x.
+note When thread 1's add reads thread 0's 1, its poll reads 2 from its own add: thread 0's write precedes the poll in observation order through thread 1's atomic add (S:7252-7256), so thread 0's release pattern synchronizes with the poll's acquire pattern (S:7278-7280; the .gpu atom and the .gpu load in two CTAs of one GPU are morally strong, S:7097-7108). When thread 1 adds first, the poll reads 2 from thread 0's add directly. Either way x's store happens before x's load: the stale read is forbidden. `_` keeps both orders of the adds in the outcome.
+note Simplifications: one thread per CTA (the kernel's CTA-wide barrier.sync around the arrival, K:d04-grid-sync:118, is dropped); the kernel's master CTA adds 0x80000001-N and the poll waits for the counter's top bit to flip (K:d04-grid-sync:104, :113-115), here every CTA adds 1 and the poll waits for 2; the loop is shaped to exit at its first read.
+expect forbidden
+program clean
+note Program clean (PTX): thread 1 loads x only after its poll reads 2, which every run reaches only through one of the two synchronizing paths above, so the two accesses to x are ordered and never race (S:7116-7119).
+grid 2
+decl .global .u32 x;
+decl .global .u32 c;
+thread 0 0
+  st.global.u32 [x], 1;
+  atom.add.release.gpu.global.u32 %r0, [c], 1;
+thread 1 0
+  atom.add.release.gpu.global.u32 %r0, [c], 1;
+  L1:
+  ld.acquire.gpu.global.u32 %r1, [c];
+  setp.ne.u32 %p1, %r1, 2;
+  @%p1 bra L1;
+  ld.global.u32 %r2, [x];
+reads 1 _ 2 0

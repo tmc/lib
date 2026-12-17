@@ -1,0 +1,18 @@
+name Message passing, then the reader, past the message, traps
+records PTX S:46393-46405 (trap aborts the kernel), S:7569-7578 (causality)
+status PTX
+note Thread 0 goes on only where its acquiring load reads x = 1; its load of z then returns 1 (Causality) and it traps, so every run that receives the message aborts. A search that grows thread 0 first leaves it at the trap with z = 0 read, a value no execution gives there, and calls the program clean if it asks the admitted run, where z = 1, to end in the same registers.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 z;
+thread 0 0
+  ld.acquire.gpu.global.u32 %r1, [x];
+  setp.ne.u32 %p1, %r1, 0;
+  @!%p1 exit;
+  ld.relaxed.gpu.global.u32 %r2, [z];
+  trap;
+thread 1 0
+  mov.u32 %r2, 1;
+  st.relaxed.gpu.global.u32 [z], %r2;
+  st.release.gpu.global.u32 [x], 1;

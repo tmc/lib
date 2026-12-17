@@ -1,0 +1,17 @@
+name .shared .b128 x is 16 bytes (S:3401, S:4269-4270), so [x+4] is inside x, the shared y stays 0, and thread 0's store to z races with thread 1's
+status PTX S:3401 (.b128), S:4269-4270 (default alignment the base-type size), S:7116-7119 (race)
+note Thread 0 writes y = 0 and x's bytes 4..7, reads y back as 0 and stores z, conflicting with thread 1's store to z with no order between them: a race (bad). A front end giving .b128 fewer than 8 bytes makes [x+4] another variable's bytes (y's in a packed layout), so y reads 1 and the racy store is skipped (witness kept from, where an older front end gave .b128 1 byte).
+expect bad
+grid 2
+decl .shared .b128 x;
+decl .shared .u32 y;
+decl .global .u32 z;
+thread 0 0
+  st.shared.u32 [y], 0;
+  st.shared.u32 [x+4], 1;
+  ld.shared.u32 %r1, [y];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 st.global.u32 [z], 1;
+thread 1 0
+  st.global.u32 [z], 2;
+final z = 2

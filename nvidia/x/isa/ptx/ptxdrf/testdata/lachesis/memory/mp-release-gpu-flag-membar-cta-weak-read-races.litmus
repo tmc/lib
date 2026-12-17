@@ -1,0 +1,19 @@
+name Across CTAs, a relaxed .gpu poll of a release flag followed by membar.cta acquires nothing: the weak read of the data races with its store
+records PTX: membar.cta is fence.sc.cta (S:27074-27076); a strong read followed by an acquire fence is an acquire pattern (S:7184-7185), and a release pattern synchronizes with it only if its first operation and the pattern's last are morally strong (S:7278-7280), which needs each operation's scope to include the other's thread (S:7097-7108); data race (S:7116-7119); twin of memory/mp-release-gpu-flag-membar-cta-volatile-poll-stale (T1108's look-back shape, whose badness is its prime's race), with the data's accesses weak and no prime
+status PTX
+note Thread 0 (CTA 0) stores d weakly, then the flag by st.release.gpu; thread 1 (CTA 1) polls the flag by ld.relaxed.gpu until 1, executes membar.cta and reads d weakly. The fence's scope, CTA 1, does not include thread 0, so the release and the fence are not morally strong and nothing synchronizes; the store and the load of d conflict, are weak and unordered: a data race. Bad. With membar.gl the two are morally strong, the program is clean and the stale read forbidden (Tests/Membar.lean mp_membar_level), so membar.cta's level read as .gpu fails this test.
+expect bad
+grid 2
+decl .global .u32 d;
+decl .global .u32 flag;
+thread 0 0
+  st.global.u32 [d], 1;
+  st.release.gpu.global.u32 [flag], 1;
+thread 1 0
+  LP:
+  ld.relaxed.gpu.global.u32 %r1, [flag];
+  setp.ne.u32 %p1, %r1, 1;
+  @%p1 bra LP;
+  membar.cta;
+  ld.global.u32 %r2, [d];
+reads 1 1 _

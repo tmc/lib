@@ -1,0 +1,30 @@
+name A CTA-scoped flag write can head a race-free ordinary observation chain through a peer-covered atomic
+records PTX S:7099-7108, S:7157-7160, S:7247-7257, S:7278-7280, S:7343-7365, S:7576-7577
+status PTX
+note The relay publishes go only after its atomic read the original flag write. The consumer reads flag only after acquiring go. The atomic is then causally before the flag read and is the last flag write. Hence the initial flag write is causally before that read through observation to the atomic and proxy-preserved base causality from it (S:7364-7365). All other conflicting pairs are morally strong. PTX also lets the flag's ordinary observation chain carry the producer's release fence to the final acquire, excluding x = 0.
+expect forbidden
+program clean
+grid 2
+cluster 2
+block 33
+decl .global .u32 x = 0;
+decl .global .u32 flag = 0;
+decl .global .u32 go = 0;
+thread 0 0
+  st.relaxed.gpu.global.u32 [x], 1;
+  fence.acq_rel.cluster;
+  st.relaxed.cta.global.u32 [flag], 1;
+thread 0 32
+  atom.relaxed.cluster.global.add.u32 %r0, [flag], 1;
+  setp.eq.u32 %p0, %r0, 1;
+  @%p0 st.release.cluster.global.u32 [go], 1;
+thread 1 0
+  ld.acquire.cluster.global.u32 %r0, [go];
+  setp.ne.u32 %p0, %r0, 1;
+  @%p0 bra DONE;
+  ld.acquire.cluster.global.u32 %r1, [flag];
+  ld.relaxed.gpu.global.u32 %r2, [x];
+  DONE:
+  ret;
+reads 1 1
+reads 2 1 2 0

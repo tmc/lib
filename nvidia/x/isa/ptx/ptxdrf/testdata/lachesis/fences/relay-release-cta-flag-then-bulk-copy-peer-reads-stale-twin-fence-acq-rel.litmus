@@ -1,0 +1,60 @@
+name Two-CTA cluster: in CTA 0 warp 1 stores d and releases a shared flag at CTA scope (st.release.cta, a MEMBAR.ALL.CTA); warp 0 acquires the flag (ld.acquire.cta) and bulk-copies 16 shared bytes into CTA 1 completing on its barrier; CTA 1 waits (try_wait.acquire.cluster) and its relaxed gpu load of d reads 0 stale; twin with fence.acq_rel.cluster in place of fence.mbarrier_init.release.cluster
+records T066 (variant 3); hardware/index/fences.md:15; T1466 (T066 test.cu V3)
+status HW0 cal. · B: V3 stale 0 at flood 32 and 128 while V1 fired in the same process (T1466: T066 test.cu rerun with the edit, ptxas 13.3, sm_103a); B was 0 on this row before the edit too, and the original's outcome was seen on H200 only, which this job did not rerun
+note Original status (relay-release-cta-flag-then-bulk-copy-peer-reads-stale.litmus): HW+ · H only (B 0: 0 stale of 1,776,000 per flood row) · T066. PTX: the copy's complete-tx is not ordered with the issuer's earlier instructions (S:7240-7244), and the receipt by a CTA-scope release and acquire morally-strong pair does not reach CTA 1's reader at cluster scope through it (S:7097-7108)
+note The record's cluster rounds are barrier.cluster.arrive.release.aligned and wait.acquire.aligned after __syncwarp; here one thread per warp runs the non-aligned forms. The record's flood stores (warp 1, 0 to 128 per lane, before d) and its iteration loop are dropped; the record's opening round (after init) and its iteration's starting round (after the reader's arrive.expect_tx 16) are one cluster round here, after the arrive.expect_tx, and its closing round is kept; all 16 bytes of src are written before the round (the record writes src[w] = w); src's generic writes are published to the async proxy by fence.proxy.async.shared::cta before the round. The flag spin is shaped exiting at its first read (1), the wait loop at its first true answer.
+note Twin of fences/relay-release-cta-flag-then-bulk-copy-peer-reads-stale.litmus with the kernels' prologue edit: each of its 1 fence.mbarrier_init.release.cluster becomes fence.acq_rel.cluster (edit, as first --edit lowered it), nothing else changed. PTX: fence.acq_rel orders every access of its thread in acquire and release patterns (S:27030-27039), fence.mbarrier_init only the thread's prior mbarrier.init operations (S:27046-27049), so the edit only adds order.
+note Expectation unseen: the original is allowed on H200's record only (its B300 row V3 was 0); T066's harness rerun on the B300 with the same edit (T1466) also read 0 in V3 while V1 fired, so the twin's outcome was never seen on a machine that ran it. The fencing thread's only memory operations before the fence are its mbarrier.init operations, which both fences order.
+note Put back T066's zeroing of flag before the opening round (20261103b/T066/test.cu:56, before cluster_sync at :61): without it warp 0's one-shot acquire could take the 1 it is shaped to read from flag's unknown initial value (S:6873–6876) instead of warp 1's release. CTA 1's zeroing of dst (:55), which nothing here reads, is not kept.
+expect unseen
+program bad
+note Program bad (PTX): the copy's complete-tx is ordered only with the copy's own memory operations and not with prior instructions of the issuing thread (S:7240-7244), so CTA 1's acquiring wait receives nothing warp 0 acquired from warp 1's flag; warp 1's weak store of d and CTA 1's relaxed load are not morally strong (S:7099-7104), conflict and race (S:7116-7119).
+grid 2
+block 64
+cluster 2
+decl .global .align 4 .u32 d;
+local .shared .align 16 .u32 src[4];
+local .shared .align 16 .u32 dst[4];
+local .shared .align 8 .b64 bar;
+local .shared .align 4 .u32 flag;
+thread 0 0
+  mov.u32 %r1, 7;
+  st.shared.u32 [src], %r1;
+  st.shared.u32 [src+4], %r1;
+  st.shared.u32 [src+8], %r1;
+  st.shared.u32 [src+12], %r1;
+  st.shared.u32 [flag], 0;
+  fence.proxy.async.shared::cta;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  ld.acquire.cta.shared::cta.u32 %r2, [flag];
+  mov.u32 %r4, dst;
+  mapa.shared::cluster.u32 %r5, %r4, 1;
+  mov.u32 %r6, bar;
+  mapa.shared::cluster.u32 %r7, %r6, 1;
+  mov.u32 %r8, src;
+  cp.async.bulk.shared::cluster.shared::cta.mbarrier::complete_tx::bytes [%r5], [%r8], 16, [%r7];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 0 32
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  mov.u32 %r1, 1;
+  st.global.u32 [d], %r1;
+  st.release.cta.shared::cta.u32 [flag], %r1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.acq_rel.cluster;
+  mbarrier.arrive.expect_tx.shared::cta.b64 %rd0, [bar], 16;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  LW:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p1, [bar], 0;
+  @!%p1 bra LW;
+  ld.relaxed.gpu.global.u32 %r3, [d];
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+reads 0 1
+reads 2 0

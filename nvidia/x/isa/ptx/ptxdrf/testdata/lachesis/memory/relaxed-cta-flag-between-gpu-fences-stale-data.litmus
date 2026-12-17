@@ -1,0 +1,21 @@
+name A .gpu release fence then a relaxed .cta flag store, read by another CTA's relaxed .gpu poll then a .gpu fence: the fences cover each other, the flag store and load do not; the reload of d stale
+records T1482 (rows ends_p3_wgdg_q, ends_p3_wgdg_qf; hardware/INDEX.md)
+status PTX: the flag store and the poll are not morally strong (the store's .cta scope misses the other CTA, S:7099-7108), so the fences are not synchronized (S:7247-7257, S:7278-7280) and the flag and d race (S:7116-7119). HW0 on the reader side, CO · B (0 stale in every build and the JIT; the writer-side calibrations fired too rarely to calibrate: 8 stale of 1.39G in 3 of 764 rows; X's fence lowers to MEMBAR.ALL.GPU; ERRBAR; CGAERRBAR; CCTL.IVALL before its STG.E.STRONG.SM flag store; Q's fence invalidates L1)
+note X is CTA 0, Q CTA 1, with no cluster (simplified: in T1482 X is rank 0 and Q rank 2 of a 3-CTA cluster, whose rank 1 runs no relay in these rows). Q polls with ld.relaxed.gpu as in T1482 (a .cta poll of a global word from another SM hits its own L1 and never saw the store); its loads of d are plain ld.global (`.ca` in T1482). One trial, no flood.
+expect bad
+grid 2
+decl .global .u32 d;
+decl .global .u32 c;
+thread 0 0
+  st.global.u32 [d], 1;
+  fence.acq_rel.gpu;
+  st.relaxed.cta.global.u32 [c], 2;
+thread 1 0
+  ld.global.u32 %r0, [d];
+  LQ:
+  ld.relaxed.gpu.global.u32 %r1, [c];
+  setp.ne.u32 %p1, %r1, 2;
+  @%p1 bra LQ;
+  fence.acq_rel.gpu;
+  ld.global.u32 %r2, [d];
+reads 1 0 2 0

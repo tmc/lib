@@ -1,0 +1,35 @@
+name T326 arm 1: a global store, the shared-only restricted proxy release and a relaxed remote arrive; the peer waits, runs fence.acquire.cluster and reads the global word stale
+records T326 (arm 1); hardware/index/fences.md:16; context: T837 (row 2, the cluster-barrier form)
+status HW0 cal., delay? · B (T326 arm 1: 0 of 4,849,664 words, matched by a 64-cycle spin (a 32-cycle spin left 3); arm 0 unfenced 302,553 stale)
+note Context, not this program: T837's row 2 puts the same global store and restricted proxy release before a relaxed barrier.cluster arrive instead of the remote mbarrier arrive, and its reader read the global word stale in 10.7-11.6% (flood 1) and 4.0-4.4% (flood 2) of handoffs on the B300 (HW+), so hardware refutes the restricted release ordering a global store in that form.
+note Placement kept from T326: two-CTA cluster (grid 2, cluster 2), lane 0 of each CTA (noise stores, 16-word stride and ack/loop dropped to one word and one round). Rank 0 stores 1 to global x (st.relaxed.gpu.global.u32), runs fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster, and arrives relaxed on rank 1's mbarrier full; rank 1 runs a relaxed try_wait loop on full, runs fence.acquire.cluster, and loads x with ld.relaxed.gpu.global.u32. PTX restricts the proxy release to .shared::cta proxy ordering (S:27046-27050, S:27104-27106), so PTX permits x = 0; in T326's mbarrier shape x = 0 was unseen (0 of 4.85M, matched by a 64-cycle delay, while unfenced arm 0 had 302,553 stale).
+expect unseen
+program clean
+note Program clean (PTX): both accesses to global x are .relaxed.gpu in one GPU, so they are morally strong (S:7097-7108) and do not race (S:7116-7119); mbarrier initializations precede the initial release/acquire cluster barrier, and the closing cluster barrier keeps both shared windows live until the remote arrive completes.
+grid 2
+cluster 2
+decl .global .u32 x;
+local .shared .align 8 .b64 full;
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  st.relaxed.gpu.global.u32 [x], 1;
+  fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster;
+  mov.u32 %r1, full;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r2];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [full], 1;
+  fence.mbarrier_init.release.cluster;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  LW:
+  mbarrier.try_wait.parity.relaxed.cluster.shared::cta.b64 %p1, [full], 0;
+  @!%p1 bra LW;
+  fence.acquire.cluster;
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 1 0

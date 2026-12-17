@@ -346,9 +346,9 @@ func ctaPTX(l *litmus, cta int) (src string, signals bool, err error) {
 	return src, signals, err
 }
 
-// TestLachesisHandoff checks the two-CTA Lachesis tests with status
-// HW+ (seen on hardware) against CheckTileHandoff. Each CTA is one
-// side: the one that signals is the producer. handoff.tsv records the
+// TestLachesisHandoff checks the two-CTA Lachesis tests that label
+// their program against CheckTileHandoff. Each CTA is one side: the
+// one that signals is the producer. handoff.tsv records the
 // verdict and finding kinds. A clean program reported as a race, a bad
 // program not reported as one, and a bad program whose findings are
 // only semaphore-mismatch or no-tile-access must give a reason.
@@ -371,9 +371,6 @@ func TestLachesisHandoff(t *testing.T) {
 			src, err := os.ReadFile(filepath.Join("testdata/lachesis", file))
 			if err != nil {
 				t.Fatal(err)
-			}
-			if !strings.Contains(string(src), "\nstatus HW+") {
-				t.Fatal("status is not HW+")
 			}
 			l, err := parseLitmus(string(src))
 			if err != nil {

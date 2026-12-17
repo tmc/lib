@@ -1,0 +1,17 @@
+name MP relaxed .gpu flag across CTAs
+records S:7569-7577
+status PTX: no synchronization, the data read races
+note No hardware row runs this exact form; the nearest is T469's unfenced row (a release flag, a relaxed poll after a primed .ca load: stale in about 96% of eligible reloads, release-acquire.md:13), whose writer is stronger than this one's.
+expect allowed
+program bad
+note Program bad (PTX): a .relaxed flag forms no release or acquire pattern (S:7147-7197), so in every run thread 1's weak ld of x and thread 0's weak st of x conflict unordered: a data race (S:7116-7119).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  st.global.u32 [x], 1;
+  st.relaxed.gpu.global.u32 [y], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r0, [y];
+  ld.global.u32 %r1, [x];
+reads 1 1 0

@@ -1,0 +1,27 @@
+name A st.shared::cta at a peer CTA's address (a mapa result) is outside the executing CTA's window: undefined
+records PTX S:3283-3288 (::cta: "the address belongs to the shared memory window of the executing CTA"), S:20541-20553 (mapa gives the address in CTA b); the explicit statement for the same window elsewhere: S:29146-29147, S:30352, S:19571-19573
+status PTX
+note Rank 1's thread computes rank 0's address of w with mapa.shared::cluster and stores 2 there with st.shared::cta, whose address must lie in its own CTA's window; rank 0 reads w after a second cluster barrier. The store is undefined (the model: no step, bad [undefined]).
+note Twin (one change: st.shared::cluster) is judged clean. The same probe on ld.shared::cta, atom.shared::cta, cp.async's destination, ldmatrix, stmatrix, and a bulk store's or bulk reduction's .shared::cta source is judged bad [undefined] each, its own-address twin clean, at ccab04622 (progs/peer).
+expect bad
+grid 2
+cluster 2
+block 32
+decl .global .u32 out;
+local .shared .align 4 .u32 w;
+thread 0 0
+  st.shared.u32 [w], 1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  ld.shared.u32 %r1, [w];
+  st.global.u32 [out], %r1;
+thread 1 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  mov.u32 %r1, w;
+  mapa.shared::cluster.u32 %r3, %r1, 0;
+  st.shared::cta.u32 [%r3], 2;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;

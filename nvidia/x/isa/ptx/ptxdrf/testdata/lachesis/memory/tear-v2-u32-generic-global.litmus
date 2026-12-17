@@ -1,0 +1,20 @@
+name Aligned 8-byte generic st/ld.relaxed.gpu.v2.u32 to global memory across SMs: element 1 new and element 0 old (torn read, never seen)
+records T035; hardware/index/atomicity.md:5; F-memory-atomicity-2 DSD562; kernel K:m1-lookback-scan:202,752,932
+status HW0 cal. · B: 0 torn in 7.21e10 reads observing 3.05e10 value changes (split controls tore up to 7.05e10 and 1.07e10 times; single generic ST/LD.E.64.STRONG.GPU). PTX defines vector accesses per element (S:6855-6860)
+note Placement kept: writer in CTA 0, reader in CTA 1, both using generic addresses formed with cvta.to.global's inverse (mov.u64 of a global symbol then cvta.global.u64). One store of {1, 1} over zeros and one load.
+expect unseen
+program clean
+note Program clean (PTX): each 32-bit element access of generic st/ld.relaxed.gpu.v2.u32 targeting x is morally strong across the grid (S:6855-6860, S:7093-7108, S:7118-7129).
+grid 2
+decl .global .align 8 .u32 x[2];
+thread 0 0
+  mov.u64 %rd0, x;
+  cvta.global.u64 %rd1, %rd0;
+  mov.u32 %r1, 1;
+  st.relaxed.gpu.v2.u32 [%rd1], {%r1, %r1};
+thread 1 0
+  mov.u64 %rd0, x;
+  cvta.global.u64 %rd1, %rd0;
+  ld.relaxed.gpu.v2.u32 {%r2, %r3}, [%rd1];
+reads 1 0x100000000
+values 0 1 0x100000000 0x100000001

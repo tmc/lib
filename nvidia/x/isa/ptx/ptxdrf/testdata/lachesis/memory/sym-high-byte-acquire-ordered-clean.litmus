@@ -1,0 +1,25 @@
+name Symmetric high-byte acquire loads and release byte stores still race: a word load and a byte store are not morally strong
+records PTX S:7096-7108 (morally strong operations overlap completely); S:7116-7119; S:7311-7325
+status PTX
+note Meant as the repaired twin of sym-high-byte-lb-race-bad.litmus, but it is racy too: each .acquire.gpu u32 load of x overlaps the other thread's .release.gpu u8 store at x+1 only partly, so the two are not morally strong (S:7096-7108, "they overlap completely") and race. Relabelled from forbidden/clean (#1271).
+expect bad
+program bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+decl .global .u32 z;
+thread 0 0
+  ld.acquire.gpu.global.u32 %r0, [x];
+  shr.u32 %r1, %r0, 8;
+  setp.eq.u32 %p0, %r1, 1;
+  mov.u64 %rd0, y;
+  @%p0 st.release.gpu.global.u8 [%rd0+1], 1;
+  @%p0 st.global.u32 [z], 1;
+thread 1 0
+  ld.acquire.gpu.global.u32 %r0, [y];
+  shr.u32 %r1, %r0, 8;
+  setp.eq.u32 %p0, %r1, 1;
+  mov.u64 %rd0, x;
+  @%p0 st.release.gpu.global.u8 [%rd0+1], 1;
+  @%p0 st.global.u32 [z], 1;
+final z = 1

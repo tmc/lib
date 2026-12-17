@@ -1,0 +1,55 @@
+name The last-arriver counter kernel (text, integer add) at 2 CTAs of one thread: each copies its CTA's input to partial, then fence.acq_rel.gpu, atom.relaxed.gpu add 1 on the counter, fence.acquire.gpu; the one whose atom returned 1 sums partial[0..1] and stores out = 1 + 2 = 3
+records none: PTX's text; the kernel is `LastArriver.text`; litmus copies (its final.md, open item 6; job-directory material on no branch); T1504 (this program out = 3 in 5,000 of 5,000 launches; `LastArriver.text` itself: 0 wrong of 943,225 launches, grids 1–65,536, 102,025 beside a global flood)
+status PTX
+note kernel, one body for both threads (CTA 0's thread runs it from ENTRY, CTA 1's branches there): thread 0 of each CTA loads inp[%ctaid.x], stores it to partial[%ctaid.x], then fence.acq_rel.gpu, atom.relaxed.gpu.global.add.s32 of 1 on counter, fence.acquire.gpu; the thread whose atom returned %nctaid.x - 1 sums partial[0 .. %nctaid.x - 1] in index order from 0 and stores the sum to out; the other exits.
+note Simplifications against the kernel's text: the module header and the entry's .reg lines are dropped (the litmus format declares the registers); the parameters are gone, ld.param.u64 %rd1 .. %rd4 reading as mov.u64 of inp, partial, counter and out; the data are 32-bit integers where the kernel's are f32: ld.global.f32 %f1 / st.global.f32 / mov.f32 %f2, 0f00000000 / ld.global.f32 %f3 / add.rn.f32 %f2, %f2, %f3 / st.global.f32 read as ld.global.u32 %r7 / st.global.u32 / mov.u32 %r8, 0 / ld.global.u32 %r9 / add.s32 %r8, %r8, %r9 / st.global.u32, since an f32 sum's value is open to the checker (with add.rn.f32: UNDECIDED, an open value tried over the written values only); CTA 1's thread enters by bra ENTRY. Every other line is the kernel's, in its order.
+note The smallest launch that shows the pattern: 2 CTAs of one thread, one arriver that exits and one last arriver that reads the other's partial (at 3 CTAs runs, on the checker of its day, gave no verdict in 3,000 s).
+note Expectation by PTX's text: no run races, since each thread's store to partial and fence.acq_rel.gpu form a release pattern on counter with its atom (S:7147-7160), the last arriver's atom reads the other's through the morally strong atoms' atomicity, and its atom and fence.acquire.gpu form an acquire pattern (S:7174-7187), ordering the other's store before its loads (S:7116-7119); in every complete run out = 3. Of this kernel a check proved `ends` and `defined`; its `no_fault`, `output` and `realizable` are open (`Lachesis/Proofs/Small/LastArriver/Kernel.lean`'s doc), so these two lines rest on PTX's text alone. `allowed` stands for the output PTX gives every complete run (no machine ran this file); program clean.
+note Twins, each one change from this file: memory/counter-kernel-no-release-fence, counter-kernel-no-acquire-fence, counter-kernel-last-test-minus-two, counter-kernel-atom-cta-scope, counter-kernel-release-fence-cta-scope, counter-kernel-nc-partial-load.
+expect allowed
+program clean
+grid 2
+decl .global .align 4 .u32 inp[2] = {1, 2};
+decl .global .align 4 .u32 partial[2];
+decl .global .align 4 .u32 counter;
+decl .global .align 4 .u32 out;
+thread 0 0
+  ENTRY:
+  mov.u32 %r1, %tid.x;
+  setp.ne.s32 %p1, %r1, 0;
+  @%p1 bra $L__BB0_4;
+  mov.u64 %rd1, inp;
+  mov.u64 %rd2, partial;
+  mov.u64 %rd3, counter;
+  mov.u64 %rd4, out;
+  mov.u32 %r2, %ctaid.x;
+  mul.wide.u32 %rd5, %r2, 4;
+  add.s64 %rd6, %rd1, %rd5;
+  ld.global.u32 %r7, [%rd6];
+  add.s64 %rd7, %rd2, %rd5;
+  st.global.u32 [%rd7], %r7;
+  fence.acq_rel.gpu;
+  atom.relaxed.gpu.global.add.s32 %r3, [%rd3], 1;
+  fence.acquire.gpu;
+  mov.u32 %r4, %nctaid.x;
+  add.s32 %r5, %r4, -1;
+  setp.ne.s32 %p2, %r3, %r5;
+  @%p2 bra $L__BB0_4;
+  mov.u32 %r8, 0;
+  mov.u32 %r6, 0;
+  $L__BB0_2:
+  setp.ge.u32 %p3, %r6, %r4;
+  @%p3 bra $L__BB0_3;
+  mul.wide.u32 %rd8, %r6, 4;
+  add.s64 %rd9, %rd2, %rd8;
+  ld.global.u32 %r9, [%rd9];
+  add.s32 %r8, %r8, %r9;
+  add.s32 %r6, %r6, 1;
+  bra $L__BB0_2;
+  $L__BB0_3:
+  st.global.u32 [%rd4], %r8;
+  $L__BB0_4:
+  ret;
+thread 1 0
+  bra ENTRY;
+final out = 3

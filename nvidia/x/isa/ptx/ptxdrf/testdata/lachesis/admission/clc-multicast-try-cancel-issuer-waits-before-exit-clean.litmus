@@ -1,0 +1,35 @@
+name Repaired twin: multicast try_cancel issuer and peer both wait for completion and cluster-sync before exit
+records PTX S:30362-30368; twin of admission/clc-multicast-try-cancel-issuer-exits-in-flight-bad.litmus; open-fault list item 22 (origin/, notes/open-faults.md)
+status PTX
+note Both CTAs wait on their own mbarrier for the multicast response and join a closing cluster barrier before either CTA exits.
+expect allowed
+program clean
+grid 2
+cluster 2
+block 1
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 mb;
+decl .global .u32 out;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mb], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mb], 16;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.multicast::cluster::all.b128 [resp], [mb];
+  WAIT0:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p0, [mb], 0;
+  @!%p0 bra WAIT0;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [mb], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mb], 16;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  WAIT1:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p0, [mb], 0;
+  @!%p0 bra WAIT1;
+  st.global.u32 [out], 1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+final out = 1

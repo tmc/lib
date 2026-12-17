@@ -1,0 +1,22 @@
+name Manual LB with true dependencies: copying the loaded values cannot create 1 out of thin air
+records PTX manual Litmus Test LB+deps (S:7479-7504)
+status PTX: No Thin Air, FINAL x == 0 AND y == 0
+note The threads are in different CTAs (the manual does not place them).
+note Kept as the witness of a model finding: LITX1 D9: the model admits load buffering with data dependencies (No Thin Air not enforced, departure D9).
+expect forbidden
+program bad
+note Program bad (PTX): every access is weak and the threads never synchronize, so in every run thread 0's load of x and thread 1's store to x conflict unordered: a uniform-size data race (S:7116-7119, S:7124-7127; the manual's No Thin Air verdict on the outcome stands beside it).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  ld.global.u32 %r0, [x];
+  st.global.u32 [y], %r0;
+thread 1 0
+  ld.global.u32 %r1, [y];
+  st.global.u32 [x], %r1;
+values 0 1
+reads 0 1
+reads 1 1
+final x = 1
+final y = 1

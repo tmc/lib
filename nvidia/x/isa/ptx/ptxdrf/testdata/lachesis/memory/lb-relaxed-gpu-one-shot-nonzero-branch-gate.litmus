@@ -1,0 +1,25 @@
+name LB across SMs with a one-shot nonzero branch gate (T879 V_ONE_R): each thread stores 1 to the peer's word only if its ld.relaxed.gpu returned nonzero; both reading 1 was never seen
+records T879 (V_ONE_R); hardware/index/dependencies.md:11; F-dependencies-kept-1 L1874 L1875 DSS2948
+status CO · B A H: 0 of 2,368,000 per build on B300 (ptxas 12.9 and 13.0-13.3; LB calibration 1.54-1.70%), 0 of 2.11M on H200 (LB 3.30-3.56%), 0 of 1.73M on A100 (LB 782); every build gates the store behind the compare on the load
+note Placement kept: two CTAs, one thread each. T879's rendezvous, random delay and stress warps are dropped.
+expect unseen
+program clean
+note Program clean (PTX): every access to x and y is a 4-byte .relaxed.gpu.global.u32 operation, morally strong across the grid (S:7093-7108, S:7118-7129).
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  setp.eq.u32 %p1, %r0, 0;
+  @%p1 bra E0;
+  st.relaxed.gpu.global.u32 [y], 1;
+  E0:
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r0, [y];
+  setp.eq.u32 %p1, %r0, 0;
+  @%p1 bra E1;
+  st.relaxed.gpu.global.u32 [x], 1;
+  E1:
+reads 0 1
+reads 1 1
+values 0 1

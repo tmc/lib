@@ -1,0 +1,40 @@
+name Count-one 2+2W read from arrive tokens across a two-CTA cluster: each thread's relaxed remote arrive on the peer's fresh count-1 barrier, then its relaxed local token arrive on its own; both local arrive tokens show phase 0 (a cycle: each local arrive applied before the peer's earlier remote arrive); twin with fence.acq_rel.cluster in place of fence.mbarrier_init.release.cluster
+records T556 (test-b.cu), T471; hardware/index/mbarrier-arrives.md:6; ledger mb2 (refuted HW B H), D393
+status PTX: each count-1 barrier still takes two arrive-ons with no true wait between them, the first completing phase 0 and the later landing in phase 1 unobserved (the per-phase rule, S:28897-28899), the original's reason; the edit changes only the prologue before the release cluster barrier.
+note Original status (count-one-2+2w-tokens-none.litmus): HW+ · B H (B: 53 of 503M; H: 11.3%)
+note PTX: relaxed arrives on different barriers are unordered. The token is opaque in PTX (S:29480–29483); bit 63 of each token's high word is the phase parity before the update, so phase 0 shows as high word 0x7ffff800 (one pending). The record's cluster rounds use relaxed cluster barriers; here release/acquire ones. Each token is stored and its high word checked.
+note Each count-1 barrier takes two arrive-ons (the peer's remote one and the local one) with no true wait between them, so the later lands in phase 1 unobserved: PTX's per-phase rule (S:28897–28899) makes the program undefined, and the record's cycle is read from an undefined program (expectation bad, by the per-phase rule; the hardware outcome is noted, not expected). The expectation was `allowed` (the record shows the outcome) until after the first run, when this rule was read.
+note Twin of mbarrier/count-one-2+2w-tokens-none.litmus with the kernels' prologue edit: each of its 2 fence.mbarrier_init.release.cluster becomes fence.acq_rel.cluster (edit, as first --edit lowered it), nothing else changed. PTX: fence.acq_rel orders every access of its thread in acquire and release patterns (S:27030-27039), fence.mbarrier_init only the thread's prior mbarrier.init operations (S:27046-27049), so the edit only adds order.
+note Expectation bad as the original's, by PTX's text: each count-1 barrier still takes two arrive-ons with no true wait between them, the first completing phase 0 and the later landing in phase 1 unobserved (the per-phase rule, S:28897-28899), the original's reason; the edit changes only the prologue before the release cluster barrier. The fencing thread's only memory operations before the fence are its mbarrier.init operations, which both fences order.
+expect bad
+grid 2
+cluster 2
+decl .global .align 8 .u64 out0;
+decl .global .align 8 .u64 out1;
+local .shared .align 8 .b64 bar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.acq_rel.cluster;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 1;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r2];
+  mbarrier.arrive.relaxed.cta.shared::cta.b64 %rd1, [bar];
+  st.global.u64 [out0], %rd1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+thread 1 0
+  mbarrier.init.shared::cta.b64 [bar], 1;
+  fence.acq_rel.cluster;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+  mov.u32 %r1, bar;
+  mapa.shared::cluster.u32 %r2, %r1, 0;
+  mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r2];
+  mbarrier.arrive.relaxed.cta.shared::cta.b64 %rd1, [bar];
+  st.global.u64 [out1], %rd1;
+  barrier.cluster.arrive.release;
+  barrier.cluster.wait.acquire;
+final out0+4 = 0x7ffff800
+final out1+4 = 0x7ffff800

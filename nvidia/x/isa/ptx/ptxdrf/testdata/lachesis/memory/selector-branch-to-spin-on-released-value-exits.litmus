@@ -1,0 +1,30 @@
+name A loaded selector (1) branches to the spin waiting for flag == 1, which a peer releases: the program completes with out = 1, though the other branch's spin (on flag == 2) would hang
+records PTX S:26343-26353 (bra)
+status PTX
+note Kept as the witness of a finding against relchk: RelCheck.sameShape ignores spin exit predicates across branched pcs, collapsing the terminating spin into the deadlocking one.
+expect allowed
+program clean
+grid 2
+decl .global .u32 c[1] = {1};
+decl .global .u32 flag;
+decl .global .u32 out;
+thread 0 0
+  st.release.gpu.global.u32 [flag], 1;
+thread 1 0
+  mov.u32 %r9, 0;
+  ld.relaxed.gpu.global.u32 %r0, [c];
+  setp.ne.u32 %p0, %r0, 0;
+  @%p0 bra GOOD;
+  BAD:
+  ld.acquire.gpu.global.u32 %r1, [flag];
+  setp.ne.u32 %p1, %r1, 2;
+  @%p1 bra BAD;
+  bra END;
+  GOOD:
+  ld.acquire.gpu.global.u32 %r1, [flag];
+  setp.ne.u32 %p1, %r1, 1;
+  @%p1 bra GOOD;
+  bra END;
+  END:
+  st.relaxed.gpu.global.u32 [out], 1;
+final out = 1

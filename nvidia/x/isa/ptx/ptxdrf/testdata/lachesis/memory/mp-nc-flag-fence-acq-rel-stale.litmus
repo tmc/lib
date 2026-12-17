@@ -1,0 +1,18 @@
+name MP across CTAs where the reader loads the release flag through ld.global.nc before fence.acq_rel.gpu: no acquire pattern forms and the data load reads stale
+records PTX S:6801-6803 (the memory consistency model does not apply to loads specifying .nc), S:7174-7202 (an acquire pattern requires a read operation), S:18106-18107 (it may be cached in a non-coherent read-only cache)
+status PTX
+note Separating test for Op.readOp on .nc: paired with litmus/memory/mp-relaxed-flag-fence-acq-rel-stale.litmus, which replaces ld.global.nc.u32 with ld.relaxed.gpu.global.u32 (forbidding reads 1 1 0). Because ld.global.nc is outside the memory consistency model (S:6801-6803), it does not head an acquire pattern with fence.acq_rel.gpu (S:7184-7186), so reads 1 1 0 is admitted; a wrong reading setting Op.readOp (.nc _) = true falsely forms an acquire pattern and forbids reads 1 1 0.
+expect unseen
+program bad
+note Program bad (PTX): thread 1's weak ld of x races with thread 0's weak st of x, because ld.global.nc forms no synchronization (S:6801-6803, S:7116-7119).
+grid 2
+decl .global .u32 x;
+decl .global .u32 f;
+thread 0 0
+  st.global.u32 [x], 1;
+  st.release.gpu.global.u32 [f], 1;
+thread 1 0
+  ld.global.nc.u32 %r0, [f];
+  fence.acq_rel.gpu;
+  ld.global.u32 %r1, [x];
+reads 1 1 0

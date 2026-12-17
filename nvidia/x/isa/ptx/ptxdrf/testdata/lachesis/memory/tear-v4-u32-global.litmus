@@ -1,0 +1,16 @@
+name Aligned 16-byte st/ld.relaxed.gpu.global.v4.u32 across SMs: lowest element new and upper elements old (torn read, never seen)
+records T059 (mode 0); hardware/index/atomicity.md:5; F-memory-atomicity-2 DSD641
+status HW0 cal. · B: 0 torn in 4.59e10 reads (two-v2-store and two-v2-load controls tore up to 4.98e10 and 3.71e9 times; single STG/LDG.E.128.STRONG.GPU). PTX defines vector accesses per element (S:6855-6860)
+note Placement kept: writer in CTA 0, reader in CTA 1. One store of {1, 1, 1, 1} over zeros and one load. The load's word is its 16 bytes little-endian.
+expect unseen
+program clean
+note Program clean (PTX): each 32-bit element access of st/ld.relaxed.gpu.global.v4.u32 is morally strong across the grid (S:6855-6860, S:7093-7108, S:7118-7129).
+grid 2
+decl .global .align 16 .u32 x[4];
+thread 0 0
+  mov.u32 %r1, 1;
+  st.relaxed.gpu.global.v4.u32 [x], {%r1, %r1, %r1, %r1};
+thread 1 0
+  ld.relaxed.gpu.global.v4.u32 {%r2, %r3, %r4, %r5}, [x];
+reads 1 1
+values 0 1 0x1000000010000000100000001

@@ -1,0 +1,27 @@
+name Spin lock across CTAs taken by a relaxed CAS: the unlock's release synchronizes with nothing, and the holders' accesses to x race
+records PTX: acquire patterns (S:7174-7186; S:7196-7197: one affects only operations after its last instruction), synchronizes (S:7278-7280), data race (S:7116-7119); twin of memory/lock-cas-acq-rel-gpu-exch-unlock-no-lost-update (K:d06-triton-ln-bwd-lock:329, :479) with both CASes made .relaxed
+status PTX
+note Threads 0 (CTA 0) and 1 (CTA 1) each take the lock by atom.relaxed.gpu CAS 0 to 1, load x, store their own value to x (1 and 2), and free it by atom.acq_rel.gpu exch 0. The later holder's relaxed CAS reads the earlier holder's unlock; with its own later acq_rel exch on the lock it forms an acquire pattern (S:7180-7182), but that pattern affects only operations after its last instruction, the exch (S:7196-7197), so nothing orders the earlier holder's store of x before the later holder's load, which lies between: the two conflict unordered, a data race (S:7116-7119). The wrong reading this file separates: an RMW reading a release write acquires whatever its own semantics.
+note Simplifications as in the twin: one thread per CTA, a load and a store of constants to one u32 word, the spin loops shaped to exit at their first reads.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 lock;
+thread 0 0
+  L0:
+  atom.relaxed.gpu.global.cas.b32 %r0, [lock], 0, 1;
+  setp.ne.u32 %p1, %r0, 0;
+  @%p1 bra L0;
+  ld.global.u32 %r1, [x];
+  st.global.u32 [x], 1;
+  atom.acq_rel.gpu.global.exch.b32 %r2, [lock], 0;
+thread 1 0
+  L1:
+  atom.relaxed.gpu.global.cas.b32 %r0, [lock], 0, 1;
+  setp.ne.u32 %p1, %r0, 0;
+  @%p1 bra L1;
+  ld.global.u32 %r1, [x];
+  st.global.u32 [x], 2;
+  atom.acq_rel.gpu.global.exch.b32 %r2, [lock], 0;
+reads 0 0 0 _
+reads 1 0 0 _

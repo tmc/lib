@@ -1,0 +1,27 @@
+name a two-CTA cluster never cancels itself or its peer CTA
+records PTX S:30336-30337 ("cancelling the launch of a cluster that has not started running yet"), S:30342-30344
+status PTX
+note Grid 2, cluster 2 (one cluster of two CTAs, CTAs 0 and 1). CTA 0 issues try_cancel, waits on [mbar], executes fence.proxy.async.shared::cta, and stores ok = 1 if is_canceled is true (else 2); peer CTA 1 exits. Because cluster 0 has already started running, no unstarted cluster exists in the grid: program clean and ok = 1 forbidden. Separates wrong readings of Prog.Scheduled that require runs t' = [] only for t' != t or P.cta t' != P.cta t (allowing CTA 0 to cancel its own cluster or peer CTA 1), and wrong readings of Front.clcAnswer that ignore cluster size csize (treating CTA 1 as a second cluster).
+expect forbidden
+program clean
+grid 2
+cluster 2
+decl .global .u32 ok;
+local .reg .b128 %rq<2>;
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 mbar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mbar], 1;
+  mbarrier.arrive.expect_tx.release.cluster.shared::cta.b64 _, [mbar], 16;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp], [mbar];
+  W0:
+  mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64 %p0, [mbar], 0;
+  @!%p0 bra W0;
+  fence.proxy.async.shared::cta;
+  ld.shared.b128 %rq0, [resp];
+  clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 %p1, %rq0;
+  selp.u32 %r0, 1, 2, %p1;
+  st.global.u32 [ok], %r0;
+thread 1 0
+  exit;
+final ok = 1

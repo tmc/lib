@@ -1,0 +1,23 @@
+name cvta.shared::cta of a global address, stored through 1024 bytes on, reaches no CTA's variable
+records PTX S:19571-19573
+status PTX
+note A global address is outside the executing CTA's shared space, so the conversion is undefined (S:19571-19573). Its result must name nothing at any small displacement either: a conversion that cut the operand to the end of its own CTA's window would reach the next CTA's first variable, s of rank 1, here.
+expect bad
+grid 2
+cluster 2
+decl .global .u32 g;
+local .shared .align 4 .u32 s;
+thread 0 0
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  mov.u64 %rd1, g;
+  cvta.shared::cta.u64 %rd2, %rd1;
+  st.u32 [%rd2+1024], 1;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+thread 1 0
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  mov.u32 %r1, s;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;

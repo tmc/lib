@@ -1,0 +1,21 @@
+name a check I1a (synchronizing vs relaxed signal): a default barrier.cluster.arrive publishes the arriver's earlier store to the peer's wait
+records T306 T470; hardware/index/collectives.md:11; ledger br4; T470's default arm (barrier.cluster.arrive.aligned)
+status PTX S:7276, S:26921-26924, S:26933-26937 (arrive is .release by default, wait .acquire); HW0 B H
+note Census I1. Pair: I1b differs only in .relaxed on the arriver's barrier.cluster.arrive. Kernel: K:m1-cluster-init:49 (relaxed arrive after fence.mbarrier_init: publishes the inits only).
+note Reductions from T470 (test.cu): one thread per CTA runs the non-aligned barrier.cluster forms where the record's whole CTAs run the .aligned ones; the reader's ld.global.ca is a plain ld.global; rank 1's flood warps and the iteration loop are dropped.
+expect forbidden
+program clean
+note Program clean (PTX): rank 1's store to m precedes rank 0's load through the default barrier.cluster round (.release arrive, .acquire wait: S:7276, S:26921-26924, S:26933-26937); m's only other write is its zero initializer (S:4179-4181).
+grid 2
+cluster 2
+decl .global .u32 m;
+thread 0 0
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+  ld.global.u32 %r2, [m];
+thread 1 0
+  mov.u32 %r1, 1;
+  st.global.u32 [m], %r1;
+  barrier.cluster.arrive;
+  barrier.cluster.wait;
+reads 0 0

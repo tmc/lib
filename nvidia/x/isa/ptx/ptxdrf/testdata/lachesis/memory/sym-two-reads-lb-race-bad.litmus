@@ -1,0 +1,29 @@
+name Symmetric two-read conjunction load buffering skipped by single-read GS.keeps
+records PTX S:7116-7119
+status PTX
+note Soundness witness for Tools/Search.lean single-read GS.keeps (#1242). Both threads guard on (%r0 & %r1) != 0, so flipping any single load from 0 to 1 preserves %r2 = 0 and GS.keeps skips every speculation, missing the D-NTA load-buffering race on z.
+expect bad
+program bad
+grid 2
+decl .global .u32 a1;
+decl .global .u32 b1;
+decl .global .u32 a2;
+decl .global .u32 b2;
+decl .global .u32 z;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [a1];
+  ld.relaxed.gpu.global.u32 %r1, [b1];
+  and.b32 %r2, %r0, %r1;
+  setp.ne.u32 %p0, %r2, 0;
+  @%p0 st.relaxed.gpu.global.u32 [a2], 1;
+  @%p0 st.relaxed.gpu.global.u32 [b2], 1;
+  @%p0 st.global.u32 [z], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r0, [a2];
+  ld.relaxed.gpu.global.u32 %r1, [b2];
+  and.b32 %r2, %r0, %r1;
+  setp.ne.u32 %p0, %r2, 0;
+  @%p0 st.relaxed.gpu.global.u32 [a1], 1;
+  @%p0 st.relaxed.gpu.global.u32 [b1], 1;
+  @%p0 st.global.u32 [z], 1;
+values 0 1

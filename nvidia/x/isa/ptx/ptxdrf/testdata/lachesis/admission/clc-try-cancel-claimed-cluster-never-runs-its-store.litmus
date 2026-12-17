@@ -1,0 +1,34 @@
+name a cluster a try_cancel claims never runs its store, so the claimer's store to its tile does not race
+records PTX S:30336-30344 (a success cancels a cluster that has not started running); context T1114 (successes cancel pending clusters, none of which then runs); from origin's (pair1-claim-unique-allow, its second, failing request left out to stay within the default program bound)
+status PTX
+note Grid 2, cluster 1: CTA 0 claims once and, on a success, writes CTA 1's tile (42); CTA 1, if it runs, writes its own tile (7). Outcome: the claim succeeds naming CTA 1 and the tile holds 42. Clean: a cancelled cluster's threads have no record (Prog.Scheduled, part of Prog.Runs), so no run has both stores; judging runs where CTA 1 also ran would call every claiming loop racy. Its twin forbidding a second claim of CTA 1: clc-try-cancel-one-thread-never-claims-one-cluster-twice.
+expect allowed
+program clean
+grid 2
+cluster 1
+decl .global .u32 ok1;
+decl .global .u32 cta1;
+decl .global .u32 tile1;
+local .reg .b128 %rq<2>;
+local .shared .align 16 .b8 resp[16];
+local .shared .align 8 .b64 mbar;
+thread 0 0
+  mbarrier.init.shared::cta.b64 [mbar], 1;
+  mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 _, [mbar], 16;
+  clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.multicast::cluster::all.b128 [resp], [mbar];
+  LW0:
+  mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %p1, [mbar], 0;
+  @!%p1 bra LW0;
+  ld.shared.b128 %rq0, [resp];
+  clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 %p2, %rq0;
+  selp.u32 %r1, 1, 2, %p2;
+  st.global.u32 [ok1], %r1;
+  mov.u32 %r2, 99;
+  @%p2 clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %r2, %rq0;
+  st.global.u32 [cta1], %r2;
+  @%p2 st.global.u32 [tile1], 42;
+thread 1 0
+  st.global.u32 [tile1], 7;
+final ok1 = 1
+final cta1 = 1
+final tile1 = 42

@@ -1,0 +1,19 @@
+name Store buffering across CTAs with fence.sc.gpu between each store and load: both loads reading 0 is forbidden (S:7628-7662; T290 HW: fence.sc.gpu removed it where fence.sc.cta did not)
+records PTX S:7258-7271, S:7412-7414, S:7628-7662; T290; hardware/index/fences.md:11
+status PTX
+note Kept as the witness of a finding against relchk: RelFront lowers fence.sc as Sem.acqRel, so relchk admits the outcome (MISS).
+expect forbidden
+program clean
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+thread 0 0
+  st.relaxed.gpu.global.u32 [x], 1;
+  fence.sc.gpu;
+  ld.relaxed.gpu.global.u32 %r0, [y];
+thread 1 0
+  st.relaxed.gpu.global.u32 [y], 1;
+  fence.sc.gpu;
+  ld.relaxed.gpu.global.u32 %r1, [x];
+reads 0 0
+reads 1 0

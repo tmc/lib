@@ -1,0 +1,30 @@
+name Spin lock across CTAs: atom.acq_rel.gpu CAS 0 to 1, a load and a store of x, atom.acq_rel.gpu exch 0; both holders loading x as 0 is forbidden
+records PTX: release and acquire patterns (S:7147-7149, S:7174-7176), observation order (S:7249-7256), synchronizes (S:7278-7280), atomicity (S:7131-7137, S:7429-7436); kernel K:d06-triton-ln-bwd-lock:329 (atom.acq_rel.gpu.global.cas.b32, 0 to 1), :363 and :441-467 (the critical section's loads and stores), :479 (atom.acq_rel.gpu.global.exch.b32 0, the unlock)
+status PTX
+note The lock of d06-triton-ln-bwd-lock: a CTA takes the lock by CAS 0 to 1 with acq_rel at .gpu, updates the shared accumulator, and frees the lock by an acq_rel exch of 0. Threads 0 (CTA 0) and 1 (CTA 1) each take the lock, load x, store their own value to x (1 and 2), and free the lock.
+note The outcome: both CASes read 0 and both loads of x read 0, so each holder read x before the other's store (the read half of a lost update). Two atomic CASes cannot both read the lock's initial 0 (S:7131-7137, S:7429-7436), so the second CAS reads the first holder's unlock; that exch's release pattern synchronizes with the CAS's acquire pattern (S:7278-7280; both .gpu atoms in two CTAs of one GPU are morally strong, S:7097-7108), so the first holder's store of x happens before the second holder's load, which cannot read 0: forbidden.
+note Simplifications: one thread per CTA (the kernel's CTA-wide spin, which stores the CAS result to shared memory and re-reads it across bar.sync, K:d06-triton-ln-bwd-lock:322-337, is dropped, the CAS spinning in its own thread); the kernel's load-add-store of b16 accumulators is a load and a store of constants to one u32 word (a store of a computed value is not covered by runner, and the outcome needs only the loads); the spin loops are shaped to exit at their first reads.
+expect forbidden
+program clean
+note Program clean (PTX): in every run each holder's accesses to x lie between its successful CAS and its unlock, and the later holder's successful CAS synchronizes with the earlier holder's unlock as above, so the accesses to x are ordered and never race (S:7116-7119).
+grid 2
+decl .global .u32 x;
+decl .global .u32 lock;
+thread 0 0
+  L0:
+  atom.acq_rel.gpu.global.cas.b32 %r0, [lock], 0, 1;
+  setp.ne.u32 %p1, %r0, 0;
+  @%p1 bra L0;
+  ld.global.u32 %r1, [x];
+  st.global.u32 [x], 1;
+  atom.acq_rel.gpu.global.exch.b32 %r2, [lock], 0;
+thread 1 0
+  L1:
+  atom.acq_rel.gpu.global.cas.b32 %r0, [lock], 0, 1;
+  setp.ne.u32 %p1, %r0, 0;
+  @%p1 bra L1;
+  ld.global.u32 %r1, [x];
+  st.global.u32 [x], 2;
+  atom.acq_rel.gpu.global.exch.b32 %r2, [lock], 0;
+reads 0 0 0 _
+reads 1 0 0 _

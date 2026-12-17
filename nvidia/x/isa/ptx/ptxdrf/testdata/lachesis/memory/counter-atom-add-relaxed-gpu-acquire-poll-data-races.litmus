@@ -1,0 +1,20 @@
+name Counter barrier across CTAs with the writer's add relaxed: the poll's acquire synchronizes with nothing of the writer, and the read of x races
+records PTX: release patterns (S:7147-7160: a relaxed RMW with no release fence before it is none), synchronizes (S:7278-7280), data race (S:7116-7119); twin of memory/counter-atom-add-release-gpu-acquire-poll-reads-data (K:d04-grid-sync:106, :111) with thread 0's atom.add.release.gpu made .relaxed
+status PTX
+note Thread 0 (CTA 0) writes x, then adds to the counter with atom.add.relaxed.gpu; thread 1 (CTA 1) adds with atom.add.release.gpu, polls the counter with ld.acquire.gpu until 2, then reads x. Thread 0 has no release pattern (S:7147-7160), so no synchronization orders its store of x before thread 1's load, and the two conflict without being ordered: a data race (S:7116-7119). The wrong reading this file separates: a relaxed RMW read by an acquire, or by an RMW chain ending in one, publishes the writes before it.
+note Simplifications as in the twin: one thread per CTA, every CTA adds 1 and the poll waits for 2, the loop shaped to exit at its first read.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 c;
+thread 0 0
+  st.global.u32 [x], 1;
+  atom.add.relaxed.gpu.global.u32 %r0, [c], 1;
+thread 1 0
+  atom.add.release.gpu.global.u32 %r0, [c], 1;
+  L1:
+  ld.acquire.gpu.global.u32 %r1, [c];
+  setp.ne.u32 %p1, %r1, 2;
+  @%p1 bra L1;
+  ld.global.u32 %r2, [x];
+reads 1 _ 2 0

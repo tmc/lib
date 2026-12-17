@@ -1,0 +1,24 @@
+name Symmetric high-byte load buffering missed by whole-word dom and GS.keeps
+records PTX S:7116-7119
+status PTX
+note Soundness witness for Tools/Runner.lean domOf and Tools/Search.lean GS.keeps (#1242). Runner.domOf collects [0, 1, 8], which lacks assembled word 256 (0x100) from byte store [%rd0+1] = 1; for every v in [0, 1, 8], v >>> 8 == 0 so GS.keeps skips both threads and misses the byte-rf load-buffering race on z.
+expect bad
+program bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 y;
+decl .global .u32 z;
+thread 0 0
+  ld.relaxed.gpu.global.u32 %r0, [x];
+  shr.u32 %r1, %r0, 8;
+  setp.eq.u32 %p0, %r1, 1;
+  mov.u64 %rd0, y;
+  @%p0 st.relaxed.gpu.global.u8 [%rd0+1], 1;
+  @%p0 st.global.u32 [z], 1;
+thread 1 0
+  ld.relaxed.gpu.global.u32 %r0, [y];
+  shr.u32 %r1, %r0, 8;
+  setp.eq.u32 %p0, %r1, 1;
+  mov.u64 %rd0, x;
+  @%p0 st.relaxed.gpu.global.u8 [%rd0+1], 1;
+  @%p0 st.global.u32 [z], 1;

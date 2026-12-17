@@ -1,0 +1,15 @@
+name atom.add.u64 of 0x100000000 on [x] = 0 keeps all 64 bits of its operand (the instruction type's size, S:2410-2412), so [x] becomes 0x100000000 and the plain stores to [z] race
+records PTX S:2407-2412, S:27537-27543, S:7116-7119
+status PTX; ptxas 13.3 sm_100a exit=0
+note Separates a chop at the instruction type's size from a chop at 4 bytes: chopped to 32 bits the operand would be 0, [x] would stay 0 and the guarded store would not run.
+expect bad
+grid 2
+decl .global .align 8 .u64 x = 0;
+decl .global .u32 z;
+thread 0 0
+  atom.relaxed.gpu.global.add.u64 %rd1, [x], 0x100000000;
+  ld.relaxed.gpu.global.u64 %rd2, [x];
+  setp.ne.u64 %p1, %rd2, 0;
+  @%p1 st.global.u32 [z], 1;
+thread 1 0
+  st.global.u32 [z], 2;

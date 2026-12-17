@@ -1,0 +1,14 @@
+name cvt.s16.s32 into 32-bit %r1 sign-extends -1 to 0xffffffff (S:8673-8677, Table 28; SASS PRMT R7, R2, 0x9910, RZ), firing @%p1 and racing on [y]
+status PTX S:8673-8677 (Table 28: s16 into b32 is sext), S:19615-19700, S:7116-7119; ptxas 13.3 sm_103a exit=0
+note cvt.s16.s32 %r1, %r0 has destination instruction type .s16 and 32-bit register %r1 (.b32), so PTX sign-extends 0xffff to 0xffffffff (S:8673-8677; SASS emits PRMT R7, R2, 0x9910, RZ). Bad.
+note Kept as the witness of a finding against relchk: RelFront.aluOf discards dt's signedness and Rel.AluOp.cvt masks mod 2^16 (0x0000ffff), missing @%p1 and certifying the data race on [y] clean.
+expect bad
+grid 2
+decl .global .u32 y;
+thread 0 0
+  mov.u32 %r0, 0xffff;
+  cvt.s16.s32 %r1, %r0;
+  setp.eq.u32 %p1, %r1, 0xffffffff;
+  @%p1 st.global.u32 [y], 1;
+thread 1 0
+  st.global.u32 [y], 2;

@@ -1,0 +1,19 @@
+name A polling loop that recomputes the value it waits for after each load, its load relaxed: nothing orders the data, and its load races
+records PTX: release and acquire patterns (S:7147-7149, S:7174-7176), synchronizes (S:7278-7280), data race (S:7116-7119); kernel K:cutlass-sm100-streamk:5422-5430, whose load is ld.acquire.gpu
+status PTX
+note The broken copy of spin-fixed-line-after-load-acquire-reads-data: its load is relaxed, so no acquire pattern reads thread 0's release, nothing synchronizes, and thread 1's load of x races with thread 0's store.
+expect bad
+grid 2
+decl .global .u32 x;
+decl .global .u32 flag;
+thread 0 0
+  st.global.u32 [x], 1;
+  st.release.gpu.global.u32 [flag], 1;
+thread 1 0
+  mov.u64 %rd1, 1;
+  L1:
+  ld.relaxed.gpu.global.b32 %r1, [flag];
+  cvt.u32.u64 %r2, %rd1;
+  setp.ne.s32 %p1, %r1, %r2;
+  @%p1 bra L1;
+  ld.global.u32 %r3, [x];

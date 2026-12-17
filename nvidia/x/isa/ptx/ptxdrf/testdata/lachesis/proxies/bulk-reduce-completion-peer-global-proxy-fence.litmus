@@ -1,0 +1,35 @@
+name Cross-CTA cp.reduce.async.bulk add then wait_group 0, GPU release/acquire flag and peer fence.proxy.async.global before cp.reduce.async.bulk max
+records PTX S:20841-20843 S:21600-21604 S:23083-23093 S:27094-27102 S:7099-7108 S:7345-7351
+status PTX open between literal S:7345-7351 and composed crossings (S:20841-20843, S:27094-27102); not run
+note Both bulk reductions default to .relaxed.sys in the async proxy on the same 4-byte elements (S:21600-21604), so they are morally strong (S:7099-7108) and free of data race (program clean). Under literal S:7345-7351, which Exec.Cross / Exec.ProxyPreserved (Model/Model.lean) states, two async-proxy accesses in different CTAs are unordered in proxy-preserved base causality, admitting max(0, 1) + 2 = 3; composing the bulk completion's implicit generic-async fence (S:20841-20843) with fence.proxy.async.global (S:27094-27102) across the .release.gpu/.acquire.gpu flag orders +2 before max(..., 1), giving final x = 2.
+note No hardware record tests this pair, so by the December 10 label rule the expectation is unseen, and the model judges the program clean with outcome admitted (final x = 3).
+expect unseen
+program clean
+grid 2
+decl .global .align 16 .u32 x[4];
+decl .global .u32 flag;
+local .shared .align 16 .b8 stage[16];
+thread 0 0
+  mov.u32 %r1, 2;
+  st.shared.v4.u32 [stage], {%r1, %r1, %r1, %r1};
+  fence.proxy.async.shared::cta;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.add.u32 [x], [stage], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+  mov.u32 %r2, 1;
+  st.release.gpu.global.u32 [flag], %r2;
+thread 1 0
+  mov.u32 %r1, 1;
+  st.shared.v4.u32 [stage], {%r1, %r1, %r1, %r1};
+  fence.proxy.async.shared::cta;
+  LP:
+  ld.acquire.gpu.global.u32 %r2, [flag];
+  setp.eq.u32 %p1, %r2, 0;
+  @%p1 bra LP;
+  fence.proxy.async.global;
+  cp.reduce.async.bulk.global.shared::cta.bulk_group.max.u32 [x], [stage], 16;
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group 0;
+reads 1 1
+final x = 3
+values 0 1 2 3

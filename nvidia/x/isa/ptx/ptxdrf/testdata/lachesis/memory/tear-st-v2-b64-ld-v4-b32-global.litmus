@@ -1,0 +1,15 @@
+name Mixed widths, equal footprint: a strong st.v2.b64 and another SM's strong ld.v4.b32 of the same 16 bytes race (mixed sizes, bad); the outcome named, lowest element new and the rest old, was never seen and is not scored
+records T1155; hardware/index/atomicity.md:7; L2195 DSS3562
+status HW0 cal. (thin) · B; uncal. A H. The load's elements partly overlap the store's, so they are not morally strong (S:7097-7108): a mixed-size data race (S:7118-7129), bad
+note The word is 16 bytes little-endian. T1155's global rows (test-b.cu:38-44) pair a writer CTA with a reader CTA, 32 lanes each on their own 32-byte slots after a grid rendezvous, many iterations; here one thread each, one slot, no rendezvous or pressure.
+expect bad
+grid 2
+decl .global .align 16 .u64 x[2];
+thread 0 0
+  mov.u32 %r1, 1;
+  mov.u64 %rd1, 1;
+  st.relaxed.gpu.global.v2.b64 [x], {%rd1, %rd1};
+thread 1 0
+  ld.relaxed.gpu.global.v4.b32 {%r2, %r3, %r4, %r5}, [x];
+reads 1 1
+values 0 1 0x10000000000000001

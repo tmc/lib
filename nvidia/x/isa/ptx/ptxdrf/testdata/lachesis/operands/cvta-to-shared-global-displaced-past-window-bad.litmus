@@ -1,0 +1,23 @@
+name cvta.to.shared::cta of a global address, stored through as .shared::cluster 1024 bytes on, reaches no CTA's variable
+records PTX S:19565-19569
+status PTX
+note The other direction of cvta-global-to-shared-displaced-past-window-bad: the generic address is not in the shared window, so the result is undefined (S:19565-19569).
+expect bad
+grid 2
+cluster 2
+decl .global .u32 g;
+local .shared .align 4 .u32 s;
+thread 0 0
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  mov.u64 %rd1, g;
+  cvta.to.shared::cta.u64 %rd2, %rd1;
+  st.shared::cluster.u32 [%rd2+1024], 1;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+thread 1 0
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
+  mov.u32 %r1, s;
+  barrier.cluster.arrive.release.aligned;
+  barrier.cluster.wait.acquire.aligned;
