@@ -1,8 +1,10 @@
 package obsprofcore
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -455,10 +457,75 @@ func AttachKernelLabels(labels map[string][]string, rec ActivityRecord) {
 	}
 }
 
+func (a *ActivityRecord) validInterval() bool {
+	return a.Valid && a.End >= a.Start && a.End-a.Start <= math.MaxInt64
+}
+
+type graphKey struct {
+	process             uint64
+	device, context, id uint32
+}
+
+func (a *ActivityRecord) graphKey(targetPID uint64) graphKey {
+	pid := a.Process
+	if pid == 0 {
+		pid = targetPID
+	}
+	return graphKey{pid, a.Device, a.Context, a.GraphID}
+}
+
+// graphNodes indexes device work only for graphs with replay envelopes.
+// Journal order is drain order. A node from another replay of the same
+// graph cannot account for time inside this envelope.
+func graphNodes(activities []ActivityRecord, targetPID uint64) map[graphKey][]*ActivityRecord {
+	nodes := make(map[graphKey][]*ActivityRecord)
+	for i := range activities {
+		a := &activities[i]
+		if a.Subtype == "graph_trace" && a.GraphID != 0 && a.validInterval() {
+			nodes[a.graphKey(targetPID)] = nil
+		}
+	}
+	if len(nodes) == 0 {
+		return nil
+	}
+	for i := range activities {
+		a := &activities[i]
+		if a.GraphID == 0 || !a.validInterval() {
+			continue
+		}
+		switch a.Subtype {
+		case "kernel", "memcpy", "memset":
+			k := a.graphKey(targetPID)
+			if list, ok := nodes[k]; ok {
+				nodes[k] = append(list, a)
+			}
+		}
+	}
+	for _, list := range nodes {
+		slices.SortFunc(list, func(a, b *ActivityRecord) int { return cmp.Compare(a.Start, b.Start) })
+	}
+	return nodes
+}
+
+func (a *ActivityRecord) containsNode(nodes []*ActivityRecord) bool {
+	i := sort.Search(len(nodes), func(i int) bool { return nodes[i].Start >= a.Start })
+	for _, node := range nodes[i:] {
+		if node.Start >= a.End {
+			break
+		}
+		if node.End <= a.End {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildActivityProfile converts a slice of ActivityRecord entries into a pprof Profile.
 // Kernel samples are annotated with launch geometry and register labels
 // ('grid', 'block', 'registers', 'smem'), and with 'graph_id' and
 // 'graph_node_id' when the kernel ran as a node of a CUDA graph.
+// A replay with no recorded nodes contributes its duration to kernel_time
+// as a graph_trace sample.
 //
 // When activities carry NVTX markers, each sample is labelled 'nvtx' with the
 // ranges open on the host thread that launched it, at the moment it was
@@ -500,47 +567,28 @@ func BuildActivityProfileIndex(session string, targetPID uint64, activities []Ac
 	if len(nvtxIdx) > 0 {
 		launches = newLaunchIndex(apis)
 	}
+	nodes := graphNodes(activities, targetPID)
 	functions := make(map[string]*profile.Function)
 	locations := make(map[string]*profile.Location)
 	var nextFunctionID uint64 = 1
 	var nextLocationID uint64 = 1
 	targetPIDStr := strconv.FormatUint(targetPID, 10)
 	for recordIndex, activity := range activities {
-		if !activity.Valid {
+		if !activity.validInterval() {
 			continue
 		}
-		if activity.End < activity.Start || activity.End-activity.Start > uint64(^uint64(0)>>1) {
+		switch activity.Subtype {
+		case "marker", "capture_range", "unified_memory", "external_correlation", "overhead", "sync":
+			// Annotations and host activity contribute no device time.
 			continue
-		}
-		// NVTX markers share the activity record kind but are host
-		// annotations, not device work. They contribute no device or copy
-		// time, so including them would leave the count dimension counting a
-		// different population than the two duration dimensions beside it.
-		if activity.Subtype == "marker" || activity.Subtype == "capture_range" {
-			continue
-		}
-		// An external-correlation record is a link between a framework scope
-		// and a native correlation ID, with no interval of its own. It is
-		// carried alongside device work so the join can see both in one
-		// stream, and it is skipped here for the same reason a marker is.
-		//
-		// Neither is the CUPTI overhead tier, the graph replay envelope, nor
-		// a synchronization window. The profile's four dimensions are kernel
-		// time, memory time, bytes and a count; none of the three has a value
-		// for the first three, so each would arrive as a sample counting one
-		// of something that took no time and moved no bytes. The count
-		// dimension would then be counting a different population than the
-		// duration dimensions beside it, which is the same defect the marker
-		// exclusion above exists for.
-		//
-		// A graph trace is excluded for a second reason: its span contains
-		// the kernel records of the nodes it replayed, so admitting it would
-		// charge that device time twice.
-		if activity.Subtype == "unified_memory" || activity.Subtype == "external_correlation" || activity.Subtype == "overhead" || activity.Subtype == "graph_trace" || activity.Subtype == "sync" {
-			continue
+		case "graph_trace":
+			// Charge a replay or its nodes, never both.
+			if activity.containsNode(nodes[activity.graphKey(targetPID)]) {
+				continue
+			}
 		}
 		value := []int64{0, 0, 0, 1}
-		if activity.Subtype == "kernel" {
+		if activity.Subtype == "kernel" || activity.Subtype == "graph_trace" {
 			value[0] = int64(activity.End - activity.Start)
 		} else if activity.Subtype == "memcpy" || activity.Subtype == "memset" {
 			value[1] = int64(activity.End - activity.Start)
@@ -579,6 +627,8 @@ func BuildActivityProfileIndex(session string, targetPID uint64, activities []Ac
 		}
 		if activity.Subtype == "kernel" {
 			AttachKernelLabels(labels, activity)
+		} else if activity.Subtype == "graph_trace" && activity.GraphID != 0 {
+			labels["graph_id"] = []string{strconv.FormatUint(uint64(activity.GraphID), 10)}
 		}
 		name := activity.Name
 		if activity.Subtype == "memcpy" && name == "" {
@@ -586,6 +636,12 @@ func BuildActivityProfileIndex(session string, targetPID uint64, activities []Ac
 		}
 		if activity.Subtype == "memset" && name == "" {
 			name = "cudaMemset"
+		}
+		if activity.Subtype == "graph_trace" && name == "" {
+			name = "cuda_graph"
+			if activity.GraphID != 0 {
+				name = fmt.Sprintf("cuda_graph_%d", activity.GraphID)
+			}
 		}
 		fn := functions[name]
 		if fn == nil {

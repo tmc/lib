@@ -785,20 +785,11 @@ func TestBuildActivityProfileSkipsExternalCorrelation(t *testing.T) {
 }
 
 // TestBuildActivityProfileSkipsTheIdleExplainingTiers pins the exclusion of
-// the three tiers that are not device work.
-//
-// The value arms in BuildActivityProfile are a chain with no default, so a
-// subtype none of them names still produces a sample: count one, kernel time
-// zero, memory time zero, bytes zero. A CUPTI overhead span, a graph replay
-// envelope and a cudaStreamSynchronize would each land in the profile as
-// device work that took no time, inflating the count dimension against the
-// duration dimensions beside it -- the same defect the marker exclusion
-// already exists for. The graph trace would be worse than that: its span
-// contains the kernel records of the nodes it replayed, so admitting it would
-// charge their device time twice.
+// overhead, sync, and a resolved graph_trace envelope (one whose graph has
+// per-node kernel records).
 func TestBuildActivityProfileSkipsTheIdleExplainingTiers(t *testing.T) {
 	p := obsprofcore.BuildActivityProfile("session-42", 100, []obsprofcore.ActivityRecord{
-		{Subtype: "kernel", Valid: true, Start: 1000, End: 1500, Device: 1},
+		{Subtype: "kernel", Valid: true, Start: 1000, End: 1500, Device: 1, GraphID: 5},
 		{Subtype: "overhead", Valid: true, Start: 2000, End: 2070, OverheadKind: 1 << 16, ObjectKind: 2},
 		{Subtype: "graph_trace", Valid: true, Start: 900, End: 1600, Device: 1, GraphID: 5},
 		{Subtype: "sync", Valid: true, Start: 3000, End: 3060, SyncType: 3, Context: 4},
@@ -822,5 +813,107 @@ func TestBuildActivityProfileSkipsTheIdleExplainingTiers(t *testing.T) {
 	}
 	if s.Value[3] != 1 {
 		t.Errorf("count = %d, want 1", s.Value[3])
+	}
+}
+
+// TestBuildActivityProfileOpaqueGraphTrace verifies that opaque graph_trace
+// replay envelopes (graphs with no per-node kernel/memcpy/memset records) are
+// admitted with their duration in kernel_time so pprof totals agree with gaps
+// and coverage, while resolved graphs remain excluded to prevent double-counting.
+func TestBuildActivityProfileOpaqueGraphTrace(t *testing.T) {
+	t.Run("opaque graph_trace admitted", func(t *testing.T) {
+		p := obsprofcore.BuildActivityProfile("session-42", 100, []obsprofcore.ActivityRecord{
+			{Subtype: "kernel", Name: "eager_k", Valid: true, Start: 1000, End: 1500, Device: 0},
+			{Subtype: "graph_trace", Valid: true, Start: 2000, End: 2700, Device: 0, GraphID: 5},
+			{Subtype: "graph_trace", Valid: true, Start: 3000, End: 3250, Device: 0, GraphID: 0},
+		}, nil)
+		if len(p.Sample) != 3 {
+			t.Fatalf("samples = %d, want 3 (eager kernel + 2 opaque graph_trace envelopes)", len(p.Sample))
+		}
+		var totalKernelTime int64
+		for _, s := range p.Sample {
+			totalKernelTime += s.Value[0]
+		}
+		if totalKernelTime != 500+700+250 {
+			t.Errorf("total kernel_time = %d, want %d", totalKernelTime, 500+700+250)
+		}
+		g5 := p.Sample[1]
+		if got := g5.Label["subtype"]; len(got) != 1 || got[0] != "graph_trace" {
+			t.Errorf("g5 subtype = %v, want [graph_trace]", got)
+		}
+		if got := g5.Label["graph_id"]; len(got) != 1 || got[0] != "5" {
+			t.Errorf("g5 graph_id = %v, want [5]", got)
+		}
+		if got := g5.Location[0].Line[0].Function.Name; got != "cuda_graph_5" {
+			t.Errorf("g5 function name = %q, want %q", got, "cuda_graph_5")
+		}
+		if g5.Value[0] != 700 || g5.Value[3] != 1 {
+			t.Errorf("g5 values = %v, want [700 0 0 1]", g5.Value)
+		}
+		g0 := p.Sample[2]
+		if got := g0.Location[0].Line[0].Function.Name; got != "cuda_graph" {
+			t.Errorf("g0 function name = %q, want %q", got, "cuda_graph")
+		}
+		if _, has := g0.Label["graph_id"]; has {
+			t.Errorf("g0 unexpectedly has graph_id label: %v", g0.Label["graph_id"])
+		}
+	})
+
+	t.Run("mixed resolved and opaque graphs", func(t *testing.T) {
+		p := obsprofcore.BuildActivityProfile("session-42", 100, []obsprofcore.ActivityRecord{
+			// Graph 5 has a per-node kernel -> envelope must be excluded.
+			{Subtype: "kernel", Name: "node_k", Valid: true, Start: 1000, End: 1400, Device: 0, GraphID: 5},
+			{Subtype: "graph_trace", Valid: true, Start: 950, End: 1450, Device: 0, GraphID: 5},
+			// Graph 9 has no per-node records -> envelope must be admitted.
+			{Subtype: "graph_trace", Valid: true, Start: 2000, End: 2600, Device: 0, GraphID: 9},
+		}, nil)
+		if len(p.Sample) != 2 {
+			t.Fatalf("samples = %d, want 2 (graph 5 node + graph 9 opaque envelope)", len(p.Sample))
+		}
+		if got := p.Sample[0].Value[0]; got != 400 {
+			t.Errorf("sample[0] kernel_time = %d, want 400", got)
+		}
+		if got := p.Sample[1].Value[0]; got != 600 {
+			t.Errorf("sample[1] kernel_time = %d, want 600", got)
+		}
+		if got := p.Sample[1].Location[0].Line[0].Function.Name; got != "cuda_graph_9" {
+			t.Errorf("sample[1] function = %q, want cuda_graph_9", got)
+		}
+	})
+}
+
+// A node can account for time only in its own replay. Journal order
+// need not match device order, and a malformed node makes no sample.
+func TestBuildActivityProfileGraphReplays(t *testing.T) {
+	type record = obsprofcore.ActivityRecord
+	replay := record{Subtype: "graph_trace", GraphID: 5, Valid: true, Start: 100, End: 500}
+	for _, tt := range []struct {
+		name string
+		node record
+		want []int
+	}{
+		{"reversed", record{Subtype: "kernel", Start: 400, End: 300}, []int{0}},
+		{"overflow", record{Subtype: "kernel", Start: 150, End: 1<<63 + 150}, []int{0}},
+		{"previous replay", record{Subtype: "kernel", Start: 1, End: 50}, []int{0, 1}},
+		{"next replay", record{Subtype: "kernel", Start: 500, End: 600}, []int{0, 1}},
+		{"partial overlap", record{Subtype: "kernel", Start: 490, End: 540}, []int{0, 1}},
+		{"another context", record{Subtype: "kernel", Context: 2, Start: 250, End: 300}, []int{0, 1}},
+		{"another device", record{Subtype: "kernel", Device: 1, Start: 250, End: 300}, []int{0, 1}},
+		{"another process", record{Subtype: "kernel", Process: 2, Start: 250, End: 300}, []int{0, 1}},
+		{"copy", record{Subtype: "memcpy", Start: 150, End: 240}, []int{1}},
+		{"fill", record{Subtype: "memset", Start: 180, End: 270}, []int{1}},
+		{"kernel", record{Subtype: "kernel", Start: 100, End: 500, Process: 1}, []int{1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			node := tt.node
+			node.GraphID, node.Valid = 5, true
+			p, got := obsprofcore.BuildActivityProfileIndex("capture", 1, []record{replay, node}, nil)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("sample indices = %v, want %v", got, tt.want)
+			}
+			if got[0] == 0 && p.Sample[0].Value[0] != 400 {
+				t.Errorf("replay time = %d, want 400 ns", p.Sample[0].Value[0])
+			}
+		})
 	}
 }
