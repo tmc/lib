@@ -81,8 +81,8 @@ mbarrier/ring-empty-count-misses-one-consumer-warp-refill-overtakes-read-twin-co
 mbarrier/ring-empty-count-misses-one-consumer-warp-refill-overtakes-read.litmus	race	
 mbarrier/ring-one-stage-two-iterations-unrolled-arrive-before-store-races.litmus	race	
 mbarrier/ring-one-stage-two-iterations-unrolled-second-load-not-first-use.litmus	proved	
-mbarrier/ring-two-stage-loop-st-release-arrive-fresh.litmus	proved	
-mbarrier/ring-two-stage-loop-st-release-arrive-previous-use-forbidden.litmus	proved	
+mbarrier/ring-two-stage-loop-st-release-arrive-fresh.litmus	unknown	
+mbarrier/ring-two-stage-loop-st-release-arrive-previous-use-forbidden.litmus	unknown	
 mbarrier/test-wait-generic-address-shared-offset-undefined.litmus	vacuous	scope: no conflicting shared-memory pair
 mbarrier/two-arrives-unobserved-phase-undefined.litmus	vacuous	scope: no conflicting shared-memory pair
 memory/atom-global-misaligned-offset-faults.litmus	vacuous	scope: no conflicting shared-memory pair
@@ -152,6 +152,6 @@ proxies/writes-st-shared-writer-proxy-fence-bar-sync-bulk-store.litmus	proved
 queries/gate-relaxed-loop-none-then-load.litmus	race	
 queries/try-wait-braced-selp-setp-no-retry-loop-bulk-read-bad.litmus	proved	disputed: PTX 9.7.15.16.19 makes a true acquire try_wait an acquire pattern
 queries/try-wait-braced-selp-setp-retry-loop-bulk-read-clean.litmus	proved	
-queries/wait-invariant-literal-inverted-bad.litmus	vacuous	scope: no conflicting shared-memory pair
-queries/wait-invariant-register-clean.litmus	vacuous	
-queries/wait-invariant-register-inverted-bad.litmus	vacuous	scope: no conflicting shared-memory pair
+queries/wait-invariant-literal-inverted-bad.litmus	unknown	bound: the wait loop reaches the unroll bound
+queries/wait-invariant-register-clean.litmus	unknown	
+queries/wait-invariant-register-inverted-bad.litmus	unknown	bound: the wait loop reaches the unroll bound

@@ -177,6 +177,9 @@ func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) (r Report) {
 		r.Paths++
 		o := newOrder(p, w)
 		o.notes = append(o.notes, w.unknown...)
+		// Races before the unroll bound stand; what follows it is
+		// unknown.
+		o.notes = append(o.notes, w.bound...)
 		// A path the explorer could not finish has no complete order.
 		if len(w.unknown) == 0 && o.run() {
 			if o.oneshotInfeasible() {

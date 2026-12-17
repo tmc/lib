@@ -4,10 +4,12 @@
 //
 // The unit is one CTA running the kernel with each loop back edge taken at
 // most Options.Unroll times (1 by default, so a loop body runs at most
-// twice). It therefore covers pairs within one iteration and between
-// adjacent iterations. A pipeline that reuses a buffer every k iterations
-// needs Unroll of at least k. Pairs further apart, and the induction that
-// would cover every iteration count, are outside this package.
+// twice). A thread that would take a back edge once more stops there; if
+// it could still reach a shared or global access or a synchronization,
+// the verdict is unknown ("unroll bound reached"), though a race found
+// before the bound stands. So a loop proves only when its trip count is
+// within the bound; a loop bounded by a parameter does not. The induction
+// that would cover every iteration count is outside this package.
 //
 // Check reports one of four verdicts per entry:
 //

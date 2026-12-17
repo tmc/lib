@@ -312,6 +312,7 @@ type world struct {
 	ev      []event
 	steps   int
 	unknown []Note
+	bound   []Note // back edges where a group stopped at the unroll bound before an access
 }
 
 func (w *world) clone() *world {
@@ -323,6 +324,7 @@ func (w *world) clone() *world {
 		queue:  slices.Clone(w.queue),
 	}
 	v.unknown = slices.Clip(w.unknown)
+	v.bound = slices.Clip(w.bound)
 	for _, g := range w.groups {
 		v.groups = append(v.groups, g.clone())
 	}
@@ -538,7 +540,7 @@ func (p *prog) branch(w *world, g *group, in *ptxast.Instr, run, maybe []int) er
 		return p.hammock(w, g)
 	}
 	if len(run) == len(g.members) {
-		return p.jump(g, tgt)
+		return p.jump(w, g, tgt)
 	}
 	if len(run) == 0 {
 		g.pc++
@@ -561,7 +563,7 @@ func (p *prog) branch(w *world, g *group, in *ptxast.Instr, run, maybe []int) er
 	}
 	fall.pc++
 	g.state = split
-	if err := p.jump(taken, tgt); err != nil {
+	if err := p.jump(w, taken, tgt); err != nil {
 		return err
 	}
 	for _, h := range []*group{taken, fall} {
@@ -573,17 +575,60 @@ func (p *prog) branch(w *world, g *group, in *ptxast.Instr, run, maybe []int) er
 	return nil
 }
 
-func (p *prog) jump(g *group, tgt int) error {
+func (p *prog) jump(w *world, g *group, tgt int) error {
 	if tgt <= g.pc {
 		g.back[tgt]++
 		g.iter++
 		if g.back[tgt] > p.opt.unroll() {
+			// The group stops here. What it would do next is not in
+			// the unit: if that includes an access or a barrier,
+			// the unit cannot prove or dismiss it.
 			g.state = truncated
+			if pc := p.reachesAccess(tgt); pc >= 0 {
+				w.bound = append(w.bound, Note{Line: p.ins[g.pc].Line,
+					Reason: fmt.Sprintf("unroll bound reached: the back edge to line %d is taken more than %d times, and %s at line %d is not explored after it", p.ins[tgt].Line, p.opt.unroll(), p.ins[pc].Opcode(), p.ins[pc].Line)})
+			}
 			return nil
 		}
 	}
 	g.pc = tgt
 	return nil
+}
+
+// reachesAccess returns the pc of an instruction reachable from pc that
+// accesses shared or global memory or synchronizes, or -1.
+func (p *prog) reachesAccess(pc int) int {
+	seen := map[int]bool{}
+	stack := []int{p.block[pc]}
+	for len(stack) > 0 {
+		b := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[b] {
+			continue
+		}
+		seen[b] = true
+		start, last := p.first[b], len(p.ins)
+		if b == p.block[pc] {
+			start = pc
+		}
+		if b+1 < len(p.first) {
+			last = p.first[b+1]
+		}
+		for x := start; x < last; x++ {
+			in := p.ins[x]
+			if effect(in, p) != "" && in.Mnemonic != "ret" && in.Mnemonic != "exit" {
+				return x
+			}
+			switch in.Mnemonic {
+			case "ld", "st", "atom", "red", "ldu":
+				if in.HasMod("global") {
+					return x
+				}
+			}
+		}
+		stack = append(stack, p.succs[b]...)
+	}
+	return -1
 }
 
 // hammock skips the region between a branch whose outcome is unknown per
@@ -626,7 +671,7 @@ func (p *prog) hammock(w *world, g *group) error {
 		g.state = exited
 		return nil
 	}
-	return p.jump(g, p.first[end])
+	return p.jump(w, g, p.first[end])
 }
 
 // effect names what in does beyond writing registers and global memory,

@@ -57,23 +57,29 @@ func TestCheck(t *testing.T) {
 		// Clean-room fixtures of FA4 issue 3195: warp 0 reads flags the
 		// next iteration overwrites.
 		{name: "row03_flags", file: smemrace + "row03_flags.ptx", want: Racy, race: [2]int{42, 34}},
-		{name: "row03_flags_fixed", file: smemrace + "row03_flags_fixed.ptx", want: Proved},
+		// The fixes loop a parameter-bounded number of times, so the
+		// unit stops at the unroll bound before accesses it cannot
+		// explore.
+		{name: "row03_flags_fixed", file: smemrace + "row03_flags_fixed.ptx", want: Unknown},
 		{name: "row03_predicated", file: smemrace + "row03_predicated.ptx", want: Racy, race: [2]int{31, 29}},
-		{name: "row03_predicated_fixed", file: smemrace + "row03_predicated_fixed.ptx", want: Proved},
+		{name: "row03_predicated_fixed", file: smemrace + "row03_predicated_fixed.ptx", want: Unknown},
 		{name: "two_warps_one_word", file: smemrace + "phi_guard_two_warps.ptx", want: Racy, race: [2]int{26, 26}},
 
-		// A two-stage ring of bulk copies and mbarriers.
-		{name: "ring", file: wellsync + "doublebuffer.ptx", want: Proved},
+		// A two-stage ring of bulk copies and mbarriers, over a
+		// parameter-bounded loop: no unroll bound covers it, so where
+		// no race is found before the bound it is unknown.
+		{name: "ring", file: wellsync + "doublebuffer.ptx", want: Unknown},
 		// The consumer reads a stage and arrives on empty with no
 		// fence.proxy.async, so the refill two iterations later may
 		// overtake the read (PTX 8.6).
 		{name: "ring_unroll3", file: wellsync + "doublebuffer.ptx", unroll: 3, want: Racy, race: [2]int{60, 52}},
 		{name: "ring_fenced_unroll3", file: wellsync + "doublebuffer.ptx", unroll: 3,
-			edit: replace("\tmbarrier.arrive.shared::cta.b64 _, [%r8];", "\tfence.proxy.async.shared::cta; mbarrier.arrive.shared::cta.b64 _, [%r8];"), want: Proved},
+			edit: replace("\tmbarrier.arrive.shared::cta.b64 _, [%r8];", "\tfence.proxy.async.shared::cta; mbarrier.arrive.shared::cta.b64 _, [%r8];"), want: Unknown},
 		{name: "ring_no_full_wait", file: wellsync + "doublebuffer.ptx", edit: blank("%p5"), want: Racy, race: [2]int{52, 60}},
 		// The empty wait orders reuse of a stage two iterations later,
-		// which the default unit does not reach.
-		{name: "ring_no_empty_wait", file: wellsync + "doublebuffer.ptx", edit: blank("%p4"), want: Proved},
+		// which the default unit does not reach: that is unknown, not
+		// proved (it was proved before the unroll bound was noted).
+		{name: "ring_no_empty_wait", file: wellsync + "doublebuffer.ptx", edit: blank("%p4"), want: Unknown},
 		{name: "ring_no_empty_wait_unroll3", file: wellsync + "doublebuffer.ptx", edit: blank("%p4"), unroll: 3, want: Racy, race: [2]int{60, 52}},
 
 		// A warp arrives on an mbarrier and waits for its own phase.

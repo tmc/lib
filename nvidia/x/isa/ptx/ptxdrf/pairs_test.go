@@ -485,9 +485,22 @@ $L_done:
 		// phase 2 does not complete in the unit, which is no
 		// deadlock.
 		{name: "loop_wait", src: strings.Replace(loopProducer, "WAIT", waitP2, 1), unroll: 3, want: Racy},
-		{name: "loop_wait_truncated", src: strings.Replace(loopProducer, "WAIT", waitP2, 1), unroll: 1, want: Vacuous},
+		{name: "loop_wait_truncated", src: strings.Replace(loopProducer, "WAIT", waitP2, 1), unroll: 1,
+			want: Unknown, unknown: "unroll bound reached"},
 		{name: "loop_oneshot_truncated", src: strings.Replace(loopProducer, "WAIT", oneshotP2, 1), unroll: 1,
 			want: Unknown, unknown: "one-shot wait assumed true observes a phase the unit does not complete"},
+		// Found by independent review: a thread stopped at the
+		// unroll bound before a reachable access hides it, so the
+		// unit is unknown; a race before the bound stands.
+		{name: "loop_bound_store_after", src: boundLoop("", "\tst.shared.u32 [x], 1;\n"), unroll: 1,
+			want: Unknown, unknown: "unroll bound reached"},
+		{name: "loop_bound_store_after_unroll3", src: boundLoop("", "\tst.shared.u32 [x], 1;\n"), unroll: 3, want: Racy},
+		{name: "loop_bound_store_in_body", src: boundLoop("\tst.shared.u32 [x], %r2;\n", ""), unroll: 1, want: Racy},
+		{name: "loop_bound_global_after", src: boundLoop("", "\tst.global.u32 [%rd5], 1;\n"), unroll: 1,
+			want: Unknown, unknown: "unroll bound reached"},
+		{name: "loop_bound_barrier_after", src: boundLoop("", "\tbar.sync 0;\n"), unroll: 1,
+			want: Unknown, unknown: "unroll bound reached"},
+		{name: "loop_bound_registers_after", src: boundLoop("", "\tadd.u32 %r3, %r2, 1;\n"), unroll: 1, want: Vacuous},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -510,6 +523,12 @@ $L_done:
 			}
 		})
 	}
+}
+
+// boundLoop returns a unit in which every thread runs a three-iteration
+// loop with body in it, then after.
+func boundLoop(body, after string) string {
+	return orderingHead + "\tmov.u32 %r2, 0;\n$L_loop:\n" + body + "\tadd.u32 %r2, %r2, 1;\n\tsetp.lt.u32 %p2, %r2, 3;\n\t@%p2 bra $L_loop;\n" + after + "\tret;\n}\n"
 }
 
 // oneShot returns orderingPublish with the reader's wait loop replaced
