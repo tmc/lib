@@ -111,6 +111,9 @@ func TestRenderStepRooflineBandwidthSlopesAndGapBar(t *testing.T) {
 
 	// Secondary roof slopes and subtitle must be rendered when populated on Ceiling.
 	for _, want := range []string{
+		"norms_rope_swiglu [fp32]",
+		"fp32 peak 229.02 TFLOP/s",
+		"bf16_tensor peak 88.48 TFLOP/s",
 		"L2 1944.5 GB/s",
 		"Triad 218.4 GB/s",
 		"Copy 214.4 GB/s",
@@ -130,6 +133,9 @@ func TestRenderStepRooflineBandwidthSlopesAndGapBar(t *testing.T) {
 	}
 	htmlOut := htmlBuf.String()
 	for _, want := range []string{
+		"<th>Precision</th>",
+		"<td>fp32</td>",
+		"<td>bf16_tensor</td>",
 		"<th>Achieved GB/s</th>",
 		"<th>% Peak DRAM BW</th>",
 		"<th>Gap to SOL (ms)</th>",

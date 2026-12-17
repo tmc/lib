@@ -269,8 +269,8 @@ func RenderStepRooflineSVG(w io.Writer, title string, m *Model, p Precision, arm
 				bwNote += fmt.Sprintf(" / %.1f%% triad", 100.0*achGBps/triadGBps)
 			}
 			gapMs := ph.MeasuredMs - ph.SOLMs
-			tooltip := fmt.Sprintf("%s (%s): %.2f TFLOP/s, %.1f GB/s (%s), %.1f ms (%.2fx SOL, gap %+.1f ms)",
-				ph.Name, arm.Name, ph.AchievedTFLOPS, achGBps, bwNote, ph.MeasuredMs, ph.MeasuredOverSOL, gapMs)
+			tooltip := fmt.Sprintf("%s (%s, %s peak %.2f TFLOP/s): %.2f TFLOP/s, %.1f GB/s (%s), %.1f ms (%.2fx SOL, gap %+.1f ms)",
+				ph.Name, arm.Name, ph.Precision, ph.PeakTFLOPS, ph.AchievedTFLOPS, achGBps, bwNote, ph.MeasuredMs, ph.MeasuredOverSOL, gapMs)
 
 			if ph.AlgIntensity > 0 && ph.AlgBytes > ph.MinBytes*1.01 {
 				ax := mapX(ph.AlgIntensity)
@@ -280,7 +280,12 @@ func RenderStepRooflineSVG(w io.Writer, title string, m *Model, p Precision, arm
 			}
 			fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="5.5" fill="%s" stroke="#ffffff" stroke-width="1.2"><title>%s</title></circle>`,
 				cx, cy, col, html.EscapeString(tooltip))
-			label := fmt.Sprintf("%s (%.2fx)", ph.Name, ph.MeasuredOverSOL)
+			// The curve uses p, but each ratio uses the phase's own peak.
+			name := ph.Name
+			if ph.Precision != "" && ph.Precision != p {
+				name += " [" + string(ph.Precision) + "]"
+			}
+			label := fmt.Sprintf("%s (%.2fx)", name, ph.MeasuredOverSOL)
 			tx, ty, anchor := placePointLabel(cx, cy, label, padL, padT, plotH, width)
 			fmt.Fprintf(&b, `<text x="%.1f" y="%.1f" text-anchor="%s" font-size="10" fill="%s">%s</text>`,
 				tx, ty, anchor, col, html.EscapeString(label))
@@ -356,7 +361,7 @@ details.hint-drawer li{margin-bottom:4px}%s</style></head><body>
 		}
 		fmt.Fprintf(&b, `<p><strong>Step Wall:</strong> %.2f ms | <strong>Step SOL:</strong> %.2f ms | <strong>Gap to SOL:</strong> %.2f ms | <strong>Measured / SOL:</strong> %.2fx | <strong>Residual:</strong> %.2f ms</p>`,
 			rep.WallMs, rep.StepSOLMs, rep.WallMs-rep.StepSOLMs, rep.StepMeasuredOverSOL, rep.ResidualMs)
-		b.WriteString(`<div class="scroll" tabindex="0" aria-label="Phase measurements"><table><thead><tr><th>Phase</th><th>Min Bytes (GB)</th><th>Alg Bytes (GB)</th><th>Inflation</th><th>SOL (ms)</th><th>Measured (ms)</th><th>Meas/SOL</th><th>Gap to SOL (ms)</th><th>Achieved TF/s</th><th>Achieved GB/s</th><th>% Peak DRAM BW</th><th>Limiter</th><th>Recoverable (ms)</th>`)
+		b.WriteString(`<div class="scroll" tabindex="0" aria-label="Phase measurements"><table><thead><tr><th>Phase</th><th>Precision</th><th>Min Bytes (GB)</th><th>Alg Bytes (GB)</th><th>Inflation</th><th>SOL (ms)</th><th>Measured (ms)</th><th>Meas/SOL</th><th>Gap to SOL (ms)</th><th>Achieved TF/s</th><th>Achieved GB/s</th><th>% Peak DRAM BW</th><th>Limiter</th><th>Recoverable (ms)</th>`)
 		if hasHints {
 			b.WriteString(`<th>SASS Hints</th>`)
 		}
@@ -389,8 +394,8 @@ details.hint-drawer li{margin-bottom:4px}%s</style></head><body>
 				bwCell = fmt.Sprintf(`%.1f%% <span class="sub">(%.1f%% triad)</span>`, pctDRAM, pctTriad)
 			}
 
-			fmt.Fprintf(&b, `<tr%s><td>%s</td><td>%.2f</td><td>%.2f</td><td>%.1fx</td><td>%.2f</td><td>%.2f</td><td>%.2fx</td><td><div class="gap-cell"><span>%.2f</span><div class="bar-track"><div class="bar-fill" style="width:%.1f%%"></div></div></div></td><td>%.2f</td><td>%.1f</td><td%s>%s</td><td>%s</td><td>%.2f</td>`,
-				cls, html.EscapeString(ph.Name), ph.MinBytes/1e9, ph.AlgBytes/1e9, ph.TrafficInflation,
+			fmt.Fprintf(&b, `<tr%s><td>%s</td><td>%s</td><td>%.2f</td><td>%.2f</td><td>%.1fx</td><td>%.2f</td><td>%.2f</td><td>%.2fx</td><td><div class="gap-cell"><span>%.2f</span><div class="bar-track"><div class="bar-fill" style="width:%.1f%%"></div></div></div></td><td>%.2f</td><td>%.1f</td><td%s>%s</td><td>%s</td><td>%.2f</td>`,
+				cls, html.EscapeString(ph.Name), html.EscapeString(string(ph.Precision)), ph.MinBytes/1e9, ph.AlgBytes/1e9, ph.TrafficInflation,
 				ph.SOLMs, ph.MeasuredMs, ph.MeasuredOverSOL, gapMs, barPct,
 				ph.AchievedTFLOPS, achGBps, bwCls, bwCell, html.EscapeString(string(ph.Limiter)), ph.RecoverableMs)
 			if hasHints {
