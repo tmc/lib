@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/tmc/lib/egraphcore"
 )
 
 type boundedCostFunc func(ENode, []float64) float64
@@ -153,5 +155,63 @@ func TestExtractDAGSharesClasses(t *testing.T) {
 				t.Errorf("tree extraction %s (cost %g), DAG %s (cost %g)", tree, treeCost, expr, cost)
 			}
 		})
+	}
+}
+
+func TestTopKCostBudget(t *testing.T) {
+	g := New()
+	root := g.Add(NewLeaf("x"))
+	for i := range 64 {
+		g.Add(NewLeaf(i))
+	}
+	g.Rebuild()
+	calls := 0
+	model := boundedCostFunc(func(n ENode, c []float64) float64 {
+		calls++
+		return 1
+	})
+	got, err := ExtractTopKWithBudget(g, root, 1, model, egraphcore.NewWorkBudget(1))
+	if got != nil || !errors.Is(err, egraphcore.ErrTopKWorkBudget) || calls != 0 {
+		t.Fatalf("one work unit: got %v, %v, %d calls, want no result, ErrTopKWorkBudget and no calls", got, err, calls)
+	}
+	got, err = ExtractTopKWithBudget(g, root, 1, model, egraphcore.NewWorkBudget(100))
+	if err != nil || len(got) != 1 || calls != 1 {
+		t.Fatalf("one leaf: got %v, %v, %d calls, want one result and one call", got, err, calls)
+	}
+}
+
+func TestTopKSetup(t *testing.T) {
+	for _, g := range []*EGraph{nil, {}} {
+		if _, err := ExtractTopKWithBudget(g, 0, 1, nil, egraphcore.NewWorkBudget(1)); err == nil {
+			t.Error("accepted invalid graph")
+		}
+	}
+	g := New()
+	root := g.Add(NewLeaf("x"))
+	g.Union(root, g.Add(NewLeaf("y")))
+	got, err := ExtractTopKWithBudget(g, root, 2, nil, egraphcore.NewWorkBudget(100))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("tied leaves: got %v, %v", got, err)
+	}
+	ext := NewExtractor(g, nil)
+	want, err := ext.ExtractTopK(root, 2)
+	if err != nil || len(want) != 2 {
+		t.Fatalf("unbounded: got %v, %v", want, err)
+	}
+	for i := range want {
+		if got[i].Cost != want[i].Cost || !got[i].Expr.Equal(want[i].Expr) {
+			t.Errorf("candidate %d: got %v, want %v", i, got[i], want[i])
+		}
+	}
+	g.Add(NewLeaf("z"))
+	if _, err := ext.ExtractTopK(root, 1); !errors.Is(err, ErrStaleExtractor) {
+		t.Errorf("stale extractor: %v", err)
+	}
+	additive, err := NewAdditiveExtractorChecked(g, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := additive.ExtractTopK(root, 1); !errors.Is(err, ErrTopKAdditiveExtractor) {
+		t.Errorf("additive extractor: %v", err)
 	}
 }

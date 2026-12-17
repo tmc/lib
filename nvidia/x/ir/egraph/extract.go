@@ -167,13 +167,8 @@ type Extractor struct {
 	additive          bool
 	costs             map[Id]float64
 	bestNodes         map[Id]ENode
-	topKNodes         map[Id][]topKNode
 	revision          uint64
 	err               error
-}
-
-type topKNode struct {
-	node ENode
 }
 
 // ErrStaleExtractor reports use of extraction tables after graph mutation.
@@ -199,6 +194,21 @@ func NewExtractor(g *EGraph, costModel CostModel) *Extractor {
 // work budgets, and cost models that do not converge within the relaxation
 // guard.
 func NewExtractorChecked(g *EGraph, costModel CostModel) (*Extractor, error) {
+	ext, err := prepareExtractor(g, costModel)
+	if err != nil {
+		return nil, err
+	}
+	ext.costs = make(map[Id]float64)
+	ext.bestNodes = make(map[Id]ENode)
+	if err := ext.computeCostsBounded(nil); err != nil {
+		return nil, fmt.Errorf("egraph: initialize extractor: %w", err)
+	}
+	return ext, nil
+}
+
+// prepareExtractor validates and rebuilds the graph without evaluating
+// costs. Top-k computes its own costs for reachable alternatives.
+func prepareExtractor(g *EGraph, costModel CostModel) (*Extractor, error) {
 	if g == nil {
 		return nil, fmt.Errorf("egraph: nil graph")
 	}
@@ -211,18 +221,7 @@ func NewExtractorChecked(g *EGraph, costModel CostModel) (*Extractor, error) {
 	if costModel == nil {
 		costModel = AstSizeCost{}
 	}
-	ext := &Extractor{
-		g:         g,
-		costModel: costModel,
-		costs:     make(map[Id]float64),
-		bestNodes: make(map[Id]ENode),
-		topKNodes: make(map[Id][]topKNode),
-		revision:  g.revision,
-	}
-	if err := ext.computeCostsBounded(nil); err != nil {
-		return nil, fmt.Errorf("egraph: initialize extractor: %w", err)
-	}
-	return ext, nil
+	return &Extractor{g: g, costModel: costModel, revision: g.revision}, nil
 }
 
 // NewAdditiveExtractorChecked rebuilds pending graph changes, then computes a
@@ -281,7 +280,6 @@ func newAdditiveExtractor(g *EGraph, roots []Id, costModel AdditiveCostModel) (*
 		additive:          true,
 		costs:             make(map[Id]float64),
 		bestNodes:         make(map[Id]ENode),
-		topKNodes:         make(map[Id][]topKNode),
 		revision:          g.revision,
 	}
 	if len(roots) == 0 {
@@ -741,31 +739,19 @@ func (ext *Extractor) ExtractTopKWithBudget(root Id, k int, budget *egraphcore.W
 	}
 	// Building an Expr preserves its operator, payload, and every child; Expr
 	// equality therefore preserves distinctions among child candidates.
-	candidates, err := egraphcore.ExtractTopKWithChildPreservationAndHash[Id, topKNode, topKValue](
+	candidates, err := egraphcore.ExtractTopKWithChildPreservationAndHash[Id, ENode, topKValue](
 		canonicalRoot,
 		k,
-		func(classID Id) []topKNode {
-			classID = ext.g.Find(classID)
-			if nodes, ok := ext.topKNodes[classID]; ok {
-				return nodes
-			}
-			class := ext.g.storage().Class(classID)
+		func(classID Id) []ENode {
+			class := ext.g.class(classID)
 			if class == nil {
 				return nil
 			}
-			nodes := make([]topKNode, 0, len(class.Nodes))
-			for _, node := range class.Nodes {
-				if node.Subsumed {
-					continue
-				}
-				nodes = append(nodes, topKNode{node: node})
-			}
-			ext.topKNodes[classID] = nodes
-			return nodes
+			return class.Nodes
 		},
 		ext.g.Find,
-		func(node topKNode) []Id { return node.node.Children },
-		func(classID Id, node topKNode, children []egraphcore.TopKCandidate[topKValue]) (egraphcore.TopKCandidate[topKValue], error) {
+		func(node ENode) []Id { return node.Children },
+		func(classID Id, node ENode, children []egraphcore.TopKCandidate[topKValue]) (egraphcore.TopKCandidate[topKValue], error) {
 			childExprs := make([]*Expr, len(children))
 			childCosts := make([]float64, len(children))
 			childFingerprints := make([]string, len(children))
@@ -774,18 +760,18 @@ func (ext *Extractor) ExtractTopKWithBudget(root Id, k int, budget *egraphcore.W
 				childCosts[i] = child.Cost
 				childFingerprints[i] = child.Value.fingerprint
 			}
-			cost := evaluateCostModel(ext.costModel, node.node, childCosts)
+			cost := evaluateCostModel(ext.costModel, node, childCosts)
 			if err := egraphcore.ValidateMonotoneCost(cost, childCosts); err != nil {
-				return egraphcore.TopKCandidate[topKValue]{}, fmt.Errorf("egraph: top-k cost for e-class %d node %q: %w", classID, node.node.Op, err)
+				return egraphcore.TopKCandidate[topKValue]{}, fmt.Errorf("egraph: top-k cost for e-class %d node %q: %w", classID, node.Op, err)
 			}
-			fingerprint := egraphcore.StructuralFingerprint(node.node.Op, "", node.node.Data, childFingerprints)
-			expr := &Expr{Class: ext.g.Find(classID), Origin: ext.g.nodeOrigin(node.node), Op: node.node.Op, Data: cloneData(node.node.Data), Children: childExprs}
+			fingerprint := egraphcore.StructuralFingerprint(node.Op, "", node.Data, childFingerprints)
+			expr := &Expr{Class: ext.g.Find(classID), Origin: ext.g.nodeOrigin(node), Op: node.Op, Data: cloneData(node.Data), Children: childExprs}
 			return egraphcore.TopKCandidate[topKValue]{Value: topKValue{
 				expr:        expr,
 				fingerprint: fingerprint,
 			}, Cost: cost}, nil
 		},
-		nil,
+		func(_ Id, n ENode) bool { return !n.Subsumed },
 		less,
 		nil,
 		func(a, b topKValue) bool { return reflect.DeepEqual(a.expr, b.expr) },
@@ -827,7 +813,11 @@ func ExtractTopK(g *EGraph, root Id, k int, costModel CostModel) ([]CandidateAST
 }
 
 // ExtractTopKWithBudget is the package helper form of ExtractTopKWithBudget.
+// The budget covers candidate enumeration after graph validation and rebuild.
 func ExtractTopKWithBudget(g *EGraph, root Id, k int, costModel CostModel, budget *egraphcore.WorkBudget) ([]CandidateAST, error) {
-	ext := NewExtractor(g, costModel)
+	ext, err := prepareExtractor(g, costModel)
+	if err != nil {
+		return nil, err
+	}
 	return ext.ExtractTopKWithBudget(root, k, budget)
 }
