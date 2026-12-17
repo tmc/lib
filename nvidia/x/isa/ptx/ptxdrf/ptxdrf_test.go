@@ -181,7 +181,10 @@ func TestCorpusFA4(t *testing.T) {
 			want Verdict
 		}{
 			{"bug", string(src), Racy},
-			{"fix", insert("\n"+label+":\n", "\n"+label+":\n\tbar.sync \t0;\n"), Proved},
+			// The fix removes the race within the unit, but the loop is
+			// bounded by a parameter: it stops at the unroll bound
+			// with accesses after it, so it is unknown, not proved.
+			{"fix", insert("\n"+label+":\n", "\n"+label+":\n\tbar.sync \t0;\n"), Unknown},
 			{"warp0_barrier", insert("\n"+label+":\n", "\n\tbar.sync \t0;\n"+label+":\n"), Racy},
 		}
 		for _, tt := range tests {
