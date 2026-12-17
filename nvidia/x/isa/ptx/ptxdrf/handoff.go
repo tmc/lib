@@ -808,11 +808,9 @@ func (ic *instCFG) transferOrigin(in *ptxast.Instr, state map[string]regOrigin) 
 		for _, r := range destRegs(in.Args[0]) {
 			delete(state, r)
 		}
-	case "st", "red", "bra", "bar", "barrier", "fence", "membar", "cp", "ret", "exit", "trap":
-		// Does not write a general-purpose register in Args[0].
 	default:
-		if dst, ok := in.Args[0].(*ptxast.Reg); ok {
-			delete(state, dst.Name)
+		for _, r := range writtenRegs(in) {
+			delete(state, r)
 		}
 	}
 }
@@ -912,11 +910,7 @@ func laneTransfer(in *ptxast.Instr, lane map[string]bool) {
 	if len(in.Args) == 0 {
 		return
 	}
-	switch in.Mnemonic {
-	case "st", "red", "bra", "bar", "barrier", "fence", "membar", "cp", "ret", "exit", "trap":
-		return
-	}
-	dst := destRegs(in.Args[0])
+	dst := writtenRegs(in)
 	ok := false
 	switch {
 	case in.Guard != nil:
@@ -957,6 +951,32 @@ func laneOperands(args []ptxast.Operand, lane map[string]bool) bool {
 	return reg
 }
 
+func destRegsOf(ops []ptxast.Operand) []string {
+	var out []string
+	for _, e := range ops {
+		out = append(out, destRegs(e)...)
+	}
+	return out
+}
+
+// writtenRegs returns the registers in writes through its first
+// operand: none for an instruction whose first operand is a source or
+// an address, as for st, red and a bar without .red.
+func writtenRegs(in *ptxast.Instr) []string {
+	if len(in.Args) == 0 {
+		return nil
+	}
+	switch in.Mnemonic {
+	case "st", "red", "bra", "fence", "membar", "cp", "ret", "exit", "trap":
+		return nil
+	case "bar", "barrier":
+		if !in.HasMod("red") {
+			return nil
+		}
+	}
+	return destRegs(in.Args[0])
+}
+
 // destRegs returns the registers op names as a destination.
 func destRegs(op ptxast.Operand) []string {
 	switch x := op.(type) {
@@ -965,11 +985,9 @@ func destRegs(op ptxast.Operand) []string {
 	case *ptxast.Pair:
 		return append(destRegs(x.A), destRegs(x.B)...)
 	case *ptxast.Vec:
-		var out []string
-		for _, e := range x.Elems {
-			out = append(out, destRegs(e)...)
-		}
-		return out
+		return destRegsOf(x.Elems)
+	case *ptxast.List:
+		return destRegsOf(x.Elems)
 	}
 	return nil
 }
