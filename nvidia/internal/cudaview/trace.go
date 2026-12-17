@@ -90,7 +90,49 @@ func sourceLocationKey(loc SourceLocation) string {
 	return path.Clean(strings.ReplaceAll(loc.File, `\`, "/")) + ":" + strconv.Itoa(loc.Line)
 }
 
-// BindTraceLinks assigns trace identities to MLIR, PTX and SASS rows.
+// bindGoSource attaches the compiler's path only to positions named by
+// SASS. A repeated base name with different build paths is ambiguous.
+func bindGoSource(tiers []PipelineTier) bool {
+	files := make(map[string]string)
+	sites := make(map[SourceLocation]bool)
+	for _, tier := range tiers {
+		if tier.Language != "sass" {
+			continue
+		}
+		for _, l := range tier.Lines {
+			if len(l.Locations) == 0 {
+				continue
+			}
+			loc := l.Locations[0]
+			if loc.Line <= 0 || !strings.HasSuffix(loc.File, ".go") {
+				continue
+			}
+			name := sourceName(loc.File)
+			if old, ok := files[name]; ok && old != loc.File {
+				files[name] = ""
+			} else {
+				files[name] = loc.File
+			}
+			sites[SourceLocation{File: loc.File, Line: loc.Line}] = true
+		}
+	}
+	for _, tier := range tiers {
+		if tier.Language != "go" {
+			continue
+		}
+		file := files[sourceName(tier.FileName)]
+		for i := range tier.Lines {
+			l := &tier.Lines[i]
+			loc := SourceLocation{File: file, Line: l.Num}
+			if sites[loc] {
+				l.Locations = []SourceLocation{loc}
+			}
+		}
+	}
+	return len(sites) != 0
+}
+
+// BindTraceLinks assigns trace identities to Go, MLIR, PTX and SASS rows.
 // Source paths are retained verbatim in the inspector. Matching uses
 // normalized paths, never an unqualified line number.
 func BindTraceLinks(tiers []PipelineTier) {
@@ -98,7 +140,7 @@ func BindTraceLinks(tiers []PipelineTier) {
 	for _, t := range tiers {
 		hasMLIR = hasMLIR || t.Language == "mlir-raw"
 	}
-	if !hasMLIR {
+	if !bindGoSource(tiers) && !hasMLIR {
 		return
 	}
 	for _, tier := range tiers {
@@ -134,6 +176,9 @@ func BindTraceLinks(tiers []PipelineTier) {
 			slices.Sort(keys)
 			line.TraceKeys = slices.Compact(keys)
 		}
+	}
+	if !hasMLIR {
+		return
 	}
 	idx := IndexSpills(tiers)
 	rollups := make(map[int]SpillRollup)

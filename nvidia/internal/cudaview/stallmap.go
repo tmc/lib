@@ -101,7 +101,7 @@ func readSidecar(r io.Reader, dst any) error {
 }
 
 // BindStallmap assigns PC sampling heat to the named SASS kernel and sums it
-// over its correlated PTX and MLIR lines. Each percentage uses total kernel
+// over its correlated Go, PTX and MLIR lines. Each percentage uses total kernel
 // PC samples as its denominator and excludes issued ("selected") samples.
 func BindStallmap(tiers []PipelineTier, m *stallmap.Map) error {
 	if m == nil {
@@ -146,6 +146,7 @@ func BindStallmap(tiers []PipelineTier, m *stallmap.Map) error {
 	}
 
 	idx := IndexSpills(tiers)
+	goHeat := make(map[string]map[int]map[string]uint64)
 	ptxHeat := make(map[int]map[string]uint64)
 	mlirHeat := make(map[int]map[string]uint64)
 	add := func(dst map[int]map[string]uint64, line int, counts map[string]uint64) {
@@ -174,6 +175,12 @@ func BindStallmap(tiers []PipelineTier, m *stallmap.Map) error {
 		if len(l.Locations) > 1 {
 			inst.InlinedFile, inst.InlinedLine = l.Locations[1].File, l.Locations[1].Line
 		}
+		if strings.HasSuffix(inst.SourceFile, ".go") && inst.SourceLine > 0 {
+			if goHeat[inst.SourceFile] == nil {
+				goHeat[inst.SourceFile] = make(map[int]map[string]uint64)
+			}
+			add(goHeat[inst.SourceFile], inst.SourceLine, pc.Stalls)
+		}
 		trace := idx.Trace(m.Kernel, inst)
 		for _, line := range trace.PTXLines {
 			add(ptxHeat, line, pc.Stalls)
@@ -186,6 +193,11 @@ func BindStallmap(tiers []PipelineTier, m *stallmap.Map) error {
 		for i := range tier.Lines {
 			l := &tier.Lines[i]
 			switch tier.Language {
+			case "go":
+				if len(l.Locations) > 0 {
+					loc := l.Locations[0]
+					setStallHeat(l, goHeat[loc.File][loc.Line], m.TotalSamples)
+				}
 			case "ptx":
 				if l.Kernel == m.Kernel {
 					setStallHeat(l, ptxHeat[l.Num], m.TotalSamples)
