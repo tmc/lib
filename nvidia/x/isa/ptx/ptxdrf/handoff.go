@@ -94,6 +94,19 @@ const (
 	// select no thread of a CTA of .reqntid or .maxntid threads, or
 	// the entry declares neither. It makes the verdict unknown.
 	FindingNoWaiter HandoffFindingKind = "no-waiter"
+
+	// FindingNoWait is a tile load that the checker cannot show is
+	// reached only after a poll reads a value other than the
+	// semaphore's initial one (HandoffOptions.SemInit): a single read
+	// with no wait loop, or a loop whose exit does not test the value
+	// that iteration's poll read against a constant. It makes the
+	// verdict unknown.
+	FindingNoWait HandoffFindingKind = "no-wait"
+
+	// FindingSemaphoreRace is an access to the semaphore that is not
+	// morally strong with the other side's accesses: a weak access, or
+	// one whose scope is narrower than MinScope (PTX 8.7.1).
+	FindingSemaphoreRace HandoffFindingKind = "semaphore-race"
 )
 
 // HandoffFinding describes one ordering defect found during tile-semaphore
@@ -138,6 +151,11 @@ type HandoffOptions struct {
 	// data address. When empty, non-semaphore global stores/loads are
 	// treated as tile accesses.
 	DataParam string
+
+	// SemInit is the value the semaphore holds before the producer
+	// signals, assumed and not checked: a poll that reads it has
+	// observed no signal. The default is 0.
+	SemInit uint64
 }
 
 func (o HandoffOptions) minScope() MemScope {
@@ -236,8 +254,20 @@ func CheckTileHandoffFuncs(producer, consumer *ptxast.Func, opt HandoffOptions) 
 	r.Findings = append(r.Findings, pRes.findings...)
 	r.Findings = append(r.Findings, cRes.findings...)
 
+	// The two sides must use one semaphore. A .global symbol is named
+	// alike in both modules, as when they are linked.
+	if pRes.semSymbol != "" && cRes.semSymbol != "" && pRes.semSymbol != cRes.semSymbol {
+		r.Findings = append(r.Findings, HandoffFinding{
+			Side: "handoff",
+			Kind: FindingSemaphoreMismatch,
+			Line: cRes.acquireLine,
+			Reason: fmt.Sprintf("producer signals semaphore %s but consumer polls %s",
+				pRes.semSymbol, cRes.semSymbol),
+		})
+	}
+
 	// Cross-kernel semaphore address offset consistency check (M8).
-	if pRes.hasSemOffset && cRes.hasSemOffset && pRes.semOffset != cRes.semOffset {
+	if pRes.hasSemOffset && cRes.hasSemOffset && !overlap(pRes.semOffset, pRes.semBytes, cRes.semOffset, cRes.semBytes) {
 		r.Findings = append(r.Findings, HandoffFinding{
 			Side: "handoff",
 			Kind: FindingSemaphoreMismatch,
@@ -255,7 +285,7 @@ func CheckTileHandoffFuncs(producer, consumer *ptxast.Func, opt HandoffOptions) 
 		for _, f := range r.Findings {
 			switch f.Kind {
 			case FindingNoTileAccess:
-			case FindingUnknownProvenance, FindingNoWaiter:
+			case FindingUnknownProvenance, FindingNoWaiter, FindingNoWait:
 				if r.Verdict != Racy {
 					r.Verdict = Unknown
 				}
@@ -741,6 +771,10 @@ func (ic *instCFG) transferOrigin(in *ptxast.Instr, state map[string]regOrigin) 
 	case "mov", "cvta", "cvt":
 		if len(in.Args) >= 2 {
 			if dst, ok := in.Args[0].(*ptxast.Reg); ok {
+				if src, ok := in.Args[1].(*ptxast.Sym); ok && in.Mnemonic == "mov" {
+					state[dst.Name] = regOrigin{param: src.Name, hasConstOff: true, constOff: src.Offset}
+					return
+				}
 				if src, ok := in.Args[1].(*ptxast.Reg); ok {
 					if isTidReg(src.Name) {
 						state[dst.Name] = regOrigin{isTid: true}
@@ -1173,6 +1207,8 @@ func reachableStrict(n int, edges [][]int, starts []int, stop []bool) []bool {
 }
 
 type producerResult struct {
+	semBytes       int64
+	semSymbol      string
 	signalLine     int
 	effectiveScope MemScope
 	hasSemOffset   bool
@@ -1266,6 +1302,8 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 		return res
 	}
 	res.signalLine = ic.ins[signals[0]].Line
+	res.semSymbol = ic.semSymbol(signals)
+	res.findings = append(res.findings, ic.semaphoreRaces("producer", signals, signals, minScope)...)
 
 	// Record semaphore offset if all signals share one constant offset.
 	for idx, s := range signals {
@@ -1276,8 +1314,11 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 		_, hasOff, off := ic.addrOrigin(s, ic.ins[s].Args[addrArg])
 		if idx == 0 {
 			res.hasSemOffset, res.semOffset = hasOff, off
+			res.semBytes = memBytes(ic.ins[s])
 		} else if !hasOff || off != res.semOffset {
 			res.hasSemOffset = false
+		} else if memBytes(ic.ins[s]) != res.semBytes {
+			res.semBytes = 0
 		}
 	}
 
@@ -1449,6 +1490,8 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 }
 
 type consumerResult struct {
+	semBytes       int64
+	semSymbol      string
 	acquireLine    int
 	effectiveScope MemScope
 	hasSemOffset   bool
@@ -1545,14 +1588,19 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		return res
 	}
 	res.acquireLine = ic.ins[polls[0]].Line
+	res.semSymbol = ic.semSymbol(polls)
+	res.findings = append(res.findings, ic.semaphoreRaces("consumer", polls, ic.waitPolls(polls, pollSet), minScope)...)
 
 	// Record semaphore offset if all polls share one constant offset.
 	for idx, p := range polls {
 		_, hasOff, off := ic.addrOrigin(p, ic.ins[p].Args[1])
 		if idx == 0 {
 			res.hasSemOffset, res.semOffset = hasOff, off
+			res.semBytes = memBytes(ic.ins[p])
 		} else if !hasOff || off != res.semOffset {
 			res.hasSemOffset = false
+		} else if memBytes(ic.ins[p]) != res.semBytes {
+			res.semBytes = 0
 		}
 	}
 
@@ -1610,6 +1658,20 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 				Reason: fmt.Sprintf("poll %s at line %d: cannot show that its lane predicate selects a thread of %s", ic.ins[p].Opcode(), ic.ins[p].Line, shape),
 			})
 		}
+	}
+
+	// A tile load must follow a poll that read a signaled value.
+	for _, i := range ic.noWait(polls, pollSet, tileLoads, singleLanePoll, opt.SemInit) {
+		what := "tile load"
+		if ic.ins[i].Mnemonic != "ld" && !isAsyncGlobalRead(ic.ins[i]) {
+			what = "CTA barrier before a tile load"
+		}
+		res.findings = append(res.findings, HandoffFinding{
+			Side:   "consumer",
+			Kind:   FindingNoWait,
+			Line:   ic.ins[i].Line,
+			Reason: fmt.Sprintf("%s at line %d is reachable while every poll reads the semaphore's initial value %d: no wait loop or guard on the polled value excludes it", what, ic.ins[i].Line, opt.SemInit),
+		})
 	}
 
 	// Check M6 (load before acquire) and M3/M5 (missing CTA broadcast):

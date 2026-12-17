@@ -47,7 +47,7 @@ inherent/I15e-opening-relaxed-cluster-round-then-dsmem-store-clean.litmus	race	s
 inherent/I15f-no-opening-round-dsmem-store-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 inherent/I16b-init-no-fence-peer-remote-arrive-bad.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 inherent/I1a-cluster-barrier-default-arrive-publishes.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-inherent/I2a-release-gpu-flag-other-cta-publishes.litmus	proved		gap: poll value; one ld.acquire with no wait loop is taken as a wait for the signal
+inherent/I2a-release-gpu-flag-other-cta-publishes.litmus	unknown	no-wait	unknown, not race: the consumer reads the flag once, with no wait loop, so it may read the initial 0 and the checker cannot show a wait (no-wait)
 inherent/I2b-release-cta-flag-other-cta-does-not-publish.litmus	race	underscoped-sync	
 inherent/I8a-completion-carries-copy-writes-twin-fence-acq-rel.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
 inherent/I8a-completion-carries-copy-writes.litmus	race	semaphore-mismatch,no-tile-access	shape: the CTAs synchronize in a cluster, not through one global semaphore
@@ -98,65 +98,65 @@ memory/counter-kernel.litmus	race	store-after-signal,semaphore-mismatch	shape: a
 memory/decl-b128-shared-is-16-bytes-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is a shared-variable extent; the racing global stores have no semaphore
 memory/decl-hex-array-extent-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is a shared-variable extent; the racing global stores have no semaphore
 memory/decl-vec-v4-u32-is-16-bytes-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the bug is a shared-variable extent; the racing global stores have no semaphore
-memory/exit-reads-second-location-skips-acquire-races-bad.litmus	race	weak-consumer-poll	
+memory/exit-reads-second-location-skips-acquire-races-bad.litmus	race	no-wait,weak-consumer-poll	
 memory/failed-cas-release-relays-obs-race-repaired.litmus	proved		
 memory/flag-fence-acq-rel-red-relaxed-acquire-cas-spin-reads-data.litmus	proved		
 memory/flag-red-relaxed-no-fence-acquire-cas-spin-data-races.litmus	race	missing-release	
 memory/last-arriver-membar-gl-atom-inc-membar-gl-reads-partial.litmus	proved		
 memory/last-arriver-membar-gl-atom-inc-no-reader-membar-races.litmus	race	weak-consumer-poll	
 memory/lb-acquire-gpu-load-before-relaxed-gpu-store.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
-memory/lb-atom-acq-rel-cas-fail-before-store.litmus	race	store-after-signal,no-tile-access	shape: load buffering, not message passing
+memory/lb-atom-acq-rel-cas-fail-before-store.litmus	race	store-after-signal,no-tile-access,semaphore-mismatch	shape: load buffering, not message passing
 memory/lb-relaxed-gpu-cross-cta.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
 memory/lb-relaxed-gpu-exit-guard.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
 memory/lb-relaxed-gpu-load-feeds-aligned-shared-store-two-ctas.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
 memory/lb-relaxed-gpu-load-feeds-misaligned-shared-store-two-ctas.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing; the bug is a misaligned store
 memory/lb-relaxed-gpu-one-shot-nonzero-branch-gate.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
 memory/lb-two-strong-loads-sub-dep.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
-memory/lb-weak-branch-to-self-store-repoll-arm.litmus	race	semaphore-mismatch,weak-consumer-poll	
+memory/lb-weak-branch-to-self-store-repoll-arm.litmus	race	semaphore-mismatch,semaphore-race,semaphore-race,no-wait,weak-consumer-poll	
 memory/lb-weak-load-one-shot-nonzero-branch-gate.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: load buffering, not message passing
 memory/ld-acquire-v4-u64-sink-element-acquires-nothing-races.litmus	race	weak-consumer-poll	
 memory/ld-v4-u64-sink-element-not-read-no-race.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the conflicting element is not read (a sink operand), not message passing
 memory/local-two-ctas-same-tid-cross-read-forbidden.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: .local accesses of two CTAs, not message passing
 memory/local-two-ctas-same-tid-no-race.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: .local accesses of two CTAs, not message passing
-memory/lock-cas-acq-rel-gpu-exch-unlock-no-lost-update.litmus	race	store-after-signal,load-before-acquire	shape: a lock, not a one-way hand-off; each CTA loads and stores in its critical section
-memory/lock-cas-relaxed-gpu-exch-unlock-races.litmus	race	store-after-signal,load-before-acquire,weak-consumer-poll	
+memory/lock-cas-acq-rel-gpu-exch-unlock-no-lost-update.litmus	race	store-after-signal,no-wait,load-before-acquire	shape: a lock, not a one-way hand-off; each CTA loads and stores in its critical section
+memory/lock-cas-relaxed-gpu-exch-unlock-races.litmus	race	store-after-signal,no-wait,load-before-acquire,weak-consumer-poll	
 memory/manual-atomicity-inc-cta-gpu-lost-update.litmus	vacuous	no-tile-access,no-tile-access	shape: a lost update between atomics of two scopes; no tile access
 memory/manual-atomicity-inc-sys-lost-update.litmus	vacuous	no-tile-access,no-tile-access	
 memory/manual-corr-relaxed-sys.litmus	race	semaphore-mismatch,no-tile-access	shape: coherence of relaxed accesses, not message passing
 memory/manual-lb-data-deps.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: load buffering, not message passing
-memory/manual-mp-fence-sys.litmus	race	semaphore-mismatch	shape: with no SemParam a relaxed store after a fence is not a signal; the bug is the single flag read, which the checker does not check (gap: poll value)
+memory/manual-mp-fence-sys.litmus	race	semaphore-mismatch,no-wait	shape: with no SemParam a relaxed store after a fence is not a signal; the single flag read is also reported (no-wait)
 memory/manual-sb-fence-acq-rel-sys.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: store buffering, not message passing
 memory/mp-narrow-store-wide-load-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
 memory/mp-nc-flag-fence-acq-rel-stale.litmus	race	semaphore-mismatch	shape: ld.global.nc is not a poll, so the consumer has none; the bug is that the flag read is weak
 memory/mp-received-then-trap-bad.litmus	vacuous	no-tile-access	shape: the racing data accesses are relaxed, not weak tile accesses; the bug follows a trap
 memory/mp-received-trap-if-stale-clean.litmus	vacuous	no-tile-access	
-memory/mp-relaxed-flag-fence-acq-rel-stale.litmus	proved		gap: poll value; one relaxed read and an acquire fence with no wait loop are taken as a wait for the signal
-memory/mp-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
+memory/mp-relaxed-flag-fence-acq-rel-stale.litmus	unknown	no-wait	unknown, not race: the consumer reads the flag once, with no wait loop, so it may read the initial 0 and the checker cannot show a wait (no-wait)
+memory/mp-relaxed-gpu.litmus	race	semaphore-mismatch,no-wait,weak-consumer-poll	
 memory/mp-relaxed-poll-same-line-weak-reload-plain-ordered-prime.litmus	vacuous	no-tile-access,no-tile-access	outside the model: the racing pair is a weak load against the other CTA's relaxed store; no weak tile store
 memory/mp-relaxed-poll-same-line-weak-reload-plain.litmus	race	semaphore-mismatch,no-tile-access	shape: the racing pair is a weak load against the other CTA's relaxed store, not a tile hand-off
-memory/mp-release-acquire-gpu.litmus	proved		gap: poll value; one ld.acquire with no wait loop is taken as a wait for the signal
+memory/mp-release-acquire-gpu.litmus	unknown	no-wait	unknown, not race: the consumer reads the flag once, with no wait loop, so it may read the initial 0 and the checker cannot show a wait (no-wait)
 memory/mp-release-cta-acquire-gpu-cross-cta.litmus	race	underscoped-sync	
-memory/mp-release-gpu-flag-membar-cta-volatile-poll-stale.litmus	race	load-before-acquire	
+memory/mp-release-gpu-flag-membar-cta-volatile-poll-stale.litmus	race	semaphore-race,no-wait,load-before-acquire	
 memory/mp-release-gpu-flag-membar-cta-weak-read-races.litmus	race	underscoped-sync	
 memory/mp-remote-flag-release-cta-acquire-cta-cluster-stale-plain.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/mp-wide-store-narrow-load-relaxed-gpu.litmus	race	semaphore-mismatch,weak-consumer-poll	
-memory/mp-zero-valued-release-acquire.litmus	proved		gap: poll value; the load is guarded on the flag still holding its initial 0
+memory/mp-zero-valued-release-acquire.litmus	unknown	no-wait	unknown, not race: the load is guarded on the flag holding its initial 0, so it runs with no signal observed (no-wait)
 memory/packed-red-f16x2-halves-different-order.litmus	race	no-tile-access,semaphore-mismatch	shape: both CTAs reduce into one word, not message passing
 memory/pattern-observed-bulk-read-no-fence-acquire-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the data passes by a bulk copy completing on a per-CTA mbarrier, not through one global semaphore
 memory/pattern-observed-bulk-read-then-fence-acquire-carries.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the data passes by a bulk copy completing on a per-CTA mbarrier, not through one global semaphore
 memory/pattern-relaxed-poll-then-acquire-load-same-flag-carries.litmus	race	weak-consumer-poll	stricter: the relaxed spin is taken as the poll; the later ld.acquire of the same flag carries the synchronization
 memory/pattern-relaxed-poll-then-acquire-other-location-races.litmus	race	weak-consumer-poll	
-memory/pattern-release-other-location-then-relaxed-store-races.litmus	race	store-after-signal	
+memory/pattern-release-other-location-then-relaxed-store-races.litmus	race	store-after-signal,semaphore-mismatch	
 memory/pattern-release-then-relaxed-store-same-flag-carries.litmus	race	store-after-signal	stricter: with no SemParam the relaxed store of 2 to the flag after the release is taken as a tile store; the release sequence carries it
-memory/poll-failed-weak-store-races.litmus	vacuous	no-tile-access	gap: the race is on the semaphore itself (a weak store to the flag); the checker does not check the semaphore's own accesses
+memory/poll-failed-weak-store-races.litmus	race	semaphore-race,no-tile-access	
 memory/relaxed-cta-flag-between-gpu-fences-no-prime-races.litmus	race	semaphore-mismatch	shape: with no SemParam a relaxed store after a fence is not a signal; the bug is the .cta-scoped flag store
-memory/relaxed-cta-flag-between-gpu-fences-stale-data.litmus	race	semaphore-mismatch,load-before-acquire	
-memory/relaxed-cta-flag-store-gpu-atomic-relay-gpu-load-stale-data.litmus	proved		gap: the race is on the semaphore itself (a .cta store against a .gpu load); the checker does not check the semaphore's own accesses
+memory/relaxed-cta-flag-between-gpu-fences-stale-data.litmus	race	semaphore-mismatch,no-wait,load-before-acquire	
+memory/relaxed-cta-flag-store-gpu-atomic-relay-gpu-load-stale-data.litmus	race	semaphore-race,no-wait	
 memory/relaxed-flag-read-then-acquire-load-other-location-no-acquire-pattern-race.litmus	race	semaphore-mismatch,weak-consumer-poll	
 memory/relay-cta-handoff-relaxed-arrive-dsmem-stale-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/relay-cta-handoff-relaxed-arrive-dsmem-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/relay-release-cta-acquire-cta-two-stores-reordered.litmus	race	underscoped-sync,no-tile-access	shape: the .cta flag passes inside CTA 0; the cross-CTA flag is relaxed
-memory/release-store-other-location-then-relaxed-flag-no-release-pattern-race.litmus	race	store-after-signal	
+memory/relay-release-cta-acquire-cta-two-stores-reordered.litmus	race	semaphore-race,underscoped-sync,no-tile-access,semaphore-mismatch	shape: the .cta flag passes inside CTA 0; the cross-CTA flag is relaxed
+memory/release-store-other-location-then-relaxed-flag-no-release-pattern-race.litmus	race	store-after-signal,semaphore-mismatch	
 memory/remote-arrive-after-own-shared-load-unconsumed-overwritten-early-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-arrive-after-own-shared-load-unconsumed-overwritten-early.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-arrive-release-cluster-acquire-cta-own-shared-store-read-remotely-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
@@ -168,18 +168,18 @@ memory/remote-release-cluster-data-relaxed-arrive-dsmem-stale-twin-fence-acq-rel
 memory/remote-release-cluster-data-relaxed-arrive-dsmem-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-shared-load-then-default-arrive-overwritten-late-twin-fence-acq-rel.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/remote-shared-load-then-default-arrive-overwritten-late.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/rmw-direct-fenced-red-acquire-poll-stale.litmus	race	load-before-acquire	
+memory/rmw-direct-fenced-red-acquire-poll-stale.litmus	race	no-wait,load-before-acquire	
 memory/rmw-non-morally-strong-reads-co-later-write.litmus	race	semaphore-mismatch,no-tile-access	shape: a race on one word between a .cta store and a .gpu atom, not message passing
 memory/rmw-relay-exch-cta-scope-reader-cta-shared-word-no-prime-races.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
 memory/rmw-relay-exch-cta-scope-reader-cta-shared-word-stale.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: the CTAs synchronize in a cluster, not through one global semaphore
-memory/rmw-relay-of-cta-flag-write-carries-release-fence-clean.litmus	race	underscoped-sync,underscoped-sync,no-tile-access	stricter: the signals are .cluster scoped, which covers both CTAs of one cluster, but MinScope defaults to .gpu
+memory/rmw-relay-of-cta-flag-write-carries-release-fence-clean.litmus	race	semaphore-race,underscoped-sync,underscoped-sync,no-tile-access	stricter: the signals are .cluster scoped, which covers both CTAs of one cluster, but MinScope defaults to .gpu
 memory/rmw-relay-red-cta-scope-writer-cta-no-prime-races.litmus	race	underscoped-sync	
-memory/rmw-relay-red-cta-scope-writer-cta-stale.litmus	race	underscoped-sync,load-before-acquire	
+memory/rmw-relay-red-cta-scope-writer-cta-stale.litmus	race	underscoped-sync,no-wait,load-before-acquire	
 memory/selector-branch-to-spin-on-released-value-exits.litmus	vacuous	no-tile-access,no-tile-access	
-memory/spin-acquire-mutated-outer-reg-exits-early-races-bad.litmus	proved		gap: poll value; the spin exits on the flag's initial value
+memory/spin-acquire-mutated-outer-reg-exits-early-races-bad.litmus	unknown	no-wait	unknown, not race: the spin compares the flag with a register the loop rewrites, so the exit value is not a constant and the checker cannot show a wait (no-wait)
 memory/spin-acquire-outer-reg-target-orders-forbidden.litmus	proved		
-memory/spin-address-rewritten-after-load-races.litmus	proved		gap: poll value; the spin polls g, not the signaled flag, and with no SemParam the semaphore symbols are not compared
-memory/spin-comparand-rewritten-after-load-races.litmus	proved		gap: poll value; the spin exits on the flag's initial value
+memory/spin-address-rewritten-after-load-races.litmus	race	semaphore-mismatch	the spin polls g while the producer signals flag; the mismatch is the bug
+memory/spin-comparand-rewritten-after-load-races.litmus	unknown	no-wait	unknown, not race: the spin exits when the flag reads 0, its initial value (no-wait)
 memory/spin-fixed-line-after-load-acquire-reads-data.litmus	proved		
 memory/spin-fixed-line-after-load-relaxed-races.litmus	race	weak-consumer-poll	
 memory/strong-poll-same-word-weak-reload-plain-ordered-prime.litmus	vacuous	no-tile-access,no-tile-access	
@@ -189,7 +189,7 @@ memory/sym-high-byte-lb-race-bad.litmus	race	semaphore-mismatch,no-tile-access	s
 memory/sym-two-reads-acquire-no-lb-clean.litmus	race	store-after-signal	shape: each CTA both signals and polls
 memory/sym-two-reads-lb-race-bad.litmus	race	semaphore-mismatch,no-tile-access	shape: load buffering, not message passing
 memory/tear-st-v2-b64-ld-v4-b32-global.litmus	race	semaphore-mismatch,no-tile-access	shape: a tearing pair of vector accesses, not message passing
-memory/tear-v2-u32-generic-global.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: a tearing pair of vector accesses, not message passing
+memory/tear-v2-u32-generic-global.litmus	race	semaphore-mismatch,no-tile-access	shape: a tearing pair of vector accesses, not message passing
 memory/tear-v2-u32-global.litmus	race	semaphore-mismatch,no-tile-access	shape: a tearing pair of vector accesses, not message passing
 memory/tear-v4-u32-global.litmus	race	semaphore-mismatch,no-tile-access	shape: a tearing pair of vector accesses, not message passing
 memory/weak-word-load-low-byte-from-weak-store-torn.litmus	race	semaphore-mismatch,semaphore-mismatch	shape: an unsynchronized store and load, not message passing

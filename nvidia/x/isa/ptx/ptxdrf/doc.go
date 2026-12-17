@@ -359,11 +359,44 @@
 //     the signal (8.6). Equal. Holds.
 //     TestCheckTileHandoffMutations/M7_*.
 //   - Paths are CFG paths, feasible or not. Stricter. Holds.
-//   - Not checked: that a poll waits for the signal, that is, reads it
-//     before the consumer goes on. One acquire read with no wait loop,
-//     or a loop that exits on the semaphore's initial value, is taken
-//     as a wait. Nor are the semaphore's own accesses checked for
-//     races. TestLachesisHandoff rows marked "gap".
+//   - A tile load follows a poll that read a value other than the
+//     semaphore's initial one, HandoffOptions.SemInit (default 0,
+//     assumed and not checked): a release synchronizes with an acquire
+//     only when the acquire reads the value it wrote or a later one
+//     (8.9.4, 8.9.5). Paths are followed with every poll reading the
+//     initial value; a branch or guard is decided only by an unguarded
+//     setp that compares one poll's value, with no definition between,
+//     against an immediate, a register the lane evaluator computes to
+//     one value from a single reaching definition of each register it
+//     reads, or (for an unsigned comparison with initial value 0) a
+//     register whose one definition ORs in a nonzero immediate. Any
+//     other branch goes either way. A load so reached is unknown
+//     (no-wait). In a single-lane consumer each polling thread is
+//     followed along its own lane arms, a barrier is passed only when
+//     every polling thread reaches it, and a thread that can exit holds
+//     no barrier: an exited thread is not waited for (9.7.12.6 ret,
+//     9.7.12.7 exit, 9.7.13.1 barrier; read in PTX ISA 9.1). Stricter.
+//     Fixed: one acquire read with no wait loop, or a loop that exits
+//     on the initial value, counted as a wait; so did a spin whose
+//     abort path exits while the other threads pass the barrier.
+//     TestCheckTileHandoffForms/wait_*, go_*;
+//     TestLachesisHandoff rows with kind no-wait.
+//   - The two sides use one semaphore: when both address it through a
+//     .global symbol, the names match (a symbol is identified by name
+//     across the two modules, as when they are linked), and constant
+//     offsets give overlapping bytes. Fixed: symbols were not
+//     compared, and a mov of a symbol lost its origin.
+//     TestCheckTileHandoffForms/sem_symbol_*, sem_offset_*.
+//   - Each other access to the semaphore, keyed by the signals' and
+//     the tested polls' base and offset, is strong and of at least
+//     MinScope; else the pair races (8.7.1, 8.4.2). Fixed: not
+//     checked. TestCheckTileHandoffForms/sem_weak_*, sem_cta_store,
+//     sem_cons_red; TestLachesisHandoff/memory/poll-failed-weak-store-races,
+//     relaxed-cta-flag-store-gpu-atomic-relay-gpu-load-stale-data.
+//   - Not checked: a producer's strong, non-release write of a value
+//     other than SemInit to the semaphore when SemParam is unset (it is
+//     not taken for a signal, and a poll that reads it synchronizes
+//     with nothing); the value a signal writes.
 //
 // # Where a mechanized proof would be needed
 //

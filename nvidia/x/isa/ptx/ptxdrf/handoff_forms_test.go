@@ -151,7 +151,7 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		// A bulk read of the tile into shared memory is a tile load.
 		{name: "cons_bulk_read", prod: prodP1, cons: smem(edit(t, consC1, load, bulkRead)), want: ptxdrf.Proved},
 		{name: "cons_bulk_read_first", prod: prodP1, cons: smem(edit(t, consC1, load, "", "mov.u32 %r1, %tid.x;", bulkRead+"\n\tmov.u32 %r1, %tid.x;")),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		// A bulk store to global memory or a prefetch loads no tile.
 		{name: "cons_bulk_store", prod: prodP1, cons: smem(edit(t, consC1, load, "cp.async.bulk.global.shared::cta.bulk_group [%rd1], [smem], 16;")),
 			want: ptxdrf.Vacuous, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoTileAccess}},
@@ -234,7 +234,7 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "cons_generic_poll", prod: prodP1, cons: edit(t, consC1, poll, "ld.acquire.gpu.u32 %r2, [%rd2];"), opt: named, want: ptxdrf.Proved},
 		{name: "cons_generic_atom_poll", prod: prodP2, cons: edit(t, consC2, "ld.relaxed.gpu.global.u32 %r2, [%rd2];", "atom.add.u32 %r2, [%rd2], 0;"), opt: named, want: ptxdrf.Proved},
 		{name: "cons_generic_load_first", prod: prodP1, cons: edit(t, consC1, load, "", "mov.u32 %r1, %tid.x;", "ld.f32 %f1, [%rd1];\n\tmov.u32 %r1, %tid.x;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		// A predicate computed from lane predicates by not, and, or,
 		// xor or mov, or through selp and setp, selects lanes. One
 		// that also depends on data (here %clock) does not: when it
@@ -246,31 +246,31 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "lane_selp", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p3, %r1, 0;\n\tselp.u32 %r3, 1, 0, %p3;\n\tsetp.ne.u32 %p1, %r3, 0;"), want: ptxdrf.Proved},
 		{name: "lane_elect_not", prod: prodP1, cons: lanes(t, "elect.sync %r3|%p3, -1;\n\tnot.pred %p1, %p3;"), want: ptxdrf.Proved},
 		{name: "data_pred", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_or_lane_pred", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p3, %r3, 0;\n\tsetp.ne.u32 %p4, %r1, 0;\n\tor.pred %p1, %p3, %p4;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_plus_tid", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tadd.u32 %r3, %r3, %r1;\n\tsetp.ne.u32 %p1, %r3, 0;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_and_tid", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tand.b32 %r3, %r3, %r1;\n\tsetp.ne.u32 %p1, %r3, 0;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_selp", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p3, %r1, 0;\n\tmov.u32 %r2, %clock;\n\tselp.u32 %r3, %r2, 0, %p3;\n\tsetp.ne.u32 %p1, %r3, 0;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_pred_one_path", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;\n\t@%p1 bra L_pick;\n\tsetp.ne.u32 %p1, %r1, 0;\nL_pick:"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_pred_other_path", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;\n\t@%p4 bra L_pick;\n\tsetp.ne.u32 %p1, %r3, 0;\nL_pick:"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "const_pred", prod: prodP1, cons: lanes(t, "mov.u32 %r3, 1;\n\tsetp.ne.u32 %p1, %r3, 0;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "const_imm_pred", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p1, 1, 0;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "bar_red_overwrites_lane", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %r1;\n\tsetp.ne.u32 %p4, %r1, 0;\n\tbar.red.popc.u32 %r3, 0, %p4;\n\tsetp.ne.u32 %p1, %r3, 0;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "call_overwrites_lane", prod: prodP1, cons: edit(t, lanes(t, "mov.u32 %r3, %r1;\n\tcall (%r3), f, (%r1);\n\tsetp.ne.u32 %p1, %r3, 0;"), ".visible .entry", ".func (.reg .b32 r) f (.reg .b32 a)\n{\n\tmov.u32 r, 1;\n\tret;\n}\n.visible .entry"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_pred_shadowed", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;\n\t{\n\t.reg .pred %p1;\n\tsetp.ne.u32 %p1, %r1, 0;\n\t}"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "data_guarded_setp", prod: prodP1, cons: lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;\n\t@%p4 setp.eq.u32 %p1, %r1, 5;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "cons_data_guarded_bar", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "L_after:\n\t"+bar, "L_after:\n\t@%p4 "+bar),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}},
 		// A lane predicate must select some thread of the CTA: of
@@ -310,9 +310,9 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		// The thread that polls must not skip the poll on a data
 		// branch or under a data guard.
 		{name: "waiter_skips_poll", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "L_spin:", "@%p4 bra L_after;\nL_spin:"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}, reason: "without executing poll"},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}, reason: "without executing poll"},
 		{name: "waiter_data_guarded_poll", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), poll, "@%p4 "+poll),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "waiter_data_guarded_then_poll", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), poll, "@%p4 "+poll+"\n\t"+poll), want: ptxdrf.Proved},
 		{name: "waiter_data_branch_in_spin", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "@%p2 bra L_spin;", "@%p4 bra L_spin;\n\t@%p2 bra L_spin;"), want: ptxdrf.Proved},
 		{name: "waiter_lane_skips_nested", prod: prodP1, cons: reqntid(edit(t, lanes(t, "setp.gt.u32 %p1, %r1, 1;\n\tsetp.ne.u32 %p3, %r1, 1;"), "L_spin:", "@%p3 bra L_after;\nL_spin:"), 64), want: ptxdrf.Proved},
@@ -322,14 +322,141 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		// polled.
 		{name: "waiter_second_region", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "L_after:\n\t"+bar, "L_after:\n\t"+bar+"\n\t@%p1 bra L_x;\n\t@%p4 bra L_x;\n\tatom.global.add.u32 %r3, [%rd2+4], 1;\n\tret;\nL_x:"), want: ptxdrf.Proved},
 		{name: "all_data_guarded_poll", prod: prodP1, cons: edit(t, consC1, "@%p1 bra L_after;", "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;", poll, "@%p1 "+poll),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "all_poll", prod: prodP1, cons: edit(t, consC1, "@%p1 bra L_after;", ""), want: ptxdrf.Proved},
+		// The loads must follow a poll that read a value other than
+		// the semaphore's initial one (SemInit, default 0).
+		{name: "wait_single_read", prod: prodP1, cons: edit(t, consC1, "@%p2 bra L_spin;", ""),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "wait_exits_on_initial", prod: prodP1, cons: edit(t, consC1, "setp.lt.u32 %p2, %r2, 1;", "setp.ge.u32 %p2, %r2, 1;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "wait_seminit_1", prod: prodP1, cons: consC1, opt: ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true, SemInit: 1},
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "wait_seminit_1_target_2", prod: prodP1, cons: edit(t, consC1, "setp.lt.u32 %p2, %r2, 1;", "setp.lt.u32 %p2, %r2, 2;"), opt: ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true, SemInit: 1}, want: ptxdrf.Proved},
+		{name: "wait_ne_target", prod: prodP1, cons: edit(t, consC1, "setp.lt.u32 %p2, %r2, 1;", "setp.ne.u32 %p2, %r2, 1;"), want: ptxdrf.Proved},
+		{name: "wait_invariant_reg", prod: prodP1, cons: edit(t, consC1, "L_spin:", "mov.u32 %r3, 1;\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "setp.lt.u32 %p2, %r2, %r3;"), want: ptxdrf.Proved},
+		{name: "wait_variant_reg", prod: prodP1, cons: edit(t, consC1, "L_spin:", "mov.u32 %r3, 1;\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "xor.b32 %r3, %r3, 1;\n\tsetp.lt.u32 %p2, %r2, %r3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// A poll before the loop that read the initial value keeps the
+		// loop spinning: the loop exits only on a signaled value.
+		{name: "wait_earlier_poll", prod: prodP1, cons: edit(t, consC1, "L_spin:", "ld.acquire.gpu.global.u32 %r3, [%rd2];\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "setp.lt.u32 %p2, %r3, 1;"), want: ptxdrf.Proved},
+		// The comparand is recomputed in the loop to the same value.
+		{name: "wait_recomputed_comparand", prod: prodP1, cons: edit(t, consC1, "L_spin:", "mov.u32 %r3, 1;\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "add.u32 %r4, %r3, 0;\n\tsetp.lt.u32 %p2, %r2, %r4;"), want: ptxdrf.Proved},
+		// A comparand the checker cannot evaluate is not known.
+		{name: "wait_unknown_comparand", prod: prodP1, cons: edit(t, consC1, "L_spin:", "mov.u32 %r3, %clock;\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "setp.lt.u32 %p2, %r2, %r3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// A spin that also exits on a counter may exit before a signal.
+		{name: "wait_bounded_spin", prod: prodP1, cons: edit(t, consC1, "L_spin:", "mov.u32 %r3, 0;\nL_spin:", "@%p2 bra L_spin;", "add.u32 %r3, %r3, 1;\n\tsetp.ge.u32 %p3, %r3, 100;\n\t@%p3 bra L_after;\n\t@%p2 bra L_spin;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "wait_guarded_load_initial", prod: prodP1, cons: edit(t, consC1, "@%p2 bra L_spin;", "", load, "setp.eq.u32 %p2, %r2, 0;\n\t@%p2 "+load),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "wait_guarded_load_signaled", prod: prodP1, cons: edit(t, consC1, "@%p2 bra L_spin;", "", "L_after:\n\t"+bar+"\n\t"+load, "setp.ne.u32 %p2, %r2, 0;\n\t@%p2 "+load+"\nL_after:"), opt: ptxdrf.HandoffOptions{MultiThreadProducer: true}, want: ptxdrf.Proved},
+		{name: "wait_relaxed_spin", prod: prodP2, cons: consC2, want: ptxdrf.Proved},
+		{name: "wait_relaxed_single_read", prod: prodP2, cons: edit(t, consC2, "@%p2 bra L_spin;", ""),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// A loop that branches out to the load on a signaled value:
+		// a branch the checker cannot decide may go to the load.
+		{name: "go_ge", prod: prodP1, cons: inv(t, "setp.ge.u32 %p2, %r2, 1;"), want: ptxdrf.Proved},
+		{name: "go_imm_first", prod: prodP1, cons: inv(t, "setp.le.u32 %p2, 1, %r2;"), want: ptxdrf.Proved},
+		{name: "go_pair_neg", prod: prodP1, cons: inv(t, "setp.eq.u32 %p3|%p2, %r2, 0;"), want: ptxdrf.Proved},
+		{name: "go_pair_pos", prod: prodP1, cons: inv(t, "setp.eq.u32 %p2|%p3, %r2, 0;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_guarded_setp", prod: prodP1, cons: inv(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p3, %r3, 0;\n\t@%p3 setp.ne.u32 %p2, %r2, 0;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_setp_and", prod: prodP1, cons: inv(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p3, %r3, 0;\n\tsetp.ne.and.u32 %p2, %r2, 0, %p3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_float", prod: prodP1, cons: edit(t, inv(t, "setp.ne.f32 %p2, %f2, 0f00000000;"), "ld.acquire.gpu.global.u32 %r2, [%rd2];", "ld.acquire.gpu.global.f32 %f2, [%rd2];"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_unknown_comparand", prod: prodP1, cons: inv(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p2, %r2, %r3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_two_defs", prod: prodP1, cons: inv(t, "setp.ne.u32 %p2, %r2, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p3, %r3, 0;\n\t@%p3 bra L_x;\n\tsetp.eq.u32 %p2, %r2, 0;\nL_x:"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_poll_vs_poll", prod: prodP1, cons: inv(t, "ld.acquire.gpu.global.u32 %r3, [%rd2];\n\tsetp.ne.u32 %p2, %r2, %r3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_signed_hs", prod: prodP1, cons: inv(t, "setp.hs.s32 %p2, %r2, -1;"),
+			want: ptxdrf.Proved},
+		{name: "go_pair_pos_proved", prod: prodP1, cons: inv(t, "setp.ne.u32 %p2|%p3, %r2, 0;"), want: ptxdrf.Proved},
+		{name: "go_pair_pos_waits", prod: prodP1, cons: inv(t, "setp.eq.u32 %p2|%p3, %r2, 1;"), want: ptxdrf.Proved},
+		{name: "go_signed_lo", prod: prodP1, cons: inv(t, "setp.lo.s32 %p2, %r2, -1;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_signed_ls", prod: prodP1, cons: inv(t, "setp.ls.s32 %p2, %r2, -1;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// A comparand from a kernel parameter may equal the initial
+		// value: then the loop does not wait.
+		{name: "wait_param_comparand", prod: prodP1, cons: edit(t, consC1, "L_spin:", "ld.param.u32 %r3, [data];\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "setp.lt.u32 %p2, %r2, %r3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// A comparand with a bit set is not 0, the initial value: an
+		// unsigned loop until the flag reaches it waits.
+		{name: "wait_param_or_1", prod: prodP1, cons: edit(t, consC1, "L_spin:", "ld.param.u32 %r3, [data];\n\tor.b32 %r3, %r3, 1;\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "setp.lt.u32 %p2, %r2, %r3;"), want: ptxdrf.Proved},
+		{name: "wait_param_or_0", prod: prodP1, cons: edit(t, consC1, "L_spin:", "ld.param.u32 %r3, [data];\n\tor.b32 %r3, %r3, 0;\nL_spin:", "setp.lt.u32 %p2, %r2, 1;", "setp.lt.u32 %p2, %r2, %r3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_param_or_1_ge", prod: prodP1, cons: edit(t, inv(t, "setp.ge.u32 %p2, %r2, %r3;"), "L_spin:", "ld.param.u32 %r3, [data];\n\tor.b32 %r3, %r3, 1;\nL_spin:"), want: ptxdrf.Proved},
+		{name: "go_param_or_1_ne", prod: prodP1, cons: edit(t, inv(t, "setp.ne.u32 %p2, %r2, %r3;"), "L_spin:", "ld.param.u32 %r3, [data];\n\tor.b32 %r3, %r3, 1;\nL_spin:"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_param_or_1_eq", prod: prodP1, cons: edit(t, inv(t, "setp.eq.u32 %p2, %r2, %r3;"), "L_spin:", "ld.param.u32 %r3, [data];\n\tor.b32 %r3, %r3, 1;\nL_spin:"), want: ptxdrf.Proved},
+		{name: "go_param_or_1_le", prod: prodP1, cons: edit(t, inv(t, "setp.le.u32 %p2, %r3, %r2;"), "L_spin:", "ld.param.u32 %r3, [data];\n\tor.b32 %r3, %r3, 1;\nL_spin:"), want: ptxdrf.Proved},
+		{name: "go_param_or_1_signed", prod: prodP1, cons: edit(t, inv(t, "setp.ge.s32 %p2, %r2, %r3;"), "L_spin:", "ld.param.u32 %r3, [data];\n\tor.b32 %r3, %r3, 1;\nL_spin:"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "go_param_or_1_guarded", prod: prodP1, cons: edit(t, inv(t, "setp.ge.u32 %p2, %r2, %r3;"), "L_spin:", "ld.param.u32 %r3, [data];\nL_spin:", "setp.ge.u32", "mov.u32 %r4, %clock;\n\tsetp.ne.u32 %p3, %r4, 0;\n\t@%p3 or.b32 %r3, %r3, 1;\n\tsetp.ge.u32"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// Thread 0 waits, but thread 32 reads the flag once and loads
+		// the tile itself.
+		{name: "wait_one_region_of_two", prod: prodP1, cons: edit(t, consC1, ".visible .entry cons(", ".visible .entry cons(", "\n{", " .reqntid 64\n{",
+			"L_after:\n\tbar.sync 0;\n\t"+load, "L_after:\n\tsetp.ne.u32 %p3, %r1, 32;\n\t@%p3 bra L_b;\n\tld.acquire.gpu.global.u32 %r3, [%rd2];\n\t"+load+"\nL_b:\n\tbar.sync 0;\n\t"+load),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast, ptxdrf.FindingNoWait}},
+		// Thread 32 reads the flag once, but the barrier after it
+		// waits for thread 0, which waits for the signal.
+		{name: "wait_two_regions_one_waits", prod: prodP1, cons: edit(t, consC1, ".visible .entry cons(", ".visible .entry cons(", "\n{", " .reqntid 64\n{",
+			"L_after:\n\tbar.sync 0;", "L_after:\n\tsetp.ne.u32 %p3, %r1, 32;\n\t@%p3 bra L_b;\n\tld.acquire.gpu.global.u32 %r3, [%rd2];\nL_b:\n\tbar.sync 0;"),
+			want: ptxdrf.Proved},
+		// A waiter that exits on the initial value holds no barrier:
+		// the other threads pass it.
+		{name: "wait_exit_on_initial", prod: prodP1, cons: edit(t, consC1, "@%p2 bra L_spin;", "@%p2 bra L_ret;", "ret;\n}", "ret;\nL_ret:\n\tret;\n}"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "wait_exit_on_initial_exit", prod: prodP1, cons: edit(t, consC1, "@%p2 bra L_spin;", "@%p2 bra L_ret;", "ret;\n}", "ret;\nL_ret:\n\texit;\n}"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// A barrier the waiter reaches before it waits does not let
+		// other threads past a later barrier it does not reach.
+		{name: "wait_leading_bar", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "bar.sync 0;\n\tmov.u32 %r1, %tid.x;"), want: ptxdrf.Proved},
+		// A red with no .sem is relaxed: a strong access.
+		{name: "sem_cons_red", prod: prodP1, cons: edit(t, consC1, "ret;", "red.global.add.u32 [%rd2], 1;\n\tret;"), opt: named, want: ptxdrf.Proved},
+		// Semaphore accesses that overlap are one semaphore.
+		{name: "sem_offset_overlap", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem+4], 1;"),
+			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u64 %rd3, [gsem];\n\tcvt.u32.u64 %r2, %rd3;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		{name: "sem_offset_disjoint", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem+4], 1;"),
+			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}},
+		{name: "sem_offset_byte", prod: globalSem(t, prodP1, sig1, "st.release.gpu.global.u8 [gsem+1], 1;"),
+			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem];"), want: ptxdrf.Proved},
+		{name: "sem_offset_byte_out", prod: globalSem(t, prodP1, sig1, "st.release.gpu.global.u8 [gsem+4], 1;"),
+			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}},
+		// The semaphore is one object: the same symbol and offset on
+		// both sides, accessed only by morally strong operations.
+		{name: "sem_symbol_mismatch", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem], 1;"),
+			cons: edit(t, globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem2];"), ".visible .entry", ".global .align 8 .b8 gsem2[16];\n.visible .entry"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}},
+		{name: "sem_symbol_via_mov", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem], 1;"),
+			cons: edit(t, globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [%rd3];"), ".visible .entry", ".global .align 8 .b8 gsem2[16];\n.visible .entry", "L_spin:", "mov.u64 %rd3, gsem2;\nL_spin:"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}},
+		{name: "sem_symbol_same", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem], 1;"),
+			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem];"), want: ptxdrf.Proved},
+		{name: "sem_weak_store", prod: edit(t, prodP1, "bar.sync 0;", "st.global.u32 [%rd2], 2;\n\tbar.sync 0;"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreRace}},
+		{name: "sem_cta_store", prod: edit(t, prodP1, "bar.sync 0;", "st.relaxed.cta.global.u32 [%rd2], 2;\n\tbar.sync 0;"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreRace}},
+		{name: "sem_weak_store_indexed", prod: edit(t, prodP1, "bar.sync 0;", "mul.wide.u32 %rd3, %r1, 4;\n\tadd.u64 %rd3, %rd2, %rd3;\n\tst.global.u32 [%rd3], 2;\n\tbar.sync 0;"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreRace}},
+		{name: "sem_gpu_store", prod: edit(t, prodP1, "bar.sync 0;", "st.relaxed.gpu.global.u32 [%rd2], 0;\n\tbar.sync 0;"), cons: consC1, want: ptxdrf.Proved},
+		{name: "sem_weak_cons_load", prod: prodP1, cons: edit(t, consC1, load, load+"\n\tld.global.u32 %r3, [%rd2];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreRace}},
 		{name: "data_pred_setp_tid", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r1, %r3;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		// A non-bulk cp.async reads the tile too (PTX 9.7.9.25).
 		{name: "cons_cp_async", prod: prodP1, cons: smem(edit(t, consC1, load, "cp.async.ca.shared.global [smem], [%rd1], 16;")), want: ptxdrf.Proved},
 		{name: "cons_cp_async_first", prod: prodP1, cons: smem(edit(t, consC1, "mov.u32 %r1, %tid.x;", "cp.async.ca.shared.global [smem], [%rd1], 16;\n\tmov.u32 %r1, %tid.x;")),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		// A generic access through a parameter pointer is global.
 		{name: "prod_generic_store", prod: edit(t, prodP1, store, "st.f32 [%rd1], %f1;"), cons: consC1, want: ptxdrf.Proved},
 		{name: "prod_generic_store_after_signal", prod: edit(t, prodP1, "L_done:", "st.f32 [%rd1], %f1;\nL_done:"), cons: consC1,
@@ -425,7 +552,7 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "shared_ld_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tld.shared.u32 %r3, [%rd3];\n\tmov.u32 %r1, %tid.x;"),
 			want: ptxdrf.Proved},
 		{name: "gen_ld_param_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "ld.u32 %r3, [%rd1+8];\n\tmov.u32 %r1, %tid.x;"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		{name: "gen_st_param_before_poll", prod: prodP1, cons: edit(t, consC1, ".param .u64 sem\n)", ".param .u64 sem,\n\t.param .u64 out\n)", "mov.u32 %r1, %tid.x;", "ld.param.u64 %rd3, [out];\n\tmov.u32 %r1, %tid.x;\n\tst.u32 [%rd3], %r1;"),
 			want: ptxdrf.Proved},
 		// A consumer whose only loads are generic is vacuous only when
@@ -448,7 +575,7 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "cons_two_loads_no_bar", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:", load, load+"\n\tld.global.f32 %f1, [%rd1+4];"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}, nfind: 1},
 		{name: "uniform_guard_load_bypasses", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "ld.global.u32 %r1, [%rd2+8];", "L_after:\n\t"+bar, "L_after:"),
-			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -493,6 +620,13 @@ func semAt(t *testing.T, src, addr, op string) string {
 
 // globalSem declares a .global semaphore gsem in src and replaces op
 // with op2, which addresses it.
+// inv returns consC1 with a spin that branches out to the load when
+// setp sets %p2 and otherwise polls again.
+func inv(t *testing.T, setp string) string {
+	t.Helper()
+	return edit(t, consC1, "setp.lt.u32 %p2, %r2, 1;\n\t@%p2 bra L_spin;", setp+"\n\t@%p2 bra L_after;\n\tbra L_spin;")
+}
+
 func globalSem(t *testing.T, src, op, op2 string) string {
 	t.Helper()
 	return edit(t, src, ".visible .entry", ".global .align 8 .b8 gsem[16];\n.visible .entry", op, op2)
