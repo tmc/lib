@@ -102,7 +102,7 @@ footer{font-size:13px;color:var(--muted)}
 <section>
 <div class="heading">
 <div><h2>{{.Name}}</h2><p>{{.Runs}} {{if eq .Runs 1}}capture{{else}}captures{{end}} per column · {{len .Rows}} {{if eq (len .Rows) 1}}operation{{else}}operations{{end}}</p></div>
-<div class="amount {{template "sign" .TotalDeltaMS}}"><small>Kernel delta</small> {{delta .TotalDeltaMS}} ms</div>
+<div class="amount {{sign .TotalDeltaMS}}"><small>Kernel delta</small> {{delta .TotalDeltaMS}} ms</div>
 </div>
 <div class="scroll" tabindex="0" role="region" aria-label="Operations for {{.Name}}">
 <table class="ops">
@@ -112,14 +112,14 @@ footer{font-size:13px;color:var(--muted)}
 {{range .Rows}}
 <tr><th scope="row">{{.Name}}</th>{{range $i,$ms := .MS}}
 <td data-label="{{index $.Columns $i}} · ms" {{if eq (index $.Columns $i) $.Target}}class="target"{{end}}>{{ms $ms}}</td>{{end}}
-<td class="diff {{template "sign" .Delta}}">{{delta .Delta}}</td>
-<td class="plot {{template "sign" .Delta}}" aria-hidden="true"><span class="axis"><i style="width:{{half .Width}}%"></i></span></td>
+<td class="diff {{sign .Delta}}">{{delta .Delta}}</td>
+<td class="plot {{sign .Delta}}" aria-hidden="true"><span class="axis"><i style="width:{{half .Width}}%"></i></span></td>
 <td data-label="Target share">{{printf "%.2f%%" .TargetSharePct}}</td>
 <td data-label="Target launches">{{count .TargetLaunches}}</td></tr>
 {{end}}
 </tbody>
 <tfoot><tr><th scope="row">All kernels</th>{{range $i,$ms := .TotalKernelMS}}<td data-label="{{index $.Columns $i}} · ms">{{ms $ms}}</td>{{end}}
-<td class="diff {{template "sign" .TotalDeltaMS}}">{{delta .TotalDeltaMS}}</td><td class="plot"></td>
+<td class="diff {{sign .TotalDeltaMS}}">{{delta .TotalDeltaMS}}</td><td class="plot"></td>
 <td data-label="Target share">100%</td><td data-label="Target launches">{{count (targetValue .TotalLaunches)}}</td></tr></tfoot>
 </table>
 </div>
@@ -142,8 +142,22 @@ footer{font-size:13px;color:var(--muted)}
 {{with .Links}}<nav aria-label="Related reports">{{range .}}<a href="{{.}}">{{.}}</a>{{end}}</nav>{{end}}
 </section>
 {{end}}
+{{if .History}}
+<section>
+<div class="heading"><div><h2>Kernel time history</h2><p>Mean exclusive milliseconds per capture. Each change compares the target with its previous value for the same section.</p></div></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Kernel time history">
+<table><thead><tr><th>Build</th><th>Section</th><th>Target · ms</th><th>Base · ms</th><th>Delta · ms</th><th>vs. previous · ms</th></tr></thead>
+<tbody>{{range .History}}{{$h:=.}}{{range .Sections}}
+<tr><th scope="row">{{$h.Label}} {{with $h.Commit}}<code>{{.}}</code>{{end}}</th><td>{{.Name}}</td><td>{{ms .TargetMS}}</td><td>{{ms .BaseMS}}</td>
+<td class="{{sign .DeltaMS}}">{{delta .DeltaMS}}</td>
+<td>{{with .StepDeltaMS}}<span class="{{sign .}}">{{delta .}}</span>{{else}}—{{end}}</td></tr>
+{{end}}{{end}}</tbody></table>
+</div>
+{{range .History}}{{if .Unknowns}}<details><summary class="warn">{{.Label}} · Unknowns and warnings <small>{{len .Unknowns}} items</small></summary>
+<ul>{{range .Unknowns}}<li>{{.}}</li>{{end}}</ul></details>{{end}}{{end}}
+</section>
+{{end}}
 <footer>Negative deltas mean less kernel time on the target. Bars scale within each section. Absent operations contribute zero. Check workload equivalence and output parity separately.</footer>
 </main>
 </body>
 </html>
-{{define "sign"}}{{if gt . 0.0}}more{{else if lt . 0.0}}less{{end}}{{end}}

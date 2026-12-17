@@ -641,6 +641,16 @@ measurements, unverified isolation and unused rules. An unknown memset
 time means that idle time may include memsets. Check workload equivalence
 and output parity separately.
 
+With more than two columns, the report also shows changes in target
+time from left to right, keeping the rightmost column as the base. To
+name previous builds explicitly, add a top-level list in chronological
+order, for example
+`"history": [{"label": "previous", "manifest": "previous.json"}]`.
+Each earlier manifest supplies its own target and base for the same
+sections. List each file once and keep the list in the current manifest.
+The change in milliseconds describes the observed means. It does not
+establish statistical significance.
+
 For detailed timelines and attribution, compare a single pair.
 
 ```sh

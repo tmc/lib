@@ -21,6 +21,7 @@ import (
 // The manifest groups captures. Timing comes from the captures themselves.
 // The last two columns are the target and base, in that order.
 type summaryManifest struct {
+	History  []summaryHistoryInput `json:"history,omitempty"`
 	Title    string                `json:"title"`
 	Note     string                `json:"note,omitempty"`
 	Commit   string                `json:"commit,omitempty"`
@@ -89,22 +90,25 @@ type summaryRow struct {
 }
 
 type summaryReport struct {
-	Title    string         `json:"title"`
-	Note     string         `json:"note,omitempty"`
-	Commit   string         `json:"commit,omitempty"`
-	Columns  []string       `json:"columns"`
-	Tables   []summaryTable `json:"tables"`
-	Unknowns []string       `json:"unknowns,omitempty"`
+	History  []summaryCheckpoint `json:"history,omitempty"`
+	Title    string              `json:"title"`
+	Note     string              `json:"note,omitempty"`
+	Commit   string              `json:"commit,omitempty"`
+	Columns  []string            `json:"columns"`
+	Tables   []summaryTable      `json:"tables"`
+	Unknowns []string            `json:"unknowns,omitempty"`
 }
 
 // summaryReader checks input identities before writing any output.
 type summaryReader struct {
-	opts   compareOptions
-	output os.FileInfo
+	manifests []os.FileInfo
+	devices   map[string]*CompareSide
+	opts      compareOptions
+	output    os.FileInfo
 }
 
 func runComparisonSummary(opts compareOptions, w io.Writer) error {
-	r := summaryReader{opts: opts}
+	r := summaryReader{opts: opts, devices: make(map[string]*CompareSide)}
 	if opts.htmlPath != "" {
 		fi, err := os.Stat(opts.htmlPath)
 		if err != nil && !os.IsNotExist(err) {
@@ -181,9 +185,16 @@ func (r *summaryReader) read(path string) (*summaryReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.input(path); err != nil {
+	fi, err := r.input(path)
+	if err != nil {
 		return nil, err
 	}
+	for _, prev := range r.manifests {
+		if os.SameFile(prev, fi) {
+			return nil, fmt.Errorf("repeated history manifest %s", path)
+		}
+	}
+	r.manifests = append(r.manifests, fi)
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -197,6 +208,9 @@ func (r *summaryReader) read(path string) (*summaryReport, error) {
 	}
 	if dec.Decode(new(any)) != io.EOF {
 		return nil, fmt.Errorf("%s: trailing manifest data", path)
+	}
+	if len(r.manifests) > 1 && len(m.History) > 0 {
+		return nil, fmt.Errorf("%s: list all history manifests in the top-level report", path)
 	}
 	if len(m.Columns) < 2 || len(m.Sections) == 0 {
 		return nil, fmt.Errorf("need two or more columns and at least one section")
@@ -224,6 +238,11 @@ func (r *summaryReader) read(path string) (*summaryReport, error) {
 		report.Tables = append(report.Tables, *table)
 		for _, note := range table.Unknowns {
 			report.Unknowns = append(report.Unknowns, s.Name+": "+note)
+		}
+	}
+	if len(r.manifests) == 1 && (len(m.History) > 0 || len(m.Columns) > 2) {
+		if err := r.history(filepath.Dir(path), m.History, report); err != nil {
+			return nil, err
 		}
 	}
 	return report, nil
@@ -263,7 +282,11 @@ func (r *summaryReader) section(dir string, columns []string, s summarySectionIn
 		Name: s.Name, Runs: len(s.Captures[0]), Links: s.Links,
 		TotalKernelMS: make([]float64, n), TotalLaunches: make([]float64, n),
 	}
-	var device CompareSide
+	device := r.devices[s.Name]
+	if device == nil {
+		device = new(CompareSide)
+		r.devices[s.Name] = device
+	}
 	var seen []os.FileInfo
 	totals := make(map[string]*summaryRow)
 	kernels := make(map[string]map[string]*summaryKernelAttr)
@@ -301,7 +324,7 @@ func (r *summaryReader) section(dir string, columns []string, s summarySectionIn
 			if err := side.checkWindow(); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
-			if err := checkCompareDevices(&device, side); err != nil {
+			if err := checkCompareDevices(device, side); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
 			device.Device = cmp.Or(device.Device, side.Device)
@@ -542,6 +565,22 @@ func (r *summaryReport) write(w io.Writer) error {
 			}
 		}
 	}
+	if len(r.History) > 0 {
+		fmt.Fprintln(&b, "\nKernel time history (ms)")
+		for _, h := range r.History {
+			fmt.Fprintln(&b, strings.TrimSpace(h.Label+" "+h.Commit))
+			for _, s := range h.Sections {
+				fmt.Fprintf(&b, "  %s   target %s   base %s   delta %s", s.Name, summaryMS(s.TargetMS), summaryMS(s.BaseMS), summaryDelta(s.DeltaMS))
+				if s.StepDeltaMS != nil {
+					fmt.Fprintf(&b, "   vs previous %s", summaryDelta(*s.StepDeltaMS))
+				}
+				fmt.Fprintln(&b)
+			}
+			for _, note := range h.Unknowns {
+				fmt.Fprintln(&b, " -", note)
+			}
+		}
+	}
 	fmt.Fprintln(&b, "\nCheck workload equivalence and output parity separately.")
 	_, err := io.WriteString(w, strings.Map(func(c rune) rune {
 		if c != '\n' && unicode.IsControl(c) {
@@ -569,6 +608,16 @@ func summaryDelta(ms float64) string {
 	return "0.00"
 }
 
+func summarySign(v float64) string {
+	if v > 0 {
+		return "more"
+	}
+	if v < 0 {
+		return "less"
+	}
+	return ""
+}
+
 func summaryCount(n float64) string {
 	if n == math.Trunc(n) {
 		return fmt.Sprintf("%.0f", n)
@@ -587,6 +636,7 @@ func summaryMemset(ms *float64) string {
 var summaryHTML string
 
 var summaryTemplate = template.Must(template.New("summary").Funcs(template.FuncMap{
+	"sign":        summarySign,
 	"ms":          summaryMS,
 	"half":        func(width int) float64 { return float64(width) / 2 },
 	"targetValue": func(a []float64) float64 { return a[len(a)-2] },

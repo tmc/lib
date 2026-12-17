@@ -204,3 +204,77 @@ func TestSummaryClocks(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareSummaryHistory(t *testing.T) {
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	for i, name := range []string{"first", "second", "base"} {
+		cap := compareCapture([]rec{{subtype: "kernel", name: "k", start: 1000, end: 1000 + uint64(i+1)*1e6}}, phaseStatus(900, 4000000))
+		writeTestCaptureFile(t, path(name), cap)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const cols = `"columns":["new","base"]`
+	const d = `{"name":"decode","captures":[["second"],["base"]]}`
+	const p = `{"name":"prefill","captures":[["first"],["base"]]}`
+	const earlier = `{"commit":"abc",` + cols + `,"sections":[` + p + `,` + d + `]}`
+	const entry = `{"label":"old","manifest":"old.json"}`
+	const now = `{"history":[` + entry + `],` + cols + `,"sections":[` + d + `,` + p + `]}`
+	write("old.json", earlier)
+	write("current.json", now)
+	args := []string{"-summary", path("current.json"), "-json", "-html", path("out.html")}
+	var b strings.Builder
+	if err := runCompareCommand(args, &b); err != nil {
+		t.Fatal(err)
+	}
+	var r summaryReport
+	if err := json.Unmarshal([]byte(b.String()), &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.History) != 2 || r.History[0].Commit != "abc" || !r.History[1].Current {
+		t.Fatalf("unexpected history: %+v", r.History)
+	}
+	a, both := r.History[0].Sections[0], r.History[1].Sections[0]
+	if a.Name != "decode" || a.TargetMS != 2 || a.StepDeltaMS != nil || both.StepDeltaMS == nil || *both.StepDeltaMS != 0 {
+		t.Fatalf("zero change must differ from missing history: %+v", r.History)
+	}
+	html, err := os.ReadFile(path("out.html"))
+	if err != nil || !strings.Contains(string(html), "Kernel time history") {
+		t.Fatalf("history missing in HTML: %v", err)
+	}
+	for _, tc := range []struct{ name, prior, current, want string }{
+		{"self", earlier, strings.Replace(now, "old.json", "current.json", 1), "repeated history"},
+		{"cycle", strings.Replace(now, "old.json", "current.json", 1), now, "top-level"},
+		{"duplicate", earlier, strings.Replace(now, entry, entry+","+strings.Replace(entry, `"old"`, `"other"`, 1), 1), "repeated history"},
+		{"label", earlier, strings.Replace(now, `"old"`, `"new"`, 1), "duplicate history"},
+		{"sections", strings.Replace(earlier, "prefill", "other", 1), now, "sections differ"},
+		{"commit", earlier, strings.Replace(now, `"label"`, `"commit":"def","label"`, 1), "disagrees"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write("current.json", tc.current)
+			write("old.json", tc.prior)
+			if err := runCompareCommand(args, io.Discard); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+	write("current.json", `{"columns":["earliest","new","base"],"sections":[{"name":"decode","captures":[["first"],["second"],["base"]]}]}`)
+	b.Reset()
+	if err := runCompareCommand(args, &b); err != nil {
+		t.Fatal(err)
+	}
+	var multi summaryReport
+	if err := json.Unmarshal([]byte(b.String()), &multi); err != nil {
+		t.Fatal(err)
+	}
+	if len(multi.History) != 2 || multi.History[0].Sections[0].DeltaMS != -2 {
+		t.Fatalf("unexpected implicit history: %+v", multi.History)
+	}
+	if step := multi.History[1].Sections[0].StepDeltaMS; step == nil || *step != 1 {
+		t.Fatalf("wrong step for increasing kernel time: %+v", multi.History)
+	}
+}
