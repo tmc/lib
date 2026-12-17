@@ -117,7 +117,7 @@ func TestReductionBytecodeFloatConversion(t *testing.T) {
 			{OpCode: "cuda_tile.return"},
 		}}}}
 	}
-	for _, tc := range []struct{ from, to Type }{{f32, f64}, {f64, f32}} {
+	for _, tc := range []struct{ from, to Type }{{f32, f64}, {f64, f32}, {f32, NewTile([]int64{4}, TFloat32)}} {
 		bm, err := module(tc.from, tc.to, "{rounding_mode = nearest_even}").ToBytecode()
 		if err != nil {
 			t.Fatal(err)
@@ -155,7 +155,7 @@ func TestReductionBytecodeFloatConversion(t *testing.T) {
 		{"missing mode", f32, f64, ""},
 		{"extra attribute", f32, f64, "{rounding_mode = nearest_even, flush_to_zero}"},
 		{"identity", f32, f32, "{rounding_mode = nearest_even}"},
-		{"tf32", f32, NewTile([]int64{4}, TFloat32), "{rounding_mode = nearest_even}"},
+		{"f64 to tf32", f64, NewTile([]int64{4}, TFloat32), "{rounding_mode = nearest_even}"},
 		{"integer", f32, NewTile([]int64{4}, Int32), "{rounding_mode = nearest_even}"},
 		{"shape", f32, NewTile([]int64{2}, Float64), "{rounding_mode = nearest_even}"},
 	} {

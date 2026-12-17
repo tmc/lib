@@ -36,6 +36,7 @@ func TestConversionBytecode(t *testing.T) {
 		attrs    string
 	}{
 		{"ftof", Float32, Float16, nearest},
+		{"ftof", Float32, TFloat32, nearest},
 		{"ftof", Float16, BFloat16, nearest},
 		{"ftof", BFloat16, Float64, nearest},
 		{"ftof", Float64, Float16, nearest},
@@ -90,7 +91,7 @@ func TestConversionRefusals(t *testing.T) {
 		attrs    string
 	}{
 		{"ftof identity", "ftof", tile(Float16), tile(Float16), nearest},
-		{"ftof to tf32", "ftof", tile(Float32), tile(TFloat32), nearest},
+		{"ftof half to tf32", "ftof", tile(Float16), tile(TFloat32), nearest},
 		{"ftof directed", "ftof", tile(Float32), tile(Float16), "{rounding_mode = zero}"},
 		{"ftof shape", "ftof", tile(Float32), NewTile([]int64{2}, Float16), nearest},
 		{"ftoi rounding", "ftoi", tile(Float32), tile(Int32), "{signedness = signed, rounding_mode = nearest_even}"},

@@ -90,6 +90,11 @@ func checkConversion(name string, result Type, operands, returns []Type) error {
 	a, b := from.ElementType.Kind(), to.ElementType.Kind()
 	switch name {
 	case "ftof":
+		// TF32 inputs to mmaf are rounded from FP32. Keep TF32 out of
+		// the general float set used for integer and low-precision casts.
+		if a == KindFloat32 && b == KindTFloat32 {
+			break
+		}
 		if !convFloat(a) || !convFloat(b) || a == b {
 			return astUnsupported("ftof supports only conversion between different base, 8-bit or 4-bit floats")
 		}
