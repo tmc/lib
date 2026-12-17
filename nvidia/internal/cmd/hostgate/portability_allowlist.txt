@@ -119,7 +119,6 @@ nvidia/x/cmd/nvtelemetry/internal/nvl72doctorcmd/preflight_test.go not-eq-sm121
 nvidia/x/cmd/nvtelemetry/internal/nvl72doctorcmd/rack_test.go cuda-versioned-path
 nvidia/x/cmd/nvtelemetry/internal/nvtopcmd/ext_record_test.go default-gb10
 nvidia/x/cmd/nvtelemetry/internal/nvtopcmd/snapshot_test.go default-gb10
-nvidia/x/compile/budget/nvrtc_test.go bare-sbsa-linux
 nvidia/x/compile/fatbin/inspect_test.go arch-sm121a
 nvidia/x/compile/hotswap/compilation_image_test.go with-arch-12-1
 nvidia/x/compile/hotswap/include_precedence_native_test.go with-arch-12-1

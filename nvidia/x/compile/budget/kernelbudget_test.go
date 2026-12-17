@@ -371,6 +371,24 @@ func scanKernels(dir string) (map[string]int, error) {
 	return got, err
 }
 
+func TestCensusIncludeDirs(t *testing.T) {
+	for _, tt := range []struct{ platform, target string }{
+		{"linux/arm64", "sbsa-linux"},
+		{"linux/amd64", "x86_64-linux"},
+	} {
+		const release = "13.5"
+		h := &header{Image: "cuda " + tt.platform, Toolkit: "Cuda compilation tools, release " + release}
+		explicit, automatic := censusIncludeDirs(h)
+		suffix := "/targets/" + tt.target + "/include"
+		if want := "/usr/local/cuda-" + release + suffix; explicit != want {
+			t.Errorf("%s explicit = %q, want %q", tt.platform, explicit, want)
+		}
+		if want := "/usr/local/cuda" + suffix; automatic != want {
+			t.Errorf("%s automatic = %q, want %q", tt.platform, automatic, want)
+		}
+	}
+}
+
 // TestKernelBudgets checks every unit of the inventory, on every target
 // it ships on, against the census: no function may use a stack frame or
 // spill unless the unit records the exception, every entry function has
@@ -385,7 +403,8 @@ func TestKernelBudgets(t *testing.T) {
 	seen := make(map[string]bool)
 	var refused []string
 	var mu sync.Mutex
-	for _, u := range unitsWithToolkit(censusIncludeDir(h)) {
+	explicit, _ := censusIncludeDirs(h)
+	for _, u := range unitsWithToolkit(explicit) {
 		for _, arch := range u.archs {
 			key := u.name + "@" + arch
 			if seen[key] {
@@ -424,7 +443,8 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 	if err != nil {
 		t.Fatalf("source: %v", err)
 	}
-	flags, err := u.flagsOn(arch, src)
+	_, automatic := censusIncludeDirs(h)
+	flags, err := u.flagsOn(arch, src, automatic)
 	if err != nil {
 		t.Fatalf("flags: %v", err)
 	}

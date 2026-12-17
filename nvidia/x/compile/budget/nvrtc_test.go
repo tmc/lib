@@ -38,32 +38,26 @@ type nvrtcProgram struct {
 	options func(arch string) ([]nvrtc.Option, error)
 }
 
-// censusIncludeDir models the versioned CUDA root used when recording
-// explicit include paths. Checking a census must not probe the local host.
-func censusIncludeDir(h *header) string {
+// censusIncludeDirs models the include paths in the recording image.
+// Callers that pass a directory explicitly resolve the CUDA symlink.
+// NVRTC adds the unversioned path automatically for other #includes.
+func censusIncludeDirs(h *header) (explicit, automatic string) {
 	target := "sbsa-linux"
 	if strings.HasSuffix(h.Image, " linux/amd64") {
 		target = "x86_64-linux"
 	}
-	return "/usr/local/cuda-" + toolkitRelease(h.Toolkit) + "/targets/" + target + "/include"
-}
-
-// imageIncludes are the include paths nvrtcx.Compile adds to a program
-// that has an #include and names no include path: ToolkitIncludeDir in
-// the census image, on linux/arm64, and its cccl directory, where CUDA 13
-// keeps libcu++. On a device they are that host's toolkit.
-var imageIncludes = []string{
-	"--include-path=/usr/local/cuda/targets/sbsa-linux/include",
-	"--include-path=/usr/local/cuda/targets/sbsa-linux/include/cccl",
+	const root = "/usr/local/cuda"
+	suffix := "/targets/" + target + "/include"
+	return root + "-" + toolkitRelease(h.Toolkit) + suffix, root + suffix
 }
 
 // flagsOn returns the flags u compiles with for arch. For an NVRTC unit
 // they are the options nvrtcx.Compile passes to nvrtcCompileProgram:
 // nvrtcx.CompileFlags of the shipped options, which adds
-// --generate-line-info unless they turn it off, and imageIncludes if src
-// includes a file. The census records what nvrtcx.Compile actually
+// --generate-line-info unless they turn it off, and the automatic toolkit
+// paths if src includes a file. The census records what nvrtcx.Compile actually
 // passed, and refuses to record a unit for which the two differ.
-func (u *unit) flagsOn(arch, src string) ([]string, error) {
+func (u *unit) flagsOn(arch, src, automatic string) ([]string, error) {
 	if u.nvrtc == nil {
 		return u.flags, nil
 	}
@@ -79,8 +73,9 @@ func (u *unit) flagsOn(arch, src string) ([]string, error) {
 		return nil, err
 	}
 	include := func(f string) bool { return strings.HasPrefix(f, "-I") || strings.HasPrefix(f, "--include-path") }
-	if strings.Contains(src, "#include") && !slices.ContainsFunc(flags, include) {
-		flags = append(flags, imageIncludes...)
+	if automatic != "" && strings.Contains(src, "#include") && !slices.ContainsFunc(flags, include) {
+		// CUDA 13 keeps libcu++ in the cccl subdirectory.
+		flags = append(flags, "--include-path="+automatic, "--include-path="+automatic+"/cccl")
 	}
 	return flags, nil
 }
@@ -151,7 +146,7 @@ func compileNVRTC(ctx context.Context, u unit, arch string) compiled {
 	if c.Source, err = u.digest(src); err != nil {
 		return fail("source: %v", err)
 	}
-	if c.Flags, err = u.flagsOn(arch, src); err != nil {
+	if c.Flags, err = u.flagsOn(arch, src, nvrtc.ToolkitIncludeDir()); err != nil {
 		return fail("flags: %v", err)
 	}
 	major, minor, err := rawnvrtc.Version()

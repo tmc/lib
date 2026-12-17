@@ -49,9 +49,7 @@ func TestDumpUnitSources(t *testing.T) {
 			Digest string              `json:"digest"`
 		}{make(map[string][]string), digest}
 		for _, arch := range u.archs {
-			if meta.Flags[arch], err = u.flagsOn(arch, src); err != nil {
-				t.Fatalf("%s: %v", u.name, err)
-			}
+			meta.Flags[arch] = u.flags
 		}
 		data, err := json.MarshalIndent(meta, "", "\t")
 		if err != nil {
