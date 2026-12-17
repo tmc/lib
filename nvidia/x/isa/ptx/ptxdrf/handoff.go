@@ -333,6 +333,11 @@ func parseMemOp(in *ptxast.Instr) (space string, sem MemSem, scope MemScope) {
 			sem = SemVolatile
 		}
 	}
+	if scope == ScopeNone && (in.Mnemonic == "atom" || in.Mnemonic == "red") {
+		// An atom or red with no .scope is .gpu (PTX 9.7.15.5,
+		// 9.7.15.6).
+		scope = ScopeGPU
+	}
 	return space, sem, scope
 }
 
@@ -354,9 +359,6 @@ func strongScope(in *ptxast.Instr) (MemScope, bool) {
 	_, sem, scope := parseMemOp(in)
 	switch {
 	case in.Mnemonic == "atom" || in.Mnemonic == "red":
-		if scope == ScopeNone {
-			scope = ScopeGPU
-		}
 		return scope, true
 	case sem == SemVolatile:
 		return ScopeSys, true

@@ -278,6 +278,18 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingRelease}},
 		{name: "prod_no_fence", prod: edit(t, prodP2, fence, "mov.u32 %r3, 0;"), cons: consC2,
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingRelease}},
+		// An atom or red with no .scope is .gpu (PTX 9.7.15.5, 9.7.15.6):
+		// unscoped release and acquire meet MinScope gpu; an explicit
+		// .cta does not.
+		{name: "prod_atom_release_unscoped", prod: edit(t, prodP1, sig1, "atom.release.global.add.u32 %r2, [%rd2], 1;"), cons: consC1,
+			want: ptxdrf.Proved, scopes: []ptxdrf.MemScope{ptxdrf.ScopeGPU, ptxdrf.ScopeGPU}},
+		{name: "prod_red_release_unscoped", prod: edit(t, prodP1, sig1, "red.release.global.add.u32 [%rd2], 1;"), cons: consC1,
+			want: ptxdrf.Proved},
+		{name: "cons_atom_acquire_unscoped", prod: prodP1, cons: edit(t, consC1, poll, "atom.acquire.global.add.u32 %r2, [%rd2], 0;"),
+			want: ptxdrf.Proved, scopes: []ptxdrf.MemScope{ptxdrf.ScopeGPU, ptxdrf.ScopeGPU}},
+		{name: "prod_atom_release_cta_min_gpu", prod: edit(t, prodP1, sig1, "atom.release.cta.global.add.u32 %r2, [%rd2], 1;"), cons: consC1,
+			opt:  ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true, MinScope: ptxdrf.ScopeGPU},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnderscopedSync}},
 		// One broadcast finding however many loads miss the barrier.
 		{name: "cons_two_loads_no_bar", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:", load, load+"\n\tld.global.f32 %f1, [%rd1+4];"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}, nfind: 1},
