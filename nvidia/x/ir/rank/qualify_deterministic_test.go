@@ -116,6 +116,8 @@ func TestAuditPTXDeterminism(t *testing.T) {
 		{"timer rbits", strings.Replace(ptx, cvt, "mov.u32 %r30, %globaltimer_lo;\n\txor.b32 %r31, %r30, %r13;\n\t"+strings.Replace(cvt, "%r13;", "%r31;", 1), 1), []string{RulePhiloxSRSeed}},
 		{"clock rbits", strings.Replace(ptx, cvt, strings.Replace(cvt, "%r13;", "%clock;", 1), 1), []string{RulePhiloxSRSeed}},
 		{"smid into data", ptx + "\nmov.u32 %r1, %smid;\ncvt.rn.f32.u32 %f0, %r1;\nadd.f32 %f1, %f1, %f0;", []string{RuleNondetEntropy, RuleNondetEntropy}},
+		{"locality domain into data", ptx + "\nmov.u32 %r1, %locality_domain_id;\ncvt.rn.f32.u32 %f0, %r1;\nadd.f32 %f1, %f1, %f0;", []string{RuleNondetEntropy, RuleNondetEntropy}},
+		{"locality sm rbits", strings.Replace(ptx, cvt, strings.Replace(cvt, "%r13;", "%locality_domain_supplemental_sm;", 1), 1), []string{RulePhiloxSRSeed}},
 		{"timeout loop", ptx + "\nmov.u64 %rd6, %globaltimer;\nsub.u64 %rd7, %rd6, %rd5;\nsetp.gt.u64 %p, %rd7, 1000;\n@%p bra DONE;\nst.global.u64 [%rd1], %rd7;", nil},
 	}
 	for _, tt := range tests {

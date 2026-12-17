@@ -45,8 +45,12 @@ func (c DeterministicConfig) rounds() int {
 }
 
 // Special registers whose values depend on timing or on where the hardware
-// scheduled a thread rather than on which data the thread handles.
-var nondetSpecial = []string{"%clock", "%clock64", "%clock_hi", "%globaltimer", "%globaltimer_lo", "%globaltimer_hi", "%smid", "%warpid", "%nwarpid"}
+// placed a thread, such as its SM or locality domain, rather than on which
+// data the thread handles.
+var nondetSpecial = []string{
+	"%clock", "%clock64", "%clock_hi", "%globaltimer", "%globaltimer_lo", "%globaltimer_hi",
+	"%smid", "%warpid", "%nwarpid", "%locality_domain_id", "%locality_domain_supplemental_sm",
+}
 
 var fpTypes = map[string]bool{
 	"f16": true, "f16x2": true, "bf16": true, "bf16x2": true, "f32": true, "f64": true,
@@ -61,7 +65,8 @@ var fpTypes = map[string]bool{
 //     ([RuleNoFPAtomics]); min and max reductions and integer atomics are
 //     order-independent and allowed;
 //   - cvt.rs whose random-bits operand is derived from %clock,
-//     %globaltimer, %smid or %warpid ([RulePhiloxSRSeed]);
+//     %globaltimer, %smid, %warpid or a locality-domain register
+//     ([RulePhiloxSRSeed]);
 //   - any such register flowing into a floating-point arithmetic result
 //     ([RuleNondetEntropy]).
 //
