@@ -387,6 +387,34 @@ func vecModuleDynamicShared(mu *sync.Mutex, highWater *atomic.Uint32, shared uin
 	return nil
 }
 
+type cudabindvecModuleArg struct {
+	name     string
+	count    int
+	ptr      driver.DevicePtr
+	align    int
+	nullable bool
+}
+
+func (m *vecModule) checkLaunch(k int, grid, block [3]uint32, shared uint32, args []cudabindvecModuleArg) error {
+	for _, a := range args {
+		if a.nullable && a.count == 0 && a.ptr == 0 {
+			continue
+		}
+		if err := vecModuleExtent(a.name, a.count, a.ptr, a.align); err != nil {
+			return err
+		}
+	}
+	if m.dev == nil || m.kernels[k] == nil {
+		return fmt.Errorf("%s: closed module", vecModuleKernels[k].name)
+	}
+	if shared != 0 {
+		if err := vecModuleDynamicShared(&m.smemMu, &m.dynSmem[k], shared, m.dev.Attribute, m.kernels[k].Attribute, m.kernels[k].SetAttribute); err != nil {
+			return err
+		}
+	}
+	return vecModuleGeometry(grid, block, shared, m.dev.Attribute, m.kernels[k].Attribute)
+}
+
 // scaleAll launches scale_all:
 //
 //	__global__ void scale_all(float * x, int n)
@@ -398,6 +426,7 @@ func (m *vecModule) scaleAll(stream *cuda.Stream, grid, block [3]uint32, x cuda.
 	if m == nil {
 		return fmt.Errorf("scale_all: nil module")
 	}
+	ptrs := [...]driver.DevicePtr{x.Ptr()}
 	if !m.unchecked.Load() {
 		cudabindContract0 := uint64(x.Len())
 		cudabindContract1, err := vecModuleCount("n", int64(n))
@@ -420,17 +449,12 @@ func (m *vecModule) scaleAll(stream *cuda.Stream, grid, block [3]uint32, x cuda.
 		if err := vecModuleRequired("grid.x * block.x >= n", cudabindContract2, cudabindContract5, false); err != nil {
 			return err
 		}
-		if err := vecModuleExtent("x", x.Len(), x.Ptr(), 4); err != nil {
-			return err
-		}
-		if m.dev == nil || m.kernels[0] == nil {
-			return fmt.Errorf("scale_all: closed module")
-		}
-		if err := vecModuleGeometry(grid, block, 0, m.dev.Attribute, m.kernels[0].Attribute); err != nil {
+		if err := m.checkLaunch(0, grid, block, 0, []cudabindvecModuleArg{
+			{"x", x.Len(), ptrs[0], 4, false},
+		}); err != nil {
 			return err
 		}
 	}
-	ptrs := [...]driver.DevicePtr{x.Ptr()}
 	return m.launch(0, stream, grid, block, 0, unsafe.Pointer(&ptrs[0]), unsafe.Pointer(&n))
 }
 
@@ -443,21 +467,15 @@ func (m *vecModule) shift(stream *cuda.Stream, grid, block [3]uint32, p cuda.Sli
 	if m == nil {
 		return fmt.Errorf("shift: nil module")
 	}
+	ptrs := [...]driver.DevicePtr{p.Ptr(), tags.Ptr()}
 	if !m.unchecked.Load() {
-		if err := vecModuleExtent("p", p.Len(), p.Ptr(), 8); err != nil {
-			return err
-		}
-		if err := vecModuleExtent("tags", tags.Len(), tags.Ptr(), 16); err != nil {
-			return err
-		}
-		if m.dev == nil || m.kernels[1] == nil {
-			return fmt.Errorf("shift: closed module")
-		}
-		if err := vecModuleGeometry(grid, block, 0, m.dev.Attribute, m.kernels[1].Attribute); err != nil {
+		if err := m.checkLaunch(1, grid, block, 0, []cudabindvecModuleArg{
+			{"p", p.Len(), ptrs[0], 8, false},
+			{"tags", tags.Len(), ptrs[1], 16, false},
+		}); err != nil {
 			return err
 		}
 	}
-	ptrs := [...]driver.DevicePtr{p.Ptr(), tags.Ptr()}
 	return m.launch(1, stream, grid, block, 0, unsafe.Pointer(&ptrs[0]), unsafe.Pointer(&ptrs[1]), unsafe.Pointer(&n), unsafe.Pointer(&op))
 }
 
@@ -470,18 +488,14 @@ func (m *vecModule) fill(stream *cuda.Stream, grid, block [3]uint32, pair_ pair,
 	if m == nil {
 		return fmt.Errorf("fill: nil module")
 	}
+	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	if !m.unchecked.Load() {
-		if err := vecModuleExtent("out", out.Len(), out.Ptr(), 16); err != nil {
-			return err
-		}
-		if m.dev == nil || m.kernels[2] == nil {
-			return fmt.Errorf("fill: closed module")
-		}
-		if err := vecModuleGeometry(grid, block, 0, m.dev.Attribute, m.kernels[2].Attribute); err != nil {
+		if err := m.checkLaunch(2, grid, block, 0, []cudabindvecModuleArg{
+			{"out", out.Len(), ptrs[0], 16, false},
+		}); err != nil {
 			return err
 		}
 	}
-	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	return m.launch(2, stream, grid, block, 0, unsafe.Pointer(&pair_), unsafe.Pointer(&ptrs[0]))
 }
 
@@ -497,6 +511,7 @@ func (m *vecModule) sum(stream *cuda.Stream, grid, block [3]uint32, sharedBytes 
 	if m == nil {
 		return fmt.Errorf("sum: nil module")
 	}
+	ptrs := [...]driver.DevicePtr{in.Ptr(), out.Ptr()}
 	if !m.unchecked.Load() {
 		cudabindContract0 := uint64(in.Len())
 		cudabindContract1, err := vecModuleCount("n", int64(n))
@@ -521,19 +536,10 @@ func (m *vecModule) sum(stream *cuda.Stream, grid, block [3]uint32, sharedBytes 
 		if err := vecModuleRequired("sharedBytes >= block.x * 4", cudabindContract4, cudabindContract5, false); err != nil {
 			return err
 		}
-		if err := vecModuleExtent("in", in.Len(), in.Ptr(), 4); err != nil {
-			return err
-		}
-		if err := vecModuleExtent("out", out.Len(), out.Ptr(), 4); err != nil {
-			return err
-		}
-		if m.dev == nil || m.kernels[3] == nil {
-			return fmt.Errorf("sum: closed module")
-		}
-		if err := vecModuleDynamicShared(&m.smemMu, &m.dynSmem[3], sharedBytes, m.dev.Attribute, m.kernels[3].Attribute, m.kernels[3].SetAttribute); err != nil {
-			return err
-		}
-		if err := vecModuleGeometry(grid, block, sharedBytes, m.dev.Attribute, m.kernels[3].Attribute); err != nil {
+		if err := m.checkLaunch(3, grid, block, sharedBytes, []cudabindvecModuleArg{
+			{"in", in.Len(), ptrs[0], 4, false},
+			{"out", out.Len(), ptrs[1], 4, false},
+		}); err != nil {
 			return err
 		}
 	} else if m.dev != nil && m.kernels[3] != nil {
@@ -541,7 +547,6 @@ func (m *vecModule) sum(stream *cuda.Stream, grid, block [3]uint32, sharedBytes 
 			return err
 		}
 	}
-	ptrs := [...]driver.DevicePtr{in.Ptr(), out.Ptr()}
 	return m.launch(3, stream, grid, block, sharedBytes, unsafe.Pointer(&ptrs[0]), unsafe.Pointer(&n), unsafe.Pointer(&ptrs[1]))
 }
 
@@ -556,6 +561,7 @@ func (m *vecModule) boundedCopy(stream *cuda.Stream, grid, block [3]uint32, out 
 	if m == nil {
 		return fmt.Errorf("bounded_copy: nil module")
 	}
+	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	if !m.unchecked.Load() {
 		cudabindContract0 := uint64(out.Len())
 		cudabindContract1, err := vecModuleCount("n", int64(n))
@@ -578,17 +584,12 @@ func (m *vecModule) boundedCopy(stream *cuda.Stream, grid, block [3]uint32, out 
 		if err := vecModuleRequired("grid.x * block.x >= n", cudabindContract2, cudabindContract5, false); err != nil {
 			return err
 		}
-		if err := vecModuleExtent("out", out.Len(), out.Ptr(), 4); err != nil {
-			return err
-		}
-		if m.dev == nil || m.kernels[4] == nil {
-			return fmt.Errorf("bounded_copy: closed module")
-		}
-		if err := vecModuleGeometry(grid, block, 0, m.dev.Attribute, m.kernels[4].Attribute); err != nil {
+		if err := m.checkLaunch(4, grid, block, 0, []cudabindvecModuleArg{
+			{"out", out.Len(), ptrs[0], 4, false},
+		}); err != nil {
 			return err
 		}
 	}
-	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	return m.launch(4, stream, grid, block, 0, unsafe.Pointer(&ptrs[0]), unsafe.Pointer(&n))
 }
 
@@ -601,18 +602,14 @@ func (m *vecModule) decodePacking(stream *cuda.Stream, grid, block [3]uint32, va
 	if m == nil {
 		return fmt.Errorf("decode_packing: nil module")
 	}
+	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	if !m.unchecked.Load() {
-		if err := vecModuleExtent("out", out.Len(), out.Ptr(), 8); err != nil {
-			return err
-		}
-		if m.dev == nil || m.kernels[5] == nil {
-			return fmt.Errorf("decode_packing: closed module")
-		}
-		if err := vecModuleGeometry(grid, block, 0, m.dev.Attribute, m.kernels[5].Attribute); err != nil {
+		if err := m.checkLaunch(5, grid, block, 0, []cudabindvecModuleArg{
+			{"out", out.Len(), ptrs[0], 8, false},
+		}); err != nil {
 			return err
 		}
 	}
-	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	return m.launch(5, stream, grid, block, 0, unsafe.Pointer(&value), unsafe.Pointer(&ptrs[0]))
 }
 
@@ -625,18 +622,14 @@ func (m *vecModule) decodeNested(stream *cuda.Stream, grid, block [3]uint32, val
 	if m == nil {
 		return fmt.Errorf("decode_nested: nil module")
 	}
+	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	if !m.unchecked.Load() {
-		if err := vecModuleExtent("out", out.Len(), out.Ptr(), 4); err != nil {
-			return err
-		}
-		if m.dev == nil || m.kernels[6] == nil {
-			return fmt.Errorf("decode_nested: closed module")
-		}
-		if err := vecModuleGeometry(grid, block, 0, m.dev.Attribute, m.kernels[6].Attribute); err != nil {
+		if err := m.checkLaunch(6, grid, block, 0, []cudabindvecModuleArg{
+			{"out", out.Len(), ptrs[0], 4, false},
+		}); err != nil {
 			return err
 		}
 	}
-	ptrs := [...]driver.DevicePtr{out.Ptr()}
 	return m.launch(6, stream, grid, block, 0, unsafe.Pointer(&value), unsafe.Pointer(&ptrs[0]))
 }
 
@@ -670,10 +663,7 @@ func (m *vecModule) contractCounts(stream *cuda.Stream, grid, block [3]uint32, n
 		if err := vecModuleRequired("grid.x * block.x >= n", cudabindContract2, cudabindContract5, false); err != nil {
 			return err
 		}
-		if m.dev == nil || m.kernels[7] == nil {
-			return fmt.Errorf("contract_counts: closed module")
-		}
-		if err := vecModuleGeometry(grid, block, 0, m.dev.Attribute, m.kernels[7].Attribute); err != nil {
+		if err := m.checkLaunch(7, grid, block, 0, []cudabindvecModuleArg{}); err != nil {
 			return err
 		}
 	}

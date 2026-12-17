@@ -450,10 +450,11 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		} else {
 			g.p("func (m *%s) %s(stream *cuda.Stream, grid, block [3]uint32%s) error {", t, k.method, paramList)
 		}
-		g.kernelChecks(cfg, t, k, i, shared)
+		g.p("if m == nil { return fmt.Errorf(\"%s: nil module\") }", k.name)
 		if len(ptrs) > 0 {
 			g.p("ptrs := [...]driver.DevicePtr{%s}", strings.Join(ptrs, ", "))
 		}
+		g.kernelChecks(cfg, t, k, i, shared)
 		if k.tile {
 			g.p("return m.launch(%d, stream, grid, [3]uint32{1, 1, 1}, %s%s)", i, shared, argList)
 		} else {

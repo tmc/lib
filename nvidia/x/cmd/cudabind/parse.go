@@ -594,7 +594,7 @@ func coalesceKernelDecls(decls []decl) ([]decl, error) {
 
 func isReservedMethod(name string) bool {
 	switch name {
-	case "Close", "SetLaunchChecks", "ModuleHash", "Provenance", "launch", "copyGlobal":
+	case "Close", "SetLaunchChecks", "ModuleHash", "Provenance", "launch", "checkLaunch", "copyGlobal":
 		return true
 	}
 	return false
@@ -643,6 +643,7 @@ func (b *binder) bindParams(k *kernel, kernelLabel string, typeArgs []libclang.C
 	for _, suffix := range []string{"Required", "Count", "Arithmetic", "Extent", "Geometry", "TileGeometry", "DynamicShared", "Provenance", "FileDigest", "ModuleHash"} {
 		used[b.cfg.typeName+suffix] = true
 	}
+	used["cudabind"+b.cfg.typeName+"Arg"] = true
 	var cparams []string
 	for i, a := range typeArgs {
 		t := a.Type()

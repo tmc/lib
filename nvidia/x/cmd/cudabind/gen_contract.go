@@ -74,10 +74,38 @@ func (g *gen) launchHelpers(t string, hasSIMT, hasTile, hasSharedSIMT bool) {
 		g.p("return nil")
 		g.p("}")
 	}
+	g.p("type cudabind%sArg struct {", t)
+	g.p("name string")
+	g.p("count int")
+	g.p("ptr driver.DevicePtr")
+	g.p("align int")
+	g.p("nullable bool")
+	g.p("}")
+	g.p("func (m *%s) checkLaunch(k int, grid, block [3]uint32, shared uint32, args []cudabind%sArg) error {", t, t)
+	g.p("for _, a := range args {")
+	g.p("if a.nullable && a.count == 0 && a.ptr == 0 { continue }")
+	g.p("if err := %sExtent(a.name, a.count, a.ptr, a.align); err != nil { return err }", t)
+	g.p("}")
+	g.p("if m.dev == nil || m.kernels[k] == nil { return fmt.Errorf(\"%%s: closed module\", %sKernels[k].name) }", t)
+	if hasTile {
+		if hasSIMT {
+			g.p("if %sKernels[k].tile { return %sTileGeometry(grid) }", t, t)
+		} else {
+			g.p("return %sTileGeometry(grid)", t)
+		}
+	}
+	if hasSIMT || !hasTile {
+		if hasSharedSIMT {
+			g.p("if shared != 0 {")
+			g.p("if err := %sDynamicShared(&m.smemMu, &m.dynSmem[k], shared, m.dev.Attribute, m.kernels[k].Attribute, m.kernels[k].SetAttribute); err != nil { return err }", t)
+			g.p("}")
+		}
+		g.p("return %sGeometry(grid, block, shared, m.dev.Attribute, m.kernels[k].Attribute)", t)
+	}
+	g.p("}")
 }
 
 func (g *gen) kernelChecks(cfg *config, t string, k *kernel, index int, shared string) {
-	g.p("if m == nil { return fmt.Errorf(\"%s: nil module\") }", k.name)
 	g.p("if !m.unchecked.Load() {")
 	// Declared extents run first, yielding the caller's required count rather
 	// than the generic nonempty-storage refusal.
@@ -87,27 +115,19 @@ func (g *gen) kernelChecks(cfg *config, t string, k *kernel, index int, shared s
 		b := g.contractExpr(t, c.right, k.params, &next, shared)
 		g.p("if err := %sRequired(%q, %s, %s, %v); err != nil { return err }", t, c.text, a, b, c.op == token.EQL)
 	}
+	block := "block"
+	if k.tile {
+		block = "[3]uint32{1,1,1}"
+	}
+	g.p("if err := m.checkLaunch(%d, grid, %s, %s, []cudabind%sArg{", index, block, shared, t)
+	n := 0
 	for _, p := range k.params {
 		if p.slice {
-			optional := nullable(cfg, k, p)
-			if optional {
-				g.p("if %s.Len() != 0 || %s.Ptr() != 0 {", p.name, p.name)
-			}
-			g.p("if err := %sExtent(%q, %s.Len(), %s.Ptr(), %d); err != nil { return err }", t, p.cName, p.name, p.name, p.alignment)
-			if optional {
-				g.p("}")
-			}
+			g.p("{%q, %s.Len(), ptrs[%d], %d, %t},", p.cName, p.name, n, p.alignment, nullable(cfg, k, p))
+			n++
 		}
 	}
-	g.p("if m.dev == nil || m.kernels[%d] == nil { return fmt.Errorf(\"%s: closed module\") }", index, k.name)
-	if k.tile {
-		g.p("if err := %sTileGeometry(grid); err != nil { return err }", t)
-	} else {
-		if k.shared {
-			g.p("if err := %sDynamicShared(&m.smemMu, &m.dynSmem[%d], %s, m.dev.Attribute, m.kernels[%d].Attribute, m.kernels[%d].SetAttribute); err != nil { return err }", t, index, shared, index, index)
-		}
-		g.p("if err := %sGeometry(grid, block, %s, m.dev.Attribute, m.kernels[%d].Attribute); err != nil { return err }", t, shared, index)
-	}
+	g.p("}); err != nil { return err }")
 	if k.shared && !k.tile {
 		g.p("} else if m.dev != nil && m.kernels[%d] != nil {", index)
 		g.p("if err := %sDynamicShared(&m.smemMu, &m.dynSmem[%d], %s, m.dev.Attribute, m.kernels[%d].Attribute, m.kernels[%d].SetAttribute); err != nil { return err }", t, index, shared, index, index)

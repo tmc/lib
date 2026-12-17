@@ -60,6 +60,9 @@ func TestNullableLaunch(t *testing.T) {
 	const cu = `
 extern "C" __global__ void optional(int *x, int *y) {}
 extern "C" __global__ void required(int *x) {}
+extern "C" __global__ void shadow(int *cudabind_mod_arg) {}
+extern "C" __global__ void scalar(int n) {}
+extern "C" __global__ void empty() {}
 // cudabind: len(x) >= n
 extern "C" __global__ void bounded(int *x, int n) {}
 `
@@ -95,6 +98,10 @@ func TestLaunch(t *testing.T) {
 		want string
 	}{
 		{m.Optional(nil, one, one, x, x), "closed module"},
+		{m.Shadow(nil, one, one, x), "cudabind_mod_arg has 0 elements"},
+		{m.Empty(nil, one, one), "empty: closed module"},
+		{m.Scalar(nil, one, one, 0), "scalar: closed module"},
+		{(*Mod)(nil).Required(nil, one, one, x), "required: nil module"},
 		{m.Required(nil, one, one, x), "x has 0 elements"},
 		{m.Bounded(nil, one, one, x, 1), "len(x) >= n"},
 	} {
