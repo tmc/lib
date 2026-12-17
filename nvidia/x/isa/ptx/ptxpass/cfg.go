@@ -33,9 +33,9 @@ type Block struct {
 // A bra or bra.uni goes to its label, and also falls through if it is
 // guarded. A label is visible in the "{ }" scope that declares it and in
 // scopes nested there, and an inner label hides an outer one of the same
-// name: inline assembly repeats names such as "DONE" in each scope.
-// ret, exit and trap end the function unless guarded; ret, exit and trap end the function unless guarded. brx.idx
-// may go to any label in the function. Other instructions fall through.
+// name. Inline assembly often repeats labels like "DONE" in each scope.
+// A ret, exit or trap ends the function unless guarded. A brx.idx may go
+// to any label in the function. Other instructions fall through.
 func NewCFG(f *ptxast.Func) *CFG {
 	type item struct {
 		labels []*ptxast.Label
@@ -121,6 +121,8 @@ func branchLabels(body *ptxast.Block) map[*ptxast.Instr]*ptxast.Label {
 	out := make(map[*ptxast.Instr]*ptxast.Label)
 	var walk func(b *ptxast.Block, outer func(string) *ptxast.Label)
 	walk = func(b *ptxast.Block, outer func(string) *ptxast.Label) {
+		// Collect all labels first so an inner forward branch cannot
+		// bind to an outer declaration of the same name.
 		local := make(map[string]*ptxast.Label)
 		for _, s := range b.Stmts {
 			if l, ok := s.(*ptxast.Label); ok {
