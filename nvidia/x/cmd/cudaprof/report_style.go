@@ -43,13 +43,9 @@ const reportCSS = cudareport.CSS + `
 th[aria-sort="ascending"]::after { content: " ▲"; }
 th[aria-sort="descending"]::after { content: " ▼"; }
 th[data-sortable] { user-select: none; }
-tr:hover > td { background-color: rgba(66,145,225,.09); }
 .table-wrap, .report-table { overflow-x: auto; }
 .report-table table { min-width: 42rem; }
-.report-table th { background: #edf3f9; color: #34485e; }
-.report-table td, .report-table th { padding: .55rem .7rem; border: 0; border-bottom: 1px solid #dbe3ec; }
 @media (max-width: 680px) {
-
   .section, .kpi-grid > *, .metrics-grid > * { min-width: 0; }
   .filter-row { flex-wrap: wrap; }
   .filter-input { min-width: 0; width: 100%; }

@@ -259,12 +259,10 @@ var overviewHTML = template.Must(template.New("overview").Funcs(template.FuncMap
 }).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Capture}} · Overview</title>
 <style>
-body{font:15px system-ui,-apple-system,sans-serif;margin:2rem auto;max-width:1440px;padding:0 1rem;color:#111827;background:#fff}
 table{border-collapse:collapse;width:100%;font-size:13px}
 td,th{border:1px solid #d1d5db;padding:.4rem;text-align:left;overflow-wrap:anywhere}
 details{margin:.5rem;padding:.4rem;border-left:2px solid #d1d5db}
 code{overflow-wrap:anywhere}
-.gates{background:#fff2cc;padding:.75rem 1rem;border-radius:6px;margin:.6rem 0}
 .limits-box{margin:.5rem 0;padding:.35rem .75rem;border:1px solid #e5e7eb;border-left:3px solid #9ca3af;border-radius:6px;background:#f9fafb;font-size:13px}
 .limits-box summary{cursor:pointer;color:#374151;font-weight:500}
 .limits-box ul{margin:.4rem 0 .2rem;padding-left:1.25rem}
@@ -289,15 +287,13 @@ code{overflow-wrap:anywhere}
 .tl-src-lno{min-width:42px;color:#94a3b8;user-select:none;text-align:right;padding-right:.75rem}
 .tl-src-txt{white-space:pre}
 .tl-section h2{margin-top:0}
-.tl-section{margin:1.25rem 0 1.75rem;padding:1rem;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb}
+.tl-section{margin:1.25rem 0 1.75rem;padding:0}
 .tl-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}
 .tl-pills{display:flex;flex-wrap:wrap;gap:.45rem}
 .tl-pill{display:inline-flex;align-items:center;gap:.35rem;padding:.25rem .6rem;border-radius:999px;font-size:12px;background:#fff;border:1px solid #d1d5db;color:#1f2937}
 .tl-pill strong{font-weight:600}
 .tl-pill-warn{background:#fef2f2;border-color:#fca5a5;color:#991b1b}
 .tl-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
-.tl-btn,.tl-select{font:12px system-ui,sans-serif;padding:.3rem .6rem;border:1px solid #cbd5e1;border-radius:5px;background:#fff;color:#1f2937;cursor:pointer}
-.tl-btn:hover:not(:disabled){background:#f1f5f9}
 .tl-btn:disabled{opacity:.45;cursor:default}
 .tl-wrap{position:relative;border:1px solid #cbd5e1;border-radius:6px;background:#fff;overflow:hidden}
 #tl-canvas{display:block;width:100%;cursor:grab}
@@ -388,7 +384,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Overview</span></div>
 <h1>Token and operation overview</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Timestamp domain: {{.Overview.TimestampDomain}}</p>
-<p class="gates">GPU isolation: <strong>{{.Isolation.State}}</strong>; {{.Isolation.Limits}}<br>Collector completeness: <strong>{{.Completeness}}</strong>; stationarity: {{.Stationarity}}; correctness: {{.Correctness}}. Summary generation establishes no causal attribution or workload qualification.</p>
+<p class="notice">GPU isolation: <strong>{{.Isolation.State}}</strong>; {{.Isolation.Limits}}<br>Collector completeness: <strong>{{.Completeness}}</strong>; stationarity: {{.Stationarity}}; correctness: {{.Correctness}}. Summary generation establishes no causal attribution or workload qualification.</p>
 {{with .CollectorReceipt}}<p>Target outcome: {{.Outcome}}; exit code: {{.TargetExitCode}}{{if .TargetSignal}}; signal: {{.TargetSignal}}{{end}}; collector finalized: {{.CollectorFinalized}}; dropped records: {{.DroppedRecords}}.</p>{{else}}<p>No retained collector receipt.</p>{{end}}
 <details class="limits-box"><summary>Diagnostic scope &amp; limits ({{len .Overview.Limits}} notes; unmatched activity records: {{len .Overview.Unmatched}}; unpaired markers: {{.Overview.UnpairedMarkers}})</summary><ul>{{range .Overview.Limits}}<li>{{.}}</li>{{end}}</ul></details>
 <section class="tl-section" id="overview-timeline">

@@ -65,20 +65,16 @@ var perfettoLandingTmpl = template.Must(template.New("perfetto-landing").Parse(`
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230969da'/><path d='M3 11L6 6l3 3 4-5' stroke='white' stroke-width='1.75' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <title>cudaprof Perfetto trace — {{.FileName}}</title>
 <style>
-body { overflow-wrap: anywhere; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem; color: #1f2328; background: #ffffff; line-height: 1.5; }
-h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
 p { margin: 0.5rem 0 1rem; color: #57606a; }
 .actions { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1.25rem 0; }
 a.btn { display: inline-block; padding: 0.5rem 1rem; border-radius: 6px; text-decoration: none; font-weight: 600; }
-a.primary { background: #0969da; color: #fff; }
+a.primary { background: #006d85; color: #fff; }
 a.secondary { background: #f6f8fa; color: #24292f; border: 1px solid #d0d7de; }
 code { background: #f6f8fa; padding: 0.15rem 0.35rem; border-radius: 4px; font-size: 0.9em; }
 @media (prefers-color-scheme: dark) {
-  body { color: #e6edf3; background: #0d1117; }
-  p { color: #8b949e; }
-  a.primary { background: #2f81f7; color: #fff; }
-  a.secondary { background: #21262d; color: #e6edf3; border-color: #30363d; }
-  code { background: #161b22; color: #e6edf3; }
+  :root { --bg: #0b1120; --text: #f1f5f9; }
+  p { color: #cbd5e1; }
+  a.secondary, code { background: #1e293b; color: var(--text); border-color: #475569; }
 }
 ` + reportCSS + `</style>
 </head>

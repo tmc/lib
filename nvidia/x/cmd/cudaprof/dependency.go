@@ -174,16 +174,18 @@ var dependencyHTML = template.Must(template.New("dependency").Funcs(template.Fun
 	},
 }).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Capture}} · Dependencies</title>
-<style>body{font:16px system-ui;max-width:1200px;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #ccc;padding:.4rem;text-align:left;overflow-wrap:anywhere}code{overflow-wrap:anywhere}.status{padding:1rem;background:#fff2cc}
+<style>
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #ccc;padding:.4rem;text-align:left;overflow-wrap:anywhere}code{overflow-wrap:anywhere}
 .nodes{max-height:55vh;overflow:auto}
 .nodes summary{padding:7px 10px;border-bottom:1px solid #dbe3ec;background:#f5f8fa}
 .nodes summary:hover{background:#e2f2f6}
 .nodes th{position:sticky;top:0}
-.nodes .report-table{max-height:45vh}` + reportCSS + `</style>
+.nodes .report-table{max-height:45vh}
+` + reportCSS + `</style>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Dependencies</span></div>
 <h1>Delivery dependency inventory</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Collector completeness: {{.Completeness}}<br>GPU isolation: {{.Isolation.State}}; {{.Isolation.Limits}}</p>
-<p class="status">Dependency state: <strong>{{.Dependency.State}}</strong>. {{if .Dependency.CriticalPath}}Longest serial work path: {{.Dependency.WorkNS}} ns (excludes waiting gaps).{{else}}No complete critical path is established.{{end}}</p>
+<p class="notice">Dependency state: <strong>{{.Dependency.State}}</strong>. {{if .Dependency.CriticalPath}}Longest serial work path: {{.Dependency.WorkNS}} ns (excludes waiting gaps).{{else}}No complete critical path is established.{{end}}</p>
 <p>{{.Limits}}</p><h2>Coverage and missing evidence</h2><ul>{{range .Dependency.Reasons}}<li>{{.}}</li>{{end}}</ul>
 <h2>Nodes and raw sources</h2>
 <div class="nodes">

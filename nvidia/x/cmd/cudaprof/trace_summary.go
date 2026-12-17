@@ -256,16 +256,11 @@ var tracePage = template.Must(template.New("trace").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Input}} · Trace summary · {{.View}} · {{.State}}</title>
 <style>
-body{font:15px/1.5 system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#17263a}
-
 header span{color:#53636d}
-h1{margin:.3rem 0}
-h2{font-size:1.1rem;margin:1.5rem 0 .35rem}
 code,pre{font:13px/1.55 ui-monospace,monospace;white-space:pre-wrap}
 pre,details{background:#f2f6fa;padding:.75rem;border-radius:6px}
 details{margin:.6rem 0}
 summary{font-weight:600}
-.notice{background:#fff5dd;color:#673900;border-left:3px solid #d18a12;padding:.65rem 1rem}
 dl{display:grid;grid-template-columns:minmax(7rem,22%) 1fr;margin:.4rem 0}
 dt,dd{border-bottom:1px solid #dae3ea;padding:.4rem;margin:0}
 dt{font-weight:600}

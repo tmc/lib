@@ -1028,7 +1028,7 @@ var fleetHTMLTemplate = template.Must(template.New("fleet").Funcs(template.FuncM
 <style>
 :root{
   --bg:#ffffff;--surface:#f9fafb;--surface-2:#f1f5f9;--border:#d1d5db;--border-soft:#e5e7eb;
-  --text:#111827;--muted:#4b5563;--subtle:#6b7280;
+  --text:#202124;--muted:#4b5563;--subtle:#6b7280;
   --arm-a:#2563eb;--arm-a-band:rgba(37,99,235,.16);--arm-a-stroke:rgba(37,99,235,.45);
   --arm-b:#ea580c;--arm-b-band:rgba(234,88,12,.16);--arm-b-stroke:rgba(234,88,12,.45);
   --sig-bg:#dcfce7;--sig-bd:#86efac;--sig-fg:#166534;
@@ -1062,12 +1062,8 @@ var fleetHTMLTemplate = template.Must(template.New("fleet").Funcs(template.FuncM
   --hover:#1e293b;--tooltip-bg:#020617;--tooltip-fg:#f8fafc;
 }
 *{box-sizing:border-box}
-body{font:14px/1.5 system-ui,-apple-system,sans-serif;margin:0 auto;max-width:1440px;padding:1.5rem 1.25rem 3rem;color:var(--text);background:var(--bg)}
-h1{font-size:1.5rem;margin:0 0 .35rem}
-h2{font-size:1.15rem;margin:0 0 .75rem}
+
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
-.banner{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:1rem 1.25rem;margin-bottom:1.5rem}
-.banner-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}
 .pills{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
 .pill{display:inline-flex;align-items:center;gap:.35rem;padding:.24rem .62rem;border-radius:999px;font-size:12px;background:var(--bg);border:1px solid var(--border);color:var(--text)}
 .pill strong{font-weight:600}
@@ -1080,9 +1076,6 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
 .arm-tag{display:inline-block;padding:.05rem .42rem;border-radius:4px;font-size:11px;font-weight:700;color:#fff}
 .arm-a{background:var(--arm-a)}
 .arm-b{background:var(--arm-b)}
-.btn{font:12px system-ui,sans-serif;padding:.32rem .65rem;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);cursor:pointer}
-.btn:hover{background:var(--surface-2)}
-.section{margin:1.5rem 0}
 .legend{display:flex;flex-wrap:wrap;gap:1rem;font-size:12px;color:var(--muted);margin-bottom:.75rem}
 .legend-item{display:inline-flex;align-items:center;gap:.35rem}
 .swatch{display:inline-block;width:11px;height:11px;border-radius:50%}

@@ -202,7 +202,9 @@ func runComparisonSummaryCommand(args []string, stdout io.Writer) error {
 
 var comparisonSummaryHTML = template.Must(template.New("summary").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Operation comparison</title>
-<style>body{font:16px system-ui;max-width:1150px;margin:2rem auto;padding:0 1rem;color:#202530}table{border-collapse:collapse;width:100%}td,th{padding:.6rem;border:1px solid #ccd1da;text-align:left}code{overflow-wrap:anywhere}summary{cursor:pointer}small{color:#515966}` + reportCSS + `</style>
+<style>
+table{border-collapse:collapse;width:100%}td,th{padding:.6rem;border:1px solid #ccd1da;text-align:left}code{overflow-wrap:anywhere}summary{cursor:pointer}small{color:#515966}
+` + reportCSS + `</style>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Comparison summary</span></div>
 <h1>Operation comparison</h1><p>Shape qualification: <strong>{{.ShapeQualified}}</strong></p>{{range .ShapeFailures}}<p>{{.}}</p>{{end}}

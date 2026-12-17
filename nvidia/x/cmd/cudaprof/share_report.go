@@ -1670,20 +1670,12 @@ var shareReportHTML = template.Must(template.New("share_report").Funcs(template.
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>cudaprof report — {{.Title}}</title>
 <style>
-:root{--bg:#ffffff;--fg:#0f172a;--muted:#475569;--card:#f8fafc;--border:#e2e8f0;--accent:#2563eb;--good:#15803d;--bad:#b91c1c;--warn-bg:#fff7ed;--warn-fg:#9a3412;--warn-bd:#fdba74}
+:root{--bg:#ffffff;--fg:#202124;--muted:#475569;--card:#f8fafc;--border:#e2e8f0;--accent:#006d85;--good:#15803d;--bad:#b91c1c;--warn-bg:#fff7ed;--warn-fg:#9a3412;--warn-bd:#fdba74}
 @media (prefers-color-scheme:dark){:root{--bg:#0b1120;--fg:#f1f5f9;--muted:#94a3b8;--card:#111827;--border:#1e293b;--accent:#60a5fa;--good:#4ade80;--bad:#f87171;--warn-bg:#431407;--warn-fg:#fed7aa;--warn-bd:#c2410c}}
 *{box-sizing:border-box}
-body{margin:0;padding:1.75rem 1.25rem 3rem;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-main{max-width:1120px;margin:0 auto}
+
 header{margin-bottom:1.5rem}
-h1{font-size:1.35rem;font-weight:700;margin:0 0 .45rem;letter-spacing:-.01em}
-h2{font-size:1.05rem;font-weight:650;margin:1.75rem 0 .65rem;letter-spacing:-.01em}
 .headline{font-size:1.05rem;color:var(--fg);margin:0 0 1rem}
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.75rem}
-.kpi{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:.75rem .9rem}
-.kpi-label{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
-.kpi-val{font-size:1.35rem;font-weight:700;margin-top:.15rem;font-variant-numeric:tabular-nums}
-.kpi-sub{font-size:.82rem;color:var(--muted);margin-top:.15rem}
 .delta-good{color:var(--good);font-weight:600}
 .delta-bad{color:var(--bad);font-weight:600}
 .delta-flat{color:var(--muted)}
@@ -1694,15 +1686,11 @@ svg.step-svg{display:block;width:100%;height:auto;font-family:system-ui,-apple-s
 .leg-item{display:inline-flex;align-items:center;gap:.35rem}
 .swatch{display:inline-block;width:11px;height:11px;border-radius:2px}
 .swatch-wait{background:repeating-linear-gradient(-45deg,#f59e0b,#f59e0b 3px,#fef3c7 3px,#fef3c7 6px);border:1px solid #d97706}
-.wait-strip{margin-top:.7rem;padding:.55rem .75rem;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);border:1px solid var(--warn-bd);font-size:.85rem}
-table{width:100%;border-collapse:collapse;font-size:.88rem;background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden}
-th,td{padding:.52rem .75rem;border-bottom:1px solid var(--border);text-align:left}
-th{font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:650}
-tr:last-child td{border-bottom:none}
+.wait-strip{margin-top:.7rem;padding:.55rem .75rem;border-radius:2px;background:var(--warn-bg);color:var(--warn-fg);border:1px solid var(--warn-bd);font-size:.85rem}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 .fam-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:.45rem;vertical-align:middle}
 .findings{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.45rem}
-.findings li{display:flex;align-items:baseline;gap:.55rem;padding:.5rem .75rem;background:var(--card);border:1px solid var(--border);border-radius:8px;font-size:.88rem}
+.findings li{display:flex;align-items:baseline;gap:.55rem;padding:.5rem .75rem;background:var(--card);border:1px solid var(--border);border-radius:2px;font-size:.88rem}
 .badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.72rem;font-weight:700;white-space:nowrap}
 .sev-readfirst{background:#fee2e2;color:#991b1b}
 .sev-cost{background:#fef3c7;color:#92400e}
@@ -1712,13 +1700,14 @@ tr:last-child td{border-bottom:none}
 .feat-avail{background:#f1f5f9;color:#475569}
 .feat-unused{background:#fef3c7;color:#92400e}
 .perfetto-box{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem}
-.perfetto-btn{display:inline-block;padding:.5rem 1rem;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font-weight:650;font-size:.9rem}
+.perfetto-btn{display:inline-block;padding:.5rem 1rem;border-radius:2px;background:#006d85;color:#fff;text-decoration:none;font-weight:650;font-size:.9rem}
 .perfetto-btn:hover{opacity:.9}
 .perfetto-hint{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);background:var(--bg);border:1px solid var(--border);padding:.35rem .6rem;border-radius:6px;overflow-wrap:anywhere}
 .evidence-details{margin-top:2rem;border:1px solid var(--border);border-radius:10px;padding:.65rem .9rem;background:var(--card);font-size:.84rem;color:var(--muted)}
 .evidence-details summary{cursor:pointer;font-weight:600;color:var(--fg)}
 .evidence-details ul{margin:.5rem 0 .25rem;padding-left:1.2rem}
 .evidence-details code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem}
+table{width:100%;text-align:left}
 ` + reportCSS + `</style>
 </head>
 <body>
