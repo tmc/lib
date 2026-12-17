@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -439,7 +440,11 @@ func run(c config) error {
 	} else {
 		r.Problems = append(r.Problems, "baseline availability absent; explicit first-release bootstrap disposition required")
 	}
-	out, e := command(root, env(c), "go", args...)
+	// The export target may be a different platform. cudachangelog
+	// reads the two trees on this host, so build and run it here.
+	host := c
+	host.Profile = runtime.GOOS + "-" + runtime.GOARCH
+	out, e := command(root, env(host), "go", args...)
 	os.WriteFile(filepath.Join(c.Artifacts, "availability.log"), out, 0644)
 	if e != nil {
 		r.Problems = append(r.Problems, e.Error())

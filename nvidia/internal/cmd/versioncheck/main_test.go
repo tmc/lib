@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -121,6 +123,10 @@ func TestAdvisory(t *testing.T) {
 }
 
 func TestGateControls(t *testing.T) {
+	target := "linux-amd64"
+	if target == runtime.GOOS+"-"+runtime.GOARCH {
+		target = "linux-arm64"
+	}
 	for _, tt := range []struct {
 		name                                                      string
 		incompatible, advisory, dirty, accepted, first, bootstrap bool
@@ -180,8 +186,15 @@ func TestGateControls(t *testing.T) {
 					case "version":
 						return []byte("go version go1.27.0 test"), nil
 					case "list":
+						goos, arch, _ := strings.Cut(target, "-")
+						if !slices.Contains(env, "GOOS="+goos) || !slices.Contains(env, "GOARCH="+arch) {
+							t.Errorf("package list does not use target %s: %v", target, env)
+						}
 						return []byte(`{"ImportPath":"` + module + `/driver","Name":"driver"}` + "\n" + `{"ImportPath":"` + module + `/x/helper","Name":"helper"}`), nil
 					case "run":
+						if !slices.Contains(env, "GOOS="+runtime.GOOS) || !slices.Contains(env, "GOARCH="+runtime.GOARCH) {
+							t.Errorf("cudachangelog must run on the host: %v", env)
+						}
 						return nil, nil
 					}
 				}
@@ -200,15 +213,15 @@ func TestGateControls(t *testing.T) {
 				return nil, nil
 			}
 			retained := filepath.Join(task, "retained")
-			if e := run(config{Root: oldRoot, Ref: ref, Artifacts: retained, Profile: "linux-amd64", Tool: tool, Retain: true, FirstRelease: tt.first}); e != nil {
+			if e := run(config{Root: oldRoot, Ref: ref, Artifacts: retained, Profile: target, Tool: tool, Retain: true, FirstRelease: tt.first}); e != nil {
 				t.Fatal(e)
 			}
-			c := config{Root: newRoot, Baseline: oldRoot, Ref: ref, Exports: retained, Artifacts: filepath.Join(task, "current"), Profile: "linux-amd64", Tool: tool, FirstRelease: tt.first}
+			c := config{Root: newRoot, Baseline: oldRoot, Ref: ref, Exports: retained, Artifacts: filepath.Join(task, "current"), Profile: target, Tool: tool, FirstRelease: tt.first}
 			if tt.accepted || tt.bootstrap {
 				p := filepath.Join(task, "decision.json")
-				save(p, decision{BaselineCommit: oldcommit, CurrentCommit: "newcommit", Profile: "linux-amd64", AvailabilityBootstrap: tt.bootstrap, Incompatible: map[string]string{module + "/driver": sum([]byte("Incompatible changes:\n- Foo: removed\n"))}})
+				save(p, decision{BaselineCommit: oldcommit, CurrentCommit: "newcommit", Profile: target, AvailabilityBootstrap: tt.bootstrap, Incompatible: map[string]string{module + "/driver": sum([]byte("Incompatible changes:\n- Foo: removed\n"))}})
 				if tt.bootstrap {
-					save(p, decision{BaselineCommit: oldcommit, CurrentCommit: "newcommit", Profile: "linux-amd64", AvailabilityBootstrap: true})
+					save(p, decision{BaselineCommit: oldcommit, CurrentCommit: "newcommit", Profile: target, AvailabilityBootstrap: true})
 				}
 				c.Decision = p
 			}
