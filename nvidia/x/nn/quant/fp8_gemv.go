@@ -37,6 +37,17 @@ __device__ __forceinline__ float fp8_e4m3_to_float(unsigned char val) {
     return sign ? -f : f;
 }
 
+// Only consume shuffle results from lanes present in this warp.
+__device__ __forceinline__ float fp8_warp_sum(float sum, int lane, int lanes) {
+    unsigned mask = 0xffffffffu >> (WARP_SIZE - lanes);
+    #pragma unroll
+    for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2) {
+        float other = __shfl_down_sync(mask, sum, offset);
+        if (lane + offset < lanes) sum += other;
+    }
+    return sum;
+}
+
 extern "C" __global__ void ScaledFP8GEMV(
     const float* __restrict__ x,
     const unsigned char* __restrict__ W_fp8,
@@ -62,10 +73,8 @@ extern "C" __global__ void ScaledFP8GEMV(
         sum += x[i] * w_val;
     }
 
-    #pragma unroll
-    for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2) {
-        sum += __shfl_down_sync(0xffffffff, sum, offset);
-    }
+    int lanes = min(WARP_SIZE, (int)blockDim.x - wid * WARP_SIZE);
+    sum = fp8_warp_sum(sum, lane, lanes);
 
     if (lane == 0) {
         s_sum[wid] = sum;
@@ -75,16 +84,10 @@ extern "C" __global__ void ScaledFP8GEMV(
     // Round up: a block that is not a whole number of warps still has a
     // partial warp holding a partial sum, and dividing down dropped it.
     int n_warps = (blockDim.x + WARP_SIZE - 1) / WARP_SIZE;
-    float block_sum = (lane < n_warps) ? s_sum[lane] : 0.0f;
     if (wid == 0) {
-        #pragma unroll
-        for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2) {
-            block_sum += __shfl_down_sync(0xffffffff, block_sum, offset);
-        }
-    }
-
-    if (tid == 0) {
-        out[row] = block_sum;
+        float block_sum = (lane < n_warps) ? s_sum[lane] : 0.0f;
+        block_sum = fp8_warp_sum(block_sum, lane, lanes);
+        if (lane == 0) out[row] = block_sum;
     }
 }
 `

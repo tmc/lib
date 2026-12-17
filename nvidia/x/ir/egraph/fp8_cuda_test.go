@@ -22,7 +22,7 @@ import (
 // the kernel reduces per-warp partials into shared memory and that is where
 // the equivalent code in fused_rmsnorm_gemv was wrong.
 func TestScaledFP8GEMVMatchesReference(t *testing.T) {
-	for _, threads := range []uint32{32, 64, 128, 96, 48} {
+	for _, threads := range []uint32{1, 17, 31, 32, 33, 48, 64, 96, 128} {
 		t.Run(fmt.Sprintf("block%d", threads), func(t *testing.T) {
 			testFP8GEMV(t, threads)
 		})
