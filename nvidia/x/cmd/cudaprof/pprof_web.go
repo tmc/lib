@@ -54,6 +54,7 @@ func preparePProf(o *driver.Options, c *cudaprof.Capture, args []string) (func()
 	original := slices.Clone(p.SampleType)
 	webSamples(p, selected)
 	o.HTTPServer = func(a *driver.HTTPServerArgs) error {
+		a.Handlers["/disasm"] = deviceDisasm(p, selected, a.Handlers["/disasm"])
 		for _, path := range []string{"/source", "/top", "/flamegraph", "/graph", "/peek", "/disasm"} {
 			a.Handlers[path] = sampleGuide(p, original, selected, a.Handlers[path])
 		}
@@ -97,7 +98,7 @@ func sampleGuide(p *profile.Profile, original []*profile.ValueType, selected str
 		}
 		activity := name == "kernel_time" || name == "activity" || name == "copy_time" || name == "copy_bytes"
 		_, known := resolveSampleIndex(&profile.Profile{SampleType: original}, name)
-		if (!known && !activity) || ok && (r.URL.Path != "/source" || !activity || hasHostLines(p, i)) {
+		if (!known && !activity) || ok && ((r.URL.Path != "/source" && r.URL.Path != "/disasm") || !activity || hasHostLines(p, i)) {
 			next.ServeHTTP(w, r)
 			return
 		}
