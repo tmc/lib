@@ -15,6 +15,8 @@ import (
 type symFlow struct {
 	g     *CFG
 	in    []asyncState // state on entry to each block; zero for one no path reaches
+	outs  []asyncState // state on exit from each block
+	preds [][]int      // inner predecessors of each block
 	seen  []bool       // the block is reachable from the entry
 	succ  [][]int      // successors, with exit standing for the function exit
 	exit  int          // len(g.Blocks): the function exit
@@ -32,6 +34,12 @@ func exits(inst Instruction) bool {
 
 // newSymFlow computes the fixpoint of [asyncState.step] over g.
 func newSymFlow(g *CFG) (*symFlow, error) {
+	return newSymFlowWithNTID(g, "", symUnknown)
+}
+
+// newSymFlowWithNTID computes the fixpoint of [asyncState.step] over g,
+// optionally binding constant-bank word ntidKey (blockDim.x) to ntidVal.
+func newSymFlowWithNTID(g *CFG, ntidKey string, ntidVal sym) (*symFlow, error) {
 	n := len(g.Blocks)
 	f := &symFlow{g: g, exit: n, in: make([]asyncState, n), seen: make([]bool, n), succ: make([][]int, n+1)}
 	for _, e := range g.Edges {
@@ -59,6 +67,7 @@ func newSymFlow(g *CFG) (*symFlow, error) {
 			preds[s] = append(preds[s], b)
 		}
 	}
+	f.preds = preds
 	work := &blockQueue{pos: reversePostorder(inner), queued: make([]bool, n)}
 	outs := make([]asyncState, n)
 	done := make([]bool, n)
@@ -71,7 +80,12 @@ func newSymFlow(g *CFG) (*symFlow, error) {
 		b := work.next()
 		var from []asyncState
 		if b == 0 {
-			from = append(from, newAsyncState())
+			entry := newAsyncState()
+			if ntidKey != "" && !ntidVal.unknown {
+				entry.ntidXKey = ntidKey
+				entry.ntidXVal = ntidVal
+			}
+			from = append(from, entry)
 		}
 		for _, p := range preds[b] {
 			if done[p] {
@@ -96,7 +110,15 @@ func newSymFlow(g *CFG) (*symFlow, error) {
 			work.add(s)
 		}
 	}
+	f.outs = outs
 	return f, nil
+}
+
+// A tidRelCond records an unsigned comparison between tid and an
+// immutable phi atom (such as tid < phi@B:R or tid <= phi@B:R).
+type tidRelCond struct {
+	phiKey string
+	strict bool // true for tid < phiKey, false for tid <= phiKey
 }
 
 // An instCtx is what is known before one instruction of a block.
@@ -107,11 +129,9 @@ type instCtx struct {
 	// predicates, by name, until the predicate is written again.
 	conds map[string]pcond
 
-	// guarded holds register values that guarded instructions earlier in
-	// the block wrote, which hold wherever the same guard does: ptxas
-	// if-converts a short branch into a run of instructions under one
-	// guard.
-	guarded map[Register]guardedVal
+	// tidRel holds unsigned comparisons between tid and a phi atom that
+	// ISETPs earlier in the block wrote to predicates.
+	tidRel map[string]tidRelCond
 }
 
 type guardedVal struct {
@@ -121,17 +141,18 @@ type guardedVal struct {
 
 // under returns the register state an instruction guarded by g sees.
 func (c *instCtx) under(g string) asyncState {
-	if always, _ := guard(g); always || len(c.guarded) == 0 {
-		return c.st
+	return c.st.underGuard(g)
+}
+
+// guardTidRel returns a tid < phiKey or tid <= phiKey relation implied
+// when guard g holds.
+func (c *instCtx) guardTidRel(g string) (tidRelCond, bool) {
+	if always, never := guard(g); always || never {
+		return tidRelCond{}, false
 	}
-	g = strings.TrimSpace(g)
-	st := c.st.clone()
-	for r, gv := range c.guarded {
-		if gv.guard == g {
-			st.set(r, gv.v)
-		}
-	}
-	return st
+	p := strings.TrimPrefix(strings.TrimSpace(g), "@")
+	rc, ok := c.tidRel[p]
+	return rc, ok
 }
 
 // guardCond returns the condition under which guard g, such as "@!P0",
@@ -153,13 +174,7 @@ func (c *instCtx) guardCond(g string) (pcond, bool) {
 // each calls fn with every instruction of block b that can run and what
 // is known before it. The context passed is reused; fn must not keep it.
 func (f *symFlow) each(b int, fn func(i int, inst Instruction, c *instCtx)) {
-	f.eachGuarded(b, make(map[Register]guardedVal), fn)
-}
-
-// eachGuarded is each with the known guarded values on entry to b.
-// It leaves the values on exit in guarded.
-func (f *symFlow) eachGuarded(b int, guarded map[Register]guardedVal, fn func(i int, inst Instruction, c *instCtx)) {
-	c := &instCtx{st: f.in[b].clone(), conds: make(map[string]pcond), guarded: guarded}
+	c := &instCtx{st: f.in[b].clone(), conds: make(map[string]pcond), tidRel: make(map[string]tidRelCond)}
 	for i, inst := range f.g.Blocks[b].Instructions {
 		if guardNever(inst.Predicate) {
 			continue
@@ -170,16 +185,10 @@ func (f *symFlow) eachGuarded(b int, guarded map[Register]guardedVal, fn func(i 
 	}
 }
 
-// note records what inst tells conds and guarded, before its effect on
+// note records what inst tells conds and tidRel, before its effect on
 // the register state.
 func (c *instCtx) note(inst Instruction) {
 	always, _ := guard(inst.Predicate)
-	g := strings.TrimSpace(inst.Predicate)
-	var v sym
-	var modelled bool
-	if !always {
-		v, modelled = c.under(g).value(inst)
-	}
 	if dst, ic, ok := isetp(inst, c.st); ok && always {
 		for k, d := range dst {
 			if d != "PT" && d != "UPT" {
@@ -188,35 +197,94 @@ func (c *instCtx) note(inst Instruction) {
 				c.conds[d] = ic
 			}
 		}
+		if BaseOpcode(inst.Opcode) == "ISETP" {
+			c.noteTidPhiRel(inst)
+		}
 		return
+	}
+	if always && BaseOpcode(inst.Opcode) == "ISETP" {
+		if c.noteTidPhiRel(inst) {
+			return
+		}
 	}
 	defs, _, ok := DefsUses(inst)
 	if !ok {
 		clear(c.conds)
-		clear(c.guarded)
+		clear(c.tidRel)
 		return
 	}
-	for k, r := range defs {
-		switch {
-		case r.Class == Pred || r.Class == UPred:
+	for _, r := range defs {
+		if r.Class == Pred || r.Class == UPred {
 			c.forget(r.String())
-		case r.Class == GPR || r.Class == UGPR:
-			delete(c.guarded, r)
-			if k == 0 && modelled && !r.Sink() {
-				c.guarded[r] = guardedVal{g, v}
-			}
 		}
 	}
+}
+
+// noteTidPhiRel records an unsigned ISETP comparing tid with a phi atom.
+func (c *instCtx) noteTidPhiRel(inst Instruction) bool {
+	_, mods, _ := strings.Cut(inst.Opcode, ".")
+	ops := splitOperands(inst.Operands)
+	if len(ops) != 5 || strings.TrimSpace(ops[4]) != "PT" {
+		return false
+	}
+	var cmp string
+	unsigned, andOp := false, false
+	for _, m := range strings.Split(mods, ".") {
+		switch m {
+		case "LT", "LE", "GT", "GE":
+			cmp = m
+		case "U32":
+			unsigned = true
+		case "AND":
+			andOp = true
+		default:
+			return false
+		}
+	}
+	if !unsigned || !andOp || cmp == "" {
+		return false
+	}
+	a, b := c.st.operand(ops[2]), c.st.operand(ops[3])
+	if b.equal(tidAtom) {
+		a, b = b, a
+		cmp = map[string]string{"LT": "GT", "LE": "GE", "GT": "LT", "GE": "LE"}[cmp]
+	}
+	if !a.equal(tidAtom) || b.unknown || b.c != 0 || len(b.terms) != 1 || b.terms[0].coef != 1 || !strings.HasPrefix(b.terms[0].key, "phi@") {
+		return false
+	}
+	phiKey := b.terms[0].key
+	for k, d := range ops[:2] {
+		d = strings.TrimSpace(d)
+		if d == "PT" || d == "UPT" {
+			continue
+		}
+		delete(c.tidRel, d)
+		delete(c.tidRel, "!"+d)
+		// For k==0 (Pd), predicate d holds when cmp holds; !d holds when !cmp holds.
+		// For k==1 (Pq), reversed.
+		tKey, fKey := d, "!"+d
+		if k == 1 {
+			tKey, fKey = fKey, tKey
+		}
+		switch cmp {
+		case "LT":
+			c.tidRel[tKey] = tidRelCond{phiKey: phiKey, strict: true}
+		case "LE":
+			c.tidRel[tKey] = tidRelCond{phiKey: phiKey, strict: false}
+		case "GE":
+			c.tidRel[fKey] = tidRelCond{phiKey: phiKey, strict: true}
+		case "GT":
+			c.tidRel[fKey] = tidRelCond{phiKey: phiKey, strict: false}
+		}
+	}
+	return true
 }
 
 // forget drops what is known through predicate p.
 func (c *instCtx) forget(p string) {
 	delete(c.conds, p)
-	for r, gv := range c.guarded {
-		if strings.TrimPrefix(strings.TrimPrefix(gv.guard, "@"), "!") == p {
-			delete(c.guarded, r)
-		}
-	}
+	delete(c.tidRel, p)
+	delete(c.tidRel, "!"+p)
 }
 
 // postDominates reports whether every path from block from to the

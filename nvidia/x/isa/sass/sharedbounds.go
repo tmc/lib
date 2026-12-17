@@ -134,6 +134,8 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 			a, b = lo>>t.tidShift, hi>>t.tidShift
 		case t.deps != nil:
 			a, b = 0, t.mask
+		case t.hasRange:
+			a, b = t.rangeLo, t.rangeHi
 		default:
 			return 0, 0, "depends on " + t.key, false
 		}
@@ -198,16 +200,25 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if g.IsDegenerate {
 		return nil, ErrDegenerate
 	}
-	f, err := newSymFlow(g)
-	if err != nil {
-		return nil, err
-	}
 	maxX := int64(lim.MaxBlockX)
 	if lim.BlockX > 0 {
 		maxX = int64(lim.BlockX)
 	}
 	if maxX <= 0 || maxX > 1024 {
 		maxX = 1024
+	}
+	ntidKey := fn.ntidXConst()
+	ntidVal := symUnknown
+	if ntidKey != "" {
+		if lim.BlockX > 0 {
+			ntidVal = symConst(int64(lim.BlockX))
+		} else {
+			ntidVal = symBounded("ntid.x", 1, maxX, true)
+		}
+	}
+	f, err := newSymFlowWithNTID(g, ntidKey, ntidVal)
+	if err != nil {
+		return nil, err
 	}
 	exist := int64(0) // highest threadIdx.x every launch has
 	if lim.BlockX > 0 {
@@ -234,25 +245,11 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if len(exitCond) > 0 {
 		dominators = g.Dominators()
 	}
-	// BSSY ends a basic block but execution continues at the next
-	// instruction. Keep guarded constants across that boundary only
-	// when no branch can enter the next block from elsewhere.
-	target := make([]bool, len(g.Blocks))
-	for _, e := range g.Edges {
-		if e.Kind != FallThrough {
-			target[e.To] = true
-		}
-	}
-	guarded := make(map[Register]guardedVal)
 	const top = 1 << windowBits
 	var out []SharedAccess
-	for b, block := range g.Blocks {
+	for b := range g.Blocks {
 		if !f.seen[b] {
-			clear(guarded)
 			continue
-		}
-		if target[b] {
-			clear(guarded)
 		}
 		var precedingExits []pcond
 		for x := b; len(dominators) > 0 && x != 0; {
@@ -262,7 +259,7 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 		}
 		all := f.postDominates(b, 0)
-		f.eachGuarded(b, guarded, func(i int, inst Instruction, c *instCtx) {
+		f.each(b, func(i int, inst Instruction, c *instCtx) {
 			tok, w, lanes, ok := sharedAccess(inst)
 			if !ok {
 				return
@@ -294,6 +291,12 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			if !ok {
 				if hi, bounded := f.countedSharedUpper(b, i, tok); bounded &&
 					hi+int64(w) <= lim.Bytes && hi+int64(w) <= top {
+					a.Verdict = SharedInBounds
+					return
+				}
+				rel, hasRel := c.guardTidRel(inst.Predicate)
+				if pLo, pHi, bounded := f.phiSpan(addr, run.lo, run.hi, maxX, rel, hasRel); bounded &&
+					pLo >= 0 && pHi+int64(w) <= lim.Bytes && pHi+int64(w) <= top {
 					a.Verdict = SharedInBounds
 					return
 				}
@@ -355,16 +358,6 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 			a.Reason += ", but not for a thread every launch has that runs it"
 		})
-		last := block.Instructions[len(block.Instructions)-1]
-		if last.Predicate != "" || last.Opcode != "BSSY" && last.Opcode != "BSSY.RECONVERGENT" {
-			clear(guarded)
-		} else {
-			for reg, value := range guarded {
-				if !value.v.isConst() {
-					delete(guarded, reg)
-				}
-			}
-		}
 	}
 	return out, nil
 }

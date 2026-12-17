@@ -85,7 +85,7 @@ func CheckPublish(fn *Function, block [3]int) ([]PublishIssue, error) {
 		}
 		known := true
 		transferred := false
-		ctx := &instCtx{st: flow.in[b].clone(), conds: maps.Clone(predicates[b]), guarded: make(map[Register]guardedVal)}
+		ctx := &instCtx{st: flow.in[b].clone(), conds: maps.Clone(predicates[b]), tidRel: make(map[string]tidRelCond)}
 		if ctx.conds == nil {
 			ctx.conds = make(map[string]pcond)
 		}

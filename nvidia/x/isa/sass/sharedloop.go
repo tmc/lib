@@ -1,7 +1,11 @@
 package sass
 
 import (
+	"cmp"
+	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -124,4 +128,211 @@ func uniformIncrement(inst Instruction, reg Register) (int64, bool) {
 	}
 	step, ok := effectImmediate(ops[4])
 	return step, ok && step > 0 && step < 1<<windowBits
+}
+
+// parsePhiKey parses a register phi atom key "phi@B:R" into block B and register R.
+func parsePhiKey(key string) (int, Register, bool) {
+	rest, ok := strings.CutPrefix(key, "phi@")
+	if !ok {
+		return 0, Register{}, false
+	}
+	bStr, rStr, ok := strings.Cut(rest, ":")
+	if !ok {
+		return 0, Register{}, false
+	}
+	b, err := strconv.Atoi(bStr)
+	if err != nil || b <= 0 {
+		return 0, Register{}, false
+	}
+	r, ok := parseRegister(rStr)
+	if !ok || (r.Class != GPR && r.Class != UGPR) || r.Sink() || r.String() != rStr {
+		return 0, Register{}, false
+	}
+	return b, r, true
+}
+
+// edgeSymUpper reports an unsigned 32-bit upper bound on target established
+// by the branch or exit guarding the single CFG edge p -> to.
+func edgeSymUpper(g *CFG, o asyncState, p, to int, match func(sym) bool) (int64, bool) {
+	var kinds []FlowKind
+	i, _ := slices.BinarySearchFunc(g.Edges, [2]int{p, to}, func(e FlowEdge, t [2]int) int {
+		return cmp.Or(cmp.Compare(e.From, t[0]), cmp.Compare(e.To, t[1]))
+	})
+	for ; i < len(g.Edges) && g.Edges[i].From == p && g.Edges[i].To == to; i++ {
+		kinds = append(kinds, g.Edges[i].Kind)
+	}
+	blk := g.Blocks[p].Instructions
+	if len(kinds) != 1 || len(blk) == 0 {
+		return 0, false
+	}
+	last := blk[len(blk)-1]
+	if always, never := guard(last.Predicate); always || never {
+		return 0, false
+	}
+	op, _, _ := strings.Cut(last.Opcode, ".")
+	predTok := strings.TrimPrefix(strings.TrimSpace(last.Predicate), "@")
+	rf, ok := o.regFactTok(predTok)
+	if !ok || !match(rf.val) {
+		return 0, false
+	}
+	var rng tidRange
+	switch {
+	case op == "BRA" && !slices.ContainsFunc(splitOperands(last.Operands), isPredicateOperand) && kinds[0] == Taken:
+		rng = rf.t
+	case (op == "BRA" && !slices.ContainsFunc(splitOperands(last.Operands), isPredicateOperand) || op == "EXIT") && kinds[0] == FallThrough:
+		rng = rf.f
+	default:
+		return 0, false
+	}
+	if rng.empty() || rng.lo < 0 || rng.hi >= math.MaxUint32 {
+		return 0, false
+	}
+	return rng.hi, true
+}
+
+// phiRange computes a sound non-negative [lo, hi] bound for a loop phi atom
+// "phi@H:R" when every reachable predecessor of H is either:
+//   - bounded directly by an unsigned branch guard on the edge into H
+//     (pre-increment or post-increment),
+//   - a logical right shift shr(phi@H:R, k) with k >= 1 (halving reduction), or
+//   - an entry value (possibly referencing an enclosing phi) bounded in [0, MaxUint32].
+func (f *symFlow) phiRange(phiKey string, maxX int64) (int64, int64, bool) {
+	return f.phiRangeVisit(phiKey, maxX, make(map[string]bool))
+}
+
+func (f *symFlow) phiRangeVisit(phiKey string, maxX int64, visiting map[string]bool) (int64, int64, bool) {
+	if visiting[phiKey] {
+		return 0, 0, false
+	}
+	h, reg, ok := parsePhiKey(phiKey)
+	if !ok || h >= len(f.preds) || len(f.preds[h]) == 0 {
+		return 0, 0, false
+	}
+	visiting[phiKey] = true
+	defer delete(visiting, phiKey)
+
+	phiPrefix := fmt.Sprintf("phi@%d:", h)
+	minLo, maxHi := int64(math.MaxInt64), int64(math.MinInt64)
+	hasNonHalving, hasHalving := false, false
+	for _, p := range f.preds[h] {
+		if !f.seen[p] {
+			continue
+		}
+		v := f.outs[p].get(reg)
+		if v.unknown {
+			return 0, 0, false
+		}
+		// 0. Loop-invariant self-edge: register unmodified along this cycle.
+		if v.c == 0 && len(v.terms) == 1 && v.terms[0].coef == 1 && v.terms[0].key == phiKey {
+			continue
+		}
+		// 1. Halving self-shift: shr(phiKey, k) with k >= 1.
+		if v.c == 0 && len(v.terms) == 1 && v.terms[0].coef == 1 && v.terms[0].shrSrc == phiKey && v.terms[0].shrShift >= 1 {
+			hasHalving = true
+			continue
+		}
+		// 2. Edge-guarded pre-increment (x + step with x <= u) or post-increment (v <= u).
+		if v.c > 0 && v.c < 1<<windowBits && len(v.terms) == 1 && v.terms[0].coef == 1 {
+			step := v.c
+			atomKey := v.terms[0].key
+			isAtom := func(s sym) bool {
+				return !s.unknown && s.c == 0 && len(s.terms) == 1 && s.terms[0].coef == 1 && s.terms[0].key == atomKey
+			}
+			isStepped := func(s sym) bool {
+				return !s.unknown && s.c == step && len(s.terms) == 1 && s.terms[0].coef == 1 && s.terms[0].key == atomKey
+			}
+			if u, ok := edgeSymUpper(f.g, f.outs[p], p, h, isAtom); ok && u+step <= math.MaxUint32 {
+				minLo = min(minLo, step)
+				maxHi = max(maxHi, u+step)
+				hasNonHalving = true
+				continue
+			}
+			if u, ok := edgeSymUpper(f.g, f.outs[p], p, h, isStepped); ok && u <= math.MaxUint32 {
+				minLo = min(minLo, 0)
+				maxHi = max(maxHi, u)
+				hasNonHalving = true
+				continue
+			}
+		}
+		// 3. Entry or enclosing-phi value not mentioning phi@h:.
+		if !v.mentions(phiPrefix) {
+			tRng := f.outs[p].tid.meet(tidRange{0, maxX - 1})
+			if tRng.empty() {
+				continue
+			}
+			a, b, ok := f.phiSpanVisit(v, tRng.lo, tRng.hi, maxX, tidRelCond{}, false, visiting)
+			if !ok || a < 0 || b > math.MaxUint32 {
+				return 0, 0, false
+			}
+			minLo = min(minLo, a)
+			maxHi = max(maxHi, b)
+			hasNonHalving = true
+			continue
+		}
+		return 0, 0, false
+	}
+	if !hasNonHalving {
+		return 0, 0, false
+	}
+	if hasHalving {
+		minLo = min(minLo, 0)
+	}
+	return minLo, maxHi, true
+}
+
+// phiSpan bounds addr over [runLo, runHi] by resolving loop phi atoms via
+// phiRange and, when hasRel holds, tightening tid against rel.phiKey.
+func (f *symFlow) phiSpan(addr sym, runLo, runHi, maxX int64, rel tidRelCond, hasRel bool) (int64, int64, bool) {
+	return f.phiSpanVisit(addr, runLo, runHi, maxX, rel, hasRel, make(map[string]bool))
+}
+
+func (f *symFlow) phiSpanVisit(addr sym, runLo, runHi, maxX int64, rel tidRelCond, hasRel bool, visiting map[string]bool) (int64, int64, bool) {
+	if addr.unknown {
+		return 0, 0, false
+	}
+	lo, hi := addr.c, addr.c
+	tMax := runHi
+	if hasRel {
+		pLo, pHi, ok := f.phiRangeVisit(rel.phiKey, maxX, visiting)
+		if ok && pLo >= 0 {
+			if rel.strict {
+				if pHi <= 0 {
+					return 0, 0, true
+				}
+				tMax = min(tMax, pHi-1)
+			} else {
+				tMax = min(tMax, pHi)
+			}
+			if tMax < runLo {
+				return 0, 0, true
+			}
+		}
+	}
+	for _, t := range addr.terms {
+		var a, b int64
+		switch {
+		case t.key == "tid":
+			a, b = runLo, tMax
+		case t.tidShift != 0:
+			a, b = runLo>>t.tidShift, tMax>>t.tidShift
+		case t.deps != nil:
+			a, b = 0, t.mask
+		case t.hasRange:
+			a, b = t.rangeLo, t.rangeHi
+		case strings.HasPrefix(t.key, "phi@"):
+			var ok bool
+			a, b, ok = f.phiRangeVisit(t.key, maxX, visiting)
+			if !ok {
+				return 0, 0, false
+			}
+		default:
+			return 0, 0, false
+		}
+		if t.coef >= 0 {
+			lo, hi = lo+t.coef*a, hi+t.coef*b
+		} else {
+			lo, hi = lo+t.coef*b, hi+t.coef*a
+		}
+	}
+	return lo, hi, true
 }

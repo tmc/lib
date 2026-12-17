@@ -528,7 +528,7 @@ func TestSharedGuardAcrossBSSY(t *testing.T) {
 		{"fallthrough", "", "", sass.SharedInBounds},
 		{"plain", "BSSY.RECONVERGENT", "BSSY", sass.SharedInBounds},
 		{"other entry", "/*0020*/      NOP", "/*0020*/ @P1 BRA 0x50", sass.SharedUnknown},
-		{"branch", "BSSY.RECONVERGENT B0, 0xb0", "BRA 0x50", sass.SharedUnknown},
+		{"branch", "BSSY.RECONVERGENT B0, 0xb0", "BRA 0x50", sass.SharedInBounds},
 		{"different guard", "@!P0 MOV", "@P0 MOV", sass.SharedUnknown},
 		{"unrelated guard", "@!P0 MOV", "@!P1 MOV", sass.SharedUnknown},
 		{"predicate changed", "/*0060*/      NOP", "/*0060*/ ISETP.GE.U32.AND P0, PT, R4, RZ, PT", sass.SharedUnknown},
@@ -552,6 +552,320 @@ func TestSharedGuardAcrossBSSY(t *testing.T) {
 				if a.Verdict != tt.want {
 					t.Errorf("%v, want %v", a, tt.want)
 				}
+			}
+		})
+	}
+}
+
+func TestSharedHalvingReduction(t *testing.T) {
+	const base = `
+        /*0000*/                   S2R R7, SR_TID.X ;
+        /*0010*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR4, 0x400 ;
+        /*0030*/                   LDCU UR6, c[0x0][0x360] ;
+        /*0040*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0050*/                   USHF.R.U32.HI UR5, URZ, 0x1, UR6 ;
+        /*0060*/                   UISETP.NE.U32.AND UP0, UPT, UR5, URZ, UPT ;
+        /*0070*/                   LEA R11, R7, UR4, 0x2 ;
+        /*0080*/                   STS [R11], R6 ;
+        /*0090*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*00a0*/                   BRA.U !UP0, 0x160 ;
+        /*00b0*/                   MOV R6, UR5 ;
+        /*00c0*/                   ISETP.GE.U32.AND P1, PT, R7, R6, PT ;
+        /*00d0*/              @!P1 IMAD R8, R6, 0x4, R11 ;
+        /*00e0*/              @!P1 LDS R9, [R11] ;
+        /*00f0*/                   SHF.R.U32.HI R6, RZ, 0x1, R6 ;
+        /*0100*/              @!P1 LDS R8, [R8] ;
+        /*0110*/              @!P1 FADD.FTZ R9, R8, R9 ;
+        /*0120*/              @!P1 STS [R11], R9 ;
+        /*0130*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0140*/                   ISETP.NE.U32.AND P1, PT, R6, RZ, PT ;
+        /*0150*/               @P1 BRA 0xc0 ;
+        /*0160*/                   EXIT ;
+`
+	parseWithTarget := func(t *testing.T, target, body string) *sass.Function {
+		t.Helper()
+		var hdr string
+		if target != "" {
+			hdr = "\t.target " + target + "\n"
+		}
+		text := hdr + "\tFunction : k\n" + body
+		dis, err := sass.ParseString(text)
+		if err != nil {
+			t.Fatalf("ParseString: %v", err)
+		}
+		return dis.Function("k")
+	}
+
+	tests := []struct {
+		name     string
+		target   string
+		from, to string
+		lim      sass.SharedLimit
+		wantLDS2 sass.SharedVerdict // verdict for 0x100 @!P1 LDS R8, [R8]
+	}{
+		{
+			name:     "sm_121a exact window 0x800",
+			target:   "sm_121a",
+			lim:      sass.SharedLimit{Bytes: 0x800, BlockX: 256},
+			wantLDS2: sass.SharedInBounds,
+		},
+		{
+			name:     "negative: window 4 bytes too small",
+			target:   "sm_121a",
+			lim:      sass.SharedLimit{Bytes: 0x7fc, BlockX: 256},
+			wantLDS2: sass.SharedUnknown,
+		},
+		{
+			name:     "negative: relaxed GT guard allows tid==s (4 bytes OOB)",
+			target:   "sm_121a",
+			from:     "ISETP.GE.U32.AND P1, PT, R7, R6, PT",
+			to:       "ISETP.GT.U32.AND P1, PT, R7, R6, PT",
+			lim:      sass.SharedLimit{Bytes: 0x800, BlockX: 256},
+			wantLDS2: sass.SharedUnknown,
+		},
+		{
+			name:     "negative: unhalved initial stride (s=blockDim.x)",
+			target:   "sm_121a",
+			from:     "USHF.R.U32.HI UR5, URZ, 0x1, UR6",
+			to:       "UMOV UR5, UR6",
+			lim:      sass.SharedLimit{Bytes: 0x800, BlockX: 256},
+			wantLDS2: sass.SharedUnknown,
+		},
+		{
+			name:     "negative: signed ISETP without U32",
+			target:   "sm_121a",
+			from:     "ISETP.GE.U32.AND P1, PT, R7, R6, PT",
+			to:       "ISETP.GE.AND P1, PT, R7, R6, PT",
+			lim:      sass.SharedLimit{Bytes: 0x800, BlockX: 256},
+			wantLDS2: sass.SharedUnknown,
+		},
+		{
+			name:     "negative: sm_90a where c[0x0][0x360] is not blockDim.x",
+			target:   "sm_90a",
+			lim:      sass.SharedLimit{Bytes: 0x800, BlockX: 256},
+			wantLDS2: sass.SharedUnknown,
+		},
+		{
+			name:     "negative: undeclared target",
+			target:   "",
+			lim:      sass.SharedLimit{Bytes: 0x800, BlockX: 256},
+			wantLDS2: sass.SharedUnknown,
+		},
+		{
+			name:     "negative: loop increments s instead of right-shifting",
+			target:   "sm_121a",
+			from:     "SHF.R.U32.HI R6, RZ, 0x1, R6",
+			to:       "IADD R6, R6, 0x1",
+			lim:      sass.SharedLimit{Bytes: 0x800, BlockX: 256},
+			wantLDS2: sass.SharedUnknown,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseWithTarget(t, tt.target, s), tt.lim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, a := range got {
+				if a.Address == 0x100 {
+					found = true
+					if a.Verdict != tt.wantLDS2 {
+						t.Errorf("0x100 verdict = %v (%s), want %v", a.Verdict, a.Reason, tt.wantLDS2)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("missing access at 0x100 in %v", got)
+			}
+		})
+	}
+}
+
+func TestSharedBoundedLoopPhi(t *testing.T) {
+	// Models HcPreMixSplitNormFinishKernel's multi-block warp-strided loop:
+	// R8 starts at tid>>5 (in [0, 7]), passes through an inner reconvergence
+	// join block (creating a nested phi), stores to 0x400 + 4*R8, and loops
+	// while uint32(R8) < 0x12 with R8 += 8 (max R8 = 0x11 + 8 = 0x19, end 0x468).
+	const base = `
+        /*0000*/                   S2R R57, SR_TID.X ;
+        /*0010*/                   SHF.R.U32.HI R8, RZ, 0x5, R57 ;
+        /*0020*/                   BSSY.RECONVERGENT B0, 0x60 ;
+        /*0030*/                   ISETP.EQ.U32.AND P1, PT, R57, RZ, PT ;
+        /*0040*/               @P1 BRA 0x60 ;
+        /*0050*/                   NOP ;
+        /*0060*/                   BSYNC.RECONVERGENT B0 ;
+        /*0070*/                   S2R R7, SR_CgaCtaId ;
+        /*0080*/                   MOV R6, 0x400 ;
+        /*0090*/                   LEA R7, R7, R6, 0x18 ;
+        /*00a0*/                   LEA R7, R8, R7, 0x2 ;
+        /*00b0*/                   STS [R7], R16 ;
+        /*00c0*/                   ISETP.GE.U32.AND P2, PT, R8.reuse, 0x12, PT ;
+        /*00d0*/                   IADD R8, R8, 0x8 ;
+        /*00e0*/              @!P2 BRA 0x20 ;
+        /*00f0*/                   EXIT ;
+`
+	tests := []struct {
+		name     string
+		from, to string
+		bytes    int64
+		want     sass.SharedVerdict
+	}{
+		{"exact bound 0x468", "", "", 0x468, sass.SharedInBounds},
+		{"negative: 4 bytes too small", "", "", 0x464, sass.SharedUnknown},
+		{"negative: limit 0x13 exceeds 0x468", "0x12, PT", "0x13, PT", 0x468, sass.SharedUnknown},
+		{"negative: step 0xc exceeds 0x468", "IADD R8, R8, 0x8", "IADD R8, R8, 0xc", 0x468, sass.SharedUnknown},
+		{"negative: signed ISETP without U32", "ISETP.GE.U32.AND P2", "ISETP.GE.AND P2", 0x468, sass.SharedUnknown},
+		{"negative: inverted back-edge predicate", "@!P2 BRA 0x20", "@P2 BRA 0x20", 0x468, sass.SharedUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: tt.bytes, BlockX: 256})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tt.want {
+				t.Fatalf("got %v, want 1 %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSharedUnsignedRegBound(t *testing.T) {
+	// Models MulMatQStreamKFixup's 0x14d0 pattern: unknown register R6 guarded
+	// by unsigned R6 > 0x1f branch, proving R6 in [0, 31] on the fallthrough.
+	const base = `
+        /*0000*/                   LDG.E R6, [R2.64] ;
+        /*0010*/                   ISETP.GT.U32.AND P0, PT, R6, 0x1f, PT ;
+        /*0020*/                   NOP ;
+        /*0030*/               @P0 BRA 0x90 ;
+        /*0040*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0050*/                   UMOV UR4, 0x400 ;
+        /*0060*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0070*/                   LEA R3, R6, UR4, 0x2 ;
+        /*0080*/                   STS [R3], R2 ;
+        /*0090*/                   EXIT ;
+`
+	tests := []struct {
+		name     string
+		from, to string
+		bytes    int64
+		want     sass.SharedVerdict
+	}{
+		{"exact bound 0x480", "", "", 0x480, sass.SharedInBounds},
+		{"negative: 4 bytes too small", "", "", 0x47c, sass.SharedUnknown},
+		{"negative: limit 0x20 exceeds 0x480", "0x1f, PT", "0x20, PT", 0x480, sass.SharedUnknown},
+		{"negative: signed ISETP without U32", "ISETP.GT.U32.AND", "ISETP.GT.AND", 0x480, sass.SharedUnknown},
+		{"negative: R6 clobbered before branch", "/*0020*/                   NOP", "/*0020*/                   LDG.E R6, [R2.64]", 0x480, sass.SharedUnknown},
+		{"negative: inverted branch", "@P0 BRA 0x90", "@!P0 BRA 0x90", 0x480, sass.SharedUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: tt.bytes, MaxBlockX: 128})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tt.want {
+				t.Fatalf("got %v, want 1 %v", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("negative: unrelated clobbered zero-const predicate must not tighten R6", func(t *testing.T) {
+		// Regression control: P0 compares R5 (which held constant 0) then R5 is
+		// overwritten; P1 combines R6 < 100 with P0. P0 must not be mistaken
+		// for PT and must not intersect R6's [0,99] with P0's [0,9].
+		const s = `
+        /*0000*/                   MOV R5, RZ ;
+        /*0010*/                   ISETP.LT.U32.AND P0, PT, R5, 0xa, PT ;
+        /*0020*/                   LDG.E R5, [R2.64] ;
+        /*0030*/                   LDG.E R6, [R2.64+0x4] ;
+        /*0040*/                   ISETP.LT.U32.AND P1, PT, R6, 0x64, P0 ;
+        /*0050*/              @!P1 BRA 0xb0 ;
+        /*0060*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0070*/                   UMOV UR4, 0x400 ;
+        /*0080*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0090*/                   LEA R3, R6, UR4, 0x2 ;
+        /*00a0*/                   STS [R3], R2 ;
+        /*00b0*/                   EXIT ;
+`
+		got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: 0x428, MaxBlockX: 128})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Verdict != sass.SharedUnknown {
+			t.Fatalf("got %v, want 1 SharedUnknown", got)
+		}
+	})
+}
+
+func TestSharedGuardAcrossCFG(t *testing.T) {
+	// Models AttentionPrefillSoftmax's @!P1 R11 base surviving an intervening loop
+	// that touches neither P1 nor R11.
+	const base = `
+        /*0000*/                   S2R R7, SR_TID.X ;
+        /*0010*/                   ISETP.NE.U32.AND P1, PT, R7, RZ, PT ;
+        /*0020*/              @!P1 S2R R9, SR_CgaCtaId ;
+        /*0030*/              @!P1 MOV R6, 0x400 ;
+        /*0040*/              @!P1 LEA R11, R9, R6, 0x18 ;
+        /*0050*/                   NOP ;
+        /*0060*/                   ISETP.NE.U32.AND P0, PT, R0, RZ, PT ;
+        /*0070*/               @P0 BRA 0x50 ;
+        /*0080*/              @!P1 LDS R0, [R11] ;
+        /*0090*/              @!P1 STS [R11+0x400], R0 ;
+        /*00a0*/                   EXIT ;
+`
+	tests := []struct {
+		name     string
+		from, to string
+		bytes    int64
+		want0    sass.SharedVerdict
+		want1    sass.SharedVerdict
+	}{
+		{"in bounds across loop", "", "", 0x810, sass.SharedInBounds, sass.SharedInBounds},
+		{"negative: second access past window", "", "", 0x800, sass.SharedInBounds, sass.SharedUnknown},
+		{"negative: loop clobbers R11", "/*0050*/                   NOP", "/*0050*/                   MOV R11, R3", 0x810, sass.SharedUnknown, sass.SharedUnknown},
+		{"negative: loop clobbers P1", "/*0050*/                   NOP", "/*0050*/                   ISETP.NE.U32.AND P1, PT, R3, RZ, PT", 0x810, sass.SharedUnknown, sass.SharedUnknown},
+		{"negative: wrong guard polarity", "@!P1 STS [R11+0x400]", "@P1 STS [R11+0x400]", 0x810, sass.SharedInBounds, sass.SharedUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: tt.bytes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || got[0].Verdict != tt.want0 || got[1].Verdict != tt.want1 {
+				t.Fatalf("got %v, want [%v %v]", got, tt.want0, tt.want1)
 			}
 		})
 	}

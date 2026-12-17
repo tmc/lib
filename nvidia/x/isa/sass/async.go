@@ -52,6 +52,12 @@ type term struct {
 	mask     int64    // for and(X,M): M, as an unsigned 32-bit value
 	deps     []string // for and(X,M): the atoms of X
 	tidShift uint     // for tid>>N: N, always positive
+	hasRange bool     // for bounded atoms: value lies in [rangeLo, rangeHi]
+	rangeLo  int64
+	rangeHi  int64
+	shrSrc   string   // for shr(X,N): single atom key of X, if any
+	shrShift uint     // for shr(X,N): N, always positive
+	shrDeps  []string // for shr(X,N): the atoms of X
 }
 
 // A sym is a symbolic 32-bit value: c + Σ terms, or unknown.
@@ -124,6 +130,11 @@ func (s sym) mentions(prefix string) bool {
 				return true
 			}
 		}
+		for _, d := range t.shrDeps {
+			if strings.HasPrefix(d, prefix) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -132,9 +143,12 @@ func (s sym) mentions(prefix string) bool {
 func (s sym) atoms() []string {
 	var out []string
 	for _, t := range s.terms {
-		if t.deps != nil {
+		switch {
+		case t.deps != nil:
 			out = append(out, t.deps...)
-		} else {
+		case t.shrDeps != nil:
+			out = append(out, t.shrDeps...)
+		default:
 			out = append(out, t.key)
 		}
 	}
@@ -203,6 +217,45 @@ func symAnd(x sym, m uint32) sym {
 		return symUnknown
 	}
 	return sym{terms: []term{{key: key, coef: 1, uniform: x.uniform(), mask: int64(m), deps: x.atoms()}}}
+}
+
+// symBounded returns a symbolic atom known to lie in [lo, hi].
+func symBounded(key string, lo, hi int64, uniform bool) sym {
+	return sym{terms: []term{{key: key, coef: 1, uniform: uniform, hasRange: true, rangeLo: lo, rangeHi: hi}}}
+}
+
+// symShr returns the logical unsigned 32-bit right shift x >> sh.
+func symShr(x sym, sh uint) sym {
+	switch {
+	case x.unknown:
+		return symUnknown
+	case sh == 0:
+		return x
+	case x.isConst():
+		return symConst(int64(uint32(x.c) >> sh))
+	case x.equal(tidAtom):
+		return sym{terms: []term{{key: fmt.Sprintf("tid>>%d", sh), coef: 1, tidShift: sh}}}
+	}
+	key := fmt.Sprintf("shr(%s,%d)", x.String(), sh)
+	if len(key) > maxKey {
+		return symUnknown
+	}
+	t := term{
+		key:      key,
+		coef:     1,
+		uniform:  x.uniform(),
+		shrShift: sh,
+		shrDeps:  x.atoms(),
+	}
+	if x.c == 0 && len(x.terms) == 1 && x.terms[0].coef == 1 {
+		t.shrSrc = x.terms[0].key
+		if x.terms[0].hasRange && x.terms[0].rangeLo >= 0 && x.terms[0].rangeHi <= math.MaxUint32 {
+			t.hasRange = true
+			t.rangeLo = x.terms[0].rangeLo >> sh
+			t.rangeHi = x.terms[0].rangeHi >> sh
+		}
+	}
+	return sym{terms: []term{t}}
 }
 
 // symLUT returns f(a, m, 0) for the three-input function lut, whose inputs
@@ -281,13 +334,26 @@ func (a tidRange) join(b tidRange) tidRange {
 // true and in those where it is false.
 type tidFact struct{ t, f tidRange }
 
+// A regFact gives the unsigned 32-bit range of a compared register (and
+// its immutable symbolic value at the ISETP, if known) when a predicate
+// is true or false.
+type regFact struct {
+	reg  Register // compared register, or zero once overwritten
+	val  sym      // symbolic value of reg at the ISETP, or symUnknown
+	t    tidRange
+	f    tidRange
+	sink bool // true only when produced by PT/UPT in regFactTok
+}
+
 // An asyncState is the dataflow fact at one program point.
 type asyncState struct {
-	regs    map[Register]sym // absent: in:R, or unknown once clobbered
-	flights map[uint64]flight
-	local   map[slot]sym // absent: unknown
-	tid     tidRange     // the threads that may be on this path
-	facts   map[Register]tidFact
+	regs     map[Register]sym // absent: in:R, or unknown once clobbered
+	flights  map[uint64]flight
+	local    map[slot]sym // absent: unknown
+	tid      tidRange     // the threads that may be on this path
+	facts    map[Register]tidFact
+	regFacts map[Register]regFact
+	guarded  map[Register]guardedVal
 
 	// uniform holds the predicates known to have one value across the
 	// CTA. An absent predicate may differ between threads.
@@ -296,6 +362,11 @@ type asyncState struct {
 	// clobbered reports that an instruction may have written registers it
 	// does not name, a CALL or one the operand tables do not know.
 	clobbered bool
+
+	// ntidXKey, when non-empty, is the constant-bank word for blockDim.x
+	// (e.g. "c[0x0][0x360]" on sm_100+) and ntidXVal is its symbolic value.
+	ntidXKey string
+	ntidXVal sym
 }
 
 // A slot is the 4-byte word of local memory at base+off, where base is
@@ -308,7 +379,19 @@ type slot struct {
 func (k slot) String() string { return fmt.Sprintf("L[%s%+#x]", k.base, k.off) }
 
 func (s asyncState) clone() asyncState {
-	out := asyncState{regs: make(map[Register]sym, len(s.regs)), flights: make(map[uint64]flight, len(s.flights)), local: maps.Clone(s.local), tid: s.tid, facts: maps.Clone(s.facts), uniform: make(map[Register]bool, len(s.uniform)), clobbered: s.clobbered}
+	out := asyncState{
+		regs:      make(map[Register]sym, len(s.regs)),
+		flights:   make(map[uint64]flight, len(s.flights)),
+		local:     maps.Clone(s.local),
+		tid:       s.tid,
+		facts:     maps.Clone(s.facts),
+		regFacts:  maps.Clone(s.regFacts),
+		guarded:   maps.Clone(s.guarded),
+		uniform:   make(map[Register]bool, len(s.uniform)),
+		clobbered: s.clobbered,
+		ntidXKey:  s.ntidXKey,
+		ntidXVal:  s.ntidXVal,
+	}
 	for r := range s.uniform {
 		out.uniform[r] = true
 	}
@@ -357,6 +440,8 @@ type phis struct {
 func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 	phi := fmt.Sprintf("phi@%d:", b)
 	res := newAsyncState()
+	res.ntidXKey = outs[0].ntidXKey
+	res.ntidXVal = outs[0].ntidXVal
 	res.tid = noTid
 	for _, o := range outs {
 		res.tid = res.tid.join(o.tid)
@@ -370,6 +455,37 @@ func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 		}
 		if all {
 			res.facts[r] = first
+		}
+	}
+	for r, first := range outs[0].regFacts {
+		all := true
+		for _, o := range outs[1:] {
+			f, ok := o.regFacts[r]
+			if !ok || f.reg != first.reg || !f.val.equal(first.val) {
+				all = false
+				break
+			}
+			first.t = first.t.join(f.t)
+			first.f = first.f.join(f.f)
+		}
+		if all && !first.val.mentions(phi) {
+			res.regFacts[r] = first
+		}
+	}
+	for r, first := range outs[0].guarded {
+		if first.v.mentions(phi) {
+			continue
+		}
+		all := true
+		for _, o := range outs[1:] {
+			gv, ok := o.guarded[r]
+			if !ok || gv.guard != first.guard || !gv.v.equal(first.v) {
+				all = false
+				break
+			}
+		}
+		if all {
+			res.guarded[r] = first
 		}
 	}
 	keys := make(map[Register]bool)
@@ -453,15 +569,34 @@ func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 }
 
 func newAsyncState() asyncState {
-	return asyncState{regs: map[Register]sym{}, flights: map[uint64]flight{}, local: map[slot]sym{}, tid: anyTid, facts: map[Register]tidFact{}, uniform: map[Register]bool{}}
+	return asyncState{
+		regs:     map[Register]sym{},
+		flights:  map[uint64]flight{},
+		local:    map[slot]sym{},
+		tid:      anyTid,
+		facts:    map[Register]tidFact{},
+		regFacts: map[Register]regFact{},
+		guarded:  map[Register]guardedVal{},
+		uniform:  map[Register]bool{},
+	}
 }
 
 func (s asyncState) equal(t asyncState) bool {
-	if s.clobbered != t.clobbered || s.tid != t.tid || len(s.regs) != len(t.regs) || len(s.flights) != len(t.flights) || len(s.local) != len(t.local) || len(s.facts) != len(t.facts) || len(s.uniform) != len(t.uniform) {
+	if s.clobbered != t.clobbered || s.tid != t.tid || len(s.regs) != len(t.regs) || len(s.flights) != len(t.flights) || len(s.local) != len(t.local) || len(s.facts) != len(t.facts) || len(s.regFacts) != len(t.regFacts) || len(s.guarded) != len(t.guarded) || len(s.uniform) != len(t.uniform) {
 		return false
 	}
 	for r, f := range s.facts {
 		if g, ok := t.facts[r]; !ok || f != g {
+			return false
+		}
+	}
+	for r, f := range s.regFacts {
+		if g, ok := t.regFacts[r]; !ok || f.reg != g.reg || f.t != g.t || f.f != g.f || !f.val.equal(g.val) {
+			return false
+		}
+	}
+	for r, gv := range s.guarded {
+		if hw, ok := t.guarded[r]; !ok || gv.guard != hw.guard || !gv.v.equal(hw.v) {
 			return false
 		}
 	}
@@ -498,7 +633,11 @@ func (s asyncState) operand(tok string) sym {
 	if n, ok := effectImmediate(tok); ok {
 		v = symConst(n)
 	} else if strings.HasPrefix(tok, "c[") && !strings.ContainsAny(tok[2:], "RU") {
-		v = symAtom(tok, true)
+		if s.ntidXKey != "" && tok == s.ntidXKey {
+			v = s.ntidXVal
+		} else {
+			v = symAtom(tok, true)
+		}
 	} else if r, ok := parseRegister(tok); ok && (r.Class == GPR || r.Class == UGPR) && !strings.ContainsAny(tok, "|~") {
 		if _, mod, _ := strings.Cut(tok, "."); mod != "" && mod != "reuse" {
 			return symUnknown
@@ -563,6 +702,9 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 		return sym{}, false
 	case "LDC", "LDCU", "ULDC":
 		if c := strings.TrimSpace(src[0]); strings.HasPrefix(c, "c[") && !strings.ContainsAny(c[2:], "RU") {
+			if s.ntidXKey != "" && c == s.ntidXKey {
+				return s.ntidXVal, true
+			}
 			return symAtom(c, true), true
 		}
 		return sym{}, false
@@ -615,17 +757,17 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 				return sym{}, false
 			}
 			return symScale(s.operand(src[0]), 1<<sh), true
-		case base == "SHF" && mods == "R.U32.HI" && strings.TrimSpace(src[0]) == "RZ":
+		case (base == "SHF" || base == "USHF") && mods == "R.U32.HI":
 			// With the low word zero, this is a logical right shift
-			// of the high word. Track the warp-index idiom directly.
-			hi := s.operand(src[2])
-			if !hi.equal(symAtom("tid", false)) {
+			// of the high word.
+			if lo, ok := parseRegister(strings.TrimSpace(src[0])); !ok || !lo.Sink() {
 				return sym{}, false
 			}
-			if sh == 0 {
-				return hi, true
+			hi := s.operand(src[2])
+			if hi.unknown {
+				return sym{}, false
 			}
-			return sym{terms: []term{{key: fmt.Sprintf("tid>>%d", sh), coef: 1, tidShift: uint(sh)}}}, true
+			return symShr(hi, uint(sh)), true
 		}
 	case "LOP3", "ULOP3":
 		// LOP3.LUT [p,] d, a, imm, c, lut, !PT
@@ -689,6 +831,21 @@ func swapAB(lut uint8) uint8 {
 	return out
 }
 
+// underGuard returns the register state an instruction guarded by g sees.
+func (s asyncState) underGuard(g string) asyncState {
+	if always, _ := guard(g); always || len(s.guarded) == 0 {
+		return s
+	}
+	g = strings.TrimSpace(g)
+	st := s.clone()
+	for r, gv := range s.guarded {
+		if gv.guard == g {
+			st.set(r, gv.v)
+		}
+	}
+	return st
+}
+
 // step applies inst at address at to s.
 func (s *asyncState) step(inst Instruction) {
 	base, _, _ := strings.Cut(inst.Opcode, ".")
@@ -697,6 +854,8 @@ func (s *asyncState) step(inst Instruction) {
 		clear(s.regs)
 		clear(s.local)
 		clear(s.facts)
+		clear(s.regFacts)
+		clear(s.guarded)
 		clear(s.uniform)
 		s.clobbered = true
 		return
@@ -706,6 +865,8 @@ func (s *asyncState) step(inst Instruction) {
 		clear(s.uniform)
 		clear(s.local)
 		clear(s.facts)
+		clear(s.regFacts)
+		clear(s.guarded)
 		// An opcode the operand tables do not know writes its first
 		// operand, if that is a register, as the other analyses here
 		// assume; the registers of a wide result go with it.
@@ -723,6 +884,12 @@ func (s *asyncState) step(inst Instruction) {
 		return
 	}
 	always, _ := guard(inst.Predicate)
+	g := strings.TrimSpace(inst.Predicate)
+	var gv sym
+	var gModelled bool
+	if !always {
+		gv, gModelled = s.underGuard(g).value(inst)
+	}
 	switch base {
 	case "STL":
 		s.store(inst, always)
@@ -743,14 +910,39 @@ func (s *asyncState) step(inst Instruction) {
 		}
 	}
 	var pc tidFact // what an ISETP's predicate operand says, before it is written
+	var pcReg regFact
+	var pcRegOK bool
 	if ops := splitOperands(inst.Operands); base == "ISETP" && len(ops) == 5 {
 		pc = s.fact(ops[4])
+		pcReg, pcRegOK = s.regFactTok(ops[4])
 	}
 	for _, r := range defs {
 		delete(s.facts, r)
+		delete(s.regFacts, r)
+		if r.Class == Pred || r.Class == UPred {
+			pName := r.String()
+			for gr, val := range s.guarded {
+				if strings.TrimPrefix(strings.TrimPrefix(val.guard, "@"), "!") == pName {
+					delete(s.guarded, gr)
+				}
+			}
+		} else if r.Class == GPR || r.Class == UGPR {
+			delete(s.guarded, r)
+			for p, rf := range s.regFacts {
+				if rf.reg == r {
+					if rf.val.unknown {
+						delete(s.regFacts, p)
+					} else {
+						rf.reg = Register{}
+						s.regFacts[p] = rf
+					}
+				}
+			}
+		}
 	}
 	if base == "ISETP" && always {
 		s.compareTid(inst, pc)
+		s.compareReg(inst, pcReg, pcRegOK)
 	}
 	var out []Register
 	for _, r := range defs {
@@ -777,6 +969,9 @@ func (s *asyncState) step(inst Instruction) {
 			s.regs[r] = v
 		} else {
 			s.regs[r] = symUnknown
+			if !always && gModelled && !gv.unknown && (i == 0 || base == "CS2R") {
+				s.guarded[r] = guardedVal{g, gv}
+			}
 		}
 	}
 }
@@ -842,6 +1037,130 @@ func (s asyncState) compareTid(inst Instruction, c tidFact) {
 	} else {
 		s.facts[r] = tidFact{t.join(c.t), f.meet(c.f)}
 	}
+}
+
+var u32Any = tidRange{0, math.MaxUint32}
+
+// regFactTok returns what the predicate operand tok says about a compared
+// register, inverting t/f when tok is negated.
+func (s asyncState) regFactTok(tok string) (regFact, bool) {
+	tok = strings.TrimSpace(tok)
+	neg := strings.HasPrefix(tok, "!")
+	r, ok := parseRegister(strings.TrimPrefix(tok, "!"))
+	if !ok {
+		return regFact{}, false
+	}
+	if r.Sink() {
+		rf := regFact{t: u32Any, f: noTid, sink: true}
+		if neg {
+			rf.t, rf.f = rf.f, rf.t
+		}
+		return rf, true
+	}
+	rf, ok := s.regFacts[r]
+	if !ok {
+		return regFact{}, false
+	}
+	if neg {
+		rf.t, rf.f = rf.f, rf.t
+	}
+	return rf, true
+}
+
+// compareReg records what an unsigned ISETP Pd, Pq, Rx, K, Pc says about
+// the unsigned 32-bit range of register Rx.
+func (s asyncState) compareReg(inst Instruction, pc regFact, pcOK bool) {
+	_, mods, _ := strings.Cut(inst.Opcode, ".")
+	ops := splitOperands(inst.Operands)
+	if len(ops) != 5 {
+		return
+	}
+	var cmp, op string
+	unsigned := false
+	for _, m := range strings.Split(mods, ".") {
+		switch m {
+		case "LT", "LE", "GT", "GE", "EQ", "NE":
+			cmp = m
+		case "AND", "OR":
+			op = m
+		case "U32":
+			unsigned = true
+		default:
+			return
+		}
+	}
+	if !unsigned || cmp == "" || op == "" {
+		return
+	}
+	plainReg := func(tok string) (Register, bool) {
+		tok = strings.TrimSpace(tok)
+		if strings.HasPrefix(tok, "-") || strings.ContainsAny(tok, "|~") {
+			return Register{}, false
+		}
+		if _, mod, _ := strings.Cut(tok, "."); mod != "" && mod != "reuse" {
+			return Register{}, false
+		}
+		r, ok := parseRegister(tok)
+		if !ok || (r.Class != GPR && r.Class != UGPR) || r.Sink() {
+			return Register{}, false
+		}
+		return r, true
+	}
+	var reg Register
+	var k int64
+	if r, ok := plainReg(ops[2]); ok {
+		b := s.operand(ops[3])
+		if !b.isConst() {
+			return
+		}
+		reg, k = r, int64(uint32(b.c))
+	} else if r, ok := plainReg(ops[3]); ok {
+		a := s.operand(ops[2])
+		if !a.isConst() {
+			return
+		}
+		reg, k = r, int64(uint32(a.c))
+		cmp = map[string]string{"LT": "GT", "LE": "GE", "GT": "LT", "GE": "LE", "EQ": "EQ", "NE": "NE"}[cmp]
+	} else {
+		return
+	}
+	val := s.get(reg)
+	if val.equal(tidAtom) {
+		return
+	}
+	var t, f tidRange
+	switch cmp {
+	case "LT":
+		t, f = tidRange{0, k - 1}, tidRange{k, math.MaxUint32}
+	case "LE":
+		t, f = tidRange{0, k}, tidRange{k + 1, math.MaxUint32}
+	case "GT":
+		t, f = tidRange{k + 1, math.MaxUint32}, tidRange{0, k}
+	case "GE":
+		t, f = tidRange{k, math.MaxUint32}, tidRange{0, k - 1}
+	case "EQ":
+		t, f = tidRange{k, k}, u32Any
+	case "NE":
+		t, f = u32Any, tidRange{k, k}
+	}
+	// Combine with Pc: PT has pc.sink == true (pc.t == u32Any, pc.f == noTid).
+	// Another predicate for the same register/value combines via meet/join;
+	// an unrelated predicate relaxes the non-implicated side to u32Any.
+	ct, cf := u32Any, u32Any
+	if pcOK && (pc.sink || pc.reg == reg && pc.val.equal(val)) {
+		ct, cf = pc.t, pc.f
+	}
+	var rt, rf tidRange
+	if op == "AND" {
+		rt, rf = t.meet(ct), f.join(cf)
+	} else {
+		rt, rf = t.join(ct), f.meet(cf)
+	}
+	dst, ok := parseRegister(ops[0])
+	if !ok || dst.Class != Pred || dst.Sink() {
+		return
+	}
+	s.regFacts[dst] = regFact{reg: reg, val: val, t: rt, f: rf}
 }
 
 // fact returns what the predicate operand tok, such as P0, !P0 or PT,
@@ -1477,18 +1796,28 @@ func refine(g *CFG, o asyncState, p, b int) asyncState {
 		return o
 	}
 	op, _, _ := strings.Cut(last.Opcode, ".")
-	fact := o.fact(strings.TrimPrefix(strings.TrimSpace(last.Predicate), "@"))
-	var tid tidRange
+	predTok := strings.TrimPrefix(strings.TrimSpace(last.Predicate), "@")
+	fact := o.fact(predTok)
+	rf, rfOK := o.regFactTok(predTok)
+	var tid, regRng tidRange
 	switch {
 	case op == "BRA" && !slices.ContainsFunc(splitOperands(last.Operands), isPredicateOperand) && kinds[0] == Taken:
 		tid = fact.t
+		regRng = rf.t
 	case (op == "BRA" && !slices.ContainsFunc(splitOperands(last.Operands), isPredicateOperand) || op == "EXIT") && kinds[0] == FallThrough:
 		tid = fact.f
+		regRng = rf.f
 	default:
 		return o
 	}
 	o = o.clone()
 	o.tid = o.tid.meet(tid)
+	if rfOK && rf.reg != (Register{}) && !regRng.empty() && regRng.lo >= 0 && regRng.hi < math.MaxUint32 {
+		cur := o.get(rf.reg)
+		if cur.unknown || (cur.c == 0 && len(cur.terms) == 1 && cur.terms[0].coef == 1 && !cur.terms[0].hasRange && cur.terms[0].deps == nil && cur.terms[0].tidShift == 0 && cur.terms[0].key != "tid") {
+			o.regs[rf.reg] = symBounded(fmt.Sprintf("reg@%d:%s[%d..%d]", b, rf.reg, regRng.lo, regRng.hi), regRng.lo, regRng.hi, cur.uniform())
+		}
+	}
 	return o
 }
 

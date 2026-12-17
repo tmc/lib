@@ -55,6 +55,44 @@ type Function struct {
 	// after it in the function, such as the one nvdisasm uses to size it, is
 	// omitted.
 	Labels map[string]uint64
+
+	// targetSM is the parsed numeric SM architecture (e.g. 121 for sm_121a),
+	// or 0 when the target architecture was not declared.
+	targetSM int
+}
+
+// parseSMVersion extracts the numeric SM version from a target string such
+// as "sm_121a" or "sm_90", returning 0 if unrecognized.
+func parseSMVersion(target string) int {
+	s, ok := strings.CutPrefix(strings.TrimSpace(target), "sm_")
+	if !ok {
+		return 0
+	}
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(s[:end])
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// ntidXConst returns the constant-bank word holding blockDim.x (NTID.X)
+// for fn's declared SM architecture, or "" when the target is unknown.
+func (f *Function) ntidXConst() string {
+	switch {
+	case f.targetSM >= 100:
+		return "c[0x0][0x360]"
+	case f.targetSM >= 70:
+		return "c[0x0][0x0]"
+	default:
+		return ""
+	}
 }
 
 // A Symbol is a function symbol declared inside another function's section,
@@ -560,6 +598,11 @@ func Parse(r io.Reader) (*Disassembly, error) {
 
 	if err := scanner.Err(); err != nil {
 		return nil, err
+	}
+	if sm := parseSMVersion(d.Target); sm > 0 {
+		for _, fn := range d.Functions {
+			fn.targetSM = sm
+		}
 	}
 	return d, nil
 }
