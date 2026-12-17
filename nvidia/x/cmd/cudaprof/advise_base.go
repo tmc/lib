@@ -102,22 +102,37 @@ func sortAdviseItemsBySeverity(items []advise.Item) {
 	})
 }
 
+// readAdviseOpRules preserves launch-shape rules for the whole-window
+// comparison. Steady steps use loadDeltaOpRules and its own default groups.
+func readAdviseOpRules(path string) (opRules, error) {
+	switch path {
+	case "":
+		return nil, nil
+	case defaultOps:
+		return parseUncombinedOpRules(strings.NewReader(defaultOpsText))
+	case ds4Ops:
+		return parseUncombinedOpRules(strings.NewReader(ds4DeltaOpsText))
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	rules, err := parseUncombinedOpRules(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return rules, nil
+}
+
 // adviseAgainstBase compares the target capture at path against opts.base and
 // ranks report by the comparison. When both captures segment into steady
 // forward steps via delta, findings are synthesized and ranked by delta
 // against the baseline per steady step (ms/step).
 func adviseAgainstBase(report *advise.Report, target *cudaprof.Capture, path string, opts adviseOptions, limits cudaprof.Limits) error {
-	var rules opRules
-	if opts.ops != "" {
-		f, err := os.Open(opts.ops)
-		if err != nil {
-			return err
-		}
-		rules, err = parseUncombinedOpRules(f)
-		f.Close()
-		if err != nil {
-			return fmt.Errorf("%s: %w", opts.ops, err)
-		}
+	rules, err := readAdviseOpRules(opts.ops)
+	if err != nil {
+		return err
 	}
 	basePath, err := filepath.Abs(opts.base)
 	if err != nil {

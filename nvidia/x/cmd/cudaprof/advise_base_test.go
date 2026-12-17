@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -409,6 +410,36 @@ func analyzeFixturePair(t *testing.T, baseTag, targetTag string) (baseRun, targe
 		t.Fatal(err)
 	}
 	return baseRun, targetRun, rules
+}
+
+func TestAdviseBaseBuiltinOps(t *testing.T) {
+	const kernel = "rms_norm_kernel"
+	dir := t.TempDir()
+	makeCapture := func(name string, end uint64) (string, *cudaprof.Capture) {
+		path := filepath.Join(dir, name)
+		cap := compareCapture([]rec{
+			{subtype: "kernel", name: kernel, start: 1100, end: end},
+		}, phaseStatus(1000, 2000))
+		writeTestCaptureFile(t, path, cap)
+		return path, cap
+	}
+	base, _ := makeCapture("base.pprof", 1200)
+	target, cap := makeCapture("target.pprof", 1400)
+	for _, test := range []struct{ ops, want string }{
+		{defaultOps, "layernorm"},
+		{ds4Ops, "rmsnorm"},
+	} {
+		t.Run(test.ops, func(t *testing.T) {
+			var report advise.Report
+			opts := adviseOptions{base: base, ops: test.ops, phase: 0}
+			if err := adviseAgainstBase(&report, cap, target, opts, cudaprof.Limits{}); err != nil {
+				t.Fatal(err)
+			}
+			if op, delta, ok := report.Base.OpDelta(kernel); !ok || op != test.want || delta != 200 {
+				t.Fatalf("OpDelta(%q) = %q, %d, %v, want %q, 200, true", kernel, op, delta, ok, test.want)
+			}
+		})
+	}
 }
 
 func TestAdviseBaseExplicitPhase(t *testing.T) {
