@@ -53,6 +53,7 @@ li+li{margin-top:4px}
 ul{margin:0;padding:0 30px 16px 42px;font-size:14px;color:var(--muted)}
 td.kernel{white-space:normal;text-align:left;min-width:180px}
 nav{display:flex;flex-wrap:wrap;gap:10px 20px;padding:14px 22px;font-size:14px;border-top:1px solid var(--line)}
+.method{font-size:13px;margin:12px 22px 16px}
 footer{font-size:13px;color:var(--muted)}
 @media(min-width:721px) and (max-width:1000px){
  main{padding:24px 14px}
@@ -139,6 +140,15 @@ footer{font-size:13px;color:var(--muted)}
 <table><thead><tr><th>Operation</th><th style="text-align:left">Kernel</th><th>Time · ms</th><th>Share of operation</th><th>Launches</th></tr></thead>
 <tbody>{{range .Rows}}{{$op:=.Name}}{{range .TopKernels}}<tr><th scope="row">{{$op}}</th><td class="kernel">{{.Name}}</td><td>{{ms .MS}}</td><td>{{printf "%.2f%%" .SharePct}}</td><td>{{count .Launches}}</td></tr>{{end}}{{end}}</tbody></table>
 </div></details>
+<details><summary>Bandwidth <small>All kernels · {{.Bandwidth.MeasuredStatus}}</small></summary>
+<div class="scroll" tabindex="0" role="region" aria-label="Bandwidth for {{.Name}}">
+<table><thead><tr><th>Operation</th><th>Estimated bytes</th><th>Target estimate</th><th>Base estimate</th><th>Measured target</th><th>Source</th></tr></thead>
+<tbody><tr><th scope="row">All kernels</th>{{template "bandwidth" .Bandwidth}}</tr>
+{{range .Rows}}{{if .Bandwidth}}<tr><th scope="row">{{.Name}}</th>{{template "bandwidth" .Bandwidth}}</tr>{{end}}{{end}}</tbody></table>
+</div>
+<p class="method">Estimates use declared bytes per capture and mean exclusive kernel time. Measurements and sources come from the manifest.
+{{if $.PeakGBps}}Reference peak {{printf "%.4g" $.PeakGBps}} GB/s {{$.PeakNote}}{{end}}</p>
+</details>
 {{with .Links}}<nav aria-label="Related reports">{{range .}}<a href="{{.}}">{{.}}</a>{{end}}</nav>{{end}}
 </section>
 {{end}}
@@ -161,3 +171,11 @@ footer{font-size:13px;color:var(--muted)}
 </main>
 </body>
 </html>
+
+{{define "bandwidth"}}
+<td>{{if .EstimatedBytes}}{{.EstimatedBytes}}{{else}}—{{end}}</td>
+<td>{{if .EstimatedTargetGBps}}{{printf "%.4g" .EstimatedTargetGBps}} GB/s{{if .EstimatedTargetPctPeak}} ({{printf "%.3g%%" .EstimatedTargetPctPeak}} of peak){{end}}{{else}}—{{end}}</td>
+<td>{{if .EstimatedBaseGBps}}{{printf "%.4g" .EstimatedBaseGBps}} GB/s{{else}}—{{end}}</td>
+<td>{{if .MeasuredGBps}}{{printf "%.4g" .MeasuredGBps}} GB/s{{else}}Unmeasured{{end}}</td>
+<td>{{if .MeasuredSource}}{{.MeasuredSource}}{{else}}—{{end}}</td>
+{{end}}

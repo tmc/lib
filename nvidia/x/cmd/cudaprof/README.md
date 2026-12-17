@@ -651,6 +651,25 @@ sections. List each file once and keep the list in the current manifest.
 The change in milliseconds describes the observed means. It does not
 establish statistical significance.
 
+For a bandwidth estimate, give the section a byte count per capture.
+Use an operation name or `*` for the whole section. The report divides
+the same declared byte count by the target and base exclusive kernel
+times. A top-level `peak_gbps` and `peak_note` can identify a reference
+peak. Supply external target measurements with their source separately.
+
+```json
+{
+  "bandwidth": {
+    "estimated_bytes": {"*": 500000000, "Projection": 400000000},
+    "measured": {"Projection": {"gbps": 180.5, "source": "counter report, run 1"}}
+  }
+}
+```
+
+Only the named operation has a measurement in this example. The section
+as a whole remains unmeasured. Exclusive copy times omit overlaps, so
+the report does not infer a transfer rate from them.
+
 For detailed timelines and attribution, compare a single pair.
 
 ```sh

@@ -278,3 +278,85 @@ func TestCompareSummaryHistory(t *testing.T) {
 		t.Fatalf("wrong step for increasing kernel time: %+v", multi.History)
 	}
 }
+
+func TestCompareSummaryBandwidth(t *testing.T) {
+	dir := t.TempDir()
+	for i, name := range []string{"target", "base"} {
+		ns := uint64(i+1) * 2e6
+		// The copy overlaps a kernel. Its exclusive duration cannot
+		// establish a measured transfer rate.
+		cap := compareCapture([]rec{
+			{subtype: "kernel", name: "projection", start: 1000, end: 1000 + ns},
+			{subtype: "memcpy", bytes: 1024, start: 2000, end: 2000 + ns},
+		}, phaseStatus(900, 5000000))
+		writeTestCaptureFile(t, filepath.Join(dir, name), cap)
+	}
+	const spec = `{
+        "peak_gbps":400,
+        "columns":["target","base"],
+        "sections":[{
+            "name":"decode",
+            "captures":[["target"],["base"]],
+            "bandwidth":{
+                "estimated_bytes":{"*":500000000,"projection":400000000},
+                "measured":{"projection":{"gbps":180.5,"source":"counter <run>"}}
+            }
+        }]
+    }`
+	manifest := filepath.Join(dir, "runs.json")
+	html := filepath.Join(dir, "out.html")
+	run := func(s string, flags ...string) (string, error) {
+		t.Helper()
+		if err := os.WriteFile(manifest, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		err := runCompareCommand(append([]string{"-summary", manifest}, flags...), &b)
+		return b.String(), err
+	}
+	out, err := run(spec, "-json", "-html", html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r summaryReport
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err)
+	}
+	tbl := r.Tables[0]
+	if b := tbl.Bandwidth; b.EstimatedTargetGBps != 250 || b.EstimatedBaseGBps != 125 || b.MeasuredStatus != "unmeasured" || b.MeasuredGBps != 0 || strings.Contains(out, "measured_memcpy") {
+		t.Fatalf("section bandwidth = %+v", b)
+	}
+	row := tbl.Rows[0]
+	if len(row.TopKernels) != 1 || row.TopKernels[0].Name != "projection" || row.TopKernels[0].SharePct != 100 {
+		t.Fatalf("top kernels = %+v", row.TopKernels)
+	}
+	if b := row.Bandwidth; b == nil || b.MeasuredStatus != "measured" || b.MeasuredGBps != 180.5 || b.MeasuredSource != "counter <run>" || b.EstimatedTargetGBps != 200 || b.EstimatedBaseGBps != 100 || b.EstimatedTargetPctPeak != 50 {
+		t.Fatalf("operation bandwidth = %+v", b)
+	}
+	data, err := os.ReadFile(html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "counter &lt;run&gt;") || !strings.Contains(string(data), "180.5 GB/s") || !strings.Contains(string(data), "Unmeasured") {
+		t.Error("HTML lost a measurement, its escaped source or its scope")
+	}
+	text, err := run(spec)
+	if err != nil || !strings.Contains(text, "measured target 180.5 GB/s (counter <run>)") || !strings.Contains(text, "target bandwidth unmeasured") {
+		t.Fatalf("unexpected text %q, %v", text, err)
+	}
+	for _, tc := range []struct{ name, from, to string }{
+		{"unknown operation", `"projection":{`, `"absent":{`},
+		{"unknown estimate", `"projection":400`, `"typo":400`},
+		{"missing source", "counter <run>", ""},
+		{"invalid rate", "180.5", "0"},
+		{"nonpositive bytes", "500000000", "-1"},
+		{"negative peak", `"peak_gbps":400`, `"peak_gbps":-1`},
+		{"peak overflow", `"peak_gbps":400`, `"peak_gbps":1e-310`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := run(strings.Replace(spec, tc.from, tc.to, 1)); err == nil {
+				t.Fatal("invalid bandwidth accepted")
+			}
+		})
+	}
+}

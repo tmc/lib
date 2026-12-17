@@ -27,13 +27,16 @@ type summaryManifest struct {
 	Commit   string                `json:"commit,omitempty"`
 	Columns  []string              `json:"columns"`
 	Sections []summarySectionInput `json:"sections"`
+	PeakGBps float64               `json:"peak_gbps,omitempty"`
+	PeakNote string                `json:"peak_note,omitempty"`
 }
 
 type summarySectionInput struct {
-	Name     string     `json:"name"`
-	Ops      string     `json:"ops,omitempty"`
-	Captures [][]string `json:"captures"`
-	Links    []string   `json:"links,omitempty"`
+	Name      string                 `json:"name"`
+	Ops       string                 `json:"ops,omitempty"`
+	Captures  [][]string             `json:"captures"`
+	Links     []string               `json:"links,omitempty"`
+	Bandwidth *summaryBandwidthInput `json:"bandwidth,omitempty"`
 }
 
 type summaryKernelAttr struct {
@@ -65,15 +68,16 @@ type summaryColumn struct {
 }
 
 type summaryTable struct {
-	Name          string          `json:"name"`
-	Runs          int             `json:"runs"`
-	Links         []string        `json:"links,omitempty"`
-	TotalKernelMS []float64       `json:"total_kernel_ms"`
-	TotalDeltaMS  float64         `json:"total_delta_ms"`
-	TotalLaunches []float64       `json:"total_launches"`
-	Rows          []summaryRow    `json:"rows"`
-	Completeness  []summaryColumn `json:"completeness"`
-	Unknowns      []string        `json:"unknowns,omitempty"`
+	Name          string           `json:"name"`
+	Runs          int              `json:"runs"`
+	Links         []string         `json:"links,omitempty"`
+	TotalKernelMS []float64        `json:"total_kernel_ms"`
+	TotalDeltaMS  float64          `json:"total_delta_ms"`
+	TotalLaunches []float64        `json:"total_launches"`
+	Rows          []summaryRow     `json:"rows"`
+	Completeness  []summaryColumn  `json:"completeness"`
+	Unknowns      []string         `json:"unknowns,omitempty"`
+	Bandwidth     summaryBandwidth `json:"bandwidth,omitempty"`
 }
 
 type summaryRow struct {
@@ -87,6 +91,7 @@ type summaryRow struct {
 	TargetSharePct float64             `json:"target_share_pct"`
 	DeltaSharePct  float64             `json:"delta_share_pct"`
 	TopKernels     []summaryKernelAttr `json:"top_kernels,omitempty"`
+	Bandwidth      *summaryBandwidth   `json:"bandwidth,omitempty"`
 }
 
 type summaryReport struct {
@@ -97,6 +102,8 @@ type summaryReport struct {
 	Columns  []string            `json:"columns"`
 	Tables   []summaryTable      `json:"tables"`
 	Unknowns []string            `json:"unknowns,omitempty"`
+	PeakGBps float64             `json:"peak_gbps,omitempty"`
+	PeakNote string              `json:"peak_note,omitempty"`
 }
 
 // summaryReader checks input identities before writing any output.
@@ -212,6 +219,9 @@ func (r *summaryReader) read(path string) (*summaryReport, error) {
 	if len(r.manifests) > 1 && len(m.History) > 0 {
 		return nil, fmt.Errorf("%s: list all history manifests in the top-level report", path)
 	}
+	if m.PeakGBps < 0 || (m.PeakNote != "" && m.PeakGBps == 0) {
+		return nil, fmt.Errorf("peak_gbps must be positive when a peak is supplied")
+	}
 	if len(m.Columns) < 2 || len(m.Sections) == 0 {
 		return nil, fmt.Errorf("need two or more columns and at least one section")
 	}
@@ -224,6 +234,7 @@ func (r *summaryReader) read(path string) (*summaryReport, error) {
 	}
 	report := &summaryReport{
 		Title: cmp.Or(m.Title, "Capture comparison"), Note: m.Note, Commit: m.Commit, Columns: m.Columns,
+		PeakGBps: m.PeakGBps, PeakNote: m.PeakNote,
 	}
 	clear(names)
 	for _, s := range m.Sections {
@@ -233,6 +244,10 @@ func (r *summaryReader) read(path string) (*summaryReport, error) {
 		names[s.Name] = true
 		table, err := r.section(filepath.Dir(path), m.Columns, s)
 		if err != nil {
+			return nil, fmt.Errorf("%s: %w", s.Name, err)
+		}
+		table.Bandwidth.MeasuredStatus = "unmeasured"
+		if err := table.addBandwidth(s.Bandwidth, m.PeakGBps); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Name, err)
 		}
 		report.Tables = append(report.Tables, *table)
@@ -531,6 +546,9 @@ func (r *summaryReport) write(w io.Writer) error {
 	if r.Commit != "" {
 		fmt.Fprintln(&b, "Commit", r.Commit)
 	}
+	if r.PeakGBps > 0 {
+		fmt.Fprintf(&b, "Reference peak %.4g GB/s %s\n", r.PeakGBps, r.PeakNote)
+	}
 	if r.Note != "" {
 		fmt.Fprintln(&b, r.Note)
 	}
@@ -557,6 +575,13 @@ func (r *summaryReport) write(w io.Writer) error {
 		for _, c := range t.Completeness {
 			fmt.Fprintf(&b, "%s   window %s ms   kernels %.2f%%   copies %s ms   memsets %s   idle %s ms   unmatched %s ms\n",
 				c.Column, summaryMS(c.WindowMS), c.KernelCoveragePct, summaryMS(c.MemcpyMS), summaryMemset(c.MemsetMS), summaryMS(c.IdleMS), summaryMS(c.UnmatchedMS))
+		}
+		fmt.Fprintln(&b, "\nBandwidth")
+		t.Bandwidth.write(&b, "All kernels")
+		for _, row := range t.Rows {
+			if row.Bandwidth != nil {
+				row.Bandwidth.write(&b, row.Name)
+			}
 		}
 		if len(t.Unknowns) > 0 {
 			fmt.Fprintln(&b, "\nUnknowns and warnings")
