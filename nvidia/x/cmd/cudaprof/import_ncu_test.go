@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -10,19 +9,16 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
-	"time"
-
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
-
 	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
@@ -247,16 +243,13 @@ func TestImportNCUCommandRegularFile(t *testing.T) {
 // This script runs the public CLI offline. It uses the real report export and
 // never invokes ncu, CUDA, or a collector.
 func TestImportNCUScript(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	// scripttest schedules parallel subtests; keep their context live until
-	// their completion rather than canceling when this parent returns.
-	t.Cleanup(cancel)
+	ctx := testdeadline.Context(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "cudaprof")
-	build := exec.CommandContext(ctx, "go", "build", "-o", bin, ".")
+	build := testdeadline.Command(ctx, "go", "build", "-o", bin, ".")
 	build.Env = cmdwork.Env(t, os.Environ())
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
+		t.Fatalf("build CLI: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	fixture := ncuEnvelopeFile(t, ncuEnvelopeFixture(t))
 	commands := `exec cudaprof import-ncu -limit 1 $ENVELOPE
