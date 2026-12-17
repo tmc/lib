@@ -489,6 +489,14 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		// that traps on the initial value holds no barrier.
 		{name: "wait_trap_on_initial", prod: prodP1, cons: edit(t, consC1, "@%p2 bra L_spin;", "@%p2 bra L_ret;", "ret;\n}", "ret;\nL_ret:\n\ttrap;\n}"),
 			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// The memory model does not apply to ld.global.nc (PTX 8.1),
+		// and CUDA caches it only for data read-only for the kernel's
+		// lifetime: a tile another CTA writes is not.
+		{name: "cons_nc_tile_load", prod: prodP1, cons: edit(t, consC1, load, "ld.global.nc.f32 %f1, [%rd1];"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoncoherentLoad}},
+		{name: "cons_nc_tile_load_named", prod: prodP1, cons: edit(t, consC1, load, "ld.global.nc.L1::no_allocate.v2.f32 {%f1, %f2}, [%rd1];"), opt: named,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoncoherentLoad}},
+		{name: "cons_cg_tile_load", prod: prodP1, cons: edit(t, consC1, load, "ld.global.cg.f32 %f1, [%rd1];"), opt: named, want: ptxdrf.Proved},
 		// The semaphore is one object: the same symbol and offset on
 		// both sides, accessed only by morally strong operations.
 		{name: "sem_symbol_mismatch", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem], 1;"),

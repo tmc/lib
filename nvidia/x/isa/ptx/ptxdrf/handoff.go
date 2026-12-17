@@ -107,6 +107,13 @@ const (
 	// morally strong with the other side's accesses: a weak access, or
 	// one whose scope is narrower than MinScope (PTX 8.7.1).
 	FindingSemaphoreRace HandoffFindingKind = "semaphore-race"
+
+	// FindingNoncoherentLoad is a tile load through ld.global.nc. The
+	// memory consistency model does not apply to it (PTX 8.1), and CUDA
+	// caches such loads only for data that is read-only for the entire
+	// lifetime of the kernel (CUDA C++ Programming Guide, Global
+	// Memory), which a tile another thread writes is not.
+	FindingNoncoherentLoad HandoffFindingKind = "noncoherent-load"
 )
 
 // HandoffFinding describes one ordering defect found during tile-semaphore
@@ -1669,6 +1676,18 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 				Kind:   FindingNoWaiter,
 				Line:   ic.ins[p].Line,
 				Reason: fmt.Sprintf("poll %s at line %d: cannot show that its lane predicate selects a thread of %s", ic.ins[p].Opcode(), ic.ins[p].Line, shape),
+			})
+		}
+	}
+
+	// No synchronization orders a non-coherent load after the producer.
+	for _, i := range tileLoads {
+		if in := ic.ins[i]; in.Mnemonic == "ld" && slices.Contains(in.Mods, "nc") {
+			res.findings = append(res.findings, HandoffFinding{
+				Side:   "consumer",
+				Kind:   FindingNoncoherentLoad,
+				Line:   in.Line,
+				Reason: fmt.Sprintf("tile load %s at line %d is non-coherent: the memory model does not apply to ld.global.nc (PTX 8.1), so no acquire orders it after the producer's stores", in.Opcode(), in.Line),
 			})
 		}
 	}

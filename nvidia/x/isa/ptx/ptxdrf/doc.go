@@ -361,6 +361,12 @@
 //     vacuous, and a consumer atom on the tile before its poll was
 //     proved. TestCheckTileHandoffForms/prod_red_*, prod_atom_data,
 //     cons_atom_data_before_poll.
+//   - A tile load through ld.global.nc races: the memory model does not
+//     apply to it (8.1), and CUDA caches it only for "data that is
+//     read-only for the entire lifetime of the kernel" (CUDA C++
+//     Programming Guide 12.6, 16.4.2 Global Memory), which a tile
+//     written by a concurrent producer is not. Stricter. Fixed: it was
+//     proved. TestCheckTileHandoffForms/cons_nc_*.
 //   - An async-proxy global store needs fence.proxy.async.global before
 //     the signal (8.6). Equal. Holds.
 //     TestCheckTileHandoffMutations/M7_*.
