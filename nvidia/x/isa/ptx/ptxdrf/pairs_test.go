@@ -207,6 +207,19 @@ $L_noinit:
 			src: strings.NewReplacer("[full], 1;", "[full], 2;",
 				"mbarrier.arrive.shared::cta.b64 %rd0, [full];", "mbarrier.arrive.shared::cta.b64 %rd0, [full], 2;").Replace(orderingPublish),
 			want: Proved},
+		// A wait whose false result does not lead back to it is a
+		// one-shot test: when it returns false, nothing orders the
+		// load.
+		{name: "oneshot_no_branch", src: oneShot("\tmbarrier.test_wait.parity.shared::cta.b64 %p3, [full], 0;\n"),
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "oneshot_other_predicate", src: oneShot("$L_wf:\n\tmbarrier.test_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@%p4 bra $L_wf;\n"),
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "oneshot_forward", src: oneShot("\tmbarrier.test_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_fw;\n$L_fw:\n"),
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "oneshot_overwritten", src: oneShot("$L_wf:\n\tmbarrier.test_wait.parity.shared::cta.b64 %p3, [full], 0;\n\tsetp.eq.u32 %p3, %r1, 32;\n\t@!%p3 bra $L_wf;\n"),
+			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
+		{name: "retry_loop", src: oneShot("$L_wf:\n\tmbarrier.test_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n"),
+			want: Proved},
 		// mbarrier operands the checker cannot pin down.
 		{name: "init_count_symbolic",
 			src:  strings.Replace(orderingPublish, "mbarrier.init.shared::cta.b64 [full], 1;", "ld.param.u32 %r6, [k_src];\n\tmbarrier.init.shared::cta.b64 [full], %r6;", 1),
@@ -468,4 +481,14 @@ func TestCheckBarrierDeadlock(t *testing.T) {
 			}
 		})
 	}
+}
+
+// oneShot returns orderingPublish with the reader's wait loop replaced
+// by wait.
+func oneShot(wait string) string {
+	const loop = "$L_wf:\n\tmbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n"
+	if !strings.Contains(orderingPublish, loop) {
+		panic("oneShot: no wait loop")
+	}
+	return strings.Replace(orderingPublish, loop, wait, 1)
 }
