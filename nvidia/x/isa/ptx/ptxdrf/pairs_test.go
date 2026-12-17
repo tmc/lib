@@ -220,6 +220,9 @@ $L_noinit:
 			want: Racy, race: [2]string{"st.shared.u32 [x]", "ld.shared.u32 %r2, [x]"}},
 		{name: "retry_loop", src: oneShot("$L_wf:\n\tmbarrier.test_wait.parity.shared::cta.b64 %p3, [full], 0;\n\t@!%p3 bra $L_wf;\n"),
 			want: Proved},
+		{name: "return_part_of_group",
+			src:  orderingHead + "\tsetp.ne.u32 %p1, %r1, 0;\n\t@%p1 ret;\n\tst.shared.u32 [x], %r1;\n\tret;\n}\n",
+			want: Unknown, unknown: "ret under a guard that does not hold for every thread"},
 		// mbarrier operands the checker cannot pin down.
 		{name: "init_count_symbolic",
 			src:  strings.Replace(orderingPublish, "mbarrier.init.shared::cta.b64 [full], 1;", "ld.param.u32 %r6, [k_src];\n\tmbarrier.init.shared::cta.b64 [full], %r6;", 1),
