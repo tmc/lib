@@ -3,11 +3,11 @@
 # Compile-only: one FA3 translation unit at COMMIT to PTX for sm_90a.
 # Row 15: build-fa3.sh 15 bug fc6bed978518 instantiations/flash_fwd_hdim128_bf16_sm90.cu
 #         build-fa3.sh 15 fix aae6770da7df instantiations/flash_fwd_hdim128_bf16_sm90.cu
-# SRC holds clones: fa (flash-attention) and cutlass-71275920 (CUTLASS at 71275920).
+# U is the work root (required); SRC holds clones: fa (flash-attention) and cutlass-71275920 (CUTLASS at 71275920).
 # The TU argument is a path under hopper/ or "driver:<file>" for a file in drivers/.
 set -euo pipefail
 row=$1 side=$2 commit=$3 src=$4 cuda=${5:-/usr/local/cuda-13.2}
-U=${U:-$HOME/tmp/tl-upmatrix}
+U=${U:?set U to the work root; its ptx directory is the PTXPARITY_UPSTREAM root}
 SRC=${SRC:-$U/src}
 here=$(cd "$(dirname "$0")" && pwd)
 W=$SRC/trees/fa-$commit

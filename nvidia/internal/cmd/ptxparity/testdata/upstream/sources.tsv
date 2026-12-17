@@ -6,14 +6,14 @@
 #	cutedsl-4.9 nvidia-cutlass-dsl[cu13]==4.9.0, quack-kernels==0.6.5,
 #	            apache-tvm-ffi==0.1.16, torch==2.15.0+cu132 (build-fa4.sh)
 #	triton-3.9  triton==3.9.0 with torch==2.15.0+cu132 (Triton cache of
-#	            the kfz-liger runs on dgx; those runs launched kernels)
+#	            the Liger runs that built them; those runs launched kernels)
 #
-# FA3 and DeepGEMM: the tl-spike-upstream-ptx builds (build-fa3.sh,
-# build-dg.sh, drivers/), CUTLASS 71275920 (FA3) and f3fde583 (DeepGEMM).
+# FA3 and DeepGEMM: the builds made by build-fa3.sh,
+# build-dg.sh and drivers/, with CUTLASS 71275920 (FA3) and f3fde583 (DeepGEMM).
 # Row 51 was rebuilt with the build-dg.sh here (DeepGEMM PR 532 head
 # 566bf29 fetched as pull/532/head); pairs reads both sides as same_ptx
 # yes against these files. Row 15 was not rebuilt.
-# FA2: the kfz FA2 wheel build, fp16 hdim 32/64/128 modules.
+# FA2: a FlashAttention-2 wheel build, fp16 hdim 32/64/128 modules.
 # row	side	repo	commit	compiler	target	glob
 4	bug	Dao-AILab/flash-attention	485f6e1da91452dda7df76ad184e81ae31447e0d	cutedsl-4.9	sm_100a	fa4/485f6e1da9/*/*.ptx
 4	fix	Dao-AILab/flash-attention	cf09ad1380a31ae0a6d83291106bf48784cc2b4c	cutedsl-4.9	sm_100a	fa4/cf09ad1380/*/*.ptx

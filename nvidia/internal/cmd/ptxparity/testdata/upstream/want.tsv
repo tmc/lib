@@ -1,5 +1,5 @@
-# Outcomes of `ptxparity pairs` on pairs.tsv at 47d6a5261d (dgx, 2026-12-04),
-# with the ptxhazard rules of tl-land 04bf1e0bfc. TestUpstreamPairs checks them.
+# Outcomes of `ptxparity pairs` on pairs.tsv at 47d6a5261d (2026-12-04),
+# with the ptxhazard rules of 04bf1e0bfc. TestUpstreamPairs checks them.
 # row	outcome	same_ptx
 4	fires-on-bug-quiet-on-fix	no
 5	fires-on-bug-quiet-on-fix	no

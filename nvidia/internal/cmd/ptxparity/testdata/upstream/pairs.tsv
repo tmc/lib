@@ -1,6 +1,6 @@
 # Upstream bug/fix pairs for ptxparity pairs, one row per ledger row in scope
 # (FA2, FA3, FA4, DeepGEMM, Liger). Paths are relative to the PTX root
-# (dgx ~/tmp/tl-upmatrix/ptx); builds.tsv records each file's commit,
+# (the directory PTXPARITY_UPSTREAM names); builds.tsv records each file's commit,
 # compiler and sha256.
 #
 # FA4 rows (4-10) were written from each issue or PR and from the .loc

@@ -17,15 +17,15 @@ import (
 // TestUpstreamPairs runs pairs on upstream bug and fix builds. The PTX
 // is not in the repository; testdata/upstream/builds.tsv records each
 // side's commit, compiler and checksum, and the scripts beside it rebuild
-// the files. Set PTXPARITY_UPSTREAM to the PTX root (on dgx,
-// ~/tmp/tl-upmatrix/ptx) to run it. With the variable set, a missing file
+// the files. Set PTXPARITY_UPSTREAM to the PTX root (the ptx directory
+// under the scripts' work root U) to run it. With the variable set, a missing file
 // or a checksum mismatch fails the test; it never skips.
 //
 // testdata/upstream/want.tsv holds each row's outcome and same_ptx value.
 func TestUpstreamPairs(t *testing.T) {
 	root := os.Getenv("PTXPARITY_UPSTREAM")
 	if root == "" {
-		t.Skip("PTXPARITY_UPSTREAM not set")
+		t.Skip("PTXPARITY_UPSTREAM not set: set it to the upstream PTX root to run this test")
 	}
 	const dir = "testdata/upstream"
 	rows, err := readManifest(filepath.Join(dir, "pairs.tsv"))
