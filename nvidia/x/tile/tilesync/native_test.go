@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -350,18 +351,29 @@ func TestNativeTileSyncQualification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stage A (read ptx): %v", err)
 	}
+	// nvcc names an extern "C" entry's parameters <entry>_param_<n>.
+	// Name the tile and semaphore parameters so the check keys on them.
+	ptxBytes = []byte(nameParams(string(ptxBytes), map[string]string{
+		"tilesync_streamk_producer_param_0": "data",
+		"tilesync_streamk_producer_param_1": "sem",
+		"tilesync_streamk_consumer_param_0": "data",
+		"tilesync_streamk_consumer_param_1": "sem",
+	}))
 	rep, err := ptxdrf.CheckTileHandoff(ptxBytes, nil, ptxdrf.HandoffOptions{
 		ProducerEntry:       "tilesync_streamk_producer",
 		ConsumerEntry:       "tilesync_streamk_consumer",
 		MinScope:            ptxdrf.ScopeGPU,
 		MultiThreadProducer: true,
 		MultiThreadConsumer: true,
+		SemParam:            "sem",
+		DataParam:           "data",
 	})
 	if err != nil {
 		t.Fatalf("stage A (CheckTileHandoff): %v", err)
 	}
 	if rep.Verdict != ptxdrf.Proved || len(rep.Findings) != 0 {
-		t.Fatalf("stage A (ptxdrf): Verdict=%v Findings=%+v; want Proved with 0 findings", rep.Verdict, rep.Findings)
+		// Report, and still run the device stages.
+		t.Errorf("stage A (ptxdrf): Verdict=%v Findings=%+v; want Proved with 0 findings", rep.Verdict, rep.Findings)
 	}
 	t.Logf("stage A ptxdrf: Verdict=%v ProducerScope=%s ConsumerScope=%s", rep.Verdict, rep.ProducerScope, rep.ConsumerScope)
 
@@ -386,4 +398,14 @@ func TestNativeTileSyncQualification(t *testing.T) {
 			t.Fatalf("stage B missing expected output marker %q in:\n%s", want, fmt.Sprint(out))
 		}
 	}
+}
+
+// nameParams renames the PTX identifiers in names, whole words only.
+func nameParams(ptx string, names map[string]string) string {
+	return regexp.MustCompile(`[A-Za-z_$%][A-Za-z0-9_$]*`).ReplaceAllStringFunc(ptx, func(id string) string {
+		if n, ok := names[id]; ok {
+			return n
+		}
+		return id
+	})
 }
