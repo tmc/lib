@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
 	"github.com/tmc/lib/nvidia/internal/cudareport"
 )
 
@@ -299,6 +302,7 @@ type compareDeltaViewRow struct {
 }
 
 type compareHTMLData struct {
+	SampleEvidence cudaevidence.Panels `json:"-"`
 	Title          string
 	BaselineLabel  string
 	TargetLabel    string
@@ -398,23 +402,30 @@ func RenderOverviewHTML(report CompareReport) string {
 		TopBase:        topBase,
 	}
 
+	if report.Baseline.profile != nil {
+		data.SampleEvidence.Add("Baseline", &cudaprof.Capture{Profile: report.Baseline.profile})
+	}
+	if report.Target.profile != nil {
+		data.SampleEvidence.Add("Target", &cudaprof.Capture{Profile: report.Target.profile})
+	}
 	var buf bytes.Buffer
 	_ = compareHTMLTmpl.Execute(&buf, data)
 	return buf.String()
 }
 
 type singleHTMLData struct {
-	Label         string
-	Summary       ProfileSummary
-	OpBarSVG      template.HTML
-	LaunchBarSVG  template.HTML
-	StepMs        string
-	SumMs         string
-	TotalLaunches string
-	GraphedStr    string
-	EagerStr      string
-	StagingStr    string
-	UnmatchedCnt  int
+	SampleEvidence cudaevidence.Panels `json:"-"`
+	Label          string
+	Summary        ProfileSummary
+	OpBarSVG       template.HTML
+	LaunchBarSVG   template.HTML
+	StepMs         string
+	SumMs          string
+	TotalLaunches  string
+	GraphedStr     string
+	EagerStr       string
+	StagingStr     string
+	UnmatchedCnt   int
 }
 
 // RenderSingleHTML renders a self-contained, zero-CDN HTML overview for a single ProfileSummary.
@@ -431,6 +442,9 @@ func RenderSingleHTML(sum ProfileSummary) string {
 		EagerStr:      formatIntComma(sum.EagerLaunches),
 		StagingStr:    formatIntComma(sum.StagingMemcpy),
 		UnmatchedCnt:  len(sum.UnmatchedKernels),
+	}
+	if sum.profile != nil {
+		data.SampleEvidence.Add("Profile", &cudaprof.Capture{Profile: sum.profile})
 	}
 	var buf bytes.Buffer
 	_ = singleHTMLTmpl.Execute(&buf, data)
@@ -502,6 +516,7 @@ var compareHTMLTmpl = template.Must(template.New("overview_compare").Funcs(templ
 </head>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Profile overview</span></div>
+{{.SampleEvidence.StaticHTML}}
 <div class="wrap">
   <header class="hdr">
     <div>
@@ -722,6 +737,7 @@ var singleHTMLTmpl = template.Must(template.New("overview_single").Funcs(templat
 </head>
 <body>
 <div class="report-head"><strong>cudaprof</strong><span>Profile overview</span></div>
+{{.SampleEvidence.StaticHTML}}
 <div class="wrap">
   <header class="hdr">
     <div>

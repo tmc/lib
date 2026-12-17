@@ -1,0 +1,126 @@
+<style>
+.samples {margin:8px 0;border:1px solid var(--border,#d3d9dd);padding:0;font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}
+.samples summary {padding:7px 10px;background:var(--surface-2,var(--card,#edf3f6));cursor:pointer}
+.samples .sample-body {max-height:55vh;overflow:auto;padding:0 10px 12px}
+.samples p {margin:8px 0;font-size:13px}
+.samples .sample-tools {display:flex;flex-wrap:wrap;align-items:center;gap:6px;position:sticky;top:0;padding:6px 0;background:var(--bg,white);z-index:2}
+.samples input,.samples button,.samples select {min-width:0;max-width:100%;font:inherit;font-size:13px;border:1px solid var(--border,#bcc9ce);padding:5px 7px;color:inherit;background:var(--bg,white)}
+.samples input {flex:1 1 14em}
+.samples button:disabled {opacity:.55;cursor:default}
+.sample-rows {scroll-margin-top:110px}
+.samples article {padding:8px 0;border-top:1px solid var(--border,#d3d9dd);scroll-margin-top:110px}
+.samples article:target {border-left:3px solid #007d9c;padding-left:8px}
+.samples pre {white-space:pre-wrap;word-break:break-word;margin:5px 0;background:transparent;color:inherit;padding:0;font:13px/1.5 ui-monospace,monospace}
+.samples a {color:var(--accent,#006d85)}
+.samples button {margin-right:4px}
+.listing .samples {margin:0;flex:none}
+.listing .samples .sample-body {max-height:45vh}
+</style>
+{{range $i,$p:=.Panels}}
+<details class="samples" id="samples-{{$i}}">
+<summary><strong>Sample evidence</strong> · {{.Label}} · {{len .Rows}} of {{.Total}} records{{if lt (len .Rows) .Total}} (truncated){{end}}</summary>
+<div class="sample-body">
+<p>Full capture, independent of the report window. Launch and copy times are separate from PC counts. Matching a kernel does not identify the launch that produced a PC sample.</p>
+<p>{{if .Types}}{{range .Types}}<code>{{.}}</code> {{end}}{{else}}Profile dimensions unavailable.{{end}} PC totals cover all profile rows. Only nonzero profile values are listed. Frames run from leaf to caller.</p>
+<p>{{if .PCs}}{{.Located}} of {{.PCs}} PC profile records have matching instruction text.{{else}}No PC profile records.{{end}} {{range .Coverage}}{{.}} {{end}}</p>
+{{if .Reasons}}<p><strong>Raw CUPTI reasons → profile buckets</strong> · Counts overlap the profile. Do not add them.</p>
+{{range .Reasons}}<pre>{{.}}</pre>{{end}}{{else}}<p>Raw CUPTI reasons unavailable.</p>{{end}}
+{{if lt (len .Rows) .Total}}<p>Record list truncated. Search covers the retained records only.</p>{{end}}
+{{if $.Static}}
+{{range $j,$r:=.Rows}}<article id="samples-{{$i}}-{{$j}}"><strong>{{.Kind}} {{.Name}}</strong>{{if .Module}} · module {{.Module}}{{end}}<pre>{{.Values}}
+{{.Detail}}</pre></article>{{end}}
+{{else if .Rows}}
+<div class="sample-tools">
+<input type="search" placeholder="Filter frames, labels or metrics" aria-label="Filter sample evidence">
+<select aria-label="Record kind"><option value="">All records</option></select>
+<button type="button">Previous</button><button type="button">Next</button><button type="button">Reset</button>
+<span role="status"></span>
+</div>
+<div class="sample-rows"></div>
+<noscript>Enable JavaScript to search individual records.</noscript>
+{{end}}
+</div>
+</details>
+{{if and .Rows (not $.Static)}}<script>
+(()=>{
+const root=document.currentScript.previousElementSibling;
+const rows={{.Rows}};
+if (!rows || !rows.length) return;
+const input=root.querySelector("input"), kind=root.querySelector("select");
+const [prev,next,reset]=root.querySelectorAll("button");
+const list=root.querySelector(".sample-rows"), count=root.querySelector('[role="status"]');
+const size=12;
+let matches=[],start=0,related=null;
+for(const k of new Set(rows.map(r=>r.Kind))) kind.add(new Option(k,k));
+function element(parent,tag,text) {
+ const el=document.createElement(tag);
+ el.textContent=text;
+ parent.append(el);
+ return el;
+}
+function draw(){
+ list.replaceChildren();
+ prev.disabled=start===0;
+ next.disabled=start+size>=matches.length;
+ count.textContent=matches.length?(start+1)+"–"+Math.min(start+size,matches.length)+" of "+matches.length:"No matches";
+ for(const i of matches.slice(start,start+size)){
+  const r=rows[i], item=element(list,"article","");
+  item.id=root.id+"-"+i;
+  element(item,"a","#"+(i+1)).href="#"+item.id;
+  element(item,"strong"," "+r.Kind+" "+r.Name);
+  if(r.Module) element(item,"span"," · module "+r.Module);
+  element(item,"pre",r.Values||"No nonzero values recorded");
+  element(item,"pre",r.Detail||"No further attribution recorded");
+  if(r.Name) {
+   const b=element(item,"button","Same kernel"+(r.Module?" and module":" name"));
+   b.type="button";
+   b.onclick=()=>{related=r;input.value="";kind.value="";filter()};
+  }
+  if(r.PC&&r.Module&&r.Name){
+   if(typeof sampleLinks==="function")for(const link of sampleLinks(r)){
+    element(item,"a",link.label).href=link.href;
+    item.append(" · ");
+   }
+   const b=element(item,"button","Same PC");
+   b.type="button";
+   b.onclick=()=>{related=r;input.value=r.PC;kind.value="";filter()};
+  }
+ }
+}
+function filter(scroll=true){
+ start=0;
+ matches=[];
+ const q=input.value.toLowerCase().trim();
+ rows.forEach((r,i)=>{
+  if(kind.value&&r.Kind!==kind.value)return;
+  if(related&&(r.Name!==related.Name||r.Module!==related.Module))return;
+  if(related&&q){
+   if(r.PC!==q)return;
+  }else if(q&&!Object.values(r).join(" ").toLowerCase().includes(q))return;
+  matches.push(i);
+ });
+ draw();
+ if(scroll)root.querySelector(".sample-tools").scrollIntoView({block:"start"});
+}
+input.oninput=()=>{related=null;filter()};
+kind.onchange=filter;
+prev.onclick=()=>{start-=size;draw();list.scrollIntoView({block:"start"})};
+next.onclick=()=>{start+=size;draw();list.scrollIntoView({block:"start"})};
+reset.onclick=()=>{input.value=kind.value="";related=null;filter()};
+root.addEventListener("toggle",()=>{if(root.open&&!list.children.length)filter(false)});
+function jump(){
+ const prefix="#"+root.id+"-";
+ if(!location.hash.startsWith(prefix))return;
+ const i=Number(location.hash.slice(prefix.length));
+ if(!Number.isInteger(i)||!rows[i])return;
+ root.open=true;
+ if(!matches.includes(i)){related=null;input.value=kind.value="";filter()}
+ start=Math.floor(matches.indexOf(i)/size)*size;
+ draw();
+ requestAnimationFrame(()=>document.getElementById(root.id+"-"+i)?.scrollIntoView({block:"center"}));
+}
+window.addEventListener("hashchange",jump);
+jump();
+})();
+</script>{{end}}
+{{end}}

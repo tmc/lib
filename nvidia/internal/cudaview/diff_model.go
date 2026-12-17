@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"html/template"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 )
@@ -103,6 +105,7 @@ type StallShiftSummary struct {
 
 // DiffViewData is the data model passed to the differential web template and HTTP endpoints.
 type DiffViewData struct {
+	SampleEvidence    cudaevidence.Panels    `json:"-"`
 	BaseLimiter       *limiter.Verdict       `json:"base_limiter,omitempty"`
 	TargetLimiter     *limiter.Verdict       `json:"target_limiter,omitempty"`
 	LimiterComparison *limiter.Comparison    `json:"limiter_comparison,omitempty"`

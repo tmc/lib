@@ -202,6 +202,7 @@ type KernelRow struct {
 
 // ProfileSummary is a model-agnostic summary of a GPU kernel pprof profile.
 type ProfileSummary struct {
+	profile          *profile.Profile
 	ID               string        `json:"id,omitempty"`
 	Name             string        `json:"name,omitempty"`
 	Source           string        `json:"source,omitempty"`
@@ -605,6 +606,7 @@ func SummarizePprofWithOptions(pprofBytes []byte, rules []OpRule, opts Summarize
 	}
 
 	return ProfileSummary{
+		profile:          p,
 		ID:               opts.ID,
 		Name:             opts.Name,
 		Source:           source,

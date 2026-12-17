@@ -435,7 +435,7 @@ select:focus, input[type="text"]:focus {
 
 {{reportCSS}}
 .no-code .viewer-tools, .no-code #tabBar, .no-code #pipelineGrid,
-.no-code #syncScrollBtn, .no-code details:not(.hier-panel) { display: none; }
+.no-code #syncScrollBtn, .no-code details:not(.hier-panel):not(.samples) { display: none; }
 .no-code #analysisStatus { padding: 14px 20px; font-size: 14px; }
 .nvrtc-panel[hidden] { display: none; }
 .pipeline-container { min-height: 260px; }
@@ -481,6 +481,7 @@ select:focus, input[type="text"]:focus {
     {{if .Recompile}}<button class="btn" aria-expanded="false" aria-controls="nvrtcPanel" id="nvrtcToggleBtn" onclick="toggleNVRTCPanel()">NVRTC Flags</button>{{end}}
   </div>
 </header>
+{{.SampleEvidence.HTML}}
 <section id="limiter-banner" class="limiter-banner" aria-label="Limiter verdict"{{if not .Limiter}} hidden{{end}}>
 {{with .Limiter}}
   <strong>Limiter verdict</strong>

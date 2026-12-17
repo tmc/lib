@@ -3,6 +3,8 @@ package cudaview
 import (
 	"encoding/json"
 
+	"github.com/tmc/lib/nvidia/internal/cudaevidence"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 )
 
@@ -51,22 +53,23 @@ type PipelineLine struct {
 
 // PipelineViewData is the data model passed to the web template and API endpoints.
 type PipelineViewData struct {
-	Limiter       *limiter.Verdict          `json:"limiter,omitempty"`
-	Diagnostics   []string                  `json:"diagnostics,omitempty"`
-	Modules       []PipelineModule          `json:"-"`
-	Title         string                    `json:"title"`
-	Device        string                    `json:"device"`
-	Architecture  string                    `json:"architecture"`
-	CaptureFile   string                    `json:"capture_file"`
-	Kernels       []string                  `json:"kernels"`
-	ActiveKernel  string                    `json:"active_kernel"`
-	Tiers         []PipelineTier            `json:"tiers"`
-	KernelTiers   map[string][]PipelineTier `json:"kernel_tiers"`
-	Remarks       string                    `json:"remarks,omitempty"`
-	RemarksCount  int                       `json:"remarks_count,omitempty"`
-	TileIRAudit   string                    `json:"tileir_audit,omitempty"`
-	TileIROpcodes map[string]int            `json:"tileir_opcodes,omitempty"`
-	CFGDot        string                    `json:"cfg_dot,omitempty"`
+	SampleEvidence cudaevidence.Panels       `json:"-"`
+	Limiter        *limiter.Verdict          `json:"limiter,omitempty"`
+	Diagnostics    []string                  `json:"diagnostics,omitempty"`
+	Modules        []PipelineModule          `json:"-"`
+	Title          string                    `json:"title"`
+	Device         string                    `json:"device"`
+	Architecture   string                    `json:"architecture"`
+	CaptureFile    string                    `json:"capture_file"`
+	Kernels        []string                  `json:"kernels"`
+	ActiveKernel   string                    `json:"active_kernel"`
+	Tiers          []PipelineTier            `json:"tiers"`
+	KernelTiers    map[string][]PipelineTier `json:"kernel_tiers"`
+	Remarks        string                    `json:"remarks,omitempty"`
+	RemarksCount   int                       `json:"remarks_count,omitempty"`
+	TileIRAudit    string                    `json:"tileir_audit,omitempty"`
+	TileIROpcodes  map[string]int            `json:"tileir_opcodes,omitempty"`
+	CFGDot         string                    `json:"cfg_dot,omitempty"`
 	// Hierarchy maps a kernel to the JSON of its memory-hierarchy record, a
 	// cudaoccupancy.Hierarchy, which the hierarchy panel draws.
 	Hierarchy map[string]json.RawMessage `json:"hierarchy,omitempty"`
