@@ -1,6 +1,7 @@
 package ptxdrf_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +63,22 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "prod_bar_arrive", prod: edit(t, prodP1, bar, "bar.arrive 0, 64;"), cons: consC1,
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
 		{name: "cons_barrier_sync", prod: prodP1, cons: edit(t, consC1, bar, "barrier.sync 0;"), want: ptxdrf.Proved},
+		// bar.red is a CTA barrier too, in its full-CTA form. A thread
+		// count makes a barrier full only when it covers the CTA's
+		// .reqntid (or .maxntid); with no CTA size it does not.
+		{name: "prod_bar_red", prod: edit(t, prodP1, bar, "mov.u32 %r1, %tid.x;\n\tsetp.ne.u32 %p1, %r1, 0;\n\tbar.red.popc.u32 %r3, 0, %p1;"), cons: consC1, want: ptxdrf.Proved},
+		{name: "cons_bar_red", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:\n\tbar.red.or.pred %p1, 0, %p1;"), want: ptxdrf.Proved},
+		{name: "prod_bar_red_count_unknown_cta", prod: edit(t, prodP1, bar, "mov.u32 %r1, %tid.x;\n\tsetp.ne.u32 %p1, %r1, 0;\n\tbar.red.popc.u32 %r3, 0, 64, %p1;"), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
+		{name: "prod_bar_red_count_full", prod: reqntid(edit(t, prodP1, bar, "mov.u32 %r1, %tid.x;\n\tsetp.ne.u32 %p1, %r1, 0;\n\tbar.red.popc.u32 %r3, 0, 128, %p1;"), 128), cons: consC1, want: ptxdrf.Proved},
+		{name: "prod_bar_red_count_part", prod: reqntid(edit(t, prodP1, bar, "mov.u32 %r1, %tid.x;\n\tsetp.ne.u32 %p1, %r1, 0;\n\tbar.red.popc.u32 %r3, 0, 64, %p1;"), 128), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
+		{name: "prod_bar_sync_count_part", prod: reqntid(edit(t, prodP1, bar, "bar.sync 0, 64;"), 128), cons: consC1,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
+		{name: "prod_bar_sync_count_full", prod: reqntid(edit(t, prodP1, bar, "bar.sync 0, 128;"), 128), cons: consC1, want: ptxdrf.Proved},
+		{name: "prod_bar_sync_count_maxntid", prod: strings.Replace(edit(t, prodP1, bar, "bar.sync 0, 128;"), ")\n{", ")\n.maxntid 128, 1, 1\n{", 1), cons: consC1, want: ptxdrf.Proved},
+		{name: "cons_bar_sync_count_unknown_cta", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:\n\tbar.sync 0, 64;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}},
 		{name: "cons_lane_guarded_bar", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:\n\t@%p1 "+bar), want: ptxdrf.Racy,
 			kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}},
 		{name: "cons_elect_sync", prod: prodP1, cons: edit(t, consC1, lane+"\n\t@%p1 bra L_after;", "elect.sync %r3|%p3, -1;\n\t@!%p3 bra L_after;"), want: ptxdrf.Proved},
@@ -397,4 +414,9 @@ func TestCheckTileHandoffEntries(t *testing.T) {
 	if rep := ptxdrf.CheckTileHandoffFuncs(nil, prod, mt); rep.Verdict != ptxdrf.Unknown {
 		t.Errorf("nil producer: verdict %v, want unknown", rep.Verdict)
 	}
+}
+
+// reqntid gives the entry in src a .reqntid of n threads.
+func reqntid(src string, n int) string {
+	return strings.Replace(src, ")\n{", fmt.Sprintf(")\n.reqntid %d, 1, 1\n{", n), 1)
 }

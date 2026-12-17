@@ -106,13 +106,14 @@ type HandoffOptions struct {
 	// Zero defaults to ScopeGPU.
 	MinScope MemScope
 
-	// MultiThreadProducer requires a CTA gather barrier (bar.sync /
-	// barrier.sync) on every path from producer tile stores to the
+	// MultiThreadProducer requires a CTA gather barrier (bar.sync,
+	// barrier.sync or bar.red, with no thread count or one covering the
+	// .reqntid or .maxntid of the entry) on every path from producer tile stores to the
 	// semaphore signal.
 	MultiThreadProducer bool
 
-	// MultiThreadConsumer requires a CTA broadcast barrier (bar.sync /
-	// barrier.sync) on every path from a single-lane consumer semaphore
+	// MultiThreadConsumer requires a CTA broadcast barrier (as for
+	// MultiThreadProducer) on every path from a single-lane consumer semaphore
 	// acquire to peer-lane tile loads.
 	MultiThreadConsumer bool
 
@@ -406,19 +407,37 @@ func isGlobalAsyncProxyFence(in *ptxast.Instr) bool {
 	return in.HasMod("async") || in.HasMod("async::global")
 }
 
-// isFullCTABarrier reports whether in is a CTA-wide barrier sync (bar.sync or
-// barrier.sync) not guarded by a lane-selective predicate.
-func isFullCTABarrier(in *ptxast.Instr, lanePreds map[string]bool) bool {
+// isFullCTABarrier reports whether in is a CTA-wide barrier: bar.sync,
+// barrier.sync or bar.red (PTX 9.7.15.1) not guarded by a lane-selective
+// predicate, with no thread count or one that covers the cta threads
+// of the CTA (0 if unknown).
+func isFullCTABarrier(in *ptxast.Instr, lanePreds map[string]bool, cta int) bool {
 	if in.Mnemonic != "bar" && in.Mnemonic != "barrier" {
 		return false
 	}
-	if !in.HasMod("sync") || in.HasMod("warp") || in.HasMod("cluster") || in.HasMod("arrive") {
+	if !in.HasMod("sync") && !in.HasMod("red") || in.HasMod("warp") || in.HasMod("cluster") || in.HasMod("arrive") {
 		return false
 	}
 	if in.Guard != nil && lanePreds[in.Guard.Pred] {
 		return false
 	}
-	return true
+	// bar.sync a{, b}; bar.red.op d, a{, b}, {!}c.
+	args := in.Args
+	if in.HasMod("red") {
+		if len(args) < 3 {
+			return false
+		}
+		args = args[1 : len(args)-1]
+	}
+	if len(args) < 2 {
+		return true
+	}
+	b, ok := args[1].(*ptxast.Imm)
+	if !ok {
+		return false
+	}
+	n, ok := b.Int()
+	return ok && cta > 0 && n >= int64(cta)
 }
 
 // isAsyncBulkGlobalWrite reports whether in is a cp.async.bulk (including
@@ -520,6 +539,7 @@ type instCFG struct {
 	origins    []map[string]regOrigin // register origins at entry to each instruction
 	lanePreds  map[string]bool        // predicate registers derived from %tid/%laneid/elect
 	singleLane []bool                 // true if instruction runs only on a subset of lanes
+	cta        int                    // threads per CTA from .reqntid or .maxntid, or 0
 }
 
 func buildInstCFG(f *ptxast.Func) *instCFG {
@@ -528,6 +548,7 @@ func buildInstCFG(f *ptxast.Func) *instCFG {
 		f:         f,
 		lanePreds: make(map[string]bool),
 	}
+	ic.cta, _ = blockThreads(f)
 	first := make([]int, len(g.Blocks))
 	for bi, b := range g.Blocks {
 		first[bi] = len(ic.ins)
@@ -1135,7 +1156,7 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 				validRelFence[i] = true
 			}
 		}
-		if isFullCTABarrier(in, ic.lanePreds) {
+		if isFullCTABarrier(in, ic.lanePreds, ic.cta) {
 			ctaBar[i] = true
 		}
 		if isGlobalAsyncProxyFence(in) {
@@ -1363,7 +1384,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 				validAcqFence[i] = true
 			}
 		}
-		if isFullCTABarrier(in, ic.lanePreds) {
+		if isFullCTABarrier(in, ic.lanePreds, ic.cta) {
 			ctaBar[i] = true
 		}
 	}
