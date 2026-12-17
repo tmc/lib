@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -87,14 +86,8 @@ func TestIKETAndGINScript(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
 	}
-	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "cudaprof"), ".")
-	build.Env = cmdwork.Env(t, os.Environ())
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build cudaprof: %v\n%s", err, out)
-	}
-	cmds := scripttest.DefaultCmds()
-	cmds["mkcubin"] = script.Command(
+	ctx, engine, env := newCLIScript(t)
+	engine.Cmds["mkcubin"] = script.Command(
 		script.CmdUsage{Summary: "create synthetic cubin", Args: "path"},
 		func(s *script.State, args ...string) (script.WaitFunc, error) {
 			if len(args) != 1 {
@@ -108,14 +101,5 @@ func TestIKETAndGINScript(t *testing.T) {
 			return nil, nil
 		},
 	)
-	engine := &script.Engine{
-		Cmds:  cmds,
-		Conds: scripttest.DefaultConds(),
-	}
-	env := []string{
-		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"HOME=" + os.Getenv("HOME"),
-		"GOWORK=off",
-	}
-	scripttest.Test(t, context.Background(), engine, env, "testdata/script/*.txtar")
+	scripttest.Test(t, ctx, engine, env, "testdata/script/*.txtar")
 }

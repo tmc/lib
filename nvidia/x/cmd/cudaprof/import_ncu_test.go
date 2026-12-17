@@ -14,13 +14,10 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/telemetry"
-	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
 
@@ -243,14 +240,6 @@ func TestImportNCUCommandRegularFile(t *testing.T) {
 // This script runs the public CLI offline. It uses the real report export and
 // never invokes ncu, CUDA, or a collector.
 func TestImportNCUScript(t *testing.T) {
-	ctx := testdeadline.Context(t)
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "cudaprof")
-	build := testdeadline.Command(ctx, "go", "build", "-o", bin, ".")
-	build.Env = cmdwork.Env(t, os.Environ())
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", testdeadline.Err(ctx, err), out)
-	}
 	fixture := ncuEnvelopeFile(t, ncuEnvelopeFixture(t))
 	commands := `exec cudaprof import-ncu -limit 1 $ENVELOPE
 stdout 'external measured 0; unread 58; unsupported rules 7'
@@ -263,11 +252,11 @@ stderr 'not a bounded regular file'
 exec cudaprof help import-ncu
 stdout 'usage: cudaprof import-ncu'
 `
-	path := filepath.Join(dir, "offline.txt")
+	path := filepath.Join(t.TempDir(), "offline.txt")
 	if err := os.WriteFile(path, []byte(commands), 0600); err != nil {
 		t.Fatal(err)
 	}
-	engine := &script.Engine{Cmds: scripttest.DefaultCmds(), Conds: scripttest.DefaultConds()}
-	env := []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GOWORK=off", "ENVELOPE=" + fixture}
+	ctx, engine, env := newCLIScript(t)
+	env = append(env, "ENVELOPE="+fixture)
 	scripttest.Test(t, ctx, engine, env, path)
 }

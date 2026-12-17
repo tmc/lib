@@ -2,17 +2,12 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
-
-	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
 
@@ -137,20 +132,6 @@ func TestVerifyCaptureScript(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
 	}
-	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "cudaprof"), ".")
-	build.Env = cmdwork.Env(t, os.Environ())
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build cudaprof: %v\n%s", err, out)
-	}
-	engine := &script.Engine{
-		Cmds:  scripttest.DefaultCmds(),
-		Conds: scripttest.DefaultConds(),
-	}
-	env := []string{
-		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"HOME=" + os.Getenv("HOME"),
-		"GOWORK=off",
-	}
-	scripttest.Test(t, context.Background(), engine, env, "testdata/script/verify_capture.txt")
+	ctx, engine, env := newCLIScript(t)
+	scripttest.Test(t, ctx, engine, env, "testdata/script/verify_capture.txt")
 }
