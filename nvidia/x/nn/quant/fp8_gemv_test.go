@@ -28,7 +28,7 @@ func TestGenerateFP8CUDAKernelNameAndNaN(t *testing.T) {
 	if !strings.Contains(src, "void MyFP8Kernel(") || strings.Contains(src, "void ScaledFP8GEMV(") {
 		t.Errorf("kernel name not substituted:\n%s", src)
 	}
-	if !strings.Contains(src, "(val & 0x7f) == 0x7f) return NAN;") {
+	if !strings.Contains(src, "(val & 0x7f) == 0x7f) return __int_as_float(0x7fc00000);") {
 		t.Errorf("fp8_e4m3_to_float does not map 0x7f/0xff to NaN")
 	}
 }

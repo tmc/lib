@@ -15,7 +15,7 @@ const (
 	FP8E5M2
 )
 
-// ScaledFP8GEMVTemplate is the embedded CUDA C++ kernel for in-register E4M3/E5M2 dequantization and GEMV.
+// ScaledFP8GEMVTemplate is the embedded CUDA C++ kernel for in-register E4M3FN dequantization and GEMV.
 const ScaledFP8GEMVTemplate = quant.ScaledFP8GEMVTemplate
 
 // GenerateFP8CUDA produces a specialized FP8 dequantizing GEMV kernel.

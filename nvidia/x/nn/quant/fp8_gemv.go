@@ -15,14 +15,14 @@ const (
 	FP8E5M2
 )
 
-// ScaledFP8GEMVTemplate is the embedded CUDA C++ kernel for in-register E4M3/E5M2 dequantization and GEMV.
+// ScaledFP8GEMVTemplate is the embedded CUDA C++ kernel for in-register E4M3FN dequantization and GEMV.
 const ScaledFP8GEMVTemplate = `
 #define WARP_SIZE 32
 
 // Convert uint8 (E4M3) to float in register using bit manipulation
 __device__ __forceinline__ float fp8_e4m3_to_float(unsigned char val) {
     if (val == 0) return 0.0f;
-    if ((val & 0x7f) == 0x7f) return NAN;
+    if ((val & 0x7f) == 0x7f) return __int_as_float(0x7fc00000);
     int sign = (val >> 7) & 1;
     int exp = (val >> 3) & 0x0F;
     int mant = val & 0x07;

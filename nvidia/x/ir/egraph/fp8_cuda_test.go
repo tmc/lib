@@ -10,37 +10,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/nn/ref"
 )
-
-// fp8E4M3ToFloat decodes one E4M3 byte: 1 sign bit, 4 exponent bits with a
-// bias of 7, 3 mantissa bits, with exponent 0 denoting subnormals.
-func fp8E4M3ToFloat(b byte) float64 {
-	if b == 0 {
-		return 0
-	}
-	sign := 1.0
-	if b>>7&1 == 1 {
-		sign = -1
-	}
-	exp := int(b>>3) & 0x0F
-	mant := float64(b & 0x07)
-	if exp == 0 {
-		return sign * mant / 8 * math.Pow(2, -6)
-	}
-	return sign * (1 + mant/8) * math.Pow(2, float64(exp-7))
-}
-
-func fp8GEMVReference(x []float32, w []byte, scale []float32, inDim, outDim int) []float32 {
-	out := make([]float32, outDim)
-	for row := 0; row < outDim; row++ {
-		var acc float64
-		for i := 0; i < inDim; i++ {
-			acc += float64(x[i]) * fp8E4M3ToFloat(w[row*inDim+i]) * float64(scale[row])
-		}
-		out[row] = float32(acc)
-	}
-	return out
-}
 
 // TestScaledFP8GEMVMatchesReference is the value oracle for the hand-written
 // FP8 template. It was compile-gated only, and a dequantise-and-GEMV kernel
@@ -92,8 +63,13 @@ func testFP8GEMV(t *testing.T, threads uint32) {
 	// rather than one narrow band of the encoding.
 	w := make([]byte, outDim*inDim)
 	for i := range w {
-		w[i] = byte((i * 7) % 251)
+		w[i] = byte(i * 7)
+		if w[i]&0x7f == 0x7f {
+			w[i]-- // Keep the reduction tests finite.
+		}
 	}
+	// Exercise both reserved NaN encodings in dedicated rows.
+	w[0], w[inDim] = 0x7f, 0xff
 	scale := make([]float32, outDim)
 	for i := range scale {
 		scale[i] = float32(i+1) / 4
@@ -126,10 +102,16 @@ func testFP8GEMV(t *testing.T, threads uint32) {
 		t.Fatal(err)
 	}
 
-	want := fp8GEMVReference(x, w, scale, inDim, outDim)
+	want := ref.ScaledFP8GEMVFloat64(x, w, scale, inDim, outDim)
 	for i := range want {
+		if math.IsNaN(float64(want[i])) {
+			if !math.IsNaN(float64(got[i])) {
+				t.Errorf("out[%d] = %v, want NaN", i, got[i])
+			}
+			continue
+		}
 		tol := 1e-4 * math.Max(1, math.Abs(float64(want[i])))
-		if diff := math.Abs(float64(got[i] - want[i])); diff > tol {
+		if diff := math.Abs(float64(got[i] - want[i])); math.IsNaN(diff) || diff > tol {
 			t.Errorf("out[%d] = %v, want %v (diff %v)", i, got[i], want[i], diff)
 		}
 	}

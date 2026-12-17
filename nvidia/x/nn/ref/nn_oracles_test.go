@@ -77,3 +77,10 @@ func TestTreeAttentionAndTopKOracles(t *testing.T) {
 		t.Fatalf("normalized weights = %v, want [0.5 0.5]", weights)
 	}
 }
+
+func TestScaledFP8GEMVSpecialValues(t *testing.T) {
+	got := ref.ScaledFP8GEMVFloat64([]float32{1}, []byte{0x7e, 0x7f, 0xfe, 0xff}, []float32{1, 1, 1, 1}, 1, 4)
+	if got[0] != 448 || !math.IsNaN(float64(got[1])) || got[2] != -448 || !math.IsNaN(float64(got[3])) {
+		t.Fatalf("scaled E4M3FN values = %v, want [448 NaN -448 NaN]", got)
+	}
+}

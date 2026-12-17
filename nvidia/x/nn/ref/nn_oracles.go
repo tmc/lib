@@ -384,7 +384,7 @@ func EncodeFP8E4M3FN(x float64) uint8 {
 }
 
 // DecodeFP8E4M3IEEE decodes a no-NaN E4M3 byte where exp=15, mant=7 represents
-// finite +-480.0 (used by the ScaledFP8GEMV template).
+// finite +-480.0.
 func DecodeFP8E4M3IEEE(code uint8) float64 {
 	if code == 0 {
 		return 0
@@ -401,13 +401,13 @@ func DecodeFP8E4M3IEEE(code uint8) float64 {
 	return sign * (1.0 + mant/8.0) * math.Exp2(float64(exp-7))
 }
 
-// ScaledFP8GEMVFloat64 evaluates the ScaledFP8GEMV kernel contract in float64.
+// ScaledFP8GEMVFloat64 evaluates the E4M3FN ScaledFP8GEMV kernel in float64.
 func ScaledFP8GEMVFloat64(x []float32, w []byte, scale []float32, inDim, outDim int) []float32 {
 	out := make([]float32, outDim)
 	for row := range outDim {
 		var acc float64
 		for i := range inDim {
-			acc += float64(x[i]) * DecodeFP8E4M3IEEE(w[row*inDim+i]) * float64(scale[row])
+			acc += float64(x[i]) * DecodeFP8E4M3FN(w[row*inDim+i]) * float64(scale[row])
 		}
 		out[row] = float32(acc)
 	}
