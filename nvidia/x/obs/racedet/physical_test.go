@@ -483,3 +483,88 @@ func TestPhysicalCorpusPlain(t *testing.T) {
 		}
 	}
 }
+
+// stBulkPTX is ptxhazard's smemrace row 54 shape on the device: thread
+// 0 clears the 2048-byte tile with st.bulk, then each of the 128 threads
+// writes its 16 bytes of it. %s is the barrier between the two, or
+// nothing.
+const stBulkPTX = `.version 8.8
+.target %s
+.address_size 64
+
+.extern .shared .align 16 .b8 smem[];
+
+.visible .entry stbulk(.param .u64 x)
+{
+	.reg .pred %%p<2>;
+	.reg .b32 %%r<8>;
+	mov.u32 %%r1, %%tid.x;
+	mov.u32 %%r2, smem;
+	setp.ne.u32 %%p1, %%r1, 0;
+	@%%p1 bra $L_fill;
+	st.bulk.weak.shared::cta [%%r2], 2048, 0;
+$L_fill:
+	%s
+	shl.b32 %%r3, %%r1, 4;
+	add.u32 %%r4, %%r2, %%r3;
+	st.shared.v4.u32 [%%r4], {%%r1, %%r1, %%r1, %%r1};
+	ret;
+}
+`
+
+// TestPhysicalStBulk traces st.bulk on the device: the bulk hook must
+// log thread 0's 2048 bytes as 16-byte Stores, the unordered fill must
+// race with them, and a bar.sync 0 between the two must remove the race.
+func TestPhysicalStBulk(t *testing.T) {
+	withDevice(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	for _, bar := range []string{"", "bar.sync 0;"} {
+		src := fmt.Sprintf(stBulkPTX, physicalArch(), bar)
+		x := deviceBuf(t, 16)
+		res, err := Run(ctx, src, Launch{
+			Kernel:      "stbulk",
+			Grid:        Dim3{1, 1, 1},
+			Block:       Dim3{128, 1, 1},
+			SharedBytes: 2048,
+			Args:        []unsafe.Pointer{unsafe.Pointer(&x)},
+			Arch:        physicalArch(),
+		})
+		if err != nil {
+			t.Fatalf("%q: %v", bar, err)
+		}
+		// Offsets are shared-window addresses, so the tile starts at the
+		// lowest offset any thread stores to.
+		line := 1 + strings.Count(src[:strings.Index(src, "st.bulk")], "\n")
+		base := -1
+		var bulk []Event
+		for _, e := range res.Trace.Events {
+			if e.Kind != Store {
+				continue
+			}
+			if base < 0 || e.Offset < base {
+				base = e.Offset
+			}
+			if e.Thread == 0 && e.PTXLine == line {
+				bulk = append(bulk, e)
+			}
+		}
+		covered := make([]bool, 2048)
+		for _, e := range bulk {
+			if e.Size != 16 {
+				t.Errorf("%q: bulk Store of %d bytes at offset %d, want 16", bar, e.Size, e.Offset)
+			}
+			for i := range e.Size {
+				if o := e.Offset - base + i; o >= 0 && o < len(covered) {
+					covered[o] = true
+				}
+			}
+		}
+		if n := slices.Index(covered, false); n >= 0 || len(bulk) != 2048/16 {
+			t.Errorf("%q: %d bulk Stores from base %#x; byte %d of the tile not covered", bar, len(bulk), base, n)
+		}
+		if racy := len(res.Races) > 0; racy != (bar == "") {
+			t.Errorf("%q: %d races, want races only without the barrier", bar, len(res.Races))
+		}
+	}
+}
