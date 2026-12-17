@@ -802,7 +802,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -822,12 +822,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -837,12 +837,12 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_runtime.h",
@@ -852,7 +852,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -867,7 +867,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -902,7 +902,7 @@
         {
           "path": "libcublas/cublas_api.h",
           "repository": "headers",
-          "sha256": "c1b432ebf9d61aedfac3230c456c7501f7925a2e5a8951172f47bb58d2e093a4"
+          "sha256": "1c98178eae8101e2e8d8d34c9a1c21aa1907d6f51de2e4de12086f34c3ad6c51"
         },
         {
           "path": "libcublas/cublas_v2.h",
@@ -1089,7 +1089,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -1109,7 +1109,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -1119,7 +1119,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -1956,7 +1956,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -1981,7 +1981,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -1996,7 +1996,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -7042,7 +7042,7 @@
         {
           "path": "cublas/cublas_api.h",
           "repository": "headers",
-          "sha256": "c1b432ebf9d61aedfac3230c456c7501f7925a2e5a8951172f47bb58d2e093a4"
+          "sha256": "1c98178eae8101e2e8d8d34c9a1c21aa1907d6f51de2e4de12086f34c3ad6c51"
         },
         {
           "path": "cublas/cublas_v2.h",
@@ -7072,7 +7072,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -7092,12 +7092,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -7107,22 +7107,22 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_fp8.h",
           "repository": "headers",
-          "sha256": "bc4a7e5c6051522da1b59f602c69fdf9948175033cfa17fe8324dc209d916186"
+          "sha256": "a0b01484429c6b2b4602f5ffd1325f97c5f537268c4984572baa2174045d0e9e"
         },
         {
           "path": "cuda_cudart/cuda_fp8.hpp",
           "repository": "headers",
-          "sha256": "a733fdeb192e89feedf62f5909ef049314c87fc84416150b2cf93756a10ab2f1"
+          "sha256": "ae8261b7ddbcfb11d25fd8bde6614e71e8dd30e89736e64fada12cc809a76ba6"
         },
         {
           "path": "cuda_cudart/cuda_runtime.h",
@@ -7132,7 +7132,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -7147,7 +7147,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -7182,12 +7182,12 @@
         {
           "path": "cusolver/cusolverDn.h",
           "repository": "headers",
-          "sha256": "30b3014bb728fef19dd740278cf56331f5abe9b75130f76c58d060a13089b344"
+          "sha256": "36e07e3f13add9d18bb7e2adaea8d2a871e4c5c113afb994a170517cfde5f344"
         },
         {
           "path": "cusolver/cusolver_common.h",
           "repository": "headers",
-          "sha256": "f0b93b1847c5f9ee894ca3aeed03e3370cacd26687cb5a57e709232b840d78c6"
+          "sha256": "ac8a34f028c0def666776b69b7416b01444a944170b885a88ebcb9c36e7c9e76"
         },
         {
           "path": "nccl/nccl.h",
@@ -9048,7 +9048,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -9073,7 +9073,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -9088,7 +9088,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -9348,7 +9348,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -9378,7 +9378,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -9393,7 +9393,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -9723,6 +9723,26 @@
         "verification": "gen-dcgm refuses a package, header or license whose SHA-256 differs from cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt at the recorded codegen commit. The package and header digests here match that file, the cached package and dcgm/provenance.json. NVIDIA/DCGM has no 4.7 tag."
       },
       "header_dependencies": [
+        {
+          "path": "cmd/gen-dcgm/headers-policy-v1/dcgm_agent.h",
+          "repository": "codegen",
+          "sha256": "f618e107410e35ef69bda5d7c98f522d3020fe8387f0168607a829c7a6fe42fd"
+        },
+        {
+          "path": "cmd/gen-dcgm/headers-policy-v1/dcgm_api_export.h",
+          "repository": "codegen",
+          "sha256": "42497f7663daef4b34ca212d2cbd546f7baa6383650343027e9c4d1211e952d0"
+        },
+        {
+          "path": "cmd/gen-dcgm/headers-policy-v1/dcgm_fields.h",
+          "repository": "codegen",
+          "sha256": "fbed69fe86c2b36e78e77576bb0e21399a8bf9b6e6b5d5f3ceee79efcda5b03f"
+        },
+        {
+          "path": "cmd/gen-dcgm/headers-policy-v1/dcgm_structs.h",
+          "repository": "codegen",
+          "sha256": "4cb983dd8ceaa6bac2f272f594f628111505e4f0f8357a473ad4ae3014fda15e"
+        },
         {
           "path": "usr/include/datacenter-gpu-manager-4/dcgm_agent.h",
           "repository": "fetched",
@@ -12221,7 +12241,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -12236,12 +12256,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -12251,12 +12271,12 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_runtime.h",
@@ -12266,7 +12286,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -12281,7 +12301,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -12316,7 +12336,7 @@
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
         },
         {
           "path": "pinned/nccl/2.31.2-1/nccl.h",
@@ -13135,7 +13155,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -13150,12 +13170,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -13165,22 +13185,22 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_fp8.h",
           "repository": "headers",
-          "sha256": "bc4a7e5c6051522da1b59f602c69fdf9948175033cfa17fe8324dc209d916186"
+          "sha256": "a0b01484429c6b2b4602f5ffd1325f97c5f537268c4984572baa2174045d0e9e"
         },
         {
           "path": "cuda_cudart/cuda_fp8.hpp",
           "repository": "headers",
-          "sha256": "a733fdeb192e89feedf62f5909ef049314c87fc84416150b2cf93756a10ab2f1"
+          "sha256": "ae8261b7ddbcfb11d25fd8bde6614e71e8dd30e89736e64fada12cc809a76ba6"
         },
         {
           "path": "cuda_cudart/cuda_runtime.h",
@@ -13190,7 +13210,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -13205,7 +13225,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -13240,7 +13260,7 @@
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
         }
       ],
       "note": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept."
@@ -13919,7 +13939,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -13934,12 +13954,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -13949,22 +13969,22 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_fp8.h",
           "repository": "headers",
-          "sha256": "bc4a7e5c6051522da1b59f602c69fdf9948175033cfa17fe8324dc209d916186"
+          "sha256": "a0b01484429c6b2b4602f5ffd1325f97c5f537268c4984572baa2174045d0e9e"
         },
         {
           "path": "cuda_cudart/cuda_fp8.hpp",
           "repository": "headers",
-          "sha256": "a733fdeb192e89feedf62f5909ef049314c87fc84416150b2cf93756a10ab2f1"
+          "sha256": "ae8261b7ddbcfb11d25fd8bde6614e71e8dd30e89736e64fada12cc809a76ba6"
         },
         {
           "path": "cuda_cudart/cuda_runtime.h",
@@ -13974,7 +13994,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -13989,7 +14009,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -14719,7 +14739,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -14734,12 +14754,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -14749,22 +14769,22 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_fp8.h",
           "repository": "headers",
-          "sha256": "bc4a7e5c6051522da1b59f602c69fdf9948175033cfa17fe8324dc209d916186"
+          "sha256": "a0b01484429c6b2b4602f5ffd1325f97c5f537268c4984572baa2174045d0e9e"
         },
         {
           "path": "cuda_cudart/cuda_fp8.hpp",
           "repository": "headers",
-          "sha256": "a733fdeb192e89feedf62f5909ef049314c87fc84416150b2cf93756a10ab2f1"
+          "sha256": "ae8261b7ddbcfb11d25fd8bde6614e71e8dd30e89736e64fada12cc809a76ba6"
         },
         {
           "path": "cuda_cudart/cuda_runtime.h",
@@ -14774,7 +14794,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -14789,7 +14809,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -16836,7 +16856,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -16851,12 +16871,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -16866,12 +16886,12 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_runtime.h",
@@ -16881,7 +16901,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -16896,7 +16916,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -16931,7 +16951,7 @@
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
         }
       ],
       "note": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept."
