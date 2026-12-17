@@ -9446,17 +9446,16 @@
           "-target",
           "x86_64-unknown-linux-gnu",
           "-output",
-          "${OUTPUT_DIR}",
-          "-allow-api-removal"
+          "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate.",
+        "comparison": "Regenerated on darwin/arm64 with Apple clang 21.0.0 (clang-2100.4.1.1) and MacOSX27.2.sdk. Only the two parser provenance files changed.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
           "TMPDIR": "${SCRATCH_DIR}",
           "GOTOOLCHAIN": "go1.27.0"
         },
-        "note": "The platform loader and the corrected Windows library name were added after this generation was recorded: init.gen.go changed and loader_unix.gen.go and loader_windows.gen.go are new. The pinned codegen commit predates that work, so it no longer reproduces those three files. Their recorded digests are the integrated files.",
+        "note": "Run both gen-dcgm passes in order. The API snapshot is exported from the installed package. External SDK inputs affect the parser provenance.",
         "outputs": [
           {
             "path": "nvidia/dcgm/api.gen.txt",
@@ -9552,11 +9551,11 @@
           },
           {
             "path": "nvidia/dcgm/provenance.gen.go",
-            "sha256": "c13a849bf687dbb203510138215c13f7fd45341e3594011fe006bb894e5bdbd4"
+            "sha256": "f9bc8eccca665439fadfc4b96fc1068a625e736e70ba4aeb6bce9a0973316246"
           },
           {
             "path": "nvidia/dcgm/provenance.json",
-            "sha256": "b36f2b8c60e9643ba9f4b9683fc17e6100992f1d38c62a0f5cdaf1b5942bb4fa"
+            "sha256": "c326fe777357b003ca8f4c36b576c24c17163a8819c189c05ab412c30ef823a1"
           },
           {
             "path": "nvidia/dcgm/result.gen.go",
@@ -9583,7 +9582,7 @@
             "sha256": "837eca5d765719ed9f211ba452251cdd27952cb3f586dd148135ef1565ff614d"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at ba416f3d47e2398e2a4a1b2924bf27a0a2209a21.",
+        "source_state": "Tracked libgen sources at c323ef10e77f68f7debbd8c0b1ef6b00a3402c54.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
@@ -9650,15 +9649,87 @@
               "-output",
               "${OUTPUT_DIR}"
             ],
-            "cwd": "${LIBGEN_REPO}",
+            "cwd": "${CODEGEN_REPO}",
             "generator_repository": {
+              "commit": "c323ef10e77f68f7debbd8c0b1ef6b00a3402c54",
+              "tree": "7a15db75f50332f599a6ee89fa82f8f58a6251b8",
               "url": "https://github.com/tmc/libgen.git",
-              "commit": "329ce92911cc661660ca59c7deef3c410f53f499",
-              "tree": "6b54cbcb64f83eb8b9f924ba9fa05d1240115d6c",
-              "note": "libgen 329ce929 (main, 2026-11-08) ports parked 5104be3e without vendoring NVIDIA's proprietary datacenter-gpu-manager-4-dev 1:4.7.0-2 headers: gen-dcgm fetches the pinned .deb into os.UserCacheDir()/libgen/gen-dcgm/4.7.0-2 (or -cache DIR; -headers DIR also accepted) and checks it and every extracted file against cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt. Extraction needs zstd. Reproduced 2026-11-08: both .gen.go outputs byte for byte against 5104be3e; field_policy_v3.provenance.json records SHA256SUMS.txt in place of the vendored README.md, otherwise identical. Restamped 2026-11-11: policy_legacy.provenance.json and field_policy_v3.provenance.json gain generator, cwd and argv (lib 88aaf0286), which libgen 34b0e690 (branch work/dcgm-provenance-argv, not yet on main) emits; regenerating both recipes at 34b0e690 reproduces every dcgm output byte for byte. The commits recorded here predate it and omit those three fields. The 2026-11-13 regeneration at libgen ba416f3d, which does not contain 34b0e690, dropped them from policy_legacy.provenance.json again. With 34b0e690 on libgen main (dc31b472) the file is generated again; its argv is the main recipe's invocation (-upstream-version 1:4.7.0-2), not the older vendored-headers form."
+              "note": "The second gen-dcgm pass owns only field_policy_v3 files. It uses the same verified package and target as the main pass."
             }
           }
-        }
+        },
+        "supplemental_runs": [
+          {
+            "argv": [
+              "go",
+              "run",
+              "./cmd/gen-dcgm",
+              "-field-policy-v3",
+              "-upstream-version",
+              "1:4.7.0-2",
+              "-target",
+              "x86_64-unknown-linux-gnu",
+              "-output",
+              "${OUTPUT_DIR}"
+            ],
+            "cwd": "${CODEGEN_REPO}",
+            "environment": {
+              "GOWORK": "off",
+              "TMPDIR": "${SCRATCH_DIR}",
+              "GOTOOLCHAIN": "go1.27.0"
+            },
+            "outputs": [
+              {
+                "path": "nvidia/dcgm/field_policy_v3.gen.go",
+                "sha256": "3f393ac798d51e34193a0ea9ef82922089dbdbe78c7d1e6a8ce6f622abea673e"
+              },
+              {
+                "path": "nvidia/dcgm/field_policy_v3.layout.gen_test.go",
+                "sha256": "c6240ea88cdd13ec96c069778f1c28a823dde0c36c688d4dfeecd1d4166292ec"
+              },
+              {
+                "path": "nvidia/dcgm/field_policy_v3.provenance.json",
+                "sha256": "5de3e380c6488b755a8b7c8d7daabd4ba1312b439bc27278593eecf494447e61"
+              }
+            ]
+          },
+          {
+            "argv": [
+              "go",
+              "run",
+              "./cmd/export-api",
+              "-dir",
+              "${LIB_REPO}/nvidia",
+              "-package",
+              "github.com/tmc/lib/nvidia/dcgm",
+              "-name",
+              "dcgm",
+              "-goos",
+              "linux",
+              "-goarch",
+              "amd64",
+              "-receipt",
+              "${SCRATCH_DIR}/api.json"
+            ],
+            "cwd": "${CODEGEN_REPO}",
+            "environment": {
+              "GOWORK": "off",
+              "TMPDIR": "${SCRATCH_DIR}",
+              "GOTOOLCHAIN": "go1.27.0",
+              "CGO_ENABLED": "0",
+              "GOCACHE": "${SCRATCH_DIR}/gocache",
+              "GOFLAGS": "-mod=readonly"
+            },
+            "stdout": "${OUTPUT_DIR}/api.gen.txt",
+            "note": "Replay the API export of the installed package. nvgen separately checks agreement on all three targets.",
+            "outputs": [
+              {
+                "path": "nvidia/dcgm/api.gen.txt",
+                "sha256": "799a0a96636a68ee26e0bd72305ef3396f70b66df493ec6f77e05426c95b7507"
+              }
+            ]
+          }
+        ]
       },
       "header": {
         "path": "usr/include/datacenter-gpu-manager-4/dcgm_agent.h",
@@ -9696,13 +9767,13 @@
       "package": "github.com/tmc/lib/nvidia/dcgm",
       "repositories": {
         "codegen": {
-          "commit": "dc31b472c9189a6a1429a194e82489978e38767f",
-          "tree": "6b3406119ab0d39b8476bb555a6cac750cd1edf7",
+          "commit": "c323ef10e77f68f7debbd8c0b1ef6b00a3402c54",
+          "tree": "7a15db75f50332f599a6ee89fa82f8f58a6251b8",
           "url": "https://github.com/tmc/libgen.git"
         },
         "lib": {
-          "commit": "c30b2935e8073f0b02cd5f10edf751d5c7ea7eca",
-          "tree": "f5566422d5906a899658a3b36113069fb211431b",
+          "commit": "ceef9cf506cb71e22d59dc58ac3629bbc3b2f085",
+          "tree": "5770b8ae3dbe52809d10baef0c5e2a53283da1e8",
           "url": "https://github.com/tmc/lib.git"
         },
         "fetched": {

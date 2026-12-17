@@ -45,10 +45,6 @@
       "sha256": "0b154b16a3945edff78f00321d90a662d522e197c08e7de3b68f0ea44ae0d042"
     },
     {
-      "path": "external/10c378256384ce1aa0372d8078411d94b83ea0f30a31155e0001bbe7256f29a0/__config",
-      "sha256": "10c378256384ce1aa0372d8078411d94b83ea0f30a31155e0001bbe7256f29a0"
-    },
-    {
       "path": "external/170629c923b4ef2b7132dc8a9d71e9f010332bada56363f619b7c758e17d2c83/syslimits.h",
       "sha256": "170629c923b4ef2b7132dc8a9d71e9f010332bada56363f619b7c758e17d2c83"
     },
@@ -57,24 +53,32 @@
       "sha256": "1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001"
     },
     {
+      "path": "external/1fca032431f48bfd19173b325f49fe413c072d6bb0e033b6f4421a4577cc5abe/_symbol_aliasing.h",
+      "sha256": "1fca032431f48bfd19173b325f49fe413c072d6bb0e033b6f4421a4577cc5abe"
+    },
+    {
       "path": "external/215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115/_intmax_t.h",
       "sha256": "215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115"
     },
     {
-      "path": "external/2ba23c070e7ab53316b8c074d343884417a927795e3fb7ddee407b9747a3e2e1/availability.h",
-      "sha256": "2ba23c070e7ab53316b8c074d343884417a927795e3fb7ddee407b9747a3e2e1"
+      "path": "external/35812a82624008f17c6287585e8ae9eea08c2d2e0188983da35af6953cfea0cc/compiler.h",
+      "sha256": "35812a82624008f17c6287585e8ae9eea08c2d2e0188983da35af6953cfea0cc"
     },
     {
       "path": "external/363f93b9553367a0a618f2cfc5d7dafe86c6da56b6a3f607339fbb1bd6f1b262/stdint.h",
       "sha256": "363f93b9553367a0a618f2cfc5d7dafe86c6da56b6a3f607339fbb1bd6f1b262"
     },
     {
-      "path": "external/3b87ec60041254131ffb9c601127fecbf4c0f14613230683b2dcd0727968a808/__config_site",
-      "sha256": "3b87ec60041254131ffb9c601127fecbf4c0f14613230683b2dcd0727968a808"
+      "path": "external/3ac5af56abfebec68f3ddc02f17f2312687441a5c3e0b11a450ef51480902413/__config_site",
+      "sha256": "3ac5af56abfebec68f3ddc02f17f2312687441a5c3e0b11a450ef51480902413"
     },
     {
       "path": "external/3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f/__stddef_max_align_t.h",
       "sha256": "3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f"
+    },
+    {
+      "path": "external/4439c19928256118efd471f9c6f03876203fde9234137c13ab26795ebbacbb6f/platform.h",
+      "sha256": "4439c19928256118efd471f9c6f03876203fde9234137c13ab26795ebbacbb6f"
     },
     {
       "path": "external/452bff9ae32655a49b65802e29b21c67a546be1446553f908ef9850a694746bd/_posix_availability.h",
@@ -93,16 +97,12 @@
       "sha256": "4f0bde85f9a41cc7d30fff22ebd7e8f4eb206a55a926eda012a2e7481e3524fa"
     },
     {
-      "path": "external/4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a/_symbol_aliasing.h",
-      "sha256": "4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a"
-    },
-    {
       "path": "external/50345f1ab843fca787a38c552a84177e678d79dab86e714434f94f2546839357/limits.h",
       "sha256": "50345f1ab843fca787a38c552a84177e678d79dab86e714434f94f2546839357"
     },
     {
-      "path": "external/59fea4e9435607efb7bef02a226e05202b236e8434518bb130fc9aa0932ebdb8/limits.h",
-      "sha256": "59fea4e9435607efb7bef02a226e05202b236e8434518bb130fc9aa0932ebdb8"
+      "path": "external/58a7f864095cf65cbeb2345735d540fed641c5609eb4d856d97953336076dffe/abi.h",
+      "sha256": "58a7f864095cf65cbeb2345735d540fed641c5609eb4d856d97953336076dffe"
     },
     {
       "path": "external/5ed01fa1a4c2470b977a5f3412fb9da2534fa1137179701435c4d996fd2f7d54/language.h",
@@ -113,12 +113,12 @@
       "sha256": "607f6beede0251eb801e763493df26fd45d46eb951e4ff9cac17f1ac951b8cc0"
     },
     {
-      "path": "external/62a3ea3c9b59e5d463d9ea07a1925b5a1adfccf40ed1de5f1caf2df48da67419/compiler.h",
-      "sha256": "62a3ea3c9b59e5d463d9ea07a1925b5a1adfccf40ed1de5f1caf2df48da67419"
-    },
-    {
       "path": "external/6b59cc1b6f86c901bf41ce942b8434530e852eb16e79e6e9287f89441f71efca/limits.h",
       "sha256": "6b59cc1b6f86c901bf41ce942b8434530e852eb16e79e6e9287f89441f71efca"
+    },
+    {
+      "path": "external/6d14d1af70f6f88b0063577ab97ddfa5e1d40bf7f250f17b05fa4251f876cbf0/experimental.h",
+      "sha256": "6d14d1af70f6f88b0063577ab97ddfa5e1d40bf7f250f17b05fa4251f876cbf0"
     },
     {
       "path": "external/741433612525badf767d48b1924d4c7ba564ccc5c1bab5cb7045c238850fa86b/_pthread_types.h",
@@ -127,6 +127,10 @@
     {
       "path": "external/77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281/_int32_t.h",
       "sha256": "77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281"
+    },
+    {
+      "path": "external/82165b15ee21419d4cffaba8895797391b908ac9499ba70f561f3e1bd16758d6/SDKSettings.json",
+      "sha256": "82165b15ee21419d4cffaba8895797391b908ac9499ba70f561f3e1bd16758d6"
     },
     {
       "path": "external/863c4f07045775002b63b7e616742d9f746e4a02da4441442d8fe1138bbd0ff9/_types.h",
@@ -141,16 +145,8 @@
       "sha256": "951131475ec815813c8ff40d5e875029cd968334fd3a42d5a65fbe7851d1718c"
     },
     {
-      "path": "external/9759cbf013585a210d6d55be10828cd37c0ec17662c9877d8a48c2880f5d1045/hardening.h",
-      "sha256": "9759cbf013585a210d6d55be10828cd37c0ec17662c9877d8a48c2880f5d1045"
-    },
-    {
       "path": "external/9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c/stdint.h",
       "sha256": "9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c"
-    },
-    {
-      "path": "external/a1418ec4ef43d91312e7756e1e6febef130cd6bb09938948ecc613f45be06fc2/experimental.h",
-      "sha256": "a1418ec4ef43d91312e7756e1e6febef130cd6bb09938948ecc613f45be06fc2"
     },
     {
       "path": "external/a2427b34e5e83996bd28d83cec920cf3b82a366af90e767234557bd11fa33a18/_int64_t.h",
@@ -193,8 +189,8 @@
       "sha256": "d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad"
     },
     {
-      "path": "external/dca8f40f028a62571cdf2b17f9539a63dee69781a5fa6d7e9bf70a08243b0185/abi.h",
-      "sha256": "dca8f40f028a62571cdf2b17f9539a63dee69781a5fa6d7e9bf70a08243b0185"
+      "path": "external/dcfa3b29f6a6c6fda1ce6f362a6eb2b27cc756ef5051c3a48641365660265139/limits.h",
+      "sha256": "dcfa3b29f6a6c6fda1ce6f362a6eb2b27cc756ef5051c3a48641365660265139"
     },
     {
       "path": "external/e40d40ad59c6dc98577b2c7cfdba1121ebfee17b29e093cbd10b7936df496d8e/_int16_t.h",
@@ -209,8 +205,8 @@
       "sha256": "e8d92dad1b380f2f2130fd7aa446bcb4fc923f7062a41c7c35beb4913093a8f5"
     },
     {
-      "path": "external/efc95e88b9724b38387256a7b8b889f6fbb3b854f31edc5571bef2cdbf1ba1dc/platform.h",
-      "sha256": "efc95e88b9724b38387256a7b8b889f6fbb3b854f31edc5571bef2cdbf1ba1dc"
+      "path": "external/ef92cff30b4b245cc5f6bdc7dcfb122f2eff2f474fd7475c7a36a19034989de6/availability.h",
+      "sha256": "ef92cff30b4b245cc5f6bdc7dcfb122f2eff2f474fd7475c7a36a19034989de6"
     },
     {
       "path": "external/f27264f8fdec9f164b4fc2b556f666ed7c5c0e5b88fd9f23db0b731ffa6cf864/_types.h",
@@ -223,9 +219,17 @@
     {
       "path": "external/f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f/stdint.h",
       "sha256": "f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f"
+    },
+    {
+      "path": "external/f4d7772da2ecb26fc88add23da04c9295197e35082bc19bd67072b586fabae17/hardening.h",
+      "sha256": "f4d7772da2ecb26fc88add23da04c9295197e35082bc19bd67072b586fabae17"
+    },
+    {
+      "path": "external/faaaec9312f1d28c6fda9cb19c144e4e0e8beb9c574c10d31e557e39141700c7/__config",
+      "sha256": "faaaec9312f1d28c6fda9cb19c144e4e0e8beb9c574c10d31e557e39141700c7"
     }
   ],
-  "source_hash": "9f07ea520a7ba08cac0e7f1bf6f93b3066cddc5e6223ba21830387dcae7a1793",
+  "source_hash": "ae67c9f0db7e8617053c3fc785d29400fdfba19c1bb8667248133917d583a61a",
   "limitations": [
     "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
