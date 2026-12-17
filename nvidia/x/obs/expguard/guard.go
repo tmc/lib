@@ -24,26 +24,27 @@ const guardTSVHeader = "unix_ns\tpid\tmem_avail_kib\trss_kib\trss_file_kib\tmaj_
 
 // GuardConfig configures one guarded child-process execution.
 type GuardConfig struct {
-	Arm             string
-	Command         []string
-	Env             []string
-	Dir             string
-	OutDir          string
-	FloorGiB        float64
-	DisableMemFloor bool
-	Admission       *AdmissionConfig
-	MaxDuration     time.Duration
-	SessionDeadline time.Time
-	TickInterval    time.Duration
-	GPUPollInterval time.Duration
-	StalenessWindow time.Duration
-	Host            HostProvider
-	GPU             GPUProvider
-	SelfPID         int
-	AllowedPIDs     []int
-	Stdout          io.Writer
-	Stderr          io.Writer
-	Now             func() time.Time
+	Arm              string
+	Command          []string
+	Env              []string
+	Dir              string
+	OutDir           string
+	FloorGiB         float64
+	DisableMemFloor  bool
+	StopOnForeignGPU bool
+	Admission        *AdmissionConfig
+	MaxDuration      time.Duration
+	SessionDeadline  time.Time
+	TickInterval     time.Duration
+	GPUPollInterval  time.Duration
+	StalenessWindow  time.Duration
+	Host             HostProvider
+	GPU              GPUProvider
+	SelfPID          int
+	AllowedPIDs      []int
+	Stdout           io.Writer
+	Stderr           io.Writer
+	Now              func() time.Time
 }
 
 // RunSummary captures all telemetry, memory, exit-status, and gate facts from
@@ -55,6 +56,7 @@ type RunSummary struct {
 	GuardExitCode     int                 `json:"guard_exit_code"`
 	ChildExitCode     int                 `json:"child_exit_code"`
 	KilledByFloor     bool                `json:"killed_by_floor,omitempty"`
+	ForeignGPUAborted bool                `json:"foreign_gpu_aborted,omitempty"`
 	TimedOut          bool                `json:"timed_out,omitempty"`
 	ProcessWallMS     float64             `json:"process_wall_ms"`
 	GPUUUID           string              `json:"gpu_uuid,omitempty"`
@@ -65,6 +67,7 @@ type RunSummary struct {
 	ErrorCount        int                 `json:"error_count"`
 	ForeignAppCount   int                 `json:"foreign_app_count"`
 	ForeignPIDs       []int               `json:"foreign_pids,omitempty"`
+	ForeignApps       []GPUProcessSample  `json:"foreign_apps,omitempty"`
 	MinMemAvailKiB    uint64              `json:"min_mem_avail_kib,omitempty"`
 	FloorKiB          uint64              `json:"floor_kib,omitempty"`
 	SwPowerCapStartNS uint64              `json:"sw_power_cap_start_ns"`
@@ -182,8 +185,12 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		}
 		procs0, _ := host.ScanProcesses()
 		owned0 := buildOwnedPIDSet(procs0, selfPID, 0, cfg.AllowedPIDs)
-		if foreign0 := foreignComputePIDs(gs0.ComputeProcesses, owned0); len(foreign0) > 0 {
-			sum.Status, sum.GuardExitCode, sum.ForeignAppCount, sum.ForeignPIDs = "hold", ExitBlocked, len(foreign0), foreign0
+		if foreign0 := foreignComputeApps(gs0.ComputeProcesses, owned0); len(foreign0) > 0 {
+			sum.Status, sum.GuardExitCode, sum.ForeignAppCount = "hold", ExitBlocked, len(foreign0)
+			for _, fa := range foreign0 {
+				sum.ForeignPIDs = append(sum.ForeignPIDs, fa.PID)
+			}
+			sum.ForeignApps = foreign0
 			addHold(&sum.HoldReasons, HoldForeignApp)
 			return sum, nil
 		}
@@ -273,8 +280,16 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		smClocks                             []uint32
 	)
 
-	recordTick := func(isTick0 bool) bool {
+	type tickAction uint8
+	const (
+		tickContinue tickAction = iota
+		tickMemFloor
+		tickForeignGPU
+	)
+
+	recordTick := func(isTick0 bool) tickAction {
 		tickTime := nowFn()
+		var sawForeignGPU bool
 		hs, hsErr := host.SampleHost(childPID)
 		if isTick0 && hs.MemAvailStatus != diff.StatusMeasured && host0.MemAvailStatus == diff.StatusMeasured {
 			hs.MemAvailStatus, hs.MemAvailKiB = host0.MemAvailStatus, host0.MemAvailKiB
@@ -356,14 +371,18 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 				if len(gs.ComputeProcesses) > 0 {
 					procs, _ := host.ScanProcesses()
 					owned := buildOwnedPIDSet(procs, selfPID, childPID, cfg.AllowedPIDs)
-					for _, fp := range foreignComputePIDs(gs.ComputeProcesses, owned) {
-						sum.ForeignAppCount++
-						if !slices.Contains(sum.ForeignPIDs, fp) {
-							sum.ForeignPIDs = append(sum.ForeignPIDs, fp)
+					if fapps := foreignComputeApps(gs.ComputeProcesses, owned); len(fapps) > 0 {
+						for _, fa := range fapps {
+							sum.ForeignAppCount++
+							if !slices.Contains(sum.ForeignPIDs, fa.PID) {
+								sum.ForeignPIDs = append(sum.ForeignPIDs, fa.PID)
+							}
+							addHold(&sum.HoldReasons, HoldForeignApp)
 						}
-						addHold(&sum.HoldReasons, HoldForeignApp)
+						slices.Sort(sum.ForeignPIDs)
+						mergeForeignApps(&sum.ForeignApps, fapps)
+						sawForeignGPU = true
 					}
-					slices.Sort(sum.ForeignPIDs)
 				}
 			}
 		}
@@ -381,13 +400,20 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 		}
 		if floorKiB > 0 && hs.MemAvailStatus == diff.StatusMeasured && hs.MemAvailKiB < floorKiB {
 			addHold(&sum.HoldReasons, HoldMemFloor)
-			return true
+			return tickMemFloor
 		}
-		return false
+		if cfg.StopOnForeignGPU && sawForeignGPU {
+			return tickForeignGPU
+		}
+		return tickContinue
 	}
 
-	if recordTick(true) {
+	switch recordTick(true) {
+	case tickMemFloor:
 		sum.KilledByFloor = true
+		terminateGroup()
+	case tickForeignGPU:
+		sum.ForeignGPUAborted = true
 		terminateGroup()
 	}
 
@@ -416,8 +442,13 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 			terminateGroup()
 			waitErr, done = <-waitCh, true
 		case <-ticker.C:
-			if recordTick(false) {
+			switch recordTick(false) {
+			case tickMemFloor:
 				sum.KilledByFloor = true
+				terminateGroup()
+				waitErr, done = <-waitCh, true
+			case tickForeignGPU:
+				sum.ForeignGPUAborted = true
 				terminateGroup()
 				waitErr, done = <-waitCh, true
 			}
@@ -454,6 +485,8 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 	switch {
 	case sum.KilledByFloor:
 		sum.Status, sum.GuardExitCode = "guard_killed", ExitMemFloorKilled
+	case sum.ForeignGPUAborted:
+		sum.Status, sum.GuardExitCode = "foreign_gpu_aborted", ExitForeignGPUAborted
 	case sum.TimedOut:
 		sum.Status, sum.GuardExitCode = "timeout", ExitTimeout
 	case sum.ChildExitCode != 0:
@@ -561,4 +594,39 @@ func buildDiffTelemetryInput(hasGPU bool, sum *RunSummary) diff.TelemetryInput {
 		Status: diff.StatusMeasured, InteriorGaps: sum.InteriorGaps, SwPowerCapDeltaNS: sum.SwPowerCapDeltaNS,
 		SMClockMHz: smPtr, ClockTolerancePct: DefaultMaxClockDriftFrac * 100.0, CotenantDetected: sum.ForeignAppCount > 0,
 	}
+}
+
+func foreignComputeApps(compute []GPUProcessSample, owned map[int]bool) []GPUProcessSample {
+	byPID := make(map[int]uint64)
+	for _, app := range compute {
+		if app.PID <= 0 || owned[app.PID] {
+			continue
+		}
+		if prev, ok := byPID[app.PID]; !ok || app.UsedMiB > prev {
+			byPID[app.PID] = app.UsedMiB
+		}
+	}
+	if len(byPID) == 0 {
+		return nil
+	}
+	out := make([]GPUProcessSample, 0, len(byPID))
+	for pid, mib := range byPID {
+		out = append(out, GPUProcessSample{PID: pid, UsedMiB: mib})
+	}
+	slices.SortFunc(out, func(a, b GPUProcessSample) int { return a.PID - b.PID })
+	return out
+}
+
+func mergeForeignApps(dst *[]GPUProcessSample, apps []GPUProcessSample) {
+	for _, app := range apps {
+		idx := slices.IndexFunc(*dst, func(existing GPUProcessSample) bool { return existing.PID == app.PID })
+		if idx >= 0 {
+			if app.UsedMiB > (*dst)[idx].UsedMiB {
+				(*dst)[idx].UsedMiB = app.UsedMiB
+			}
+		} else {
+			*dst = append(*dst, app)
+		}
+	}
+	slices.SortFunc(*dst, func(a, b GPUProcessSample) int { return a.PID - b.PID })
 }

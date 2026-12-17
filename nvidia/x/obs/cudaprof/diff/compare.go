@@ -241,6 +241,7 @@ func alignOps(base, cand *Snapshot) ([]OpDelta, []UnmatchedOp) {
 	}
 	matchTier("nvtx", baseNVTX, candNVTX)
 	matchTier("gemm_nk", baseGEMM, candGEMM)
+	matched = append(matched, matchPropFingerprints(base.Ops, baseUsed, cand.Ops, candUsed)...)
 	slices.SortFunc(matched, func(a, b OpDelta) int {
 		return cmp.Or(cmp.Compare(math.Abs(b.DeltaWallMS), math.Abs(a.DeltaWallMS)), cmp.Compare(b.CandWallMS, a.CandWallMS), cmp.Compare(a.Key, b.Key))
 	})

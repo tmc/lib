@@ -10,13 +10,14 @@ import (
 
 // Exit codes for guarded execution and fail-closed qualification gates.
 const (
-	ExitOK             = diff.ExitOK      // 0: all fail-closed gates passed
-	ExitError          = diff.ExitError   // 1: runtime, I/O, or internal error
-	ExitUsage          = diff.ExitUsage   // 2: invalid flags or configuration
-	ExitBlocked        = diff.ExitBlocked // 4: fail-closed HOLD or statistical bound not met
-	ExitBusy           = 42               // 42: pre-launch admission or quiet gate refused launch
-	ExitTimeout        = 124              // 124: max duration or session deadline exceeded
-	ExitMemFloorKilled = 137              // 137: child process group killed on MemAvailable floor breach
+	ExitOK                = diff.ExitOK      // 0: all fail-closed gates passed
+	ExitError             = diff.ExitError   // 1: runtime, I/O, or internal error
+	ExitUsage             = diff.ExitUsage   // 2: invalid flags or configuration
+	ExitBlocked           = diff.ExitBlocked // 4: fail-closed HOLD or statistical bound not met
+	ExitBusy              = 42               // 42: pre-launch admission or quiet gate refused launch
+	ExitForeignGPUAborted = 43               // 43: child process group aborted on mid-run foreign GPU compute process
+	ExitTimeout           = 124              // 124: max duration or session deadline exceeded
+	ExitMemFloorKilled    = 137              // 137: child process group killed on MemAvailable floor breach
 )
 
 // Default thresholds and sampling intervals.
