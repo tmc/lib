@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestCompareSummary(t *testing.T) {
@@ -110,13 +112,42 @@ func TestCompareSummaryFiles(t *testing.T) {
 			}
 		})
 	}
-	if err := os.Mkdir(file("capture"), 0700); err != nil {
+	cap := compareCapture([]rec{{subtype: "kernel", name: "k", start: 1000, end: 2000}}, phaseStatus(900, 3000))
+	if err := cudaprof.WriteDir(file("capture"), cap); err != nil {
 		t.Fatal(err)
 	}
 	write("directory", strings.Replace(manifest, `"a"`, `"capture"`, 1))
 	if err := runCompareCommand([]string{"-summary", file("directory"), "-html", file("capture/manifest")}, io.Discard); err == nil || !strings.Contains(err.Error(), "inside capture") {
 		t.Fatalf("output inside capture: got %v", err)
 	}
+	output := file("reports/new.html")
+	if err := runCompareCommand([]string{"-summary", file("directory"), "-html", output}, io.Discard); err != nil {
+		t.Fatalf("output beside capture: %v", err)
+	}
+	if _, err := os.Stat(output); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"/", "/.", "/sub/.."} {
+		path := output + filepath.FromSlash(suffix)
+		if err := runCompareCommand([]string{"-summary", file("directory"), "-html", path}, io.Discard); err == nil {
+			t.Errorf("accepted directory path %q as an output file", path)
+		}
+	}
+	t.Run("directory alias", func(t *testing.T) {
+		if err := os.Mkdir(file("capture/sub"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(file("capture/sub"), file("latest")); err != nil {
+			t.Skipf("cannot symlink directory: %v", err)
+		}
+		err := runCompareCommand([]string{"-summary", file("directory"), "-html", file("latest/new/reports/out.html")}, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "inside capture") {
+			t.Errorf("output through alias: got %v, want inside capture", err)
+		}
+		if _, err := os.Stat(file("capture/sub/new")); !os.IsNotExist(err) {
+			t.Errorf("stat capture/sub/new: got %v, want no directory", err)
+		}
+	})
 	for _, output := range []string{"a", "groups", "runs"} {
 		err := runCompareCommand([]string{"-summary", file("runs"), "-html", file(output)}, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "overwrite input") {

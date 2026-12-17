@@ -112,11 +112,20 @@ type summaryReader struct {
 	devices   map[string]*CompareSide
 	opts      compareOptions
 	output    os.FileInfo
+	parents   []os.FileInfo
 }
 
 func runComparisonSummary(opts compareOptions, w io.Writer) error {
-	r := summaryReader{opts: opts, devices: make(map[string]*CompareSide)}
+	r := summaryReader{devices: make(map[string]*CompareSide)}
 	if opts.htmlPath != "" {
+		if _, name := filepath.Split(opts.htmlPath); name == "" || name == "." || name == ".." {
+			return fmt.Errorf("compare: %s: expected a regular output file", opts.htmlPath)
+		}
+		var err error
+		opts.htmlPath, err = filepath.Abs(opts.htmlPath)
+		if err != nil {
+			return err
+		}
 		fi, err := os.Stat(opts.htmlPath)
 		if err != nil && !os.IsNotExist(err) {
 			return err
@@ -125,7 +134,12 @@ func runComparisonSummary(opts compareOptions, w io.Writer) error {
 			return fmt.Errorf("compare: %s: expected a regular output file", opts.htmlPath)
 		}
 		r.output = fi
+		r.parents, err = summaryOutputParents(filepath.Dir(opts.htmlPath))
+		if err != nil {
+			return err
+		}
 	}
+	r.opts = opts
 	report, err := r.read(opts.summary)
 	if err != nil {
 		return fmt.Errorf("compare: %w", err)
@@ -147,6 +161,37 @@ func runComparisonSummary(opts compareOptions, w io.Writer) error {
 	return report.write(w)
 }
 
+// summaryOutputParents returns the existing directories that will contain
+// the report. writeAtomic creates missing directories. Resolve symlinks at
+// the nearest existing parent before walking up to the root.
+func summaryOutputParents(dir string) ([]os.FileInfo, error) {
+	for {
+		real, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			dir = real
+			break
+		}
+		parent := filepath.Dir(dir)
+		if !os.IsNotExist(err) || parent == dir {
+			return nil, err
+		}
+		dir = parent
+	}
+	var parents []os.FileInfo
+	for {
+		fi, err := os.Stat(dir)
+		if err != nil {
+			return nil, err
+		}
+		parents = append(parents, fi)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return parents, nil
+		}
+		dir = parent
+	}
+}
+
 func (r *summaryReader) input(path string) (os.FileInfo, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -155,26 +200,11 @@ func (r *summaryReader) input(path string) (os.FileInfo, error) {
 	if !fi.Mode().IsRegular() && !fi.IsDir() {
 		return nil, fmt.Errorf("%s: expected a regular file or capture directory", path)
 	}
-	if fi.IsDir() && r.opts.htmlPath != "" {
-		// A directory capture contains several files. Keep the output
-		// out of it, including through a symlink to the directory.
-		dir, err := filepath.Abs(path)
-		if err != nil {
-			return nil, err
-		}
-		dir, err = filepath.EvalSymlinks(dir)
-		if err != nil {
-			return nil, err
-		}
-		out, err := filepath.Abs(r.opts.htmlPath)
-		if err != nil {
-			return nil, err
-		}
-		if parent, err := filepath.EvalSymlinks(filepath.Dir(out)); err == nil {
-			out = filepath.Join(parent, filepath.Base(out))
-		}
-		if rel, err := filepath.Rel(dir, out); err == nil && filepath.IsLocal(rel) {
-			return nil, fmt.Errorf("-html would write inside capture %s", path)
+	if fi.IsDir() {
+		for _, parent := range r.parents {
+			if os.SameFile(fi, parent) {
+				return nil, fmt.Errorf("-html would write inside capture %s", path)
+			}
 		}
 	}
 	if r.output != nil && os.SameFile(fi, r.output) {
