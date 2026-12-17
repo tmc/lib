@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 
@@ -167,15 +168,34 @@ func dependencyInventory(records timeline.Records) (cudaprof.DependencyGraph, []
 	return graph, endpoints
 }
 
-var dependencyHTML = template.Must(template.New("dependency").Parse(`<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>Delivery dependency inventory</title>
-<style>body{font:16px system-ui;max-width:1200px;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #ccc;padding:.4rem;text-align:left;overflow-wrap:anywhere}code{overflow-wrap:anywhere}.status{padding:1rem;background:#fff2cc}</style>
+var dependencyHTML = template.Must(template.New("dependency").Funcs(template.FuncMap{
+	"groups": func(nodes []cudaprof.DependencyNode) [][]cudaprof.DependencyNode {
+		return slices.Collect(slices.Chunk(nodes, 500))
+	},
+}).Parse(`<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Capture}} · Dependencies</title>
+<style>body{font:16px system-ui;max-width:1200px;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #ccc;padding:.4rem;text-align:left;overflow-wrap:anywhere}code{overflow-wrap:anywhere}.status{padding:1rem;background:#fff2cc}
+.nodes{max-height:55vh;overflow:auto}
+.nodes summary{padding:7px 10px;border-bottom:1px solid #dbe3ec;background:#f5f8fa}
+.nodes summary:hover{background:#e2f2f6}
+.nodes th{position:sticky;top:0}
+.nodes .report-table{max-height:45vh}` + reportCSS + `</style>
+<body>
+<div class="report-head"><strong>cudaprof</strong><span>Dependencies</span></div>
 <h1>Delivery dependency inventory</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Collector completeness: {{.Completeness}}<br>GPU isolation: {{.Isolation.State}}; {{.Isolation.Limits}}</p>
 <p class="status">Dependency state: <strong>{{.Dependency.State}}</strong>. {{if .Dependency.CriticalPath}}Longest serial work path: {{.Dependency.WorkNS}} ns (excludes waiting gaps).{{else}}No complete critical path is established.{{end}}</p>
 <p>{{.Limits}}</p><h2>Coverage and missing evidence</h2><ul>{{range .Dependency.Reasons}}<li>{{.}}</li>{{end}}</ul>
-<h2>Nodes and raw sources</h2><table><tr><th>Node</th><th>Raw record</th><th>Clock identity</th><th>Start ns</th><th>End ns</th></tr>{{range .Dependency.Graph.Nodes}}<tr><td>{{.ID}}</td><td>{{.Record}}</td><td>{{.Clock}}</td><td>{{.Start}}</td><td>{{.End}}</td></tr>{{end}}</table>
-<h2>Explicit dependency edges</h2><table><tr><th>From</th><th>To</th><th>Kind</th><th>Raw ordering evidence</th></tr>{{range .Dependency.Graph.Edges}}<tr><td>{{.From}}</td><td>{{.To}}</td><td>{{.Kind}}</td><td>{{.Record}}</td></tr>{{else}}<tr><td colspan="4">No explicit dependency edges are retained.</td></tr>{{end}}</table>
-<h2>Delivery endpoint observations</h2><p>Endpoint observations alone do not establish dependency coverage.</p><table><tr><th>Raw marker</th><th>Event</th><th>Token</th><th>Time ns</th><th>Process / thread</th><th>Status</th></tr>{{range .Endpoints}}<tr><td>{{.Record}}</td><td>{{.Metadata.Event}}</td><td>{{.Metadata.Token}}</td><td>{{.Time}}</td><td>{{.Process}} / {{.Thread}}</td><td>{{.Status}} {{.Reason}}</td></tr>{{else}}<tr><td colspan="6">No delivery endpoint observations.</td></tr>{{end}}</table>
+<h2>Nodes and raw sources</h2>
+<div class="nodes">
+{{$groups := groups .Dependency.Graph.Nodes}}
+{{range $i, $nodes := $groups}}
+{{if gt (len $groups) 1}}<details><summary>{{(index $nodes 0).ID}} · {{len $nodes}} nodes</summary>{{end}}
+<div class="report-table" tabindex="0"><table><tr><th>Node</th><th>Raw record</th><th>Clock identity</th><th>Start ns</th><th>End ns</th></tr>{{range $nodes}}<tr><td>{{.ID}}</td><td>{{.Record}}</td><td>{{.Clock}}</td><td>{{.Start}}</td><td>{{.End}}</td></tr>{{end}}</table></div>
+{{if gt (len $groups) 1}}</details>{{end}}
+{{else}}<p>No nodes retained.</p>{{end}}
+</div>
+<h2>Explicit dependency edges</h2><div class="report-table" tabindex="0"><table><tr><th>From</th><th>To</th><th>Kind</th><th>Raw ordering evidence</th></tr>{{range .Dependency.Graph.Edges}}<tr><td>{{.From}}</td><td>{{.To}}</td><td>{{.Kind}}</td><td>{{.Record}}</td></tr>{{else}}<tr><td colspan="4">No explicit dependency edges are retained.</td></tr>{{end}}</table></div>
+<h2>Delivery endpoint observations</h2><p>Endpoint observations alone do not establish dependency coverage.</p><div class="report-table" tabindex="0"><table><tr><th>Raw marker</th><th>Event</th><th>Token</th><th>Time ns</th><th>Process / thread</th><th>Status</th></tr>{{range .Endpoints}}<tr><td>{{.Record}}</td><td>{{.Metadata.Event}}</td><td>{{.Metadata.Token}}</td><td>{{.Time}}</td><td>{{.Process}} / {{.Thread}}</td><td>{{.Status}} {{.Reason}}</td></tr>{{else}}<tr><td colspan="6">No delivery endpoint observations.</td></tr>{{end}}</table></div>
 </html>`))
 
 func writeDependencyHTML(w io.Writer, result dependencyResult) error {

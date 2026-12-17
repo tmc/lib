@@ -47,8 +47,8 @@ func TestCompareHTMLDualTimelineBarrierArcsAndAutoFusions(t *testing.T) {
 
 	for _, want := range []string{
 		"<!doctype html>",
-		"A vs B Comparison Workbench",
-		"Synchronized Dual-Timeline Workbench",
+		"Base and target",
+		"Aligned timelines",
 		`id="canvas-base"`,
 		`id="canvas-target"`,
 		`id="barrier-arcs-svg"`,

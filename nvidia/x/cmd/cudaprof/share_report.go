@@ -1719,9 +1719,10 @@ tr:last-child td{border-bottom:none}
 .evidence-details summary{cursor:pointer;font-weight:600;color:var(--fg)}
 .evidence-details ul{margin:.5rem 0 .25rem;padding-left:1.2rem}
 .evidence-details code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem}
-</style>
+` + reportCSS + `</style>
 </head>
 <body>
+<div class="report-head"><strong>cudaprof</strong><span>Report</span></div>
 <main>
   <header id="section-headline">
     <h1>{{.Title}}</h1>

@@ -1116,8 +1116,6 @@ th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
 tbody tr:hover{background:var(--hover)}
 th[data-sortable]{cursor:pointer;user-select:none}
 th[data-sortable]:hover{text-decoration:underline}
-th[data-sort-dir="asc"]::after{content:" ▲";font-size:10px;color:var(--subtle)}
-th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle)}
 .heat-cell{text-align:center;min-width:56px;background:var(--heat-off);color:var(--subtle);border-left:1px solid var(--border-soft)}
 .heat-cell-on{background:var(--heat-on);color:var(--heat-on-fg);font-weight:700}
 .heat-foot td{background:var(--surface-2);font-weight:600;border-top:2px solid var(--border)}
@@ -1125,13 +1123,14 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
 .fleet-tip{position:fixed;z-index:1000;pointer-events:none;display:none;max-width:360px;padding:.45rem .65rem;border-radius:6px;background:var(--tooltip-bg);color:var(--tooltip-fg);font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
 .incomp-banner{margin:0 0 1.25rem;padding:.85rem 1rem;border:2px solid var(--heat-on);border-radius:8px;background:var(--insuff-bg);color:var(--text)}
 .incomp-banner h2{margin:0 0 .5rem;font-size:15px;color:var(--heat-on)}
-</style>
+` + reportCSS + `</style>
 </head>
 <body>
+<div class="report-head"><strong>cudaprof</strong><span>Fleet</span></div>
 <header class="banner">
   <div class="banner-top">
     <div>
-      <h1>cudaprof fleet dashboard</h1>
+      <h1>Fleet activity</h1>
       <div class="pills">
         <span class="pill pill-mode">{{.ModeLabel}}</span>
         {{if .IsAB}}
@@ -1435,35 +1434,8 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
     });
   }
 
-  var tbl = document.getElementById("fleet-trays-table");
-  if (tbl && tbl.tHead && tbl.tBodies.length) {
-    var headers = tbl.tHead.rows[0].cells;
-    for (var i = 0; i < headers.length; i++) {
-      (function(idx, th){
-        if (!th.hasAttribute("data-sortable")) return;
-        th.addEventListener("click", function(){
-          var dir = th.getAttribute("data-sort-dir") === "asc" ? "desc" : "asc";
-          for (var j = 0; j < headers.length; j++) headers[j].removeAttribute("data-sort-dir");
-          th.setAttribute("data-sort-dir", dir);
-          var isNum = th.getAttribute("data-type") === "num";
-          var tbody = tbl.tBodies[0];
-          var rows = Array.prototype.slice.call(tbody.rows);
-          rows.sort(function(a, b){
-            var av = a.cells[idx].getAttribute("data-sort") || "";
-            var bv = b.cells[idx].getAttribute("data-sort") || "";
-            if (isNum) {
-              var an = av === "" ? -Infinity : parseFloat(av);
-              var bn = bv === "" ? -Infinity : parseFloat(bv);
-              if (an !== bn) return dir === "asc" ? an - bn : bn - an;
-              return 0;
-            }
-            return dir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
-          });
-          for (var k = 0; k < rows.length; k++) tbody.appendChild(rows[k]);
-        });
-      })(i, headers[i]);
-    }
-  }
+` + reportSortJS + `
+  makeSortable("fleet-trays-table");
 })();
 </script>
 </body>

@@ -138,7 +138,7 @@ func writeSummedKernelMarkdown(sb *strings.Builder, c *DurationComparison, base,
 		sb.WriteString("No kernel time samples recorded in profiles.\n\n")
 		return
 	}
-	sb.WriteString("Summed kernel time adds each arm's kernel time samples. It is not wall time: overlapping kernels add, idle does not, and kernels the capture did not resolve are absent. Read it against the device-active time it covers and the span the capture spent.\n\n")
+	sb.WriteString("Overlapping kernels add to the sum. Idle time and unresolved kernels are excluded. Check device-active coverage and captured span before interpreting the delta.\n\n")
 	writeArmLine(sb, "base", base)
 	writeArmLine(sb, "target", target)
 

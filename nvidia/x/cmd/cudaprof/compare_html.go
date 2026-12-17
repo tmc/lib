@@ -734,13 +734,14 @@ tr:hover td{background:var(--hover)}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 .filter-row{display:flex;align-items:center;gap:.5rem;margin-bottom:.5rem}
 .filter-input{font:13px system-ui,sans-serif;padding:.32rem .6rem;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);min-width:260px}
-</style>
+` + reportCSS + `</style>
 </head>
 <body>
+<div class="report-head"><strong>cudaprof</strong><span>Compare</span></div>
 <header class="banner" id="exec-banner">
   <div class="banner-top">
     <div>
-      <h1>A vs B Comparison Workbench</h1>
+      <h1>Base and target</h1>
       <div class="kpi-sub">Base: <code>{{.BaseName}}</code> ({{.BaseWindowText}}) &nbsp;vs&nbsp; Target: <code>{{.TargetName}}</code> ({{.TargetWindowText}}) &nbsp;·&nbsp; Validity: <strong>{{.ValidityText}}</strong></div>
     </div>
     <button type="button" class="btn" id="theme-toggle">Toggle Dark / Light</button>
@@ -782,7 +783,7 @@ tr:hover td{background:var(--hover)}
 
 <section class="section" id="dual-timeline-section">
   <div class="tl-controls">
-    <h2>Synchronized Dual-Timeline Workbench</h2>
+    <h2>Aligned timelines</h2>
     <div class="tl-btns">
       <button type="button" class="btn" id="btn-zoom-in">Zoom +</button>
       <button type="button" class="btn" id="btn-zoom-out">Zoom -</button>
@@ -811,7 +812,7 @@ tr:hover td{background:var(--hover)}
 
 {{if .Fusions}}
 <section class="section" id="scope-fusions-section">
-  <h2>Per-Scope Fusion Delta Table</h2>
+  <h2>Fusion by scope</h2>
   <div class="table-wrap">
     <table id="fusion-table">
       <thead>
@@ -852,9 +853,9 @@ tr:hover td{background:var(--hover)}
 {{end}}
 
 <section class="section" id="kernel-deltas-section">
-  <h2>Per-Kernel / Op Delta Table</h2>
+  <h2>Kernel and operation changes</h2>
   <div class="filter-row">
-    <input type="search" id="op-filter" class="filter-input" placeholder="Filter kernels / ops...">
+    <input type="search" id="op-filter" aria-label="Filter operations and kernels" class="filter-input" placeholder="Filter kernels / ops...">
   </div>
   <div class="table-wrap">
     <table id="ops-table">
@@ -989,7 +990,8 @@ tr:hover td{background:var(--hover)}
     ctx.strokeStyle = border;
     ctx.fillStyle = muted;
     ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
-    var ticks = 6;
+    var ticks = Math.max(1, Math.min(6, Math.floor((w-LABEL_W)/110)));
+    var tickEnd = LABEL_W;
     for (var t = 0; t <= ticks; t++) {
       var ns = viewStart + (t / ticks) * (viewEnd - viewStart);
       var tx = nsToX(ns, w);
@@ -997,7 +999,12 @@ tr:hover td{background:var(--hover)}
       ctx.moveTo(tx, AXIS_H);
       ctx.lineTo(tx, h);
       ctx.stroke();
-      ctx.fillText(fmtTime(ns), Math.min(w - 60, Math.max(LABEL_W, tx + 3)), 14);
+      var label = fmtTime(ns);
+      var width = ctx.measureText(label).width;
+      var left = Math.min(w - width - 4, Math.max(LABEL_W, tx - width/2));
+      if (left < tickEnd) continue;
+      ctx.fillText(label, left, 14);
+      tickEnd = left + width + 6;
     }
 
     for (var i = 0; i < lanes.length; i++) {
@@ -1129,6 +1136,26 @@ tr:hover td{background:var(--hover)}
 
   function attachPaneEvents(canvas) {
     if (!canvas) return;
+    canvas.tabIndex = 0;
+    canvas.setAttribute('aria-label', (canvas.id === 'canvas-base' ? 'Baseline' : 'Candidate') +
+      ' timeline. Plus and minus zoom, arrows pan, Home resets.');
+    canvas.addEventListener('keydown', event => {
+      if (!data) return;
+      const span = viewEnd - viewStart;
+      switch (event.key) {
+      case '+': case '=': zoomAround(0.65, 0.5); break;
+      case '-': zoomAround(1.5, 0.5); break;
+      case 'Home': zReset.click(); break;
+      case 'ArrowLeft': case 'ArrowRight':
+        const step = event.key === 'ArrowLeft' ? -span/4 : span/4;
+        viewStart = Math.max(0, Math.min(data.shared_span_ns - span, viewStart + step));
+        viewEnd = viewStart + span;
+        drawAll();
+        break;
+      default: return;
+      }
+      event.preventDefault();
+    });
     canvas.addEventListener("mousemove", function(e){
       var rect = canvas.getBoundingClientRect();
       var x = e.clientX - rect.left;
@@ -1175,35 +1202,7 @@ tr:hover td{background:var(--hover)}
   if (zReset) zReset.addEventListener("click", function(){ viewStart = 0; viewEnd = data ? Math.max(1, data.shared_span_ns) : 1; drawAll(); });
   if (arcBtn) arcBtn.addEventListener("click", function(){ showArcs = !showArcs; arcBtn.classList.toggle("active", showArcs); drawArcs(); });
 
-  function makeSortable(tableId) {
-    var tbl = document.getElementById(tableId);
-    if (!tbl || !tbl.tHead || !tbl.tBodies.length) return;
-    var headers = tbl.tHead.rows[0].cells;
-    for (var i = 0; i < headers.length; i++) {
-      (function(idx, th){
-        if (!th.hasAttribute("data-sortable")) return;
-        th.addEventListener("click", function(){
-          var dir = th.getAttribute("data-sort-dir") === "asc" ? "desc" : "asc";
-          for (var j = 0; j < headers.length; j++) headers[j].removeAttribute("data-sort-dir");
-          th.setAttribute("data-sort-dir", dir);
-          var isNum = th.getAttribute("data-type") === "num";
-          var tbody = tbl.tBodies[0];
-          var rows = Array.prototype.slice.call(tbody.rows);
-          rows.sort(function(a, b){
-            var av = a.cells[idx].getAttribute("data-sort") || "";
-            var bv = b.cells[idx].getAttribute("data-sort") || "";
-            if (isNum) {
-              var an = parseFloat(av); if (isNaN(an)) an = -Infinity;
-              var bn = parseFloat(bv); if (isNaN(bn)) bn = -Infinity;
-              return dir === "asc" ? an - bn : bn - an;
-            }
-            return dir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
-          });
-          for (var k = 0; k < rows.length; k++) tbody.appendChild(rows[k]);
-        });
-      })(i, headers[i]);
-    }
-  }
+` + reportSortJS + `
   makeSortable("fusion-table");
   makeSortable("ops-table");
 

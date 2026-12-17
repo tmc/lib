@@ -55,3 +55,16 @@ func TestDependencyHTMLEscapesPartial(t *testing.T) {
 		t.Fatal("unescaped script")
 	}
 }
+
+func TestDependencyHTMLGroups(t *testing.T) {
+	var r dependencyResult
+	r.Dependency.Graph.Nodes = make([]cudaprof.DependencyNode, 501)
+	r.Dependency.Graph.Nodes[500].ID = "last activity"
+	var out bytes.Buffer
+	if err := writeDependencyHTML(&out, r); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out.String(), "<details>") != 2 || !strings.Contains(out.String(), "<td>last activity</td>") {
+		t.Fatal("last dependency group missing")
+	}
+}
