@@ -316,6 +316,11 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "waiter_data_guarded_then_poll", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), poll, "@%p4 "+poll+"\n\t"+poll), want: ptxdrf.Proved},
 		{name: "waiter_data_branch_in_spin", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "@%p2 bra L_spin;", "@%p4 bra L_spin;\n\t@%p2 bra L_spin;"), want: ptxdrf.Proved},
 		{name: "waiter_lane_skips_nested", prod: prodP1, cons: reqntid(edit(t, lanes(t, "setp.gt.u32 %p1, %r1, 1;\n\tsetp.ne.u32 %p3, %r1, 1;"), "L_spin:", "@%p3 bra L_after;\nL_spin:"), 64), want: ptxdrf.Proved},
+		// Thread 0 polls in the first lane region; a later lane region
+		// for the same thread holds another poll that a data branch
+		// skips, as a spin-limit abort path does. Thread 0 has already
+		// polled.
+		{name: "waiter_second_region", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "L_after:\n\t"+bar, "L_after:\n\t"+bar+"\n\t@%p1 bra L_x;\n\t@%p4 bra L_x;\n\tatom.global.add.u32 %r3, [%rd2+4], 1;\n\tret;\nL_x:"), want: ptxdrf.Proved},
 		{name: "all_data_guarded_poll", prod: prodP1, cons: edit(t, consC1, "@%p1 bra L_after;", "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;", poll, "@%p1 "+poll),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
 		{name: "all_poll", prod: prodP1, cons: edit(t, consC1, "@%p1 bra L_after;", ""), want: ptxdrf.Proved},

@@ -1,6 +1,7 @@
 package ptxdrf
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
@@ -48,31 +49,34 @@ func (ic *instCFG) laneConds(i int) []laneCond {
 }
 
 // waiterLanes reports whether some thread of the CTA executes
-// instruction i under its lane predicates (see laneConds).
-//
-// It evaluates each predicate for every thread of a CTA of .reqntid or
-// .maxntid threads, from the one definition of each register that
-// reaches its use. With neither, it evaluates thread 0 alone, which
-// every CTA has. It reports false, unknown, for a predicate it cannot
-// evaluate exactly.
+// instruction i under its lane predicates (see waiters).
 func (ic *instCFG) waiterLanes(i int) bool {
-	conds := ic.laneConds(i)
-	if len(conds) == 0 {
-		return true
-	}
+	_, sel, ok := ic.waiters(i)
+	return ok && (sel == nil || slices.Contains(sel, 1))
+}
 
-	e := newLaneEval(ic)
-	if len(conds) == 1 && e.elected(conds[0].at, conds[0].g.Pred, conds[0].want != conds[0].g.Neg) {
-		return true
-	}
-	sel := make([]int8, e.p.n)
+// waiters evaluates the lane predicates instruction i executes under
+// (see laneConds) for every thread of a CTA of .reqntid or .maxntid
+// threads, from the one definition of each register that reaches its
+// use. With neither, it evaluates thread 0 alone, which every CTA has.
+// sel[t] is 1 when thread t executes i, 0 when it does not and -1 when
+// unknown. ok is false when a predicate cannot be evaluated exactly;
+// sel is nil when i runs under elect.sync alone, which selects some
+// thread but not a known one.
+func (ic *instCFG) waiters(i int) (e *laneEval, sel []int8, ok bool) {
+	e = newLaneEval(ic)
+	sel = make([]int8, e.p.n)
 	for t := range sel {
 		sel[t] = 1
+	}
+	conds := ic.laneConds(i)
+	if len(conds) == 1 && e.elected(conds[0].at, conds[0].g.Pred, conds[0].want != conds[0].g.Neg) {
+		return e, nil, true
 	}
 	for _, c := range conds {
 		_, pv, ok := e.at(c.at, c.g.Pred)
 		if !ok || pv == nil || pv.cond != "" {
-			return false
+			return e, nil, false
 		}
 		flip := c.g.Neg != !c.want
 		for t := range sel {
@@ -88,7 +92,7 @@ func (ic *instCFG) waiterLanes(i int) bool {
 			}
 		}
 	}
-	return slices.Contains(sel, 1)
+	return e, sel, true
 }
 
 // region returns the instructions reachable from s, an arm of branch b,
@@ -284,20 +288,81 @@ func (e *laneEval) elected(i int, r string, want bool) bool {
 	return false
 }
 
-// bypass returns the instructions that a thread executing poll p can
-// reach from the entry without executing p or another unguarded poll.
-// It follows each lane branch over p along the arm that leads to p; a
-// data branch or a data guard may skip the poll in any thread.
-func (ic *instCFG) bypass(p int, polls []bool) []bool {
-	arm := map[int]int{}
-	for _, c := range ic.laneConds(p) {
-		if c.at == p {
+// skipsPoll returns the instructions that every thread executing
+// poll p can reach from the entry without executing p or another
+// unguarded poll. A data branch or a data guard may skip a poll in any
+// thread. Each lane branch is followed along the arm the thread takes;
+// when the threads that execute p are not known, along the arm that
+// leads to p for the branches over p, and both arms for the others.
+func (ic *instCFG) skipsPoll(p int, polls []bool) []bool {
+	e, sel, ok := ic.waiters(p)
+	if !ok || sel == nil {
+		return ic.bypass(p, polls, nil, -1)
+	}
+	var out []bool
+	seen := map[string]bool{}
+	for t, s := range sel {
+		if s != 1 {
 			continue
 		}
-		if c.want {
-			arm[c.at] = ic.taken(c.at)
+		arm := ic.laneArms(e, t)
+		key := fmt.Sprint(arm)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		r := ic.bypass(p, polls, arm, t)
+		if out == nil {
+			out = r
+			continue
+		}
+		for i := range out {
+			out[i] = out[i] && r[i]
+		}
+	}
+	if out == nil {
+		out = make([]bool, len(ic.ins))
+	}
+	return out
+}
+
+// laneArms returns, for each lane branch whose predicate is known for
+// thread t, the successor t takes.
+func (ic *instCFG) laneArms(e *laneEval, t int) map[int]int {
+	arm := map[int]int{}
+	for b, in := range ic.ins {
+		if in.Mnemonic != "bra" || !ic.laneGuard[b] || len(ic.succs[b]) != 2 {
+			continue
+		}
+		_, pv, ok := e.at(b, in.Guard.Pred)
+		if !ok || pv == nil || pv.cond != "" || pv.bits[t] < 0 {
+			continue
+		}
+		if (pv.bits[t] == 1) != in.Guard.Neg {
+			arm[b] = ic.taken(b)
 		} else {
-			arm[c.at] = c.at + 1
+			arm[b] = b + 1
+		}
+	}
+	return arm
+}
+
+// bypass returns the instructions a thread executing poll p can reach
+// from the entry without executing p or another unguarded poll, taking
+// the successor arm[b] at each lane branch b in arm. With arm nil, it
+// follows each lane branch over p along the arm that leads to p.
+func (ic *instCFG) bypass(p int, polls []bool, arm map[int]int, t int) []bool {
+	if arm == nil {
+		arm = map[int]int{}
+		for _, c := range ic.laneConds(p) {
+			if c.at == p {
+				continue
+			}
+			if c.want {
+				arm[c.at] = ic.taken(c.at)
+			} else {
+				arm[c.at] = c.at + 1
+			}
 		}
 	}
 	stop := func(i int) bool {

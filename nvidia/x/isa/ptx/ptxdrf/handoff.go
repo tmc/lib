@@ -1679,21 +1679,32 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			for i := range n {
 				stopPollOrBar[i] = pollSet[i] || joinedBar[i]
 			}
-			// A thread that polls must not skip its poll.
+			// Some thread that polls must not skip its poll: a load
+			// that every single-lane poll's threads can reach without
+			// polling is reached with no acquire.
+			var skip []bool
+			first := -1
 			for _, p := range polls {
 				if !ic.singleLane[p] {
 					continue
 				}
-				skip := ic.bypass(p, pollSet)
-				for _, ld := range loads {
-					if skip[ld] {
-						out = append(out, HandoffFinding{
-							Side:   "consumer",
-							Kind:   FindingLoadBeforeAcquire,
-							Line:   ic.ins[ld].Line,
-							Reason: fmt.Sprintf("a thread that polls at line %d can reach tile load at line %d without executing poll %s", ic.ins[p].Line, ic.ins[ld].Line, ic.ins[p].Opcode()),
-						})
-					}
+				r := ic.skipsPoll(p, pollSet)
+				if skip == nil {
+					skip, first = r, p
+					continue
+				}
+				for i := range skip {
+					skip[i] = skip[i] && r[i]
+				}
+			}
+			for _, ld := range loads {
+				if skip != nil && skip[ld] {
+					out = append(out, HandoffFinding{
+						Side:   "consumer",
+						Kind:   FindingLoadBeforeAcquire,
+						Line:   ic.ins[ld].Line,
+						Reason: fmt.Sprintf("a thread that polls at line %d can reach tile load at line %d without executing poll %s", ic.ins[first].Line, ic.ins[ld].Line, ic.ins[first].Opcode()),
+					})
 				}
 			}
 			reachBypass := reachable(n, ic.succs, []int{0}, stopPollOrBar)
