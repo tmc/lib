@@ -60,3 +60,60 @@ func TestTraceSummaryCollectorGate(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestTraceSummaryPresentation(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		show  bool
+	}{
+		{"observed: retained", true},
+		{"unavailable: dropped records", false},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			result := traceViewResult{
+				Input:          "partial.pprof",
+				Qualifications: map[string]string{"collector": "partial"},
+				Limits:         []string{"missing counters"},
+				Evidence: compactSummary{
+					NumericEvidence: tc.state,
+					Requests:        []compactRequest{{FirstDelivery: new(int64)}},
+					Shapes:          []compactShape{{Symbol: compactText("matmul<T>"), Count: 1, Sum: 0}},
+				},
+			}
+			path := t.TempDir() + "/trace.html"
+			if err := writeTraceSummaryHTML(path, result); err != nil {
+				t.Fatal(err)
+			}
+			page, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.show && !strings.Contains(string(page), "<td>0</td><td>Unavailable</td>") {
+				t.Fatal("zero first delivery and unavailable spacing must remain distinct")
+			}
+			if got := strings.Contains(string(page), "<td>0</td>"); got != tc.show {
+				t.Fatalf("numeric cells shown = %v, want %v", got, tc.show)
+			}
+			for _, want := range []string{tc.state, "missing counters", "Full evidence", "viewport"} {
+				if !strings.Contains(string(page), want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			var out bytes.Buffer
+			if err := writeTraceView(&out, result, false); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "collector: partial") || !strings.Contains(out.String(), "Limit: missing counters") {
+				t.Error(out.String())
+			}
+			out.Reset()
+			if err := writeTraceView(&out, result, true); err != nil {
+				t.Fatal(err)
+			}
+			want, err := json.MarshalIndent(result, "", "  ")
+			if err != nil || out.String() != string(want)+"\n" {
+				t.Fatal("machine output changed")
+			}
+		})
+	}
+}

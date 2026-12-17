@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
@@ -214,6 +216,16 @@ func writeTraceView(out io.Writer, result traceViewResult, jsonOutput bool) erro
 	if _, err := fmt.Fprintf(out, "%s v%d: %s\ninput: %s\nsha256: %s\nbackend: %s (%s)\nValidity:\n%s", result.Schema, result.Version, result.State, result.Input, result.SHA256, result.Backend, result.Kind, result.Validity.FormatLines("  ")); err != nil {
 		return err
 	}
+	for _, name := range slices.Sorted(maps.Keys(result.Qualifications)) {
+		if _, err := fmt.Fprintf(out, "  %s: %s\n", name, result.Qualifications[name]); err != nil {
+			return err
+		}
+	}
+	for _, limit := range result.Limits {
+		if _, err := fmt.Fprintf(out, "Limit: %s\n", limit); err != nil {
+			return err
+		}
+	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(result.Evidence)
@@ -227,11 +239,85 @@ func writeTraceSummaryHTML(path string, result traceViewResult, limits ...int64)
 	if err != nil {
 		return err
 	}
-	page := template.Must(template.New("trace").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><title>cudaprof trace summary</title><style>body{font-family:system-ui;max-width:1100px;margin:2em auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}h1{font-size:1.5em}</style><h1>{{.Result.View}} — {{.Result.State}}</h1><p>Input: {{.Result.Input}}<br>SHA256: {{.Result.SHA256}}</p><p>Collector completeness does not establish workload coverage, correctness, stationarity or dependency completeness. Raw source references remain in the evidence below.</p><pre>{{.JSON}}</pre></html>`))
+	compact, ok := result.Evidence.(compactSummary)
 	return atomicExport(path, []string{result.Input}, outputBytes, func(file io.Writer) error {
-		return page.Execute(file, struct {
-			Result traceViewResult
-			JSON   string
-		}{result, string(data)})
+		return tracePage.Execute(file, struct {
+			traceViewResult
+			Compact  compactSummary
+			Observed bool
+			JSON     string
+		}{result, compact, ok && strings.HasPrefix(compact.NumericEvidence, "observed:"), string(data)})
 	})
 }
+
+var tracePage = template.Must(template.New("trace").Parse(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Input}} · Trace summary · {{.View}} · {{.State}}</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#17263a}
+
+header span{color:#53636d}
+h1{margin:.3rem 0}
+h2{font-size:1.1rem;margin:1.5rem 0 .35rem}
+code,pre{font:13px/1.55 ui-monospace,monospace;white-space:pre-wrap}
+pre,details{background:#f2f6fa;padding:.75rem;border-radius:6px}
+details{margin:.6rem 0}
+summary{font-weight:600}
+.notice{background:#fff5dd;color:#673900;border-left:3px solid #d18a12;padding:.65rem 1rem}
+dl{display:grid;grid-template-columns:minmax(7rem,22%) 1fr;margin:.4rem 0}
+dt,dd{border-bottom:1px solid #dae3ea;padding:.4rem;margin:0}
+dt{font-weight:600}
+table{width:100%;border-collapse:collapse;text-align:right}
+td:first-child,th:first-child{text-align:left;width:42%}
+@media(max-width:680px){
+  body .report-table table{min-width:0}
+  .report-table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .report-table tr:has(>:nth-child(5)){grid-template-columns:repeat(4,minmax(0,1fr))}
+  .report-table tr>*:first-child{grid-column:1/-1;grid-row:1;width:auto}
+  .report-table tr>*:not(:first-child){grid-row:2}
+  body .report-table td,body .report-table th{padding:.35rem .25rem;font-size:12px}
+}
+` + reportCSS + `</style>
+<body>
+<div class="report-head"><strong>cudaprof</strong><span>Trace summary</span></div>
+<header><h1>{{.View}} — {{.State}}</h1>
+<span>{{.Backend}} · {{.Kind}} · </span>
+<code>{{.Input}}</code></header>
+{{with .Compact.NumericEvidence}}<p{{if not $.Observed}} class="notice"{{end}}>Numeric evidence · {{.}}</p>{{end}}
+{{range .Limits}}<p class="notice">{{.}}</p>{{end}}
+{{if .Observed}}
+{{with .Compact.Windows}}
+<h2>Recorded device activity</h2>
+<div class="report-table" tabindex="0"><table>
+<tr><th>Journal</th><th>Device</th><th>Busy intervals</th><th>Gaps</th><th>Busy union (ns)</th></tr>
+{{range .}}<tr><td>{{.Journal.Text}}{{if .Journal.OmittedBytes}}…{{end}}</td><td>{{.Device}}</td><td>{{.BusyIntervals}}</td><td>{{.GapIntervals}}</td><td>{{.UnionNS}}</td></tr>{{end}}
+</table></div>{{with $.Compact.OmittedWindows}}<p>{{.}} more windows omitted</p>{{end}}{{end}}
+{{with .Compact.Requests}}
+<h2>Request delivery</h2>
+<div class="report-table" tabindex="0"><table>
+<tr><th>Journal / process / request / role</th><th>Delivered</th><th>First delivery (ns)</th><th>Median spacing (ns)</th></tr>
+{{range .}}<tr><td>{{.Journal.Text}}{{if .Journal.OmittedBytes}}…{{end}} / {{.Process}} / {{.ID.Text}}{{if .ID.OmittedBytes}}…{{end}} / {{.Role}}
+{{range .Unavailable}}<br>{{.Text}}{{if .OmittedBytes}}…{{end}}{{end}}</td><td>{{.Delivered}}</td><td>{{with .FirstDelivery}}{{.}}{{else}}Unavailable{{end}}</td><td>{{with .AllSpacing}}{{.Median}}{{else}}Unavailable{{end}}</td></tr>{{end}}
+</table></div>{{with $.Compact.OmittedRequests}}<p>{{.}} more requests omitted</p>{{end}}{{end}}
+{{with .Compact.Operations}}
+<h2>Operations</h2>
+<p>Kernel durations add across overlapping launches. They exclude idle time.</p>
+<div class="report-table" tabindex="0"><table>
+<tr><th>Operation</th><th>Source</th><th>Kernels</th><th>Sum (ns)</th></tr>
+{{range .}}<tr><td>{{.Label.Text}}{{if .Label.OmittedBytes}}…{{end}}</td><td>{{.Provenance}}</td><td>{{.KernelCount}}</td><td>{{.KernelSum}}</td></tr>{{end}}
+</table></div>{{with $.Compact.OmittedOperations}}<p>{{.}} more operations omitted</p>{{end}}{{end}}
+{{with .Compact.Shapes}}
+<h2>Kernel shapes</h2>
+<div class="report-table" tabindex="0"><table>
+<tr><th>Journal · kernel · grid / block</th><th>Device</th><th>Count</th><th>Median (ns)</th><th>Sum (ns)</th></tr>
+{{range .}}<tr><td><code>{{.Journal.Text}}{{if .Journal.OmittedBytes}}…{{end}}<br>{{.Symbol.Text}}{{if .Symbol.OmittedBytes}}…{{end}}<br>{{.Grid}} / {{.Block}}</code></td><td>{{.Device}}</td><td>{{.Count}}</td><td>{{.Median}}</td><td>{{.Sum}}</td></tr>{{end}}
+</table></div>{{with $.Compact.OmittedShapes}}<p>{{.}} more shapes omitted</p>{{end}}{{end}}
+{{end}}
+<h2>Evidence checks</h2>
+<dl>{{range $name,$value := .Qualifications}}<dt>{{$name}}</dt><dd>{{$value}}</dd>{{end}}</dl>
+<p>Collector completeness does not establish workload coverage, correctness, stationarity or dependency completeness.</p>
+<details open><summary>Capture validity</summary><pre>{{.Validity.FormatLines ""}}</pre></details>
+<details{{if not .Compact.NumericEvidence}} open{{end}}><summary>Full evidence and raw references</summary><pre>{{.JSON}}</pre></details>
+<p>SHA256: <code>{{.SHA256}}</code></p></html>`))
