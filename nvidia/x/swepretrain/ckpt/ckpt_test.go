@@ -3,12 +3,15 @@
 package ckpt
 
 import (
+	"errors"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestSaveLoadFloat32RoundtripAndChecksum(t *testing.T) {
@@ -29,23 +32,10 @@ func TestSaveLoadFloat32RoundtripAndChecksum(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFloat32: %v", err)
 	}
-	if m2.SHA256 != m.SHA256 || len(got) != len(in) {
-		t.Fatalf("loaded manifest/count mismatch")
+	if m2.SHA256 != m.SHA256 {
+		t.Fatalf("loaded checksum %q, want %q", m2.SHA256, m.SHA256)
 	}
-	for k, want := range in {
-		g, ok := got[k]
-		if !ok {
-			t.Fatalf("missing tensor %q", k)
-		}
-		if len(g.Data) != len(want.Data) {
-			t.Fatalf("tensor %q len=%d, want %d", k, len(g.Data), len(want.Data))
-		}
-		for i := range want.Data {
-			if math.Float32bits(g.Data[i]) != math.Float32bits(want.Data[i]) {
-				t.Errorf("tensor %q[%d] = %v, want %v", k, i, g.Data[i], want.Data[i])
-			}
-		}
-	}
+	checkTensors(t, got, in)
 
 	// Mutate one byte in binary file: LoadFloat32 must reject checksum mismatch.
 	binPath := filepath.Join(dir, "init_weights.bin")
@@ -63,11 +53,6 @@ func TestSaveLoadFloat32RoundtripAndChecksum(t *testing.T) {
 }
 
 func TestPyTorchExportImportRoundtrip(t *testing.T) {
-	script := "/Users/tmc/tmp/swe-pretrain/20261207-gb10/ckpt_convert.py"
-	if _, err := os.Stat(script); err != nil {
-		t.Skipf("ckpt_convert.py not present: %v", err)
-	}
-
 	dir := t.TempDir()
 	goDir := filepath.Join(dir, "go_ckpt")
 	ptPath := filepath.Join(dir, "model.pt")
@@ -82,31 +67,47 @@ func TestPyTorchExportImportRoundtrip(t *testing.T) {
 		t.Fatalf("SaveFloat32: %v", err)
 	}
 
-	cmd1 := exec.Command("python3", script, "to-pt", "--in", goDir, "--out", ptPath)
-	if out, err := cmd1.CombinedOutput(); err != nil {
-		if strings.Contains(string(out), "No module named 'torch'") {
-			t.Skipf("torch not installed: %s", out)
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, "python3", "-B", "testdata/roundtrip.py", goDir, ptPath, rtDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		var exit *exec.ExitError
+		switch {
+		case errors.Is(err, exec.ErrNotFound):
+			t.Skip("python3 not installed")
+		case errors.As(err, &exit) && exit.ExitCode() == 77:
+			t.Skip("torch not installed")
 		}
-		t.Fatalf("to-pt failed: %v\n%s", err, out)
-	}
-
-	cmd2 := exec.Command("python3", script, "from-pt", "--in", ptPath, "--out", rtDir)
-	if out, err := cmd2.CombinedOutput(); err != nil {
-		t.Fatalf("from-pt failed: %v\n%s", err, out)
+		t.Fatalf("PyTorch round trip: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 
 	got, _, err := LoadFloat32(rtDir)
 	if err != nil {
 		t.Fatalf("LoadFloat32(rtDir): %v", err)
 	}
-	for k, want := range in {
-		g, ok := got[k]
+	checkTensors(t, got, in)
+}
+
+func checkTensors(t *testing.T, got, want map[string]Float32Tensor) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("got %d tensors, want %d", len(got), len(want))
+	}
+	for name, w := range want {
+		g, ok := got[name]
 		if !ok {
-			t.Fatalf("missing tensor %q after PyTorch roundtrip", k)
+			t.Errorf("missing tensor %q", name)
+			continue
 		}
-		for i := range want.Data {
-			if math.Float32bits(g.Data[i]) != math.Float32bits(want.Data[i]) {
-				t.Errorf("tensor %q[%d] = %v, want %v", k, i, g.Data[i], want.Data[i])
+		if !slices.Equal(g.Shape, w.Shape) {
+			t.Errorf("tensor %q shape = %v, want %v", name, g.Shape, w.Shape)
+		}
+		if len(g.Data) != len(w.Data) {
+			t.Errorf("tensor %q length = %d, want %d", name, len(g.Data), len(w.Data))
+			continue
+		}
+		for i, v := range w.Data {
+			if math.Float32bits(g.Data[i]) != math.Float32bits(v) {
+				t.Errorf("tensor %q[%d] = %v, want %v", name, i, g.Data[i], v)
 			}
 		}
 	}
