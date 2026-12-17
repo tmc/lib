@@ -220,3 +220,150 @@ func TestExtractGPUTelemetryClocks(t *testing.T) {
 		t.Fatal("extractGPUTelemetryClocks(empty) = ok, want false")
 	}
 }
+
+// TestValiditySystemInfoClocks checks that a system_info with a maximum
+// clock or throttle reasons and no start or end clock does not end the
+// clock search: the same capture's telemetry or edges, or a later
+// capture, supply the clocks, and the maximum and the reasons are kept.
+func TestValiditySystemInfoClocks(t *testing.T) {
+	const (
+		infoMax   = `"system_info":{"gpu_name":"NVIDIA L4","max_sm_clock_mhz":2522}`
+		infoMask  = `"system_info":{"throttle_reasons_bitmask":4}`
+		infoStart = `"system_info":{"gpu_name":"NVIDIA L4","start_sm_clock_mhz":2200,"max_sm_clock_mhz":2500}`
+		infoBoth  = `"system_info":{"gpu_name":"NVIDIA L4","start_sm_clock_mhz":2200,"end_sm_clock_mhz":2300,"max_sm_clock_mhz":2500}`
+		sampled   = `"phase_receipt":{"gpu_telemetry":{"devices":[
+			{"index":0,"start_sm_clock_mhz":2100,"end_sm_clock_mhz":2400,"max_sm_clock_mhz":2450}]}}`
+		edges = `"phase_receipt":{"edges":[
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2000}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":1900}]}}]}`
+		edgeNote = "; clocks are NVML readings of device 0 at the capture-range edges and may predate the range"
+	)
+	tests := []struct {
+		name            string
+		statuses        []string
+		start, end, max uint32
+		device          string
+		want            string
+	}{
+		{"maximum only", []string{infoMax}, 0, 0, 2522, "",
+			"start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"maximum only, edges", []string{infoMax + "," + edges}, 2000, 1900, 2522, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)" + edgeNote},
+		// Bit 2 of the mask is the software power cap.
+		{"throttle reasons only, edges", []string{infoMask + "," + edges}, 2000, 1900, 0, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=true HwThermalSlowdown=false (throttled mask=0x4)" + edgeNote},
+		{"maximum only, sampled telemetry", []string{infoMax + "," + sampled}, 2100, 2400, 2522, "",
+			"start=2100MHz end=2400MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"maximum only, then edges", []string{infoMax, edges}, 2000, 1900, 2522, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)" + edgeNote},
+		{"maximum only, then system_info clocks", []string{infoMax, infoBoth}, 2200, 2300, 2522, "",
+			"start=2200MHz end=2300MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		// One system_info clock ends the search: an edge clock beside
+		// it could be of another device.
+		{"one clock, edges", []string{infoStart + "," + edges}, 2200, 0, 2500, "",
+			"start=2200MHz end=unrecorded SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"one clock, then edges", []string{infoStart, edges}, 2200, 0, 2500, "",
+			"start=2200MHz end=unrecorded SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var caps []*obsprofcore.Capture
+			for _, status := range tt.statuses {
+				caps = append(caps, &obsprofcore.Capture{Files: map[string][]byte{
+					"capture-status.json": []byte(`{"status":{` + status + `}}`),
+				}})
+			}
+			got := BuildValidity(caps...).ClockThrottle
+			if got.StartSMClockMHz != tt.start || got.EndSMClockMHz != tt.end || got.MaxSMClockMHz != tt.max {
+				t.Errorf("clocks = %d, %d, max %d MHz, want %d, %d, max %d", got.StartSMClockMHz, got.EndSMClockMHz, got.MaxSMClockMHz, tt.start, tt.end, tt.max)
+			}
+			if got.EdgeDevice != tt.device {
+				t.Errorf("edge device = %q, want %q", got.EdgeDevice, tt.device)
+			}
+			if got.Status != tt.want {
+				t.Errorf("status = %q, want %q", got.Status, tt.want)
+			}
+		})
+	}
+}
+
+// TestValidityClockSources checks which record supplies the clocks when a
+// capture holds several: sampled telemetry first, and the edge or legacy
+// clocks only when the telemetry has no start or end clock. Across
+// captures the first one with a start or end clock supplies both.
+func TestValidityClockSources(t *testing.T) {
+	const (
+		sampled = `"gpu_telemetry":{"devices":[
+			{"index":0,"start_sm_clock_mhz":2100,"end_sm_clock_mhz":2400,"max_sm_clock_mhz":2522}]}`
+		sampledEnd = `"gpu_telemetry":{"devices":[
+			{"index":0,"end_sm_clock_mhz":2400}]}`
+		maxOnly = `"gpu_telemetry":{"devices":[
+			{"index":0,"max_sm_clock_mhz":2522}]}`
+		maskOnly = `"gpu_telemetry":{"devices":[
+			{"index":0,"throttle_reasons_bitmask":4}]}`
+		edges = `"edges":[
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2000}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":1900}]}}]`
+		legacy = `"start_clocks":{"sm_mhz":2411},"end_clocks":{"sm_mhz":1800}`
+	)
+	tests := []struct {
+		name            string
+		receipts        []string
+		start, end, max uint32
+		device          string
+		want            string
+	}{
+		{"sampled telemetry wins", []string{sampled + "," + edges + "," + legacy}, 2100, 2400, 2522, "",
+			"start=2100MHz end=2400MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		// One sampled clock is enough: an edge clock beside it could
+		// be of another device.
+		{"one sampled clock wins", []string{sampledEnd + "," + edges + "," + legacy}, 0, 2400, 0, "",
+			"start=unrecorded end=2400MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"maximum only, edges", []string{maxOnly + "," + edges + "," + legacy}, 2000, 1900, 2522, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 0 at the capture-range edges and may predate the range"},
+		{"maximum only, legacy", []string{maxOnly + "," + legacy}, 2411, 1800, 2522, "",
+			"start=2411MHz end=1800MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		// Bit 2 of the mask is the software power cap.
+		{"throttle reasons only, edges", []string{maskOnly + "," + edges}, 2000, 1900, 0, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=true HwThermalSlowdown=false (throttled mask=0x4); clocks are NVML readings of device 0 at the capture-range edges and may predate the range"},
+		{"maximum only", []string{maxOnly}, 0, 0, 2522, "",
+			"start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		// A capture with a maximum or throttle reasons and no start or
+		// end clock does not end the search: a later capture supplies
+		// the clocks, and the maximum and the reasons are kept.
+		{"maximum only, then edges", []string{maxOnly, edges}, 2000, 1900, 2522, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 0 at the capture-range edges and may predate the range"},
+		{"throttle reasons only, then edges", []string{maskOnly, edges}, 2000, 1900, 0, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=true HwThermalSlowdown=false (throttled mask=0x4); clocks are NVML readings of device 0 at the capture-range edges and may predate the range"},
+		{"maximum only, then sampled telemetry and edges", []string{maxOnly, sampledEnd + "," + edges}, 0, 2400, 2522, "",
+			"start=unrecorded end=2400MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		// One sampled clock ends the search: a later capture's edge
+		// clocks do not fill in the other.
+		{"one sampled clock, then edges", []string{sampledEnd, edges}, 0, 2400, 0, "",
+			"start=unrecorded end=2400MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		// Edge clocks end the search too: a later capture's sampled
+		// telemetry is not read, its maximum included.
+		{"edges, then sampled telemetry", []string{edges, sampled}, 2000, 1900, 0, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 0 at the capture-range edges and may predate the range"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var caps []*obsprofcore.Capture
+			for _, receipt := range tt.receipts {
+				caps = append(caps, &obsprofcore.Capture{Files: map[string][]byte{
+					"capture-status.json": []byte(`{"status":{"phase_receipt":{` + receipt + `}}}`),
+				}})
+			}
+			got := BuildValidity(caps...).ClockThrottle
+			if got.StartSMClockMHz != tt.start || got.EndSMClockMHz != tt.end || got.MaxSMClockMHz != tt.max {
+				t.Errorf("clocks = %d, %d, max %d MHz, want %d, %d, max %d", got.StartSMClockMHz, got.EndSMClockMHz, got.MaxSMClockMHz, tt.start, tt.end, tt.max)
+			}
+			if got.EdgeDevice != tt.device {
+				t.Errorf("edge device = %q, want %q", got.EdgeDevice, tt.device)
+			}
+			if got.Status != tt.want {
+				t.Errorf("status = %q, want %q", got.Status, tt.want)
+			}
+		})
+	}
+}

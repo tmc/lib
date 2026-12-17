@@ -49,9 +49,16 @@ type ValidityContention struct {
 }
 
 // ValidityClockThrottle reports start/end SM clocks and NVML power/thermal
-// throttle status from SystemInfo, or failing that the SM clocks read at
-// the capture-range edges, or failing those the start and end clocks of a
-// capture that predates edges. A clock of zero was not recorded.
+// throttle status from SystemInfo, or when that has no start or end clock
+// from the NVML telemetry sampled across the capture. When neither has one they
+// are the SM clocks read at the capture-range edges, or failing those the
+// start and end clocks of a capture that predates edges. A clock of zero
+// was not recorded.
+//
+// Of several captures, the first with a start or end clock supplies both.
+// A SystemInfo or sampled telemetry with only a maximum clock or throttle
+// reasons does not end the search; the largest maximum and all the reasons
+// are kept.
 //
 // EdgeDevice is set when the clocks are edge readings, and names the
 // device they are of, such as "0 (NVIDIA GB10)". An edge reading is the
@@ -187,25 +194,36 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 				}
 			}
 			if !haveClock && (sysInfo.StartSMClockMHz > 0 || sysInfo.EndSMClockMHz > 0 || sysInfo.MaxSMClockMHz > 0 || sysInfo.ThrottleReasonsBitmask != 0) {
-				haveClock = true
+				// As for sampled telemetry below, a maximum clock or
+				// throttle reasons alone do not end the search.
+				haveClock = sysInfo.StartSMClockMHz != 0 || sysInfo.EndSMClockMHz != 0
 				startClock = sysInfo.StartSMClockMHz
 				endClock = sysInfo.EndSMClockMHz
-				maxClock = sysInfo.MaxSMClockMHz
+				maxClock = max(maxClock, sysInfo.MaxSMClockMHz)
 			}
 			throttleMask |= sysInfo.ThrottleReasonsBitmask
 		}
 		if !haveClock && status != nil {
+			// A maximum clock or throttle reasons alone do not end
+			// the search: the edges or a later capture may hold the
+			// clocks.
 			if sClock, eClock, mClock, tMask, ok := extractGPUTelemetryClocks(status); ok {
-				haveClock = true
+				haveClock = sClock != 0 || eClock != 0
 				startClock = sClock
 				endClock = eClock
-				maxClock = mClock
+				maxClock = max(maxClock, mClock)
 				throttleMask |= tMask
-			} else if sClock, eClock, device, ok := extractPhaseReceiptClocks(status); ok {
-				haveClock = true
-				startClock = sClock
-				endClock = eClock
-				edgeDevice = device
+			}
+			// Sampled telemetry can hold a maximum clock or throttle
+			// reasons and no start or end clock. The edges supply
+			// those then.
+			if startClock == 0 && endClock == 0 {
+				if sClock, eClock, device, ok := extractPhaseReceiptClocks(status); ok {
+					haveClock = true
+					startClock = sClock
+					endClock = eClock
+					edgeDevice = device
+				}
 			}
 		}
 	}
