@@ -75,6 +75,11 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
 		{name: "prod_bar_sync_count_part", prod: reqntid(edit(t, prodP1, bar, "bar.sync 0, 64;"), 128), cons: consC1,
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
+		// Found by independent review: lane 0 publishes after a
+		// 32-thread barrier while the other warp may still store.
+		{name: "prod_bar_sync_count_32_of_64", prod: reqntid(edit(t, prodP1, bar, "bar.sync 0, 32;"), 64), cons: consC1,
+			opt:  ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true, SemParam: "sem", DataParam: "data"},
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
 		{name: "prod_bar_sync_count_full", prod: reqntid(edit(t, prodP1, bar, "bar.sync 0, 128;"), 128), cons: consC1, want: ptxdrf.Proved},
 		{name: "prod_bar_sync_count_maxntid", prod: strings.Replace(edit(t, prodP1, bar, "bar.sync 0, 128;"), ")\n{", ")\n.maxntid 128, 1, 1\n{", 1), cons: consC1, want: ptxdrf.Proved},
 		{name: "cons_bar_sync_count_unknown_cta", prod: prodP1, cons: edit(t, consC1, "L_after:\n\t"+bar, "L_after:\n\tbar.sync 0, 64;"),
