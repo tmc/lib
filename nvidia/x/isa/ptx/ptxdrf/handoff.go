@@ -1535,7 +1535,9 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			Line:   ic.f.Line,
 			Reason: reason,
 		})
-		return res
+		if len(maybeLoads) == 0 {
+			return res
+		}
 	}
 
 	// Build stop-sets for fences and CTA barriers.
@@ -1653,8 +1655,10 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		return out
 	}
 	res.findings = append(res.findings, order(tileLoads)...)
+	maybeSeen := make(map[int]bool)
 	for _, f := range order(maybeLoads) {
 		in := ic.ins[maybeIdx[f.Line]]
+		maybeSeen[f.Line] = true
 		f.Kind = FindingUnknownProvenance
 		f.Reason = fmt.Sprintf("%s at line %d: generic address of unknown provenance; if it is a tile access, %s", in.Opcode(), f.Line, f.Reason)
 		res.findings = append(res.findings, f)
@@ -1675,6 +1679,21 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			continue
 		}
 		reachNoValidFence := reachableStrict(n, ic.succs, []int{p}, validAcqFence)
+		for _, ld := range maybeLoads {
+			x := ic.ins[ld]
+			if reachNoValidFence[ld] && !maybeSeen[x.Line] {
+				maybeSeen[x.Line] = true
+				res.findings = append(res.findings, HandoffFinding{
+					Side:   "consumer",
+					Kind:   FindingUnknownProvenance,
+					Line:   x.Line,
+					Reason: fmt.Sprintf("%s at line %d: generic address of unknown provenance; if it is a tile access, it follows poll %s at line %d before an acquire fence of .%s", x.Opcode(), x.Line, in.Opcode(), in.Line, minScope),
+				})
+			}
+		}
+		if len(tileLoads) == 0 {
+			continue
+		}
 		reachesLoadNoValid := false
 		for _, ld := range tileLoads {
 			if reachNoValidFence[ld] {

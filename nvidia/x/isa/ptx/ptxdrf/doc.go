@@ -339,8 +339,10 @@
 //     Not modeled: whether the predicate selects any lane at all.
 //     TestCheckTileHandoffForms/lane_*, data_*.
 //   - A generic ld or st whose address is not traced to a parameter
-//     may access the tile (6.4.1.1). In a consumer, where a tile load
-//     would race, it makes the verdict unknown. Stricter.
+//     may access the tile (6.4.1.1). In a consumer, before the poll,
+//     between a poll and its acquire fence, or in a peer lane before
+//     the broadcast, it makes the verdict unknown, also when it is the
+//     only load. Stricter. Not modeled: the producer side.
 //     TestCheckTileHandoffForms/gen_*.
 //   - An async-proxy global store needs fence.proxy.async.global before
 //     the signal (8.6). Equal. Holds.

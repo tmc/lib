@@ -362,6 +362,20 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
 		{name: "gen_st_param_before_poll", prod: prodP1, cons: edit(t, consC1, ".param .u64 sem\n)", ".param .u64 sem,\n\t.param .u64 out\n)", "mov.u32 %r1, %tid.x;", "ld.param.u64 %rd3, [out];\n\tmov.u32 %r1, %tid.x;\n\tst.u32 [%rd3], %r1;"),
 			want: ptxdrf.Proved},
+		// A consumer whose only loads are generic is vacuous only when
+		// none of them is before the acquire.
+		{name: "gen_only_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tld.u32 %r3, [%rd3];\n\tmov.u32 %r1, %tid.x;", load, "ld.f32 %f1, [%rd3];"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoTileAccess, ptxdrf.FindingUnknownProvenance}},
+		{name: "gen_only_after_bar", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tmov.u32 %r1, %tid.x;", load, "ld.f32 %f1, [%rd3];"),
+			want: ptxdrf.Vacuous, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoTileAccess}},
+		{name: "gen_only_cta_poll", prod: prodP1, cons: edit(t, consC2, "ld.relaxed.gpu.global.u32", "ld.relaxed.cta.global.u32", "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tmov.u32 %r1, %tid.x;", load, "ld.f32 %f1, [%rd3];"),
+			want: ptxdrf.Vacuous, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoTileAccess}},
+		// In an all-thread consumer, between a relaxed poll and its
+		// acquire fence is before the acquire too.
+		{name: "gen_ld_before_fence", prod: prodP1, cons: edit(t, consC2, "@%p1 bra L_after;", "", "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tmov.u32 %r1, %tid.x;", "\tfence.acq_rel.gpu;", "\tld.u32 %r3, [%rd3];\n\tfence.acq_rel.gpu;"),
+			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingUnknownProvenance}, reason: "before an acquire fence"},
+		{name: "gen_ld_after_fence", prod: prodP1, cons: edit(t, consC2, "@%p1 bra L_after;", "", "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tmov.u32 %r1, %tid.x;", "\tfence.acq_rel.gpu;", "\tfence.acq_rel.gpu;\n\tld.u32 %r3, [%rd3];"),
+			want: ptxdrf.Proved},
 		{name: "gen_ld_and_race", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "mov.u64 %rd3, %clock64;\n\tld.u32 %r3, [%rd3];\n\tmov.u32 %r1, %tid.x;", "L_after:\n\t"+bar, "L_after:"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast, ptxdrf.FindingUnknownProvenance}},
 		// One broadcast finding however many loads miss the barrier.
