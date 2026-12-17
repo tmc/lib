@@ -5,6 +5,7 @@ package cuptix_test
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -48,7 +49,14 @@ func TestNativeStallReasons(t *testing.T) {
 		return nil
 	})
 	if errors.Is(err, errors.ErrUnsupported) {
-		t.Skipf("installed CUPTI has no qualified stall reason layout: %v", err)
+		// Fail closed by default so an unwitnessed CUPTI version on a
+		// qualified host does not skip silently. Set
+		// CUPTI_PC_ALLOW_UNQUALIFIED=1 on hosts whose CUPTI patch release
+		// has not yet been witnessed (e.g. Modal L4 on CUPTI 130501).
+		if os.Getenv("CUPTI_PC_ALLOW_UNQUALIFIED") == "1" {
+			t.Skipf("installed CUPTI has no qualified stall reason layout: %v", err)
+		}
+		t.Fatalf("installed CUPTI has no qualified stall reason layout (set CUPTI_PC_ALLOW_UNQUALIFIED=1 to skip): %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)

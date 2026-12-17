@@ -225,7 +225,7 @@ func startSession(ctx driver.Context, c PCSamplingConfig, api samplingControlAPI
 		return nil, err
 	}
 	if !qualifiedSamplingVersion(version) {
-		return nil, fmt.Errorf("cuptipcsampling: unqualified sampling version %d", version)
+		return nil, fmt.Errorf("cuptipcsampling: unqualified sampling version %d: %w", version, errors.ErrUnsupported)
 	}
 	if err := moduleProfiled(profiledModules(ctx)); err != nil {
 		return nil, err

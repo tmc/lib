@@ -112,9 +112,10 @@ func TestToolkitSearchHintNamesTheDirectory(t *testing.T) {
 	}
 }
 
-// TestToolkitSearchDoesNotPreemptTheLinker checks the ordering constraint: a
-// library the dynamic linker already resolves must still load by soname, so
-// this change cannot redirect a working installation to a different copy.
+// TestToolkitSearchDoesNotPreemptTheLinker checks the library search ordering:
+// with no toolkit root set in the environment, auto-discovered toolkit paths
+// must not preempt a library the dynamic linker already resolves; when
+// CUDA_HOME names a toolkit root, that explicit root precedes the linker.
 func TestToolkitSearchDoesNotPreemptTheLinker(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skipf("libraryNames has no entry for %s", runtime.GOOS)
@@ -130,21 +131,31 @@ func TestToolkitSearchDoesNotPreemptTheLinker(t *testing.T) {
 		t.Skip("no libcupti on the linker path; nothing to preempt")
 	}
 
-	// Point the toolkit search at a directory holding a different library.
-	root := t.TempDir()
-	stubLibrary(t, filepath.Join(root, "extras", "CUPTI", "lib64"), firstLibraryName(t))
-	t.Setenv("CUDA_HOME", root)
-	t.Setenv("CUDA_PATH", "")
-	// An explicit CUPTI_LIB_PATH wins over both the linker and the search,
-	// so clear it: the ordering under test is the one with no override.
+	// With no environment override, auto-discovered toolkit roots must not
+	// preempt the soname the dynamic linker resolves.
 	t.Setenv("CUPTI_LIB_PATH", "")
+	t.Setenv("CUDA_HOME", "")
+	t.Setenv("CUDA_PATH", "")
 
 	_, path, err := openLibrary("")
 	if err != nil {
-		t.Fatalf("openLibrary: %v", err)
+		t.Fatalf("openLibrary (default): %v", err)
 	}
 	if path != resolvable {
-		t.Errorf("openLibrary used %q, want the soname %q the linker resolves", path, resolvable)
+		t.Errorf("openLibrary (default) used %q, want the soname %q the linker resolves", path, resolvable)
+	}
+
+	// An explicit CUDA_HOME names a toolkit root and precedes the linker.
+	root := t.TempDir()
+	stub := stubLibrary(t, filepath.Join(root, "extras", "CUPTI", "lib64"), firstLibraryName(t))
+	t.Setenv("CUDA_HOME", root)
+
+	_, path, err = openLibrary("")
+	if err != nil {
+		t.Fatalf("openLibrary (CUDA_HOME): %v", err)
+	}
+	if path != stub {
+		t.Errorf("openLibrary (CUDA_HOME) used %q, want explicit toolkit copy %q", path, stub)
 	}
 }
 

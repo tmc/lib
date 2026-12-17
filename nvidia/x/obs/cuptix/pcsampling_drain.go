@@ -79,7 +79,7 @@ func (b *samplingBuffer) fetch(ctx driver.Context, version uint32, query func(*c
 	// requires the same output-layout witness, not merely the version gates of
 	// unrelated reason or CRC query functions.
 	if unsafe.Sizeof(uintptr(0)) != 8 || !qualifiedSamplingVersion(version) {
-		return samplingBatch{}, fmt.Errorf("cuptipcsampling: unqualified drain layout for CUPTI %d", version)
+		return samplingBatch{}, fmt.Errorf("cuptipcsampling: unqualified drain layout for CUPTI %d: %w", version, errors.ErrUnsupported)
 	}
 	b.reset()
 	ptr := uintptr(unsafe.Pointer(&b.data))

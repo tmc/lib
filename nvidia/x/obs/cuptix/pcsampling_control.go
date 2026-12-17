@@ -66,7 +66,7 @@ func enableSampling(ctx driver.Context, api samplingControlAPI) (func() error, e
 		return nil, fmt.Errorf("cuptipcsampling: query sampling version: %w", err)
 	}
 	if !qualifiedSamplingVersion(v) {
-		return nil, fmt.Errorf("cuptipcsampling: unqualified sampling control version %d", v)
+		return nil, fmt.Errorf("cuptipcsampling: unqualified sampling control version %d: %w", v, errors.ErrUnsupported)
 	}
 	device, err := api.device(ctx)
 	if err != nil {
@@ -146,7 +146,7 @@ func (s *samplingControl) prepare() error {
 		return fmt.Errorf("cuptipcsampling: query sampling version: %w", err)
 	}
 	if !qualifiedSamplingVersion(v) {
-		return fmt.Errorf("cuptipcsampling: unqualified sampling control version %d", v)
+		return fmt.Errorf("cuptipcsampling: unqualified sampling control version %d: %w", v, errors.ErrUnsupported)
 	}
 	s.version = v
 	s.touched = true

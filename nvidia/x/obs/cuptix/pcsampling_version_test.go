@@ -1,6 +1,7 @@
 package cuptix
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -76,6 +77,15 @@ func TestPublicStartRejectsUnwitnessedVersions(t *testing.T) {
 				func(*cupti.PCSamplingGetDataParams) error { return nil })
 			if err == nil {
 				t.Fatalf("session=%v accepted CUPTI %d", s, version)
+			}
+			if !errors.Is(err, errors.ErrUnsupported) {
+				t.Errorf("startSession(CUPTI %d) err = %v, want errors.ErrUnsupported", version, err)
+			}
+			if disable, enableErr := enableSampling(5, api); !errors.Is(enableErr, errors.ErrUnsupported) {
+				if disable != nil {
+					_ = disable()
+				}
+				t.Errorf("enableSampling(CUPTI %d) err = %v, want errors.ErrUnsupported", version, enableErr)
 			}
 			if s != nil {
 				t.Cleanup(func() { _ = s.Close() })

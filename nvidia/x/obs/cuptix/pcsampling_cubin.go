@@ -56,7 +56,7 @@ func identifyCubin(cubin []byte, maxBytes int, version func() (uint32, error), q
 		return CubinIdentity{}, fmt.Errorf("cuptipcsampling: query version: %w", err)
 	}
 	if unsafe.Sizeof(uintptr(0)) != 8 || !qualifiedQueryVersion(v) {
-		return CubinIdentity{}, fmt.Errorf("cuptipcsampling: unqualified cubin CRC layout for CUPTI %d", v)
+		return CubinIdentity{}, fmt.Errorf("cuptipcsampling: unqualified cubin CRC layout for CUPTI %d: %w", v, errors.ErrUnsupported)
 	}
 	var pin runtime.Pinner
 	pin.Pin(&data[0])

@@ -99,7 +99,7 @@ func stallReasons(ctx driver.Context, maxReasons int, version uint32, countQuery
 	}
 	layout, ok := cupti.PCSamplingReasonLayoutFor(version)
 	if !ok {
-		return ReasonInventory{}, fmt.Errorf("cuptipcsampling: unqualified reason inventory layout for CUPTI %d", version)
+		return ReasonInventory{}, fmt.Errorf("cuptipcsampling: unqualified reason inventory layout for CUPTI %d: %w", version, errors.ErrUnsupported)
 	}
 	var pin runtime.Pinner
 	defer pin.Unpin()
