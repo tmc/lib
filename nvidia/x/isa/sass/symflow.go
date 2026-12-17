@@ -153,7 +153,13 @@ func (c *instCtx) guardCond(g string) (pcond, bool) {
 // each calls fn with every instruction of block b that can run and what
 // is known before it. The context passed is reused; fn must not keep it.
 func (f *symFlow) each(b int, fn func(i int, inst Instruction, c *instCtx)) {
-	c := &instCtx{st: f.in[b].clone(), conds: make(map[string]pcond), guarded: make(map[Register]guardedVal)}
+	f.eachGuarded(b, make(map[Register]guardedVal), fn)
+}
+
+// eachGuarded is each with the known guarded values on entry to b.
+// It leaves the values on exit in guarded.
+func (f *symFlow) eachGuarded(b int, guarded map[Register]guardedVal, fn func(i int, inst Instruction, c *instCtx)) {
+	c := &instCtx{st: f.in[b].clone(), conds: make(map[string]pcond), guarded: guarded}
 	for i, inst := range f.g.Blocks[b].Instructions {
 		if guardNever(inst.Predicate) {
 			continue

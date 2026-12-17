@@ -628,7 +628,7 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 			return sym{terms: []term{{key: fmt.Sprintf("tid>>%d", sh), coef: 1, tidShift: uint(sh)}}}, true
 		}
 	case "LOP3", "ULOP3":
-		// LOP3.LUT [p,] d, a, imm, RZ, lut, !PT
+		// LOP3.LUT [p,] d, a, imm, c, lut, !PT
 		if isPredicateOperand(ops[0]) {
 			if len(ops) != 7 {
 				return sym{}, false
@@ -638,14 +638,24 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 		if mods != "LUT" || len(src) < 4 {
 			return sym{}, false
 		}
-		if c, ok := parseRegister(strings.TrimSpace(src[2])); !ok || !c.Sink() {
-			return symUnknown, true
-		}
 		lut, ok := effectImmediate(strings.TrimSpace(src[3]))
 		if !ok || lut < 0 || lut > 0xff {
 			return symUnknown, true
 		}
 		a, b := s.operand(src[0]), s.operand(src[1])
+		if c, ok := parseRegister(strings.TrimSpace(src[2])); !ok || !c.Sink() {
+			// Table 0xf8 computes a | (b & c). When a is a masked
+			// term disjoint from b, the OR is also an addition.
+			if ok && c.Class == GPR && c.String() == strings.TrimSuffix(src[2], ".reuse") &&
+				base == "LOP3" && len(ops) == 6 && src[4] == "!PT" && lut == 0xf8 &&
+				b.isConst() && a.c == 0 && len(a.terms) == 1 {
+				t := a.terms[0]
+				if t.coef == 1 && t.deps != nil && t.mask&b.c == 0 {
+					return symAdd(a, symAnd(s.operand(src[2]), uint32(b.c))), true
+				}
+			}
+			return symUnknown, true
+		}
 		if !b.isConst() {
 			if !a.isConst() {
 				return symUnknown, true

@@ -234,11 +234,25 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if len(exitCond) > 0 {
 		dominators = g.Dominators()
 	}
+	// BSSY ends a basic block but execution continues at the next
+	// instruction. Keep guarded constants across that boundary only
+	// when no branch can enter the next block from elsewhere.
+	target := make([]bool, len(g.Blocks))
+	for _, e := range g.Edges {
+		if e.Kind != FallThrough {
+			target[e.To] = true
+		}
+	}
+	guarded := make(map[Register]guardedVal)
 	const top = 1 << windowBits
 	var out []SharedAccess
-	for b := range g.Blocks {
+	for b, block := range g.Blocks {
 		if !f.seen[b] {
+			clear(guarded)
 			continue
+		}
+		if target[b] {
+			clear(guarded)
 		}
 		var precedingExits []pcond
 		for x := b; len(dominators) > 0 && x != 0; {
@@ -248,7 +262,7 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 		}
 		all := f.postDominates(b, 0)
-		f.each(b, func(i int, inst Instruction, c *instCtx) {
+		f.eachGuarded(b, guarded, func(i int, inst Instruction, c *instCtx) {
 			tok, w, lanes, ok := sharedAccess(inst)
 			if !ok {
 				return
@@ -341,6 +355,16 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 			a.Reason += ", but not for a thread every launch has that runs it"
 		})
+		last := block.Instructions[len(block.Instructions)-1]
+		if last.Predicate != "" || last.Opcode != "BSSY" && last.Opcode != "BSSY.RECONVERGENT" {
+			clear(guarded)
+		} else {
+			for reg, value := range guarded {
+				if !value.v.isConst() {
+					delete(guarded, reg)
+				}
+			}
+		}
 	}
 	return out, nil
 }

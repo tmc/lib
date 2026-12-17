@@ -872,3 +872,38 @@ func TestAsyncWidths(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedMaskedOr(t *testing.T) {
+	const body = `
+        /*0000*/ S2R R0, SR_TID.X ;
+        /*0010*/ LOP3.LUT R5, R0, 0x60, RZ, 0xc0, !PT ;
+        /*0020*/ LOP3.LUT R10, R0, 0x1f, RZ, 0xc0, !PT ;
+        /*0030*/ LOP3.LUT R0, R5.reuse, 0x1f, R0, 0xf8, !PT ;
+        /*0040*/ ISETP.GT.U32.AND P0, PT, R10, 0xf, PT ;
+        /*0050*/ MOV R5, 0x600 ;
+        /*0060*/ LEA R0, R0, R5, 0x2 ;
+        /*0070*/ @!P0 LDS R7, [R0+0x40] ;
+        /*0080*/ EXIT ;
+`
+	for _, tt := range []struct {
+		name, from, to string
+		want           sass.SharedVerdict
+	}{
+		{"last word", "", "", sass.SharedInBounds},
+		{"shifted read", "0x40]", "0x44]", sass.SharedOutOfBounds},
+		{"wider read", "LDS R7", "LDS.64 R6", sass.SharedOutOfBounds},
+		{"reversed guard", "@!P0", "@P0", sass.SharedOutOfBounds},
+		{"overlap", "0x60", "0x61", sass.SharedUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := strings.Replace(body, tt.from, tt.to, 1)
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: 0x800, BlockX: 128})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tt.want {
+				t.Fatalf("got %v, want %s", got, tt.want)
+			}
+		})
+	}
+}

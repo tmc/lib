@@ -502,3 +502,57 @@ Function : k
 		})
 	}
 }
+
+// The address base is set before BSSY splits the instruction stream.
+// The same predicate guards the base and both uses after the split.
+func TestSharedGuardAcrossBSSY(t *testing.T) {
+	const body = `
+        /*0000*/      S2R R11, SR_TID.X ;
+        /*0010*/      ISETP.NE.U32.AND P0, PT, R11, RZ, PT ;
+        /*0020*/      NOP ;
+        /*0030*/ @!P0 MOV R8, 0x400 ;
+        /*0040*/      BSSY.RECONVERGENT B0, 0xb0 ;
+        /*0050*/ @!P0 S2R R13, SR_CgaCtaId ;
+        /*0060*/      NOP ;
+        /*0070*/ @!P0 LEA R13, R13, R8, 0x18 ;
+        /*0080*/      BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0090*/ @!P0 LDS R6, [R13+0x400] ;
+        /*00a0*/ @!P0 STS [R13+0x404], R6 ;
+        /*00b0*/      BSYNC.RECONVERGENT B0 ;
+        /*00c0*/      EXIT ;
+`
+	for _, tt := range []struct {
+		name, from, to string
+		want           sass.SharedVerdict
+	}{
+		{"fallthrough", "", "", sass.SharedInBounds},
+		{"plain", "BSSY.RECONVERGENT", "BSSY", sass.SharedInBounds},
+		{"other entry", "/*0020*/      NOP", "/*0020*/ @P1 BRA 0x50", sass.SharedUnknown},
+		{"branch", "BSSY.RECONVERGENT B0, 0xb0", "BRA 0x50", sass.SharedUnknown},
+		{"different guard", "@!P0 MOV", "@P0 MOV", sass.SharedUnknown},
+		{"unrelated guard", "@!P0 MOV", "@!P1 MOV", sass.SharedUnknown},
+		{"predicate changed", "/*0060*/      NOP", "/*0060*/ ISETP.GE.U32.AND P0, PT, R4, RZ, PT", sass.SharedUnknown},
+		{"base changed", "/*0060*/      NOP", "/*0060*/ MOV R8, R17", sass.SharedUnknown},
+		{"opaque", "/*0060*/      NOP", "/*0060*/ UNMODELED R8, RZ", sass.SharedUnknown},
+		{"too large", "MOV R8, 0x400", "MOV R8, 0x500", sass.SharedUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := strings.Replace(body, tt.from, tt.to, 1)
+			if tt.from != "" && s == body {
+				t.Fatal("test instruction missing")
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: 0x810})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 {
+				t.Fatalf("got %d accesses, want 2", len(got))
+			}
+			for _, a := range got {
+				if a.Verdict != tt.want {
+					t.Errorf("%v, want %v", a, tt.want)
+				}
+			}
+		})
+	}
+}

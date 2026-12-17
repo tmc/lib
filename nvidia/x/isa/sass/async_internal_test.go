@@ -127,3 +127,54 @@ func compareThreads(t *testing.T, rt, qt tidRange) {
 		}
 	}
 }
+
+// LOP3 with table 0xf8 computes a | (b & c). The masked fields
+// need not come from the same expression.
+func TestDisjointMaskedOr(t *testing.T) {
+	for _, tt := range []struct {
+		left, right uint32
+	}{
+		{1, 0x7c}, {0x60, 0x1f}, {0x55555555, 0xaaaaaaaa}, {0x80000000, 0x7fffffff},
+	} {
+		s := newAsyncState()
+		s.step(Instruction{Opcode: "S2R", Operands: "R0, SR_TID.X"})
+		s.step(Instruction{Opcode: "IADD", Operands: "R1, R0, -0x80"})
+		s.step(Instruction{Opcode: "LOP3.LUT", Operands: fmt.Sprintf("R7, R1, %#x, RZ, 0xc0, !PT", tt.left)})
+		inst := Instruction{Opcode: "LOP3.LUT", Operands: fmt.Sprintf("R8, R7.reuse, %#x, R0, 0xf8, !PT", tt.right)}
+		s.step(inst)
+		value := s.operand("R8")
+		for tid := range int64(1024) {
+			a := uint32(tid-128) & tt.left
+			want := evalLOP3(a, tt.right, uint32(tid), 0xf8)
+			if got, ok := evalTidMasked(value, tid); !ok || uint32(got) != want {
+				t.Errorf("masks %#x, %#x, tid %d: got %s = %#x (known %t), want %#x", tt.left, tt.right, tid, value.String(), got, ok, want)
+				break
+			}
+		}
+	}
+}
+
+func TestMaskedOrUnknown(t *testing.T) {
+	s := newAsyncState()
+	s.step(Instruction{Opcode: "S2R", Operands: "R0, SR_TID.X"})
+	s.step(Instruction{Opcode: "LOP3.LUT", Operands: "R7, R0, 0x1, RZ, 0xc0, !PT"})
+	s.step(Instruction{Opcode: "IADD", Operands: "R2, R7, 0x2"})
+	s.step(Instruction{Opcode: "IADD", Operands: "R3, R7, R7"})
+	for _, args := range []string{
+		"R7, 0x1, R0, 0xf8, !PT",
+		"R7, 0x2, R0, 0xea, !PT",
+		"R7, R4, R0, 0xf8, !PT",
+		"R7, 0x2, R0, 0xf8, P1",
+		"R7, 0x2, -R0, 0xf8, !PT",
+		"R7, 0x2, R0.H0, 0xf8, !PT",
+		"R7, 0x2, 0x2, 0xf8, !PT",
+		"R0, 0x2, R0, 0xf8, !PT",
+		"R2, 0x2, R0, 0xf8, !PT",
+		"R3, 0x2, R0, 0xf8, !PT",
+	} {
+		s.step(Instruction{Opcode: "LOP3.LUT", Operands: "R8, " + args})
+		if got := s.operand("R8"); !got.unknown {
+			t.Errorf("LOP3.LUT R8, %s: got %s, want unknown", args, got.String())
+		}
+	}
+}
