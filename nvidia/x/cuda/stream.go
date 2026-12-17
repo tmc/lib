@@ -175,14 +175,16 @@ func (s *Stream) query() (bool, error) {
 // lifecycle lock or cleanup callbacks. If completion is observed before
 // cancellation, Synchronize succeeds.
 func (s *Stream) Synchronize(ctx context.Context) error {
-	return s.synchronizeWith(ctx, s.query, func() error {
+	return s.synchronizeWith(ctx, s.query, func(s *Stream) error {
 		return s.device.WithContext(s.raw.Synchronize)
 	})
 }
 
 // synchronizeWith implements Synchronize with the driver query and blocking
 // wait passed in, so the lock handoff can be tested without a device.
-func (s *Stream) synchronizeWith(ctx context.Context, query func() (bool, error), wait func() error) error {
+// Bind s to wait only when starting a goroutine so the other paths do
+// not allocate a closure.
+func (s *Stream) synchronizeWith(ctx context.Context, query func() (bool, error), wait func(*Stream) error) error {
 	s.lifeMu.RLock()
 	if s.destroyed {
 		s.lifeMu.RUnlock()
@@ -190,7 +192,7 @@ func (s *Stream) synchronizeWith(ctx context.Context, query func() (bool, error)
 	}
 	if ctx == nil || ctx.Done() == nil {
 		snap := s.cleanupSnapshot()
-		return s.finishSynchronize(wait(), snap)
+		return s.finishSynchronize(wait(s), snap)
 	}
 	if err := ctx.Err(); err != nil {
 		s.lifeMu.RUnlock()
@@ -209,7 +211,7 @@ func (s *Stream) synchronizeWith(ctx context.Context, query func() (bool, error)
 	// The waiter owns the lifeMu read lock until the driver returns. On
 	// cancellation it releases the lock itself, leaving the cleanups for a
 	// later call.
-	done, err := waitInDriver(ctx, wait, s.lifeMu.RUnlock)
+	done, err := waitInDriver(ctx, func() error { return wait(s) }, s.lifeMu.RUnlock)
 	if !done {
 		return err
 	}

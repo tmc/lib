@@ -117,7 +117,7 @@ func TestStreamSynchronizeIdleSkipsWait(t *testing.T) {
 	s.AddCleanup(func() { calls++ })
 	query := func() (bool, error) { return true, nil }
 	// The waiter goroutine runs only wait, so no call means no goroutine.
-	wait := func() error {
+	wait := func(*Stream) error {
 		t.Error("wait called for an idle stream")
 		return nil
 	}
@@ -150,7 +150,7 @@ func TestStreamSynchronizeWaitResult(t *testing.T) {
 			calls := 0
 			s.AddCleanup(func() { calls++ })
 			query := func() (bool, error) { return false, nil }
-			wait := func() error {
+			wait := func(*Stream) error {
 				time.Sleep(time.Millisecond)
 				return tt.err
 			}
@@ -179,7 +179,7 @@ func TestStreamSynchronizeCancelWhileWaiting(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	returned := make(chan struct{})
-	wait := func() error {
+	wait := func(*Stream) error {
 		close(started)
 		<-release
 		close(returned)
@@ -211,10 +211,10 @@ func TestStreamSynchronizeCancelWhileWaiting(t *testing.T) {
 		t.Fatalf("after wait: cleanup calls = %d, retained = %d", calls, len(s.cleanups))
 	}
 	s.lifeMu.Unlock()
-	if err := s.synchronizeWith(nil, query, func() error { return nil }); err != nil {
+	if err := s.synchronizeWith(nil, query, func(*Stream) error { return nil }); err != nil {
 		t.Fatalf("synchronizeWith after cancel = %v", err)
 	}
-	if err := s.synchronizeWith(nil, query, func() error { return nil }); err != nil {
+	if err := s.synchronizeWith(nil, query, func(*Stream) error { return nil }); err != nil {
 		t.Fatalf("second synchronizeWith after cancel = %v", err)
 	}
 	if calls != 1 {
@@ -232,7 +232,7 @@ func TestStreamSynchronizeDoesNotBlockReaders(t *testing.T) {
 	release := make(chan struct{})
 	syncDone := make(chan error, 1)
 	go func() {
-		syncDone <- s.synchronizeWith(ctx, func() (bool, error) { return false, nil }, func() error {
+		syncDone <- s.synchronizeWith(ctx, func() (bool, error) { return false, nil }, func(*Stream) error {
 			close(started)
 			<-release
 			return nil
@@ -286,10 +286,60 @@ func TestStreamSynchronizeDoesNotBlockReaders(t *testing.T) {
 		t.Fatal("cleanup registered during Synchronize ran prematurely")
 	}
 	// A subsequent Synchronize must drain the cleanup registered during the first wait.
-	if err := s.synchronizeWith(ctx, func() (bool, error) { return true, nil }, func() error { return nil }); err != nil {
+	if err := s.synchronizeWith(ctx, func() (bool, error) { return true, nil }, func(*Stream) error { return nil }); err != nil {
 		t.Fatalf("second synchronizeWith: %v", err)
 	}
 	if !duringCleaned {
 		t.Fatal("cleanup registered during first Synchronize did not run on subsequent Synchronize")
 	}
 }
+
+// A canceled context exercises the public entry point without calling the driver.
+func TestStreamSynchronizeCanceledAllocs(t *testing.T) {
+	s := new(Stream)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n := testing.AllocsPerRun(1000, func() {
+		if err := s.Synchronize(ctx); err != context.Canceled {
+			t.Fatalf("Synchronize = %v, want context.Canceled", err)
+		}
+	})
+	if n != 0 {
+		t.Errorf("Synchronize allocated %g times, want 0", n)
+	}
+}
+
+func BenchmarkStreamSynchronizeHost(b *testing.B) {
+	s := new(Stream)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	b.Run("canceled", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := s.Synchronize(canceled); err != context.Canceled {
+				b.Fatal(err)
+			}
+		}
+	})
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"blocking", context.Background()},
+		{"idle", ctx},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			query := func() (bool, error) { return true, nil }
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := s.synchronizeWith(tt.ctx, query, stubStreamWait); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func stubStreamWait(*Stream) error { return nil }
