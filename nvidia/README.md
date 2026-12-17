@@ -163,5 +163,18 @@ to `.sass` listings or `nvdisasm`.
 To develop against a local checkout alongside the sibling repository modules
 (`ebpfhost`, `egraphcore`, `gguf`, `treesitter`), initialize a workspace from
 the repository root with
-`go work init ./ebpfhost ./egraphcore ./gguf ./treesitter ./nvidia`
-(add `./nvidia/x/cmd` and its submodules as needed).
+`go work init ./ebpfhost ./egraphcore ./gguf ./treesitter ./nvidia`.
+The workspace includes the [CUDA commands](x/cmd/). If an older workspace
+lists `./nvidia/x/cmd` separately, run `go work edit -dropuse ./nvidia/x/cmd`
+at the repository root.
+
+To build the profiler from this checkout, run `go install ./x/cmd/cudaprof`
+from `nvidia`. Starting with v0.1.5, the commands use the library's version.
+For example, after the release, run
+
+```sh
+go install github.com/tmc/lib/nvidia/x/cmd/cudaprof@v0.1.5
+```
+
+The MCP tools `cudaeval`, `cudahotswapmcp`, and `cudalspmcp` remain separate
+modules. Add their directories to the workspace when working on those tools.

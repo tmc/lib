@@ -6,10 +6,14 @@ and [doc.go](doc.go).
 
 ## Unreleased
 
+- The NVIDIA module now includes the commands under `x/cmd`, including
+  `cudaprof`, `cudabin`, and `nvtelemetry`. Their import paths are unchanged.
+  Remove any separate `./nvidia/x/cmd` entry from your Go workspace.
+  The three MCP tools retain their own modules.
 - Profiler reports link sampled PCs to Go, Tile IR, PTX, and SASS when
   source information is available. Offline reports retain the selected
   sample across navigation and show host stacks, raw PC evidence, and
-  capture limits. The `cudaprof` command lives in the separate `x/cmd` module.
+  capture limits.
 - Capture retains memory events. Profiler accounting includes graph replays
   that lack usable node timings and avoids counting timed nodes twice.
   Telemetry rejects mismatched field and port replies.

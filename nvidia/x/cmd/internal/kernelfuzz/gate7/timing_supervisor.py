@@ -383,7 +383,7 @@ def authenticate(output):
 def build_test(source, output, tools, go_cache, go_mod_cache):
     go = tools["go"]["path"]
     work = output / "go.work"
-    modules = ["nvidia/x/cmd", "nvidia", "ebpfhost", "egraphcore", "gguf"]
+    modules = ["nvidia", "ebpfhost", "egraphcore", "gguf"]
     args = "\n".join(f'    "{source / name}"' for name in modules)
     replaces = "\n".join(f'    github.com/tmc/lib/{m} v0.1.0 => "{source / m}"' for m in modules[1:])
     save(work, f"go 1.27.0\nuse (\n{args}\n)\nreplace (\n{replaces}\n)\n".encode())
@@ -395,8 +395,8 @@ def build_test(source, output, tools, go_cache, go_mod_cache):
     })
     start = time.monotonic_ns()
     with (output / "build-test.log").open("xb") as log:
-        subprocess.run([go, "test", "-c", "-o", str(output / "timing.test"), "./internal/kernelfuzz/gate7"],
-                       cwd=source / "nvidia/x/cmd", env=env, stdout=log, stderr=subprocess.STDOUT,
+        subprocess.run([go, "test", "-c", "-o", str(output / "timing.test"), "./x/cmd/internal/kernelfuzz/gate7"],
+                       cwd=source / "nvidia", env=env, stdout=log, stderr=subprocess.STDOUT,
                        check=True, timeout=600)
     return time.monotonic_ns() - start
 

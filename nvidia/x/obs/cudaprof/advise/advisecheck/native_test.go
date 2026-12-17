@@ -111,7 +111,7 @@ func TestAdvisePlantedNative(t *testing.T) {
 		repoRoot := filepath.Dir(nvidiaRoot)
 		if _, err := os.Stat(filepath.Join(repoRoot, "ebpfhost", "go.mod")); err == nil {
 			workFile := filepath.Join(workDir, "go.work")
-			workBody := fmt.Sprintf("go 1.27.0\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n\t%s\n)\n\n"+
+			workBody := fmt.Sprintf("go 1.27.0\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n)\n\n"+
 				"replace github.com/tmc/lib/ebpfhost v0.1.0 => %s\n"+
 				"replace github.com/tmc/lib/egraphcore v0.1.0 => %s\n"+
 				"replace github.com/tmc/lib/gguf v0.1.0 => %s\n"+
@@ -120,7 +120,6 @@ func TestAdvisePlantedNative(t *testing.T) {
 				filepath.Join(repoRoot, "egraphcore"),
 				filepath.Join(repoRoot, "gguf"),
 				nvidiaRoot,
-				filepath.Join(nvidiaRoot, "x", "cmd"),
 				filepath.Join(repoRoot, "ebpfhost"),
 				filepath.Join(repoRoot, "egraphcore"),
 				filepath.Join(repoRoot, "gguf"),
@@ -132,7 +131,7 @@ func TestAdvisePlantedNative(t *testing.T) {
 			gowork = workFile
 		}
 		for _, b := range []struct{ out, dir, pkg string }{
-			{cudaprofBin, filepath.Join(nvidiaRoot, "x", "cmd"), "./cudaprof"},
+			{cudaprofBin, nvidiaRoot, "./x/cmd/cudaprof"},
 			{apBin, nvidiaRoot, "./internal/cmd/adviseplanted"},
 		} {
 			cmd := exec.CommandContext(ctx, "go", "build", "-o", b.out, b.pkg)

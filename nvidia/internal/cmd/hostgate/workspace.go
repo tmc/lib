@@ -78,7 +78,6 @@ func gatedModulePaths(root string, includeExamples bool) []string {
 	}
 	candidates := []string{
 		"nvidia",
-		"nvidia/x/cmd",
 		"nvidia/x/cmd/cudaeval",
 		"nvidia/x/cmd/cudahotswapmcp",
 		"nvidia/x/cmd/cudalspmcp",

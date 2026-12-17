@@ -210,8 +210,8 @@ func build(ctx context.Context, cfg Config, pkgDir string, run func(context.Cont
 		Harness: filepath.Join(dir, "calibrate"), Fixture: filepath.Join(dir, "fixture.cubin"),
 		Patch: filepath.Join(dir, "route-a.cubin"), NVBit: filepath.Join(dir, "libnvbit_bb_cov.so"),
 	}
-	cmdModule := filepath.Clean(filepath.Join(pkgDir, "../../.."))
-	if err := writeWorkspace(dir, cmdModule); err != nil {
+	nvidiaModule := filepath.Join(pkgDir, "../../../../..")
+	if err := writeWorkspace(dir, nvidiaModule); err != nil {
 		return nil, err
 	}
 	commands := buildSteps(cfg, dir, pkgDir, source, patchSource, out)
@@ -269,12 +269,11 @@ func buildEnv(cfg Config, dir string) []string {
 	}
 }
 
-func writeWorkspace(dir, cmdModule string) error {
-	nvidiaModule := filepath.Clean(filepath.Join(cmdModule, "../.."))
+func writeWorkspace(dir, nvidiaModule string) error {
 	repo := filepath.Dir(nvidiaModule)
 	var work strings.Builder
-	fmt.Fprintf(&work, "go 1.27.0\nuse %q\n", cmdModule)
-	for _, module := range []string{"nvidia", "ebpfhost", "egraphcore", "gguf"} {
+	fmt.Fprintf(&work, "go 1.27.0\nuse %q\n", nvidiaModule)
+	for _, module := range []string{"ebpfhost", "egraphcore", "gguf"} {
 		fmt.Fprintf(&work, "replace github.com/tmc/lib/%s => %q\n", module, filepath.Join(repo, module))
 	}
 	return os.WriteFile(filepath.Join(dir, "go.work"), []byte(work.String()), 0o400)

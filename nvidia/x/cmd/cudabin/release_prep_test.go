@@ -32,7 +32,7 @@ func (f localModFile) Lstat() (os.FileInfo, error)  { return f.info, nil }
 func (f localModFile) Open() (io.ReadCloser, error) { return os.Open(f.diskPath) }
 
 // TestReleaseReadinessAndProxyConsumer verifies release-prep invariants
-// and that an external GOWORK=off consumer builds from release-shaped module
+// and that a library consumer and cudaprof build from release-shaped module
 // archives served by a local file:// GOPROXY. The archives omit the
 // generated SASS ISA decoder tables (isa_sm*.gen.go, tracked on the private
 // trunk only) and CuTeDSL compiled outputs; the consumer must see
@@ -60,8 +60,9 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 	// release-candidate go.mod files.
 	for _, relMod := range []string{
 		"nvidia/go.mod",
-		"nvidia/x/cmd/go.mod",
+		"nvidia/x/cmd/cudaeval/go.mod",
 		"nvidia/x/cmd/cudahotswapmcp/go.mod",
+		"nvidia/x/cmd/cudalspmcp/go.mod",
 	} {
 		data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(relMod)))
 		if err != nil {
@@ -141,11 +142,6 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 		{"github.com/tmc/lib/egraphcore", "egraphcore"},
 		{"github.com/tmc/lib/gguf", "gguf"},
 		{"github.com/tmc/lib/nvidia", "nvidia"},
-		{"github.com/tmc/lib/nvidia/x/cmd", "nvidia/x/cmd"},
-	}
-	nestedRoots := map[string]bool{
-		"nvidia/x/cmd":                true,
-		"nvidia/x/cmd/cudahotswapmcp": true,
 	}
 
 	var packWG sync.WaitGroup
@@ -155,7 +151,7 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 		go func(i int, mp struct{ modPath, relDir string }) {
 			defer packWG.Done()
 			modRoot := filepath.Join(repoRoot, filepath.FromSlash(mp.relDir))
-			files, err := collectReleaseModuleFiles(repoRoot, modRoot, mp.relDir, nestedRoots)
+			files, err := collectReleaseModuleFiles(repoRoot, modRoot)
 			if err != nil {
 				packErrs[i] = fmt.Errorf("collect files for %s: %w", mp.modPath, err)
 				return
@@ -207,6 +203,19 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 				return
 			}
 			defer zr.Close()
+			if mp.relDir == "nvidia" {
+				prefix := ver.Path + "@" + ver.Version + "/x/cmd/"
+				if _, err := fs.Stat(zr, prefix+"cudaprof/main.go"); err != nil {
+					packErrs[i] = fmt.Errorf("cudaprof missing from nvidia zip: %w", err)
+					return
+				}
+				for _, name := range []string{"cudaeval", "cudahotswapmcp", "cudalspmcp"} {
+					if _, err := fs.Stat(zr, prefix+name); !os.IsNotExist(err) {
+						packErrs[i] = fmt.Errorf("nvidia zip: stat %s: %v, want not found", name, err)
+						return
+					}
+				}
+			}
 			for _, entry := range zr.File {
 				base := strings.ToLower(path.Base(entry.Name))
 				if strings.HasPrefix(base, "isa_sm") && strings.HasSuffix(base, ".gen.go") {
@@ -324,6 +333,14 @@ func main() {
 	if err != nil || strings.TrimSpace(string(runOut)) != "equal" {
 		t.Fatalf("external consumer run: err=%v out=%q, want %q", err, string(runOut), "equal")
 	}
+
+	// The profiler must install from the same version as the library.
+	install := exec.Command("go", "install", "github.com/tmc/lib/nvidia/x/cmd/cudaprof@v0.1.0")
+	install.Dir = consumerDir
+	install.Env = append(consumerEnv, "GOBIN="+consumerDir)
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install cudaprof from release archive: %v\n%s", err, out)
+	}
 }
 
 func mightContainSecretPrefix(raw []byte) bool {
@@ -333,7 +350,7 @@ func mightContainSecretPrefix(raw []byte) bool {
 		bytes.Contains(raw, []byte("hf_"))
 }
 
-func collectReleaseModuleFiles(repoRoot, modRoot, modRel string, nestedRoots map[string]bool) ([]modzip.File, error) {
+func collectReleaseModuleFiles(repoRoot, modRoot string) ([]modzip.File, error) {
 	var files []modzip.File
 	// Include root LICENSE if module dir has none of its own, matching the go command.
 	if _, err := os.Stat(filepath.Join(modRoot, "LICENSE")); os.IsNotExist(err) {
@@ -354,12 +371,8 @@ func collectReleaseModuleFiles(repoRoot, modRoot, modRel string, nestedRoots map
 			return err
 		}
 		slashRel := filepath.ToSlash(relToMod)
-		fullRel := slashRel
-		if modRel != "" {
-			fullRel = modRel + "/" + slashRel
-		}
 		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") || d.Name() == "__pycache__" || strings.HasSuffix(d.Name(), ".egg-info") || nestedRoots[fullRel] {
+			if strings.HasPrefix(d.Name(), ".") || d.Name() == "__pycache__" || strings.HasSuffix(d.Name(), ".egg-info") {
 				return filepath.SkipDir
 			}
 			if _, gErr := os.Stat(filepath.Join(p, "go.mod")); gErr == nil {

@@ -14,7 +14,7 @@ The public repository has release tags for `nvidia` (`v0.1.0` through `v0.1.4`),
 
 | Module | Import path | Description |
 |---|---|---|
-| `nvidia` | `github.com/tmc/lib/nvidia` | Purego bindings for the CUDA driver, runtime, math libraries, NCCL, CUPTI, and Compute Sanitizer |
+| `nvidia` | `github.com/tmc/lib/nvidia` | Purego bindings for the CUDA driver, runtime, math libraries, NCCL, CUPTI, and Compute Sanitizer, plus the [CUDA commands](nvidia/x/cmd/) |
 | `ebpfhost` | `github.com/tmc/lib/ebpfhost` | Linux tracefs uprobes and scheduler events |
 | `rocm` | `github.com/tmc/lib/rocm` | Purego HIP runtime bindings |
 | `apple` | `github.com/tmc/lib/apple` | Purego bindings for Metal, plus Metal capture and profiling |
@@ -29,7 +29,6 @@ The public repository has release tags for `nvidia` (`v0.1.0` through `v0.1.4`),
 | `gguf` | `github.com/tmc/lib/gguf` | GGUF model container reading |
 | `egraphcore` | `github.com/tmc/lib/egraphcore` | Backend-neutral e-graph storage, matching, scheduling, and extraction |
 | `kernelsearch` | `github.com/tmc/lib/kernelsearch` | Beam and MCTS search over CUDA kernel schedule edits |
-| `nvidia/x/cmd` | `github.com/tmc/lib/nvidia/x/cmd` | Command-line tools for CUDA profiling, binary inspection, vetting, binding generation, hot-swap, telemetry, and e-graph compilation |
 | `nvidia/x/cmd/cudahotswapmcp` | `github.com/tmc/lib/nvidia/x/cmd/cudahotswapmcp` | MCP proxy for the CUDA hot-swap HTTP service |
 | `examples` | `github.com/tmc/lib/examples` | Programs that span modules; not released |
 
@@ -65,7 +64,7 @@ cd examples && GOWORK=off go run ./nvidia/vet-triton-cubin
 (adding workspace `replace` entries when developing against local changes across modules):
 
 ```bash
-go work init ./ebpfhost ./egraphcore ./gguf ./nvidia ./nvidia/x/cmd ./nvidia/x/cmd/cudahotswapmcp
+go work init ./ebpfhost ./egraphcore ./gguf ./nvidia ./nvidia/x/cmd/cudahotswapmcp
 go work edit \
   -replace=github.com/tmc/lib/ebpfhost@v0.1.0=./ebpfhost \
   -replace=github.com/tmc/lib/egraphcore@v0.1.0=./egraphcore \
@@ -86,11 +85,11 @@ sidecars or `nvdisasm`). To generate them locally from an `nvdisasm`-extracted
 cache, run `go generate -run gensasstables ./x/isa/sass` inside `nvidia` (see
 `nvidia/x/isa/sass/README.md`).
 
-`nvidia`, `nvidia/x/cmd`, and `nvidia/x/cmd/cudahotswapmcp` carry no committed
-relative `replace` directives; `nvidia` (`v0.1.0`..`v0.1.2`) and its sibling leaf
-modules (`ebpfhost`, `egraphcore`, `gguf`) have published tags, while local
-cross-module development resolves sibling modules through `go.work`. Leaf modules can also be checked without workspace
-dependency selection:
+The CUDA commands under `nvidia/x/cmd` build as part of `nvidia`.
+The `cudaeval`, `cudahotswapmcp`, and `cudalspmcp` directories have their
+own modules so the MCP SDK stays out of the library dependency graph.
+
+To check a leaf module against its published dependencies, disable the workspace.
 
 ```bash
 cd ebpfhost && GOWORK=off go build ./... && GOWORK=off go test ./...

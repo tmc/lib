@@ -77,6 +77,15 @@ func TestBuildFixedSource(t *testing.T) {
 						t.Fatalf("NVBit command lacks explicit toolchain: %+v", step)
 					}
 					return os.WriteFile(filepath.Join(dir, "libnvbit_bb_cov.so"), []byte("nvbit"), 0o600)
+				case "Go harness":
+					work, err := os.ReadFile(filepath.Join(dir, "go.work"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(string(work), `use "/trusted/tree/nvidia"`) ||
+						strings.Contains(string(work), "replace github.com/tmc/lib/nvidia ") {
+						t.Fatalf("unexpected harness workspace:\n%s", work)
+					}
 				case "C++ harness":
 					if step.program != cfg.CXX {
 						t.Fatalf("wrong host linker %q", step.program)
@@ -95,7 +104,7 @@ func TestBuildFixedSource(t *testing.T) {
 				sealed = append(sealed, string(raw))
 				return os.OpenFile(filepath.Join(t.TempDir(), name), os.O_CREATE|os.O_RDWR, 0o600)
 			}
-			set, err := build(t.Context(), cfg, "/trusted/tree/nvbitcov", run, checkPatch, sealImage)
+			set, err := build(t.Context(), cfg, "/trusted/tree/nvidia/x/cmd/internal/kernelfuzz/nvbitcov", run, checkPatch, sealImage)
 			if _, err := os.Stat(privateDir); !os.IsNotExist(err) {
 				t.Errorf("private build directory remains: %v", err)
 			}

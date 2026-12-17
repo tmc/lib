@@ -212,12 +212,12 @@ func TestVetTags(t *testing.T) {
 	}
 }
 
-func TestBuildChecksIncludesXCmd(t *testing.T) {
+func TestBuildChecksIncludesCompanions(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{
 		"nvidia/go.mod",
 		"nvidia/x/cuda/doc.go",
-		"nvidia/x/cmd/go.mod",
+		"nvidia/x/cmd/cudaprof/main.go",
 		"nvidia/x/cmd/cudaeval/go.mod",
 		"nvidia/x/cmd/cudahotswapmcp/go.mod",
 		"nvidia/x/cmd/cudalspmcp/go.mod",
@@ -228,8 +228,11 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := "module test\n\ngo 1.27.0\n"
-		if strings.HasSuffix(rel, ".go") {
+		switch filepath.Base(rel) {
+		case "doc.go":
 			body = "package cuda\n"
+		case "main.go":
+			body = "package main\n\nfunc main() {}\n"
 		}
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -244,13 +247,13 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 		"nested-gomod",
 		"portability",
 		"race/nvidia",
-		"vet/x/cmd/darwin-arm64",
-		"vet/x/cmd/linux-amd64",
-		"vet/x/cmd/linux-arm64",
-		"build/x/cmd/linux-amd64",
-		"build/x/cmd/linux-arm64",
-		"vet-tags/x/cmd",
-		"test/x/cmd",
+		"vet/nvidia/darwin-arm64",
+		"vet/nvidia/linux-amd64",
+		"vet/nvidia/linux-arm64",
+		"build/nvidia/linux-amd64",
+		"build/nvidia/linux-arm64",
+		"vet-tags/nvidia",
+		"test/nvidia",
 		"vet/x/cmd/cudaeval/linux-amd64",
 		"test/x/cmd/cudaeval",
 		"vet/x/cmd/cudahotswapmcp/darwin-arm64",
@@ -268,7 +271,11 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 		}
 	}
 	for _, unwanted := range []string{
-		"build/x/cmd/darwin-arm64",
+		"build/nvidia/darwin-arm64",
+		"vet/x/cmd/linux-amd64",
+		"build/x/cmd/linux-amd64",
+		"vet-tags/x/cmd",
+		"test/x/cmd",
 		"vet/examples/darwin-arm64",
 		"vet/examples/linux-amd64",
 		"vet/examples/linux-arm64",
@@ -314,7 +321,6 @@ func TestInitRepoWorkspace(t *testing.T) {
 			"\tgithub.com/tmc/lib/egraphcore v0.1.0\n" +
 			"\tgithub.com/tmc/lib/gguf v0.1.0\n" +
 			")\n",
-		"nvidia/x/cmd/go.mod": "module github.com/tmc/lib/nvidia/x/cmd\n\ngo 1.27.0\n\nrequire github.com/tmc/lib/nvidia v0.1.2\n",
 		"nvidia/x/cmd/cudalspmcp/go.mod": "module github.com/tmc/lib/nvidia/x/cmd/cudalspmcp\n\ngo 1.27.0\n\nrequire (\n" +
 			"\tgithub.com/tmc/lib/nvidia v0.1.2\n" +
 			"\tgithub.com/tmc/lib/treesitter v0.1.0\n" +

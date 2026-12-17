@@ -85,10 +85,10 @@ alongside their respective directories:
     Third-party nvidia-smi and telemetry fixtures (MIT and Apache-2.0).
   - x/tile/tcgen05/mmaarith/testdata/SOURCES
     Copyright (c) 2026 San Francisco Tensor Company (MIT License).
-  - x/cmd/testdata/thirdparty/LICENSES.md (x/cmd submodule)
+  - x/cmd/testdata/thirdparty/LICENSES.md
     Triton (Copyright 2018-2020 Philippe Tillet; Copyright 2020-2022 OpenAI;
     MIT License) and NVIDIA CUTLASS CuTeDSL (Copyright (c) 2025 - 2026 NVIDIA
     CORPORATION & AFFILIATES. All rights reserved.; BSD-3-Clause).
-  - x/cmd/internal/kernelfuzz/nvbitcov/NOTICE (x/cmd submodule)
+  - x/cmd/internal/kernelfuzz/nvbitcov/NOTICE
     NVBit public header interfaces (BSD-3-Clause) and cuFuzz edge-coverage hash
     design (Apache-2.0).

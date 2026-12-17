@@ -17,7 +17,6 @@ kernelsearch			dev		yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
 lldb				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
 lm				released	no	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,windows/amd64,windows/arm64
 nvidia				released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
-nvidia/x/cmd			released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
 nvidia/x/cmd/cudaeval		released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
 nvidia/x/cmd/cudahotswapmcp	released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64
 nvidia/x/cmd/cudalspmcp		released	yes	darwin/arm64,darwin/amd64,linux/amd64,linux/arm64

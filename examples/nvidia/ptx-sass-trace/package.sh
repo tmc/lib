@@ -27,10 +27,10 @@ tar -xf "$out/source.tar" -C "$out/src"
 rm "$out/source.tar"
 cd "$out/src"
 export GOWORK=off
-(cd nvidia/x/cmd && go mod vendor)
+(cd nvidia && go mod vendor)
 for target in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
-    (cd nvidia/x/cmd && GOOS=${target%-*} GOARCH=${target#*-} CGO_ENABLED=0 \
-        go build -mod=vendor -trimpath -o "$out/bin/cudaprof-$target" ./cudaprof)
+    (cd nvidia && GOOS=${target%-*} GOARCH=${target#*-} CGO_ENABLED=0 \
+        go build -mod=vendor -trimpath -o "$out/bin/cudaprof-$target" ./x/cmd/cudaprof)
 done
 cat > "$out/view" <<'VIEW'
 #!/bin/sh
@@ -65,15 +65,15 @@ cat > "$out/src/BUILD.md" <<'BUILD'
 
 This directory is a snapshot of the `nvidia` Go module and its local sibling
 modules (`ebpfhost`, `egraphcore`, `gguf`) used for this capture. Dependencies
-and their license files are in `nvidia/x/cmd/vendor`. Go 1.27.0 or later is
+and their license files are in `nvidia/vendor`. Go 1.27.0 or later is
 required; use the producer's version in ../manifest.json to match its toolchain.
 
 Build the viewer without downloading dependencies, from this directory:
 
 ```sh
-(cd nvidia/x/cmd && GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0 \
-  go build -mod=vendor -trimpath -o ../../../../cudaprof ./cudaprof)
-../cudaprof -http=127.0.0.1:8087 ../gpu.pprof
+(cd nvidia && GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0 \
+  go build -mod=vendor -trimpath -o ../../cudaprof ./x/cmd/cudaprof)
+../cudaprof -http=127.0.0.1:8087 ../capture.pprof
 ```
 
 Capture again on an NVIDIA host from the `examples` module directory with the
