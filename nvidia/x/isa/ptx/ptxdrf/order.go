@@ -173,7 +173,28 @@ func (o *order) instComplete(k string) bool {
 		}
 		return true
 	}
-	return int64(len(arrived)) >= count
+	// A barrier executes per warp, as if every thread of an arriving
+	// warp arrived (PTX 9.7.15.1).
+	warps := map[int]bool{}
+	for t := range arrived {
+		warps[t/32] = true
+	}
+	return int64(32*len(warps)) >= count
+}
+
+// checkBarrierCounts reports barriers whose thread count is not a
+// multiple of the warp size (PTX 9.7.15.1).
+func (o *order) checkBarrierCounts() {
+	seen := map[string]bool{}
+	for i := range o.ev {
+		e := &o.ev[i]
+		if e.kind != evBar && e.kind != evBarArrive || !e.counted || e.count%32 == 0 || seen[e.key] {
+			continue
+		}
+		seen[e.key] = true
+		o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
+			"barrier %s thread count %d is not a multiple of 32", strings.TrimPrefix(e.key, "bar:"), e.count)})
+	}
 }
 
 // warpMasks returns the masks of a bar.warp.sync instance if its lanes
@@ -672,6 +693,7 @@ func (o *order) checkObjects() {
 			}
 		}
 	}
+	o.checkBarrierCounts()
 	o.checkDeadlock()
 	for i := range o.ev {
 		e := &o.ev[i]
@@ -780,9 +802,6 @@ func (o *order) checkDeadlock() {
 				strings.TrimPrefix(e.key, "warp:"), e.occ+1, o.warpMasks(k))})
 			continue
 		}
-		// PTX counts a barrier's arrivals per thread, but executes
-		// barriers per warp (9.7.15.1); report only an instance that
-		// cannot complete even if each arriving warp counts as 32.
 		warps := map[int]bool{}
 		for _, j := range o.inst[k] {
 			if f := &o.ev[j]; f.prev < 0 || o.alive[f.prev] {
@@ -790,9 +809,6 @@ func (o *order) checkDeadlock() {
 					warps[t/32] = true
 				}
 			}
-		}
-		if int64(32*len(warps)) >= e.count {
-			continue
 		}
 		o.faults = append(o.faults, Note{Line: e.line, Reason: fmt.Sprintf(
 			"deadlock: barrier %s (instance %d, %d threads) is reached by %d warps",

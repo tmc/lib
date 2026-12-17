@@ -41,21 +41,21 @@ func (p *prog) sync(w *world, g *group, in *ptxast.Instr, run, maybe []int) (boo
 			}
 			id = k
 		}
-		count := int64(p.n)
+		count, counted := int64(p.n), false
 		if len(args) > 1 && !in.HasMod("red") || len(args) > 2 {
 			v := p.operand(g, args[1])
 			k, ok := v.uniformOver(run)
 			if !ok || len(v.sym) > 0 {
 				return true, p.abort(g.pc, "barrier thread count unknown")
 			}
-			count = k
+			count, counted = k, true
 		}
 		key := "bar:" + strconv.FormatInt(id, 10)
 		kind := evBar
 		if in.HasMod("arrive") {
 			kind = evBarArrive
 		}
-		w.emit(g, event{kind: kind, pc: g.pc, line: in.Line, key: key, occ: g.occ[key], count: count})
+		w.emit(g, event{kind: kind, pc: g.pc, line: in.Line, key: key, occ: g.occ[key], count: count, counted: counted})
 		g.occ[key]++
 		p.clobber(g, in, run) // bar.red's result
 		return true, nil

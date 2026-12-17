@@ -450,10 +450,36 @@ func TestCheckBarrierDeadlock(t *testing.T) {
 		// Of 96 threads, barrier 1 expects 64; only warp 0 arrives.
 		{name: "named_barrier_short", src: strings.Replace(namedBarrier, "setp.ge.u32 %p6, %r1, 64;", "setp.ge.u32 %p6, %r1, 32;", 1),
 			want: Racy, fault: "deadlock: barrier 1"},
-		// Threads 0 and 32 arrive for warps 0 and 1: complete if PTX
-		// counts warps, so no fault.
+		// Threads 0 and 32 arrive for warps 0 and 1. Counted per
+		// thread, 2 of 64 arrive; PTX executes the barrier per warp
+		// (9.7.15.1), so 2 warps are 64 threads and the instance
+		// completes: thread 0's store happens before thread 32's load.
 		{name: "named_barrier_two_lanes", src: strings.Replace(namedBarrier, "setp.ge.u32 %p6, %r1, 64;", "setp.ne.u32 %p6, %r1, 0;\n\tsetp.ne.u32 %p7, %r1, 32;\n\tand.pred %p6, %p6, %p7;", 1),
-			want: Vacuous},
+			want: Proved},
+		// Warp 0 meets barrier 1 then 2, warp 1 barrier 2 then 1:
+		// each waits for the other, a cycle, which is unknown. (A unit
+		// with no live event is an empty order, not a cycle:
+		// barrier_implicit_48 and the vacuous cases.)
+		{name: "barrier_cycle", src: orderingHead + `
+	setp.ge.u32 %p1, %r1, 32;
+	@%p1 bra $L_w1;
+	bar.sync 1;
+	bar.sync 2;
+	bra.uni $L_done;
+$L_w1:
+	bar.sync 2;
+	bar.sync 1;
+$L_done:
+	ret;
+}
+`, want: Unknown, unknown: "synchronization cycle"},
+		// The thread count must be a multiple of the warp size
+		// (PTX 9.7.15.1).
+		{name: "named_barrier_count_48", src: strings.Replace(namedBarrier, "bar.sync 1, 64;", "bar.sync 1, 48;", 1),
+			want: Racy, fault: "barrier 1 thread count 48 is not a multiple of 32"},
+		{name: "barrier_count_full_48", src: strings.Replace(strings.Replace(orderingPublish, ".reqntid 64", ".reqntid 48", 1), "bar.sync 0;", "bar.sync 0, 48;", 1),
+			want: Racy, fault: "barrier 0 thread count 48 is not a multiple of 32"},
+		{name: "barrier_implicit_48", src: strings.Replace(orderingPublish, ".reqntid 64", ".reqntid 48", 1), want: Proved},
 		// Thread 0 arrives eight times, so phase 2 completes. With
 		// unroll 1 the unit truncates thread 0 after two arrivals:
 		// phase 2 does not complete in the unit, which is no

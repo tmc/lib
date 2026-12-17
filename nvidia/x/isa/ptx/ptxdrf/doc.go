@@ -146,18 +146,24 @@
 //     bar_sync_two_iterations_without_second_head_barrier,
 //     bar_warp_sync_read_before_barrier and their controls.
 //   - Rule 2, a bar.warp.sync instance (each lane's kth execution)
-//     completes when every lane of its mask has arrived or exited, all
-//     with the same mask (9.7.15.2); lanes that use different masks
-//     are a fault. A counted barrier reached by too few warps to
-//     complete even if each arriving warp counts as 32 threads
-//     (9.7.15.1) is a deadlock fault when every thread finishes its
-//     path. Equal for bar.warp.sync. For counted barriers, looser than
-//     a per-thread count: an instance that only per-warp counting
-//     completes still drops its tail with no fault. Fixed: an
-//     incomplete bar.warp.sync was taken as complete, lanes running
-//     guarded syncs in turn were counted as one lane, and an
-//     incomplete barrier dropped its tail with no fault.
-//     TestCheckBarrierDeadlock; Lachesis
+//     completes when every lane of its mask has arrived, exited or is
+//     not in the CTA, all with the same mask; lanes that use different
+//     masks are a fault. PTX 9.7.15.2 is silent on exited lanes; this
+//     is CUDA's __syncwarp contract: all non-exited threads named in
+//     the mask must execute it with the same mask. Equal to CUDA.
+//   - Rule 2, a counted barrier executes per warp, as if every thread
+//     of an arriving warp arrived (9.7.15.1): an instance completes
+//     when 32 times its arriving warps reaches the count, and one that
+//     does not is a deadlock fault when every thread finishes its
+//     path. Completion and the fault use this one rule. A thread count
+//     that is not a multiple of 32 is a fault (9.7.15.1). A barrier
+//     with no count, or a count equal to the CTA size, waits for every
+//     thread that has not exited: stricter than per-warp counting for
+//     a thread that leaves its warp's barrier. Fixed: an incomplete
+//     bar.warp.sync was taken as complete, lanes running guarded syncs
+//     in turn were counted as one lane, an incomplete barrier dropped
+//     its tail with no fault, and an instance that per-warp counting
+//     completes was dropped. TestCheckBarrierDeadlock; Lachesis
 //     bar-warp-sync-mask-3-against-mask-7-same-live-lanes-hangs (race).
 //   - Rule 3, a default arrive releases and a default wait acquires
 //     (9.7.15.16.16, 9.7.15.16.19). Equal. Holds.

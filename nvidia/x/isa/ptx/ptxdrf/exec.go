@@ -248,14 +248,15 @@ type event struct {
 	sizeKnown     bool
 
 	// synchronization
-	key    string
-	occ    int
-	count  int64
-	tx     int64
-	parity []int64
-	group  int    // bulk-group count for evWaitGroup
-	mask   uint32 // member mask of evWarpSync
-	read   bool   // evWaitGroup is wait_group.read
+	key     string
+	occ     int
+	count   int64
+	counted bool // evBar or evBarArrive names its thread count
+	tx      int64
+	parity  []int64
+	group   int    // bulk-group count for evWaitGroup
+	mask    uint32 // member mask of evWarpSync
+	read    bool   // evWaitGroup is wait_group.read
 	// relaxed marks an mbarrier update or wait that orders no memory:
 	// .relaxed, or a standalone expect_tx, which PTX allows only as
 	// .relaxed. A relaxed wait still observes its phase, so it still
