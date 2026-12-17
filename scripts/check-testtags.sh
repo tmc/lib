@@ -63,7 +63,7 @@ while IFS= read -r tag; do
 			fi
 		fi
 		gowork=$(bash scripts/gowork.sh --quiet --out "$work/go.work" "$mod" 2>/dev/null || echo "off")
-		if (cd "$mod" && GOWORK="$gowork" GOOS="$goos" go test -tags "$tag" -run '^$' -count=1 "./$rel") >"$work/out" 2>&1; then
+		if (cd -P "$mod" && GOWORK="$gowork" GOOS="$goos" go test -tags "$tag" -run '^$' -count=1 "./$rel") >"$work/out" 2>&1; then
 			echo "ok   $tag $dir ($goos)"
 			built=$((built + 1))
 		else

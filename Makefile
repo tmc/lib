@@ -16,7 +16,7 @@ build:
 	for dir in $$mods; do \
 		echo "==> Building $$dir"; \
 		gw=$$(bash scripts/gowork.sh --quiet --out "$$work/go.work" "$$dir" 2>/dev/null || echo "off"); \
-		(cd "$$dir" && GOWORK="$$gw" go build ./...) || { \
+		(cd -P "$$dir" && GOWORK="$$gw" go build ./...) || { \
 			echo "error: failed in $$dir; $$((total - done_n - 1)) of $$total modules did not run" >&2; \
 			exit 1; \
 		}; \
@@ -34,7 +34,7 @@ test:
 	for dir in $$mods; do \
 		echo "==> Testing $$dir"; \
 		gw=$$(bash scripts/gowork.sh --quiet --out "$$work/go.work" "$$dir" 2>/dev/null || echo "off"); \
-		(cd "$$dir" && GOWORK="$$gw" go test ./...) || { \
+		(cd -P "$$dir" && GOWORK="$$gw" go test ./...) || { \
 			echo "error: failed in $$dir; $$((total - done_n - 1)) of $$total modules did not run" >&2; \
 			exit 1; \
 		}; \
