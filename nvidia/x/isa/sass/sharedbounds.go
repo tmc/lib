@@ -255,6 +255,14 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 			a := SharedAccess{Address: inst.Address, Opcode: inst.Opcode, Width: w}
 			defer func() { out = append(out, a) }()
+			// run is the range of threadIdx.x that can reach the access
+			// and pass its guard, from the comparisons of tid on the paths
+			// to it.
+			run := c.st.guardTid(inst.Predicate).meet(tidRange{0, maxX - 1})
+			if run.empty() {
+				a.Verdict = SharedInBounds
+				return
+			}
 			addr, ok := window(c.under(inst.Predicate).sharedAddress(tok))
 			if !ok {
 				a.Reason = "address not followed"
@@ -267,14 +275,6 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 				}
 				l, h, _, ok := span(addr, t, t)
 				return l, h, ok
-			}
-			// run is the range of threadIdx.x that can reach the access
-			// and pass its guard, from the comparisons of tid on the paths
-			// to it.
-			run := c.st.guardTid(inst.Predicate).meet(tidRange{0, maxX - 1})
-			if run.empty() {
-				a.Verdict = SharedInBounds
-				return
 			}
 			lo, hi, why, ok := span(addr, run.lo, run.hi)
 			if !ok {

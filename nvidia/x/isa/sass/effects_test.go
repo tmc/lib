@@ -379,16 +379,16 @@ func TestExtractEffectsAsync(t *testing.T) {
         /*00b0*/                   LDS R8, [R5] ;
         /*00c0*/                   EXIT ;
 `, 0, 0, 0xb0, 0x10},
-		// The copy that a loop issues for its next iteration is waited for
-		// at the top of that iteration, before the read.
-		{"pipeline", copy + `
+		// A partial wait completes the first group. The other group
+		// writes a disjoint range. Use a known base across all threads.
+		{"pipeline", strings.ReplaceAll(copy, "R5", "RZ") + `
         /*0020*/                   LDGDEPBAR ;
 .L_x_0:
-        /*0030*/                   LDGSTS.E.BYPASS.128 [R5+0x10], desc[UR6][R2.64+0x10] ;
+        /*0030*/                   LDGSTS.E.BYPASS.128 [RZ+0x10], desc[UR6][R2.64+0x10] ;
         /*0040*/                   LDGDEPBAR ;
         /*0050*/                   DEPBAR.LE SB0, 0x1 ;
         /*0060*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*0070*/                   LDS R8, [R5] ;
+        /*0070*/                   LDS R8, [RZ] ;
         /*0080*/                   ISETP.NE.AND P0, PT, R0, RZ, PT ;
         /*0090*/               @P0 BRA ` + "`" + `(.L_x_0) ;
         /*00a0*/                   EXIT ;
@@ -488,6 +488,54 @@ func TestExtractEffectsAlignCheck(t *testing.T) {
 				if p.Align != 16 || p.MinAlign != 4 || p.Checked != tt.checked || p.Required() != tt.required {
 					t.Errorf("param %d: Align %d MinAlign %d Checked %d Required %d; want 16, 4, %d, %d",
 						p.Offset, p.Align, p.MinAlign, p.Checked, p.Required(), tt.checked, tt.required)
+				}
+			}
+		})
+	}
+}
+
+// A partial wait may leave the newest group in flight. A CTA barrier
+// publishes completed copies but does not wait for outstanding ones.
+func TestAsyncPartialWait(t *testing.T) {
+	l := sass.ParamLayout{Base: 0x210, Size: 8, Params: ptrs(1)}
+	for _, tt := range []struct {
+		name, commit, wait, read string
+		safe                     bool
+	}{
+		{"older", "LDGDEPBAR", "DEPBAR.LE SB0, 0x1", "RZ", true},
+		{"unknown cross-thread base", "LDGDEPBAR", "DEPBAR.LE SB0, 0x1", "R5", false},
+		{"newest", "LDGDEPBAR", "DEPBAR.LE SB0, 0x1", "RZ+0x10", false},
+		{"both pending", "LDGDEPBAR", "DEPBAR.LE SB0, 0x2", "RZ", false},
+		{"drained", "LDGDEPBAR", "DEPBAR.LE SB0, 0x0", "RZ+0x10", true},
+		{"other scoreboard", "LDGDEPBAR", "DEPBAR.LE SB1, 0x0", "RZ", false},
+		{"conditional wait", "LDGDEPBAR", "@P0 DEPBAR.LE SB0, 0x0", "RZ", false},
+		{"conditional commit", "@P0 LDGDEPBAR", "DEPBAR.LE SB0, 0x1", "RZ", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := fmt.Sprintf(`
+ /*0000*/ LDC.64 R2, c[0x0][0x210] ;
+ /*0010*/ LDGSTS.E.BYPASS.128 [RZ], desc[UR6][R2.64] ;
+ /*0020*/ LDGDEPBAR ;
+ /*0030*/ LDGSTS.E.BYPASS.128 [RZ+0x10], desc[UR6][R2.64+0x10] ;
+ /*0040*/ %s ;
+ /*0050*/ %s ;
+ /*0060*/ BAR.SYNC.DEFER_BLOCKING 0x0 ;
+ /*0070*/ LDS R8, [%s] ;
+ /*0080*/ EXIT ;
+`, tt.commit, tt.wait, tt.read)
+			if tt.read == "R5" {
+				body = strings.ReplaceAll(body, "RZ", "R5")
+			}
+			_, err := sass.ExtractEffects(parseListing(t, "k", body), l)
+			if tt.safe {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var mw *sass.MissingWaitError
+				var uw *sass.UnprovedWaitError
+				if !errors.As(err, &mw) && !errors.As(err, &uw) {
+					t.Fatalf("got %v, want missing or unproved wait", err)
 				}
 			}
 		})

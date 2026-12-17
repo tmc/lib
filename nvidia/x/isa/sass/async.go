@@ -248,6 +248,7 @@ type flight struct {
 	guarded bool     // a predicate decides whether a thread issues it
 	tid     tidRange // the threads that may issue it
 	bits    int      // uncommitted, committed, barriered, selfWaited
+	newer   int      // minimum number of newer commits, saturated at 7
 }
 
 // A tidRange is the closed range [lo, hi] of threadIdx.x values. It is
@@ -438,6 +439,7 @@ func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 				res.flights[a] = f
 				continue
 			}
+			g.newer = min(g.newer, f.newer)
 			g.bits |= f.bits
 			g.guarded = g.guarded || f.guarded
 			g.tid = g.tid.join(f.tid)
@@ -480,7 +482,7 @@ func (s asyncState) equal(t asyncState) bool {
 	}
 	for a, f := range s.flights {
 		g, ok := t.flights[a]
-		if !ok || f.bits != g.bits || f.guarded != g.guarded || f.tid != g.tid || f.width != g.width || !f.addr.equal(g.addr) {
+		if !ok || f.bits != g.bits || f.newer != g.newer || f.guarded != g.guarded || f.tid != g.tid || f.width != g.width || !f.addr.equal(g.addr) {
 			return false
 		}
 	}
@@ -1225,14 +1227,18 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 				if final {
 					e.AsyncCopies++
 				}
-			case op == "LDGDEPBAR":
+			case op == "LDGDEPBAR" && always:
 				for a, f := range st.flights {
 					if f.bits&uncommitted != 0 {
 						f.bits = f.bits&^uncommitted | committed
+						f.newer = 0
+						st.flights[a] = f
+					} else if f.bits&committed != 0 {
+						f.newer = min(f.newer+1, 7)
 						st.flights[a] = f
 					}
 				}
-			case op == "ARRIVES" && strings.Contains(mods, "LDGSTSBAR"):
+			case op == "ARRIVES" && always && strings.Contains(mods, "LDGSTSBAR"):
 				for a, f := range st.flights {
 					if f.bits&uncommitted != 0 {
 						f.bits = f.bits&^uncommitted | barriered
@@ -1240,10 +1246,19 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 					}
 				}
 			case op == "DEPBAR":
-				for a, f := range st.flights {
-					if f.bits&committed != 0 {
-						f.bits = f.bits&^committed | selfWaited
-						st.flights[a] = f
+				// DEPBAR.LE SB0, n may leave the newest n groups
+				// outstanding. Only retire a group old enough on
+				// every path. An unknown or conditional wait cannot
+				// establish completion.
+				ops := splitOperands(inst.Operands)
+				if always && mods == "LE" && len(ops) == 2 && ops[0] == "SB0" {
+					if keep, ok := effectImmediate(ops[1]); ok && keep >= 0 && keep <= 7 {
+						for a, f := range st.flights {
+							if f.bits&committed != 0 && int64(f.newer) >= keep {
+								f.bits = f.bits&^committed | selfWaited
+								st.flights[a] = f
+							}
+						}
 					}
 				}
 				if final {
@@ -1253,7 +1268,7 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 				// A barrier of the whole CTA: every thread has passed its
 				// own waits before any thread goes on.
 				st.clear(selfWaited)
-			case op == "SYNCS" && (strings.Contains(mods, "PHASECHK") || strings.Contains(mods, "TRYWAIT")):
+			case op == "SYNCS" && always && (strings.Contains(mods, "PHASECHK") || strings.Contains(mods, "TRYWAIT")):
 				st.clear(barriered)
 				if final {
 					e.Waits++

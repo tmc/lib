@@ -135,6 +135,21 @@ func TestCheckSharedBounds(t *testing.T) {
 			want: []sass.SharedVerdict{sass.SharedUnknown, sass.SharedUnknown, sass.SharedOutOfBounds},
 		},
 		{
+			name: "unknown address above block limit",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   IMAD R2, R0, R0, RZ ;
+        /*0020*/                   ISETP.GE.U32.AND P0, PT, R0, 0x100, PT ;
+        /*0030*/               @P0 STS [R2], R3 ;
+        /*0040*/              @!P0 STS [R2], R3 ;
+        /*0050*/                   ISETP.GE.U32.AND P0, PT, R0, 0xff, PT ;
+        /*0060*/               @P0 STS [R2], R3 ;
+        /*0070*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, MaxBlockX: 256},
+			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedUnknown, sass.SharedUnknown},
+		},
+		{
 			name: "guarded",
 			body: `
         /*0000*/                   S2R R0, SR_TID.X ;

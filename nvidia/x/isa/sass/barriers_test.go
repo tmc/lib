@@ -290,3 +290,39 @@ func TestCheckNilFunction(t *testing.T) {
 		t.Errorf("CheckSharedBounds(nil) err = %v, want nil function", err)
 	}
 }
+
+func TestBarrierBranchUniformity(t *testing.T) {
+	const body = `
+        /*0000*/                   LDCU UR8, c[0x0][0x360] ;
+        /*0010*/                   USHF.R.U32.HI UR5, URZ, 0x1, UR8 ;
+        /*0020*/                   UISETP.NE.U32.AND UP0, UPT, UR5, URZ, UPT ;
+        /*0030*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0040*/                   BRA.U !UP0, ` + "`" + `(.L_x_0) ;
+        /*0050*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+.L_x_0:
+        /*0060*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0070*/                   EXIT ;
+`
+	for _, tt := range []struct {
+		name, old, repl string
+		want            int
+	}{
+		{"constant", "", "", 0},
+		{"warp", "LDCU UR8, c[0x0][0x360]", "S2UR UR8, SR_WARPID", 1},
+		{"indexed", "0x360", "UR9+0x360", 1},
+		{"guarded", "USHF", "@UP1 USHF", 1},
+		{"predicate clobber", "BAR.SYNC.DEFER_BLOCKING 0x0", "UISETP.NE.U32.AND UP0, UPT, UR7, URZ, UPT", 1},
+		{"other predicate", "!UP0", "UP1", 1},
+		{"guarded branch", "BRA.U", "@P1 BRA.U", 1},
+		{"second input", "UR5, URZ, UPT", "UR5, UR6, UPT", 1},
+		{"predicated write", "BAR.SYNC.DEFER_BLOCKING 0x0", "@UP1 UISETP.NE.U32.AND UP0, UPT, UR5, URZ, UPT", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fn := parseListing(t, "k", strings.Replace(body, tt.old, tt.repl, 1))
+			got, err := sass.CheckBarriers(fn, [3]int{}, 0)
+			if err != nil || len(got) != tt.want {
+				t.Fatalf("got %v, %v, want %d issues", got, err, tt.want)
+			}
+		})
+	}
+}

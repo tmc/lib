@@ -438,6 +438,48 @@ func CheckBarriers(fn *Function, block [3]int, maxThreads int) ([]BarrierIssue, 
 	return out, nil
 }
 
+// uniformBarrierBranch recognizes a branch on a comparison of constant
+// memory values, for example blockDim.x >> 1 != 0 at a reduction loop.
+// BRA.U and the uniform register file promise agreement within a warp,
+// not across the CTA. Require a chain of unconditional definitions in
+// this block back to fixed constant addresses, with no live inputs.
+func uniformBarrierBranch(insts []Instruction) bool {
+	last := insts[len(insts)-1]
+	ops := splitOperands(last.Operands)
+	if last.Opcode != "BRA.U" || last.Predicate != "" || len(ops) != 2 {
+		return false
+	}
+	p, ok := parseRegister(ops[0])
+	if !ok || p.Class != UPred {
+		return false
+	}
+	uniform := make(map[Register]bool)
+	for _, inst := range insts[:len(insts)-1] {
+		defs, uses, ok := DefsUses(inst)
+		if !ok || BaseOpcode(inst.Opcode) == "CALL" {
+			clear(uniform)
+			continue
+		}
+		known := false
+		switch inst.Opcode {
+		case "LDCU", "ULDC":
+			src := splitOperands(inst.Operands)
+			if len(src) == 2 {
+				_, known = bankParam(src[1])
+			}
+		case "USHF.R.U32.HI", "UISETP.NE.U32.AND", "UISETP.EQ.U32.AND":
+			known = true
+			for _, r := range uses {
+				known = known && uniform[r]
+			}
+		}
+		for _, r := range defs {
+			uniform[r] = known && inst.Predicate == ""
+		}
+	}
+	return uniform[p]
+}
+
 // divergentBarrier checks the branch that ends block d, for blockDim.x
 // blockX or 0 when it is not known.
 func (f *symFlow) divergentBarrier(d, blockX int) (BarrierIssue, bool) {
@@ -470,6 +512,9 @@ func (f *symFlow) divergentBarrier(d, blockX int) (BarrierIssue, bool) {
 		later, ok := f.ctaBarrierFrom(join, id)
 		if !ok || !f.postDominates(d, 0) || f.inLoop(d) || !f.dominates(d, bar.block) {
 			continue
+		}
+		if uniformBarrierBranch(g.Blocks[d].Instructions) {
+			return BarrierIssue{}, false
 		}
 		is := BarrierIssue{Address: bar.inst.Address, Opcode: bar.inst.Opcode}
 		c, why, ok := f.branchCond(d)
