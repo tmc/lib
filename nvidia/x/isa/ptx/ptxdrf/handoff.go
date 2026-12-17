@@ -1649,7 +1649,12 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		} else if !singleLanePoll {
 			// All-thread consumer: every path from entry to a tile load must pass
 			// through a semaphore poll.
-			reachNoPoll := reachable(n, ic.succs, []int{0}, pollSet)
+			// A poll under a data guard may not execute.
+			unguarded := make([]bool, n)
+			for _, p := range polls {
+				unguarded[p] = ic.ins[p].Guard == nil
+			}
+			reachNoPoll := reachable(n, ic.succs, []int{0}, unguarded)
 			for _, ld := range loads {
 				if reachNoPoll[ld] {
 					out = append(out, HandoffFinding{
@@ -1673,6 +1678,23 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			stopPollOrBar := make([]bool, n)
 			for i := range n {
 				stopPollOrBar[i] = pollSet[i] || joinedBar[i]
+			}
+			// A thread that polls must not skip its poll.
+			for _, p := range polls {
+				if !ic.singleLane[p] {
+					continue
+				}
+				skip := ic.bypass(p, pollSet)
+				for _, ld := range loads {
+					if skip[ld] {
+						out = append(out, HandoffFinding{
+							Side:   "consumer",
+							Kind:   FindingLoadBeforeAcquire,
+							Line:   ic.ins[ld].Line,
+							Reason: fmt.Sprintf("a thread that polls at line %d can reach tile load at line %d without executing poll %s", ic.ins[p].Line, ic.ins[ld].Line, ic.ins[p].Opcode()),
+						})
+					}
+				}
 			}
 			reachBypass := reachable(n, ic.succs, []int{0}, stopPollOrBar)
 			reachPollNoBar := reachableStrict(n, ic.succs, polls, ctaBar)

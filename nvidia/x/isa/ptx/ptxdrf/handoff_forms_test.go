@@ -307,6 +307,18 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWaiter}},
 		{name: "lane_elect_part_mask", prod: prodP1, cons: lanes(t, "elect.sync %r3|%p3, 1;\n\tnot.pred %p1, %p3;"),
 			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWaiter}},
+		// The thread that polls must not skip the poll on a data
+		// branch or under a data guard.
+		{name: "waiter_skips_poll", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "L_spin:", "@%p4 bra L_after;\nL_spin:"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}, reason: "without executing poll"},
+		{name: "waiter_data_guarded_poll", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), poll, "@%p4 "+poll),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "waiter_data_guarded_then_poll", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), poll, "@%p4 "+poll+"\n\t"+poll), want: ptxdrf.Proved},
+		{name: "waiter_data_branch_in_spin", prod: prodP1, cons: edit(t, lanes(t, "setp.ne.u32 %p1, %r1, 0;\n\tmov.u32 %r3, %clock;\n\tsetp.ne.u32 %p4, %r3, 0;"), "@%p2 bra L_spin;", "@%p4 bra L_spin;\n\t@%p2 bra L_spin;"), want: ptxdrf.Proved},
+		{name: "waiter_lane_skips_nested", prod: prodP1, cons: reqntid(edit(t, lanes(t, "setp.gt.u32 %p1, %r1, 1;\n\tsetp.ne.u32 %p3, %r1, 1;"), "L_spin:", "@%p3 bra L_after;\nL_spin:"), 64), want: ptxdrf.Proved},
+		{name: "all_data_guarded_poll", prod: prodP1, cons: edit(t, consC1, "@%p1 bra L_after;", "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r3, 0;", poll, "@%p1 "+poll),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
+		{name: "all_poll", prod: prodP1, cons: edit(t, consC1, "@%p1 bra L_after;", ""), want: ptxdrf.Proved},
 		{name: "data_pred_setp_tid", prod: prodP1, cons: lanes(t, "mov.u32 %r3, %clock;\n\tsetp.ne.u32 %p1, %r1, %r3;"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire}},
 		// A non-bulk cp.async reads the tile too (PTX 9.7.9.25).

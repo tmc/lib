@@ -8,21 +8,28 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxpass"
 )
 
-// waiterLanes reports whether some thread of the CTA executes
-// instruction i under the lane predicates that guard it: its own guard
-// and the arm of each lane-selective branch whose region holds it.
-//
-// It evaluates each predicate for every thread of a CTA of .reqntid or
-// .maxntid threads, from the one definition of each register that
-// reaches its use. With neither, it evaluates thread 0 alone, which
-// every CTA has. It reports false, unknown, for a predicate it cannot
-// evaluate exactly.
-func (ic *instCFG) waiterLanes(i int) bool {
-	type laneCond struct {
-		at   int
-		g    *ptxast.Guard
-		want bool
+// A laneCond is a lane predicate an instruction executes under: the
+// guard g of instruction at, which holds or fails as want says.
+type laneCond struct {
+	at   int
+	g    *ptxast.Guard
+	want bool
+}
+
+// taken returns the successor of branch b when its guard holds, or -1.
+func (ic *instCFG) taken(b int) int {
+	for _, s := range ic.succs[b] {
+		if s != b+1 {
+			return s
+		}
 	}
+	return -1
+}
+
+// laneConds returns the lane predicates instruction i executes under:
+// its own guard and the arm of each lane-selective branch whose region
+// holds it.
+func (ic *instCFG) laneConds(i int) []laneCond {
 	var conds []laneCond
 	if g := ic.ins[i].Guard; g != nil && ic.laneGuard[i] {
 		conds = append(conds, laneCond{i, g, true})
@@ -31,16 +38,25 @@ func (ic *instCFG) waiterLanes(i int) bool {
 		if in.Mnemonic != "bra" || !ic.laneGuard[b] || len(ic.succs[b]) != 2 {
 			continue
 		}
-		taken := ic.succs[b][0]
-		if taken == b+1 {
-			taken = ic.succs[b][1]
-		}
-		inTaken := ic.region(b, taken)[i]
+		inTaken := ic.region(b, ic.taken(b))[i]
 		inFall := ic.region(b, b+1)[i]
 		if inTaken != inFall {
 			conds = append(conds, laneCond{b, in.Guard, inTaken})
 		}
 	}
+	return conds
+}
+
+// waiterLanes reports whether some thread of the CTA executes
+// instruction i under its lane predicates (see laneConds).
+//
+// It evaluates each predicate for every thread of a CTA of .reqntid or
+// .maxntid threads, from the one definition of each register that
+// reaches its use. With neither, it evaluates thread 0 alone, which
+// every CTA has. It reports false, unknown, for a predicate it cannot
+// evaluate exactly.
+func (ic *instCFG) waiterLanes(i int) bool {
+	conds := ic.laneConds(i)
 	if len(conds) == 0 {
 		return true
 	}
@@ -84,7 +100,7 @@ func (ic *instCFG) region(b, s int) []bool {
 	for len(queue) > 0 {
 		u := queue[0]
 		queue = queue[1:]
-		if u < 0 || u >= n || vis[u] || ic.pdom[b][u] {
+		if u < 0 || vis[u] || ic.pdom[b][u] {
 			continue
 		}
 		vis[u] = true
@@ -266,4 +282,45 @@ func (e *laneEval) elected(i int, r string, want bool) bool {
 		}
 	}
 	return false
+}
+
+// bypass returns the instructions that a thread executing poll p can
+// reach from the entry without executing p or another unguarded poll.
+// It follows each lane branch over p along the arm that leads to p; a
+// data branch or a data guard may skip the poll in any thread.
+func (ic *instCFG) bypass(p int, polls []bool) []bool {
+	arm := map[int]int{}
+	for _, c := range ic.laneConds(p) {
+		if c.at == p {
+			continue
+		}
+		if c.want {
+			arm[c.at] = ic.taken(c.at)
+		} else {
+			arm[c.at] = c.at + 1
+		}
+	}
+	stop := func(i int) bool {
+		if i == p {
+			return ic.ins[i].Guard == nil || ic.laneGuard[i]
+		}
+		return polls[i] && ic.ins[i].Guard == nil
+	}
+	vis := make([]bool, len(ic.ins))
+	queue := []int{0}
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		if vis[u] || stop(u) {
+			continue
+		}
+		vis[u] = true
+		for _, s := range ic.succs[u] {
+			if a, ok := arm[u]; ok && s != a {
+				continue
+			}
+			queue = append(queue, s)
+		}
+	}
+	return vis
 }

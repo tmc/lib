@@ -345,6 +345,10 @@
 //     a thread when it is the only predicate. Stricter. Fixed: a
 //     predicate that selects no thread was accepted.
 //     TestCheckTileHandoffForms/lane_*, data_*.
+//   - A thread that polls executes its poll on every path to a tile
+//     load: a data branch or a data guard may skip it. Fixed: a poll
+//     skipped by a data branch, or under a data guard, counted.
+//     TestCheckTileHandoffForms/waiter_*, all_*.
 //   - A generic ld or st whose address is not traced to a parameter
 //     may access the tile (6.4.1.1). In a consumer, before the poll,
 //     between a poll and its acquire fence, or in a peer lane before
