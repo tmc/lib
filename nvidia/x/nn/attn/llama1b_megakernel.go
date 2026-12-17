@@ -670,8 +670,10 @@ __device__ __forceinline__ void mega_tile_signal(
 // mega_tile_wait waits until epoch-tagged counter *slot reaches at least
 // (epoch << 32) | count, polling with acquire loads (ld.acquire.gpu/sys.global.u64)
 // bounded by both MEGA_SYNC_BUDGET_NS (STEPDESC_ABORT_DEADLINE) and
-// MEGA_SPIN_LIMIT (STEPDESC_ABORT_SPIN_EXHAUSTED). Returns 0 on success or
-// the abort cause uniformly across all threads of the CTA.
+// MEGA_SPIN_LIMIT (STEPDESC_ABORT_SPIN_EXHAUSTED). Returns 0 on success, or
+// nonzero in every thread of the CTA when thread 0's wait aborted; the
+// cause is in the abort record. On a device the outcome reaches the other
+// threads through the barrier itself (bar.red.or.pred), not shared memory.
 template <bool SYS = false>
 __device__ __forceinline__ unsigned int mega_tile_wait(
     unsigned long long* slot,
@@ -680,9 +682,8 @@ __device__ __forceinline__ unsigned int mega_tile_wait(
     unsigned int* abort,
     unsigned int where
 ) {
-    STEPWAIT_SHARED(unsigned int, s_tile_cause);
+    unsigned int c = 0u;
     if (threadIdx.x == 0u) {
-        unsigned int c = 0u;
         if (count > 0u) {
             if (abort != nullptr && eg_load_abort(abort) == 0u) {
                 *(volatile unsigned int*)(abort + 4u + blockIdx.x) = epoch;
@@ -703,10 +704,17 @@ __device__ __forceinline__ unsigned int mega_tile_wait(
                 abort[3] = (unsigned int)(cur >> 32) == epoch ? (unsigned int)cur : 0u;
             }
         }
+    }
+#if defined(CUDAHOSTEMU)
+    STEPWAIT_SHARED(unsigned int, s_tile_cause);
+    if (threadIdx.x == 0u) {
         s_tile_cause[0] = c;
     }
     __syncthreads();
     return s_tile_cause[0];
+#else
+    return __syncthreads_or(c != 0u) ? 1u : 0u;
+#endif
 }
 
 // mega_tile_handoff performs an all-CTA epoch-tagged tile handoff on *slot:

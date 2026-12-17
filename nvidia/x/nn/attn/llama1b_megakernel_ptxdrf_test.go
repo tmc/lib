@@ -21,6 +21,9 @@ import (
 
 // Representative PTX lowered from the tile-ready sync primitives in
 // llama1b_megakernel.go (mega_tile_signal / mega_tile_wait / eg_wait_ge).
+// A consumer's thread 0 sets %p4 (c != 0u) when its bounded spin aborts,
+// and every thread skips the tile on bar.red.or.pred over it
+// (__syncthreads_or), as mega_tile_wait does on a device.
 // MEGA_SLOT_RMSNORM = 1 (byte offset +8 on bar_slot);
 // MEGA_SLOT_LM_HEAD = 8 (byte offset +64 on bar_slot).
 const (
@@ -63,7 +66,8 @@ L_done:
 
 	// RMSNorm 1-to-N consumer (CTAs 1..N-1): thread-0 bounded acquire-poll
 	// loop (ld.acquire.gpu.global.u64) on bar_slot + 8, fence.acq_rel.gpu,
-	// CTA broadcast bar.sync 0, then all-thread QKV ld.global.cg.f32.
+	// CTA broadcast bar.red.or.pred over the abort, then all-thread QKV
+	// ld.global.cg.f32 unless it is set.
 	llamaRMSNormConsGPUPTX = `
 .version 8.0
 .target sm_90
@@ -74,7 +78,7 @@ L_done:
 	.param .u32 norm_epoch
 )
 {
-	.reg .pred %p<4>;
+	.reg .pred %p<6>;
 	.reg .b32 %r<4>;
 	.reg .f32 %f<2>;
 	.reg .b64 %rd<8>;
@@ -82,6 +86,7 @@ L_done:
 	ld.param.u64 %rd2, [bar_slot];
 	ld.param.u32 %r2, [norm_epoch];
 	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p4, %r1, %r1;
 	setp.ne.u32 %p1, %r1, 0;
 	@%p1 bra L_join;
 	cvt.u64.u32 %rd4, %r2;
@@ -96,11 +101,13 @@ L_spin:
 	add.u64 %rd6, %rd6, 1;
 	setp.lt.u64 %p3, %rd6, 16777216;
 	@%p3 bra L_spin;
-	bra L_abort;
+	setp.eq.u32 %p4, %r1, %r1;
+	bra L_join;
 L_acquired:
 	fence.acq_rel.gpu;
 L_join:
-	bar.sync 0;
+	bar.red.or.pred %p5, 0, %p4;
+	@%p5 bra L_abort;
 	ld.global.cg.f32 %f1, [%rd1];
 L_abort:
 	ret;
@@ -119,7 +126,7 @@ L_abort:
 	.param .u32 norm_epoch
 )
 {
-	.reg .pred %p<4>;
+	.reg .pred %p<6>;
 	.reg .b32 %r<4>;
 	.reg .f32 %f<2>;
 	.reg .b64 %rd<8>;
@@ -127,6 +134,7 @@ L_abort:
 	ld.param.u64 %rd2, [bar_slot];
 	ld.param.u32 %r2, [norm_epoch];
 	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p4, %r1, %r1;
 	setp.ne.u32 %p1, %r1, 0;
 	@%p1 bra L_join;
 	cvt.u64.u32 %rd4, %r2;
@@ -145,12 +153,14 @@ L_spin:
 	add.u64 %rd6, %rd6, 1;
 	setp.lt.u64 %p3, %rd6, 16777216;
 	@%p3 bra L_spin;
-	ret;
+	setp.eq.u32 %p4, %r1, %r1;
+	bra L_join;
 L_acquired:
 	fence.acq_rel.gpu;
 L_join:
-	bar.sync 0;
-	bra L_body;
+	bar.red.or.pred %p5, 0, %p4;
+	@!%p5 bra L_body;
+	ret;
 }
 `
 
@@ -190,7 +200,8 @@ L_done:
 
 	// LM-head N-to-1 fan-in consumer (CTA 0): thread-0 bounded acquire-poll
 	// loop on bar_slot + 64 waiting for (1<<32)|gridDim.x, fence.acq_rel.gpu,
-	// CTA broadcast bar.sync 0, then ld.global.cg.f32 from cta_best_val.
+	// CTA broadcast bar.red.or.pred over the abort, then ld.global.cg.f32
+	// from cta_best_val unless it is set.
 	llamaLMHeadConsGPUPTX = `
 .version 8.0
 .target sm_90
@@ -201,7 +212,7 @@ L_done:
 	.param .u32 grid_ctas
 )
 {
-	.reg .pred %p<4>;
+	.reg .pred %p<6>;
 	.reg .b32 %r<4>;
 	.reg .f32 %f<2>;
 	.reg .b64 %rd<8>;
@@ -209,6 +220,7 @@ L_done:
 	ld.param.u64 %rd2, [bar_slot];
 	ld.param.u32 %r2, [grid_ctas];
 	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p4, %r1, %r1;
 	setp.ne.u32 %p1, %r1, 0;
 	@%p1 bra L_join;
 	cvt.u64.u32 %rd4, %r2;
@@ -222,11 +234,13 @@ L_spin:
 	add.u64 %rd6, %rd6, 1;
 	setp.lt.u64 %p3, %rd6, 16777216;
 	@%p3 bra L_spin;
-	bra L_abort;
+	setp.eq.u32 %p4, %r1, %r1;
+	bra L_join;
 L_acquired:
 	fence.acq_rel.gpu;
 L_join:
-	bar.sync 0;
+	bar.red.or.pred %p5, 0, %p4;
+	@%p5 bra L_abort;
 	ld.global.cg.f32 %f1, [%rd1];
 L_abort:
 	ret;
@@ -244,7 +258,7 @@ L_abort:
 	.param .u32 grid_ctas
 )
 {
-	.reg .pred %p<4>;
+	.reg .pred %p<6>;
 	.reg .b32 %r<4>;
 	.reg .f32 %f<2>;
 	.reg .b64 %rd<8>;
@@ -252,6 +266,7 @@ L_abort:
 	ld.param.u64 %rd2, [bar_slot];
 	ld.param.u32 %r2, [grid_ctas];
 	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p4, %r1, %r1;
 	setp.ne.u32 %p1, %r1, 0;
 	@%p1 bra L_join;
 	cvt.u64.u32 %rd4, %r2;
@@ -269,12 +284,14 @@ L_spin:
 	add.u64 %rd6, %rd6, 1;
 	setp.lt.u64 %p3, %rd6, 16777216;
 	@%p3 bra L_spin;
-	ret;
+	setp.eq.u32 %p4, %r1, %r1;
+	bra L_join;
 L_acquired:
 	fence.acq_rel.gpu;
 L_join:
-	bar.sync 0;
-	bra L_body;
+	bar.red.or.pred %p5, 0, %p4;
+	@!%p5 bra L_body;
+	ret;
 }
 `
 )
@@ -393,9 +410,15 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 			{
 				// A volatile poll is a relaxed system-scope read; the
 				// fence.acq_rel.gpu after it makes an acquire pattern.
-				name:      "rmsnorm_1_to_N_gpu_volatile_poll",
-				prod:      llamaRMSNormProdGPUPTX,
-				cons:      strings.Replace(llamaRMSNormConsGPUPTX, "ld.acquire.gpu.global.u64", "ld.volatile.global.u64", 1),
+				// The fence follows each read: the checker's ordering
+				// paths do not use the bar.red.or result, so a fence on
+				// the success path alone leaves the abort path, which
+				// skips the load, unfenced.
+				name: "rmsnorm_1_to_N_gpu_volatile_poll",
+				prod: llamaRMSNormProdGPUPTX,
+				cons: strings.Replace(llamaRMSNormConsGPUPTX,
+					"ld.acquire.gpu.global.u64 %rd7, [%rd3];",
+					"ld.volatile.global.u64 %rd7, [%rd3];\n\tfence.acq_rel.gpu;", 1),
 				opt:       gpuOpt,
 				wantScope: ptxdrf.ScopeGPU,
 			},
@@ -542,7 +565,7 @@ func TestLlama1BMegakernelTileReadyPTXDRF(t *testing.T) {
 			{
 				name:     "rmsnorm_drop_consumer_cta_broadcast",
 				prod:     llamaRMSNormProdGPUPTX,
-				cons:     mustReplace(t, llamaRMSNormConsGPUPTX, "bar.sync 0;", ""),
+				cons:     mustReplace(t, llamaRMSNormConsGPUPTX, "bar.red.or.pred %p5, 0, %p4;", "mov.pred %p5, %p4;"),
 				opt:      gpuOpt,
 				wantSide: "consumer",
 				wantKind: ptxdrf.FindingMissingBroadcast,
