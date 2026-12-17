@@ -111,7 +111,11 @@ func checkOrder(m *ptxast.Module) error {
 			}
 			switch c.kind {
 			case opAccess:
-				if i == 0 || hookCall(b.Stmts[i-1], hookAccess) == nil || !sameGuard(hookCall(b.Stmts[i-1], hookAccess).Guard, in.Guard) {
+				fn := hookAccess
+				if c.bulk != nil {
+					fn = hookBulk
+				}
+				if i == 0 || hookCall(b.Stmts[i-1], fn) == nil || !sameGuard(hookCall(b.Stmts[i-1], fn).Guard, in.Guard) {
 					err = fmt.Errorf("line %d: %s has no access hook before it", in.Line, in.Opcode())
 				}
 			case opBar:
@@ -310,7 +314,7 @@ func hookCalls(m *ptxast.Module) (accesses, bars int) {
 			}
 			switch sym, _ := in.Args[0].(*ptxast.Sym); {
 			case sym == nil:
-			case sym.Name == hookAccess, sym.Name == "__racedet_bulk":
+			case sym.Name == hookAccess, sym.Name == hookBulk:
 				accesses++
 			case sym.Name == hookBar:
 				bars++
@@ -599,7 +603,7 @@ func TestInstrumentStBulk(t *testing.T) {
 				}
 				ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
 					blk, ok := s.(*ptxast.Block)
-					if !ok || hookCallIn(blk, "__racedet_bulk") == nil {
+					if !ok || hookCallIn(blk, hookBulk) == nil {
 						return true
 					}
 					for _, x := range blk.Stmts {

@@ -77,6 +77,44 @@ racedet_drop:
 	ret;
 }
 
+// __racedet_bulk logs st.bulk's store of size bytes at shared address
+// addr as Stores of 16 bytes where addr is 16-byte aligned and of 8
+// bytes otherwise (st.bulk's address and size are multiples of 8), the
+// sizes Replay models.
+.func __racedet_bulk(.param .b32 racedet_addr, .param .b32 racedet_size, .param .b32 racedet_line)
+{
+	.reg .pred %racedet_p<4>;
+	.reg .b32 %racedet_r<8>;
+	ld.param.u32 %racedet_r1, [racedet_addr];
+	ld.param.u32 %racedet_r2, [racedet_size];
+	ld.param.u32 %racedet_r3, [racedet_line];
+racedet_bulk_next:
+	setp.eq.u32 %racedet_p1, %racedet_r2, 0;
+	@%racedet_p1 bra.uni racedet_bulk_done;
+	and.b32 %racedet_r4, %racedet_r1, 15;
+	setp.eq.u32 %racedet_p2, %racedet_r4, 0;
+	setp.ge.u32 %racedet_p3, %racedet_r2, 16;
+	and.pred %racedet_p2, %racedet_p2, %racedet_p3;
+	selp.b32 %racedet_r5, 16, 8, %racedet_p2;
+	min.u32 %racedet_r5, %racedet_r5, %racedet_r2;
+	{
+	.param .b32 racedet_a0;
+	.param .b32 racedet_a1;
+	.param .b32 racedet_a2;
+	.param .b32 racedet_a3;
+	st.param.b32 [racedet_a0], %racedet_r1;
+	st.param.b32 [racedet_a1], %racedet_r5;
+	st.param.b32 [racedet_a2], 2;
+	st.param.b32 [racedet_a3], %racedet_r3;
+	call.uni __racedet_access, (racedet_a0, racedet_a1, racedet_a2, racedet_a3);
+	}
+	add.u32 %racedet_r1, %racedet_r1, %racedet_r5;
+	sub.u32 %racedet_r2, %racedet_r2, %racedet_r5;
+	bra.uni racedet_bulk_next;
+racedet_bulk_done:
+	ret;
+}
+
 // __racedet_bar logs a thread's return from bar.sync id (kind 3).
 .func __racedet_bar(.param .b32 racedet_id, .param .b32 racedet_line)
 {

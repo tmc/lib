@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,12 +37,14 @@ var runtimeTraceSrc string
 const (
 	hookAccess  = "__racedet_access"
 	hookBar     = "__racedet_bar"
+	hookBulk    = "__racedet_bulk"
 	symBuf      = "__racedet_buf"
 	symCap      = "__racedet_cap"
 	symCursor   = "__racedet_cursor"
 	symDropped  = "__racedet_dropped"
 	racedetName = "__racedet_"
 	addrReg     = "%racedet_addr"
+	sizeReg     = "%racedet_size"
 )
 
 // Instrument is a [ptxpass.Pass] that inserts a call to the runtime's
@@ -53,7 +56,9 @@ const (
 // instruction's line in the original PTX.
 //
 // The accesses it hooks are ld.shared and st.shared, with .shared::cta,
-// .volatile and .v2/.v4. A hook records no memory order, so a .volatile
+// .volatile and .v2/.v4, and st.bulk.shared::cta, whose hook
+// (__racedet_bulk) takes the address and size and logs the store as
+// 16- or 8-byte Stores. A hook records no memory order, so a .volatile
 // access is traced as a plain one. Constructs whose effect on shared memory or on
 // ordering it does not model make Run return an error, unless Partial is
 // set, in which case Run counts them in Uncovered and leaves them
@@ -183,6 +188,7 @@ type op struct {
 	store bool
 	size  int
 	addr  *ptxast.Addr
+	bulk  ptxast.Operand // st.bulk's size operand, or nil
 }
 
 // classify says what Instrument does with in.
@@ -210,6 +216,9 @@ func classify(in *ptxast.Instr) (op, error) {
 		}
 		if has("relaxed", "acquire", "release", "mmio") {
 			return op{kind: opUncovered}, nil
+		}
+		if mn == "st" && has("bulk") {
+			return bulkStore(in)
 		}
 		if len(in.Args) != 2 {
 			return op{}, fmt.Errorf("%d operands", len(in.Args))
@@ -277,6 +286,28 @@ func classify(in *ptxast.Instr) (op, error) {
 		}
 	}
 	return op{}, nil
+}
+
+// bulkStore classifies st.bulk.shared::cta [a], size, initval, which
+// writes size bytes from a.
+func bulkStore(in *ptxast.Instr) (op, error) {
+	if len(in.Args) != 3 {
+		return op{}, fmt.Errorf("%d operands", len(in.Args))
+	}
+	addr, ok := in.Args[0].(*ptxast.Addr)
+	if !ok {
+		return op{}, fmt.Errorf("address operand %T", in.Args[0])
+	}
+	switch size := in.Args[1].(type) {
+	case *ptxast.Reg:
+	case *ptxast.Imm:
+		if v, ok := size.Int(); !ok || v <= 0 || v > math.MaxUint32 {
+			return op{}, fmt.Errorf("size %s", size.Text)
+		}
+	default:
+		return op{}, fmt.Errorf("size operand %T", size)
+	}
+	return op{kind: opAccess, store: true, addr: addr, bulk: in.Args[1]}, nil
 }
 
 // accessSize returns the bytes an ld or st moves.
@@ -359,12 +390,29 @@ func accessHook(in *ptxast.Instr, c op, regs map[string]string) (*ptxast.Block, 
 	default:
 		return nil, fmt.Errorf("address base %T", base)
 	}
-	kind := int64(Load)
-	if c.store {
-		kind = int64(Store)
-	}
-	decls, call := callHook(hookAccess, in.Guard, a, imm(int64(c.size)), imm(kind), imm(int64(in.Line)))
 	stmts := []ptxast.Stmt{&ptxast.Var{Space: "reg", Type: "b32", Declared: []ptxast.Declarator{{Name: addrReg}}}}
+	var decls, call []ptxast.Stmt
+	if c.bulk != nil {
+		size := c.bulk
+		if r, ok := size.(*ptxast.Reg); ok {
+			switch t := regs[r.Name]; t {
+			case "b32", "u32", "s32":
+			case "b64", "u64", "s64":
+				size = reg(sizeReg)
+				stmts = append(stmts, &ptxast.Var{Space: "reg", Type: "b32", Declared: []ptxast.Declarator{{Name: sizeReg}}})
+				ins = append(ins, &ptxast.Instr{Mnemonic: "cvt", Mods: []string{"u32", "u64"}, Args: []ptxast.Operand{size, r}})
+			default:
+				return nil, fmt.Errorf("size register %s of type %q", r.Name, t)
+			}
+		}
+		decls, call = callHook(hookBulk, in.Guard, a, size, imm(int64(in.Line)))
+	} else {
+		kind := int64(Load)
+		if c.store {
+			kind = int64(Store)
+		}
+		decls, call = callHook(hookAccess, in.Guard, a, imm(int64(c.size)), imm(kind), imm(int64(in.Line)))
+	}
 	stmts = append(stmts, decls...)
 	for _, x := range ins {
 		stmts = append(stmts, x)

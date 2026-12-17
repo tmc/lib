@@ -6,6 +6,11 @@
 	ret;
 }
 
+.func __racedet_bulk(.param .b32 racedet_addr, .param .b32 racedet_size, .param .b32 racedet_line)
+{
+	ret;
+}
+
 .func __racedet_bar(.param .b32 racedet_id, .param .b32 racedet_line)
 {
 	ret;
