@@ -35,6 +35,12 @@ const tileSyncNativeCUDA = `
 #include <stdio.h>
 #include <stdlib.h>
 
+// TILESYNC_SPLITS is the number of Stream-K splits, and so of signals, per
+// data tile. The consumer waits for it as a constant: a wait for a runtime
+// count exits on the semaphore's initial value when the count is 0, and
+// then reads the tile having observed no signal (ptxdrf reports no-wait).
+#define TILESYNC_SPLITS 2u
+
 static __device__ __forceinline__ uint32_t ld_acquire_gpu_u32(const uint32_t* p) {
     uint32_t v;
     asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
@@ -91,13 +97,12 @@ extern "C" __global__ void tilesync_streamk_consumer(
     float* __restrict__ out,
     uint32_t* __restrict__ abort_count,
     int num_tiles,
-    uint32_t target,
     int tile_elems,
     uint32_t spin_limit
 ) {
     int dtile = blockIdx.x;
     if (dtile >= num_tiles) return;
-    if (wait_tile_gpu_bounded(&sem[dtile], target, spin_limit)) {
+    if (wait_tile_gpu_bounded(&sem[dtile], TILESYNC_SPLITS, spin_limit)) {
         if (threadIdx.x == 0) atomicAdd(abort_count, 1u);
         return;
     }
@@ -117,14 +122,13 @@ extern "C" __global__ void tilesync_coresident_kernel(
     float* __restrict__ out,
     uint32_t* __restrict__ abort_count,
     int num_tiles,
-    int splits_per_tile,
     int tile_elems,
     uint32_t spin_limit
 ) {
-    int prod_ctas = num_tiles * splits_per_tile;
+    int prod_ctas = num_tiles * (int)TILESYNC_SPLITS;
     int bid = blockIdx.x;
     if (bid < prod_ctas) {
-        int dtile = bid / splits_per_tile;
+        int dtile = bid / (int)TILESYNC_SPLITS;
         int base = dtile * tile_elems;
         for (int i = threadIdx.x; i < tile_elems; i += blockDim.x) {
             atomicAdd(&data[base + i], 1.0f);
@@ -133,7 +137,7 @@ extern "C" __global__ void tilesync_coresident_kernel(
     } else {
         int dtile = bid - prod_ctas;
         if (dtile >= num_tiles) return;
-        if (wait_tile_gpu_bounded(&sem[dtile], (uint32_t)splits_per_tile, spin_limit)) {
+        if (wait_tile_gpu_bounded(&sem[dtile], TILESYNC_SPLITS, spin_limit)) {
             if (threadIdx.x == 0) atomicAdd(abort_count, 1u);
             return;
         }
@@ -163,7 +167,7 @@ int main(void) {
            prop.name, prop.major, prop.minor, prop.multiProcessorCount, driver_ver);
 
     const int num_tiles = 8;
-    const int splits_per_tile = 2;
+    const int splits_per_tile = (int)TILESYNC_SPLITS;
     const int tile_elems = 128;
     const int total_elems = num_tiles * tile_elems;
     const uint32_t spin_limit = 1u << 20;
@@ -189,7 +193,7 @@ int main(void) {
 
     cudaEventRecord(ev_start, 0);
     tilesync_coresident_kernel<<<num_tiles * splits_per_tile + num_tiles, 64>>>(
-        d_data, d_sem, d_out, d_abort, num_tiles, splits_per_tile, tile_elems, spin_limit);
+        d_data, d_sem, d_out, d_abort, num_tiles, tile_elems, spin_limit);
     cudaEventRecord(ev_stop, 0);
     if ((rc = check_cuda(cudaDeviceSynchronize(), "stage1 sync", 11))) return rc;
     float ms1 = 0.0f;
@@ -220,7 +224,7 @@ int main(void) {
 
     cudaEventRecord(ev_start, s_cons);
     tilesync_streamk_consumer<<<num_tiles, 64, 0, s_cons>>>(
-        d_data, d_sem, d_out, d_abort, num_tiles, (uint32_t)splits_per_tile, tile_elems, spin_limit);
+        d_data, d_sem, d_out, d_abort, num_tiles, tile_elems, spin_limit);
     tilesync_streamk_producer<<<num_tiles * splits_per_tile, 64, 0, s_prod>>>(
         d_data, d_sem, num_tiles, splits_per_tile, tile_elems);
     cudaEventRecord(ev_stop, s_cons);
@@ -245,7 +249,7 @@ int main(void) {
     cudaMemset(d_sem, 0, num_tiles * sizeof(uint32_t));
     cudaMemset(d_abort, 0, sizeof(uint32_t));
     tilesync_streamk_consumer<<<num_tiles, 64, 0, s_cons>>>(
-        d_data, d_sem, d_out, d_abort, num_tiles, (uint32_t)splits_per_tile, tile_elems, 4096u);
+        d_data, d_sem, d_out, d_abort, num_tiles, tile_elems, 4096u);
     if ((rc = check_cuda(cudaDeviceSynchronize(), "stage3 mutant sync", 13))) return rc;
     cudaMemcpy(&h_abort, d_abort, sizeof(uint32_t), cudaMemcpyDeviceToHost);
     if (h_abort != (uint32_t)num_tiles) {
