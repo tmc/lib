@@ -193,6 +193,18 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingBroadcast}},
 		// A predicate on a loaded value is uniform: every thread polls,
 		// and the tile load must follow the poll on every path.
+		// Shared-memory atomics, reductions, release stores and loads
+		// are neither signals, polls nor tile accesses.
+		{name: "prod_shared_atom_first", prod: smem(edit(t, prodP1, store, "atom.shared.add.u32 %r3, [smem], 1;\n\t"+store)), cons: consC1, want: ptxdrf.Proved},
+		{name: "prod_shared_red_first", prod: smem(edit(t, prodP1, store, "red.shared.add.u32 [smem], 1;\n\t"+store)), cons: consC1, want: ptxdrf.Proved},
+		{name: "prod_shared_release_first", prod: smem(edit(t, prodP1, store, "st.release.cta.shared.u32 [smem], 1;\n\t"+store)), cons: consC1, want: ptxdrf.Proved},
+		{name: "cons_shared_acquire_last", prod: prodP1, cons: smem(edit(t, consC1, load, load+"\n\tld.acquire.cta.shared.u32 %r3, [smem];")), want: ptxdrf.Proved},
+		// A release store signals; it is not a tile store after the
+		// signal.
+		{name: "prod_st_release_signal", prod: edit(t, prodP1, sig1, "st.release.gpu.global.u32 [%rd2], 1;"), cons: consC1, want: ptxdrf.Proved},
+		{name: "prod_st_release_signal_twice", prod: edit(t, prodP1, sig1, "st.release.gpu.global.u32 [%rd2], 1;\n\tst.release.gpu.global.u32 [%rd2], 2;"), cons: consC1, want: ptxdrf.Proved},
+		{name: "cons_shared_atom_last", prod: prodP1, cons: smem(edit(t, consC1, load, load+"\n\tatom.shared.add.u32 %r3, [smem], 1;")), want: ptxdrf.Proved},
+		{name: "cons_shared_atom_first", prod: prodP1, cons: smem(edit(t, consC1, "mov.u32 %r1, %tid.x;", "atom.shared.add.u32 %r3, [smem], 1;\n\tmov.u32 %r1, %tid.x;")), want: ptxdrf.Proved},
 		// A non-bulk cp.async reads the tile too (PTX 9.7.9.25).
 		{name: "cons_cp_async", prod: prodP1, cons: smem(edit(t, consC1, load, "cp.async.ca.shared.global [smem], [%rd1], 16;")), want: ptxdrf.Proved},
 		{name: "cons_cp_async_first", prod: prodP1, cons: smem(edit(t, consC1, "mov.u32 %r1, %tid.x;", "cp.async.ca.shared.global [smem], [%rd1], 16;\n\tmov.u32 %r1, %tid.x;")),
