@@ -4,13 +4,17 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -652,11 +656,17 @@ func checkInternalImporters(nvidiaDir string) error {
 
 // checkNvidiaGoMod enforces invariant (e): direct requires in root
 // nvidia/go.mod must stay within allowedRequires, and banned CLI/test modules
-// must not appear anywhere in nvidia/go.mod.
+// must not appear anywhere in nvidia/go.mod. A require is direct if it is not
+// marked indirect or if a package or test of the module imports a package it
+// provides, as go list resolves the imports, whatever its comment says.
 func checkNvidiaGoMod(goModPath string, allowed, banned map[string]bool) error {
 	data, err := os.ReadFile(goModPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", goModPath, err)
+	}
+	direct, err := directModules(filepath.Dir(goModPath), requiredModules(data))
+	if err != nil {
+		return err
 	}
 	inRequire := false
 	for lineno, raw := range strings.Split(string(data), "\n") {
@@ -691,11 +701,323 @@ func checkNvidiaGoMod(goModPath string, allowed, banned map[string]bool) error {
 		if banned[mod] {
 			return fmt.Errorf("nvidia/go.mod:%d: banned dependency %s", lineno+1, mod)
 		}
-		if !indirect && !allowed[mod] {
-			return fmt.Errorf("nvidia/go.mod:%d: direct dependency %s outside allowlist", lineno+1, mod)
+		if !allowed[mod] {
+			if !indirect {
+				return fmt.Errorf("nvidia/go.mod:%d: direct dependency %s outside allowlist", lineno+1, mod)
+			}
+			if imp, ok := direct[mod]; ok {
+				return fmt.Errorf("nvidia/go.mod:%d: dependency %s, marked indirect, is imported directly (%s) and is outside allowlist", lineno+1, mod, imp)
+			}
 		}
 	}
 	return nil
+}
+
+// requiredModules returns the module paths go.mod data requires.
+func requiredModules(data []byte) []string {
+	var mods []string
+	inRequire := false
+	for _, raw := range strings.Split(string(data), "\n") {
+		line, _, _ := strings.Cut(raw, "//")
+		line = strings.TrimSpace(line)
+		switch {
+		case line == ")":
+			inRequire = false
+		case strings.HasPrefix(line, "require ("), line == "require(":
+			inRequire = true
+		case inRequire || strings.HasPrefix(line, "require "):
+			if f := strings.Fields(strings.TrimPrefix(line, "require ")); len(f) >= 2 {
+				mods = append(mods, f[0])
+			}
+		}
+	}
+	return mods
+}
+
+// directGOOS are the systems whose builds directModules lists.
+var directGOOS = []string{"linux", "darwin"}
+
+// directModules returns the modules that packages and tests of the module
+// in dir import directly, each with one import that names it. It lists the
+// module with go list for each of directGOOS, with no build tags and with
+// every tag the module's build constraints name. Like go mod tidy, it also
+// reads the files no listed configuration builds, such as those for other
+// systems or under tags of mixed polarity, skipping only //go:build ignore
+// files. go list resolves each import to its module; an import it cannot
+// resolve, as in a module whose dependencies are not downloaded or a file
+// only another system builds, is taken to be from the longest required
+// module path that prefixes it. A file whose imports cannot be parsed is an
+// error.
+func directModules(dir string, requires []string) (map[string]string, error) {
+	tags, err := buildTags(dir)
+	if err != nil {
+		return nil, err
+	}
+	direct := make(map[string]string)
+	var bad []string
+	ignored := make(map[string]string) // ignored file -> its package's module
+	listed := make(map[string]bool)    // directories go list returned
+	for _, goos := range directGOOS {
+		for _, t := range slices.Compact([]string{"", strings.Join(tags, ",")}) {
+			pkgs, err := goList(dir, goos, t)
+			if err != nil {
+				return nil, err
+			}
+			moduleOf := make(map[string]string)
+			for _, p := range pkgs {
+				if p.Module != nil {
+					moduleOf[basePath(p.ImportPath)] = p.Module.Path
+				}
+			}
+			for _, p := range pkgs {
+				if p.Module == nil || !p.Module.Main {
+					continue
+				}
+				listed[p.Dir] = true
+				switch {
+				case p.Error == nil, isNoGoError(p.Error.Err):
+				case p.Error.Pos != "":
+					bad = append(bad, fmt.Sprintf("%s: %s", p.Error.Pos, p.Error.Err))
+				default:
+					// An error in a file's header, such as a malformed
+					// //go:build line, names the file but has no position.
+					bad = append(bad, fmt.Sprintf("%s: %s", p.Dir, p.Error.Err))
+				}
+				for _, f := range p.IgnoredGoFiles {
+					ignored[filepath.Join(p.Dir, f)] = p.Module.Path
+				}
+				for _, imp := range slices.Concat(p.Imports, p.TestImports, p.XTestImports) {
+					imp = basePath(imp)
+					mod, ok := moduleOf[imp]
+					if !ok {
+						mod = longestPrefix(requires, imp)
+					}
+					if mod == "" || mod == p.Module.Path {
+						continue
+					}
+					if _, seen := direct[mod]; !seen {
+						direct[mod] = imp
+					}
+				}
+			}
+		}
+	}
+	// go list returns no package for a directory whose files every listed
+	// configuration excludes; read all of their files. Like ./..., the walk
+	// skips the packages inside a vendor directory, though not the one a
+	// directory named vendor itself holds.
+	if mainPath, ok := readModulePath(filepath.Join(dir, "go.mod")); ok {
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if p != dir && (strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_") || d.Name() == "testdata" || filepath.Base(filepath.Dir(p)) == "vendor" || hasFile(p, "go.mod")) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if !listed[filepath.Dir(p)] && strings.HasSuffix(name, ".go") && !strings.HasPrefix(name, "_") && !strings.HasPrefix(name, ".") {
+				ignored[p] = mainPath
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	fset := token.NewFileSet()
+	for _, file := range slices.Sorted(maps.Keys(ignored)) {
+		main := ignored[file]
+		f, err := parser.ParseFile(fset, file, nil, parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			bad = append(bad, err.Error())
+			continue
+		}
+		if skip, err := tidyIgnores(fset, f); err != nil {
+			bad = append(bad, err.Error())
+			continue
+		} else if skip {
+			continue
+		}
+		for _, s := range f.Imports {
+			imp, err := strconv.Unquote(s.Path.Value)
+			if err != nil || imp == main || strings.HasPrefix(imp, main+"/") {
+				continue
+			}
+			if mod := longestPrefix(requires, imp); mod != "" {
+				if _, seen := direct[mod]; !seen {
+					direct[mod] = imp
+				}
+			}
+		}
+	}
+	if len(bad) > 0 {
+		slices.Sort(bad)
+		return nil, fmt.Errorf("go list: %s", strings.Join(slices.Compact(bad), "; "))
+	}
+	return direct, nil
+}
+
+// tidyIgnores reports whether go mod tidy ignores f. Tidy takes every tag
+// but ignore to be set or unset, whichever satisfies the constraint, so it
+// ignores only a file that needs the ignore tag. go list already leaves out
+// files whose names begin with _ or a dot. Only //go:build lines are
+// read: a file constrained by a legacy "// +build ignore" line alone is
+// counted, though tidy ignores it; the tree has none.
+func tidyIgnores(fset *token.FileSet, f *ast.File) (bool, error) {
+	for _, g := range f.Comments {
+		if g.Pos() >= f.Package {
+			break
+		}
+		for _, c := range g.List {
+			if !constraint.IsGoBuild(c.Text) {
+				continue
+			}
+			expr, err := constraint.Parse(c.Text)
+			if err != nil {
+				return false, fmt.Errorf("%s: %w", fset.Position(c.Pos()), err)
+			}
+			if !tidyMatch(expr, true) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// isNoGoError reports whether go list's error err says only that a
+// directory has no Go files any listed configuration builds.
+func isNoGoError(err string) bool {
+	return strings.Contains(err, "build constraints exclude all Go files") || strings.HasPrefix(err, "no Go files")
+}
+
+// tidyMatch evaluates x as go mod tidy does: a tag other than ignore takes
+// the value prefer, which a negation flips.
+func tidyMatch(x constraint.Expr, prefer bool) bool {
+	switch x := x.(type) {
+	case *constraint.TagExpr:
+		return x.Tag != "ignore" && prefer
+	case *constraint.NotExpr:
+		return !tidyMatch(x.X, !prefer)
+	case *constraint.AndExpr:
+		return tidyMatch(x.X, prefer) && tidyMatch(x.Y, prefer)
+	case *constraint.OrExpr:
+		return tidyMatch(x.X, prefer) || tidyMatch(x.Y, prefer)
+	}
+	return false
+}
+
+type listedPackage struct {
+	ImportPath     string
+	Dir            string
+	IgnoredGoFiles []string
+	Imports        []string
+	TestImports    []string
+	XTestImports   []string
+	Module         *struct {
+		Path string
+		Main bool
+	}
+	Error *struct {
+		Pos string
+		Err string
+	}
+}
+
+// goList lists the packages of the module in dir, their tests and their
+// dependencies.
+func goList(dir, goos, tags string) ([]listedPackage, error) {
+	args := []string{"list", "-e", "-deps", "-test", "-json=ImportPath,Dir,IgnoredGoFiles,Imports,TestImports,XTestImports,Module,Error"}
+	if tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	cmd := exec.Command("go", append(args, "./...")...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "CGO_ENABLED=1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list (GOOS=%s, tags %q): %v: %s", goos, tags, err, strings.TrimSpace(stderr.String()))
+	}
+	var pkgs []listedPackage
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var p listedPackage
+		if err := dec.Decode(&p); err != nil {
+			return nil, fmt.Errorf("go list (GOOS=%s): %w", goos, err)
+		}
+		pkgs = append(pkgs, p)
+	}
+	return pkgs, nil
+}
+
+// basePath strips a test variant's suffix, as in "p [p.test]".
+func basePath(imp string) string {
+	p, _, _ := strings.Cut(imp, " ")
+	return p
+}
+
+// longestPrefix returns the longest of mods that is imp or a path prefix of it.
+func longestPrefix(mods []string, imp string) string {
+	best := ""
+	for _, m := range mods {
+		if (imp == m || strings.HasPrefix(imp, m+"/")) && len(m) > len(best) {
+			best = m
+		}
+	}
+	return best
+}
+
+// buildTags returns the build tags the build constraints of the module in
+// dir name, other than systems, architectures, cgo, ignore and Go versions.
+func buildTags(dir string) ([]string, error) {
+	known := map[string]bool{"cgo": true, "ignore": true, "unix": true, "gc": true, "gccgo": true}
+	for _, s := range strings.Fields("aix android darwin dragonfly freebsd hurd illumos ios js linux netbsd openbsd plan9 solaris wasip1 windows zos 386 amd64 arm arm64 loong64 mips mips64 mips64le mipsle ppc64 ppc64le riscv64 s390x wasm") {
+		known[s] = true
+	}
+	tags := make(map[string]bool)
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != dir && (strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_") || d.Name() == "testdata" || hasFile(p, "go.mod")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "package ") {
+				break
+			}
+			if !constraint.IsGoBuild(line) {
+				continue
+			}
+			expr, err := constraint.Parse(line)
+			if err != nil {
+				continue // go list reports it
+			}
+			expr.Eval(func(tag string) bool {
+				if !known[tag] && !strings.HasPrefix(tag, "go1.") {
+					tags[tag] = true
+				}
+				return false
+			})
+		}
+		return nil
+	})
+	return slices.Sorted(maps.Keys(tags)), err
 }
 
 func nonTestGoFiles(dir string) ([]string, error) {

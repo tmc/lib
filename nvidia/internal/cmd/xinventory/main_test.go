@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,16 +72,6 @@ func TestInventory(t *testing.T) {
 }
 
 func TestTopologyChecks(t *testing.T) {
-	writeFile := func(t *testing.T, path, content string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	const xBanner = "//\n// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.\n"
 
 	makeCleanFixture := func(t *testing.T) (string, topologyConfig) {
@@ -184,6 +175,127 @@ func TestTopologyChecks(t *testing.T) {
 		}
 	})
 
+	withIndirect := func(t *testing.T, repo, req string) {
+		writeFile(t, filepath.Join(repo, "nvidia", "go.mod"), fmt.Sprintf("module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgolang.org/x/sys v0.48.0\n)\n\nrequire %s // indirect\n", req))
+	}
+
+	t.Run("imported_require_marked_indirect", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		withIndirect(t, repo, "github.com/expr-lang/expr v1.18.2")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules.go"), "// Package rules evaluates rules.\n"+xBanner+"package rules\n\nimport _ \"github.com/expr-lang/expr/ast\"\n")
+		err := checkTopology(repo, cfg)
+		if err == nil || !strings.Contains(err.Error(), "github.com/expr-lang/expr") {
+			t.Fatalf("checkTopology = %v, want an error for the imported require", err)
+		}
+	})
+
+	t.Run("imported_require_marked_indirect_in_external_test", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		withIndirect(t, repo, "github.com/expr-lang/expr v1.18.2")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules.go"), "// Package rules evaluates rules.\n"+xBanner+"package rules\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules_test.go"), "package rules_test\n\nimport _ \"github.com/expr-lang/expr\"\n")
+		err := checkTopology(repo, cfg)
+		if err == nil || !strings.Contains(err.Error(), "github.com/expr-lang/expr") {
+			t.Fatalf("checkTopology = %v, want an error for the require a test imports", err)
+		}
+	})
+
+	t.Run("indirect_require_not_imported", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		withIndirect(t, repo, "github.com/expr-lang/expr v1.18.2")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "cmd", "go.mod"), "module github.com/tmc/lib/nvidia/x/cmd\n\ngo 1.27.0\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "cmd", "tool", "main.go"), "package main\n\nimport _ \"github.com/expr-lang/expr\"\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "testdata", "x.go"), "package x\n\nimport _ \"github.com/expr-lang/expr\"\n")
+		if err := checkTopology(repo, cfg); err != nil {
+			t.Fatalf("checkTopology = %v; an indirect require imported only by another module or testdata is allowed", err)
+		}
+	})
+
+	// go mod tidy reads files no single build configuration includes, so
+	// an import in one makes its module direct.
+	for _, tt := range []struct{ name, file, header string }{
+		{"mixed_polarity_tags", "rules_native.go", "//go:build native && !cupti_physical\n\n"},
+		{"mixed_polarity_tags_reversed", "rules_physical.go", "//go:build cupti_physical && !native\n\n"},
+		{"windows_only_file", "rules_windows.go", ""},
+		{"not_ignore_tag", "rules_gen.go", "//go:build !ignore && cupti_physical\n\n"},
+		{"freebsd_only_test", "rules_freebsd_test.go", ""},
+	} {
+		t.Run("imported_require_marked_indirect_in_"+tt.name, func(t *testing.T) {
+			repo, cfg := makeCleanFixture(t)
+			withIndirect(t, repo, "github.com/expr-lang/expr v1.18.2")
+			writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules.go"), "// Package rules evaluates rules.\n"+xBanner+"package rules\n")
+			writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", tt.file), tt.header+"package rules\n\nimport _ \"github.com/expr-lang/expr\"\n")
+			err := checkTopology(repo, cfg)
+			if err == nil || !strings.Contains(err.Error(), "github.com/expr-lang/expr") {
+				t.Fatalf("checkTopology = %v, want an error for the require %s imports", err, tt.file)
+			}
+		})
+	}
+
+	// go list returns no package for a directory whose files every listed
+	// configuration excludes, but tidy reads them.
+	for _, tt := range []struct{ name, file, header string }{
+		{"windows_only_package", "only_windows.go", ""},
+		{"mixed_polarity_package", "only.go", "//go:build native && !cupti_physical\n\n"},
+	} {
+		t.Run("imported_require_marked_indirect_in_"+tt.name, func(t *testing.T) {
+			repo, cfg := makeCleanFixture(t)
+			withIndirect(t, repo, "github.com/expr-lang/expr v1.18.2")
+			writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "only", tt.file), tt.header+"// Package only is built on one system.\n"+xBanner+"package only\n\nimport _ \"github.com/expr-lang/expr\"\n")
+			err := checkTopology(repo, cfg)
+			if err == nil || !strings.Contains(err.Error(), "github.com/expr-lang/expr") {
+				t.Fatalf("checkTopology = %v, want an error for the require %s imports", err, tt.file)
+			}
+		})
+	}
+
+	t.Run("malformed_build_line", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules.go"), "// Package rules evaluates rules.\n"+xBanner+"package rules\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "badtag.go"), "//go:build linux &&\n\npackage rules\n")
+		err := checkTopology(repo, cfg)
+		if err == nil || !strings.Contains(err.Error(), "badtag.go") {
+			t.Fatalf("checkTopology = %v, want an error naming badtag.go", err)
+		}
+	})
+
+	// A required module whose path is a prefix of the main module's is not
+	// imported by the main module's own packages.
+	t.Run("indirect_require_prefix_of_main_module", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		withIndirect(t, repo, "github.com/tmc/lib v0.1.0")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules.go"), "// Package rules evaluates rules.\n"+xBanner+"package rules\n\nimport _ \"github.com/tmc/lib/nvidia/x/obs/other\"\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "other", "other.go"), "// Package other is imported.\n"+xBanner+"package other\n")
+		if err := checkTopology(repo, cfg); err != nil {
+			t.Fatalf("checkTopology = %v; an import of the main module is not one of github.com/tmc/lib", err)
+		}
+	})
+
+	// Files go mod tidy ignores do not make a require direct.
+	t.Run("indirect_require_imported_by_ignored_files", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		withIndirect(t, repo, "github.com/expr-lang/expr v1.18.2")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules.go"), "// Package rules evaluates rules.\n"+xBanner+"package rules\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "gen.go"), "//go:build ignore\n\npackage main\n\nimport _ \"github.com/expr-lang/expr\"\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "_old.go"), "package rules\n\nimport _ \"github.com/expr-lang/expr\"\n")
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", ".hidden.go"), "package rules\n\nimport _ \"github.com/expr-lang/expr\"\n")
+		if err := checkTopology(repo, cfg); err != nil {
+			t.Fatalf("checkTopology = %v; files go mod tidy ignores do not import", err)
+		}
+	})
+
+	t.Run("unparsable_file", func(t *testing.T) {
+		repo, cfg := makeCleanFixture(t)
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "rules.go"), "// Package rules evaluates rules.\n"+xBanner+"package rules\n")
+		// go list and go mod tidy read only a file's header, so only a broken
+		// header makes the imports unknowable.
+		writeFile(t, filepath.Join(repo, "nvidia", "x", "obs", "rules", "broken.go"), "package rules\n\nimport \"fmt\n")
+		err := checkTopology(repo, cfg)
+		if err == nil || !strings.Contains(err.Error(), "broken.go:3") {
+			t.Fatalf("checkTopology = %v, want an error naming broken.go:3", err)
+		}
+	})
+
 	t.Run("allowed_spec_cross_domain_graph_pair", func(t *testing.T) {
 		repo, cfg := makeCleanFixture(t)
 		writeFile(t, filepath.Join(repo, "nvidia", "x", "cuda", "graph", "doc.go"), "// Package graph wraps CUDA graphs.\n"+xBanner+"package graph\n")
@@ -209,6 +321,48 @@ func TestTopologyChecks(t *testing.T) {
 
 func TestSnapshot(t *testing.T) {
 	if err := run("../../../x", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Like ./..., the pattern go mod tidy loads, directModules reads no
+// package inside a vendor directory, at the module root or below it. A
+// package whose own directory is named vendor is not inside one, and
+// counts.
+func TestDirectModulesVendor(t *testing.T) {
+	const expr = "github.com/expr-lang/expr"
+	for _, tt := range []struct {
+		name, file string
+		want       bool
+	}{
+		{"vendored_at_root", "vendor/github.com/foo/bar/bar.go", false},
+		{"vendored_below_root", "ok/vendor/github.com/foo/bar/bar.go", false},
+		{"package_named_vendor", "ok/vendor/vendor.go", true},
+		{"windows_only_package_named_vendor", "ok/vendor/vendor_windows.go", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/m\n\ngo 1.27.0\n\nrequire "+expr+" v1.18.2 // indirect\n")
+			writeFile(t, filepath.Join(dir, "vendor", "modules.txt"), "# "+expr+" v1.18.2\n## explicit; go 1.18\n")
+			writeFile(t, filepath.Join(dir, "ok", "ok.go"), "package ok\n")
+			writeFile(t, filepath.Join(dir, tt.file), "package bar\n\nimport _ \""+expr+"\"\n")
+			direct, err := directModules(dir, []string{expr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, got := direct[expr]; got != tt.want {
+				t.Fatalf("directModules = %v, want %s direct %v", direct, expr, tt.want)
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
