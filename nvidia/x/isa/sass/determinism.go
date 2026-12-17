@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -177,6 +179,13 @@ func gridInputs(fn *Function) map[uint64]gridTaint {
 			if c, _ := Classify(inst.Opcode); c.Loads && !c.Stores && t.row != nil {
 				t.data, t.row = t.row, nil
 			}
+			if complete && !always && len(defs) == 1 && writes[defs[0]].guard != "" && splitLoad(insts, i, defs[0]) {
+				// Both paths replace the old destination with the same
+				// input data. Keep grid-size and atomic dependencies.
+				t = t.join(writes[defs[0]].value)
+				t.data, t.row = cmp.Or(t.data, t.row), nil
+				always = true
+			}
 			if t.grid != nil && isFPReduction(inst.Opcode) {
 				t.sum = true
 			}
@@ -255,4 +264,109 @@ func isFPReduction(opcode string) bool {
 	}
 	base := BaseOpcode(opcode)
 	return base == "HMMA" || base == "DMMA" || base == "QMMA" || base == "HADD2"
+}
+
+// splitLoad reports whether the last two definitions of a register form a
+// conditional load of the same four bytes. To handle an unaligned address
+// ptxas can load either one word or two halves and combine the halves with
+// IMAD. Which form runs can depend on the row, even for a fixed reduction.
+func splitLoad(block []Instruction, i int, dst Register) bool {
+	x := block[i]
+	if x.Opcode != "LDG.E" && x.Opcode != "IMAD" {
+		return false
+	}
+	prev := func(before int, r Register) int {
+		for j := before - 1; j >= 0; j-- {
+			defs, _, ok := DefsUses(block[j])
+			if !ok {
+				return -1
+			}
+			if slices.Contains(defs, r) {
+				return j
+			}
+		}
+		return -1
+	}
+	mul, word := i, prev(i, dst)
+	if word < 0 {
+		return false
+	}
+	if x.Opcode == "LDG.E" {
+		mul, word = word, mul
+	}
+	m, w := block[mul], block[word]
+	if m.Opcode != "IMAD" || w.Opcode != "LDG.E" {
+		return false
+	}
+	p, ok := parseRegister(strings.TrimPrefix(m.Predicate, "@"))
+	if !ok || p.Class != Pred || p.Sink() || m.Predicate != "@"+p.String() || w.Predicate != "@!"+p.String() {
+		return false
+	}
+	args := splitOperands(m.Operands)
+	if len(args) != 4 || args[2] != "0x10000" {
+		return false
+	}
+	source := func(s string) int {
+		r, ok := parseRegister(s)
+		if !ok || r.Class != GPR || r.Sink() || r.String() != strings.TrimSuffix(s, ".reuse") {
+			return -1
+		}
+		return prev(mul, r)
+	}
+	lo, hi := source(args[3]), source(args[1])
+	if lo < 0 || hi < 0 {
+		return false
+	}
+	var base string
+	var addr []Register
+	var off [3]uint64
+	for k, j := range []int{word, lo, hi} {
+		ins := block[j]
+		if k > 0 && (ins.Opcode != "LDG.E.U16" || ins.Predicate != m.Predicate) {
+			return false
+		}
+		ops := splitOperands(ins.Operands)
+		if len(ops) != 2 || !strings.HasSuffix(ops[1], "]") {
+			return false
+		}
+		b, add, has := strings.Cut(strings.TrimSuffix(ops[1], "]"), "+")
+		if k == 0 {
+			base, addr = b, addressRegisters(ops[1])
+			if !strings.HasPrefix(b, "desc[UR") || !strings.HasSuffix(b, ".64") || len(addr) != 4 {
+				return false
+			}
+		} else if b != base {
+			return false
+		}
+		if has {
+			n, err := strconv.ParseUint(add, 0, 32)
+			if err != nil {
+				return false
+			}
+			off[k] = n
+		}
+	}
+	if off[0] != off[1] || off[0]+2 != off[2] {
+		return false
+	}
+	// Check the predicate up to the last write and the address through
+	// its last use. Both can be reused in the same basic block.
+	last := max(word, lo, hi)
+	for j := min(word, lo, hi); j < i; j++ {
+		ins := block[j]
+		c, ok := Classify(ins.Opcode)
+		if !ok || c.Fence || c.Branch || c.Stores {
+			return false
+		}
+		defs, _, ok := DefsUses(ins)
+		if !ok {
+			return false
+		}
+		for _, d := range defs {
+			if d == p || j < last && slices.Contains(addr, d) {
+				return false
+			}
+		}
+	}
+	return true
 }

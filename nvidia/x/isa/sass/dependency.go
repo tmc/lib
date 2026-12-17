@@ -485,7 +485,7 @@ const (
 	counter                // CS2R, CS2UR: the destination is a pair unless .32
 	wide                   // IMAD.WIDE: with .WIDE, the destination and the addend are pairs; with .HI, the addend alone
 	convert                // F2F.F64.F32, I2F.U64, F2I.U64.TRUNC: the destination has the first of two types' width, the source the last's
-	mma                    // HMMA, OMMA: D, A, B and C are vectors whose widths [mmaShapes] gives
+	mma                    // HMMA, IMMA, OMMA: D, A, B and C are vectors whose widths [mmaShapes] gives
 	matrix                 // LDSM.16.M88.4: the destination is .1, .2 or .4 registers
 	tensorMap              // UTMALDG.2D [URa], [URb]: see tensorMapRegisters
 )
@@ -495,9 +495,12 @@ const (
 // mma.sync's PTX operands: m16n8k16 BF16 and m16n8k8 TF32 take four A
 // registers and two B registers and accumulate four F32 registers, and so
 // does block-scaled m16n8k64 FP4, whose further operands, the scale factors
-// and their selectors, name one register each. Classify covers HMMA and
-// OMMA only in these forms.
+// and their selectors, name one register each. Signed byte inputs pack
+// four per register. Halving K halves the A and B fragments and leaves
+// the accumulator intact. Classify covers only the listed forms.
 var mmaShapes = map[string][4]int{
+	"IMMA.16816.S8.S8":                     {4, 2, 1, 4},
+	"IMMA.16832.S8.S8":                     {4, 4, 2, 4},
 	"HMMA.16816.F32.BF16":                  {4, 4, 2, 4},
 	"HMMA.1688.F32.TF32":                   {4, 4, 2, 4},
 	"OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X": {4, 4, 2, 4},
@@ -537,6 +540,7 @@ var opcodeClasses = map[string]OpcodeClass{
 	"FADD":      {Defs: 1, FloatAccum: true},
 	"FMUL":      {Defs: 1, FloatAccum: true},
 	"FFMA":      {Defs: 1, FloatAccum: true},
+	"HMUL2":     {Defs: 1},
 	"HFMA2":     {Defs: 1, FloatAccum: true},
 	"DADD":      {Defs: 1, FloatAccum: true, width: pairs},
 	"DMUL":      {Defs: 1, FloatAccum: true, width: pairs},
@@ -606,6 +610,7 @@ var opcodeClasses = map[string]OpcodeClass{
 	"F2F":           {Defs: 1, width: convert},                          // F2F.F64.F32 Rd, Ra writes Rd:Rd+1; F2F.F32.F64 Rd, Ra reads Ra:Ra+1
 	"F2I":           {Defs: 1, width: convert},                          // F2I.U32.TRUNC.NTZ Rd, Ra; F2I.U64.TRUNC Rd, Ra writes Rd:Rd+1
 	"I2F":           {Defs: 1, width: convert},                          // I2F.S16 Rd, Ra; I2F.U64 Rd, Ra reads Ra:Ra+1
+	"UI2FP":         {Defs: 1},                                          // UI2FP.F32.U32 URd, URa
 	"I2FP":          {Defs: 1},                                          // I2FP.F32.S32 Rd, Ra
 	"FRND":          {Defs: 1},                                          // FRND.FLOOR Rd, Ra
 	"IABS":          {Defs: 1},                                          // IABS Rd, Ra
@@ -624,12 +629,14 @@ var opcodeClasses = map[string]OpcodeClass{
 	"LDGDEPBAR":     {Fence: true},                                      // commits the LDGSTS before it as one group
 	"DEPBAR":        {Fence: true},                                      // DEPBAR.LE SB0, 0x0 waits for copy groups; SB0 is a scoreboard, not a register
 	"ENDCOLLECTIVE": {Branch: true},                                     // closes the WARPSYNC.COLLECTIVE region of a divergent vote; control continues after it
+	"P2R":           {Defs: 1},                                          // P2R Rd, PR, RZ, mask
 	"R2P":           {predMask: true},                                   // R2P PR, R2, 0x6 writes P1 and P2 from bits 1 and 2 of R2
 	"CGAERRBAR":     {Fence: true},                                      // after MEMBAR.SC.GPU and ERRBAR in __threadfence; names no register
 
 	// The opcodes below are covered on the witness of
 	// testdata/liverange/mma.cu's wide life ranges: the mainloop of a
 	// TMA-fed mma.sync GEMM, with the modifiers [opcodeModifiers] lists.
+	"IMMA":     {Defs: 1, width: mma},                              // IMMA.16832.S8.S8 Rd, Ra.ROW, Rb.COL, Rc
 	"HMMA":     {Defs: 1, FloatAccum: true, width: mma},            // HMMA.16816.F32.BF16 Rd, Ra, Rb, Rc; see mmaShapes
 	"OMMA":     {Defs: 1, FloatAccum: true, width: mma},            // OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X Rd, Ra, Rb, Rc, Rsfa, Rsfb, URZ
 	"LDSM":     {Defs: 1, Loads: true, width: matrix},              // LDSM.16.MT88.4 Rd, [Ra+0x800] writes Rd..Rd+3
@@ -659,6 +666,8 @@ var opcodeModifiers = map[string]string{
 	"MUFU":          "COS SIN EX2 LG2 RCP RSQ SQRT TANH RCP64H RSQ64H",
 	"FCHK":          "",
 	"HADD2":         "F32 SAT",
+	"HMUL2":         "",
+	"P2R":           "",
 	"VIMNMX":        "S32 U32",
 	"UVIMNMX":       "S32 U32",
 	"IMNMX":         "S64 U64",
@@ -723,6 +732,9 @@ func Classify(opcode string) (OpcodeClass, bool) {
 	// testdata/liverange/f2i64.cu witnesses and in no other: not with
 	// another rounding, FTZ, NTZ or a second type.
 	if base == "F2I" && (strings.Contains(op, ".U64") || strings.Contains(op, ".S64")) && op != "F2I.U64.TRUNC" && op != "F2I.S64.TRUNC" {
+		return OpcodeClass{}, false
+	}
+	if base == "UI2FP" && op != "UI2FP.F32.U32" {
 		return OpcodeClass{}, false
 	}
 	if c.width == mma {
@@ -938,6 +950,27 @@ func DefsUses(i Instruction) (defs, uses []Register, ok bool) {
 		}
 	}
 	ops := splitOperands(i.Operands)
+	// nvdisasm omits PR from its life ranges. Like blockExec.p2r,
+	// charge only the predicates named by the immediate mask.
+	if strings.EqualFold(strings.TrimSpace(i.Opcode), "P2R") {
+		if len(ops) != 4 || ops[1] != "PR" || ops[2] != "RZ" {
+			return nil, nil, false
+		}
+		rd, ok := parseRegister(ops[0])
+		if !ok || rd.Class != GPR || rd.Sink() {
+			return nil, nil, false
+		}
+		mask, err := strconv.ParseUint(ops[3], 0, 8)
+		if err != nil || mask > 0x7f {
+			return nil, nil, false
+		}
+		for k := range 7 {
+			if mask&(1<<k) != 0 {
+				uses = append(uses, Register{Class: Pred, Num: k})
+			}
+		}
+		return []Register{rd}, uses, true
+	}
 	if class.predMask {
 		if len(ops) != 3 || strings.TrimSpace(ops[0]) != "PR" {
 			return nil, nil, false

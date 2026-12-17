@@ -1,0 +1,159 @@
+	.target	sm_121a
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.scale_row           --------------------------
+	.section	.text.scale_row,"ax",@progbits
+	.align	128
+                                                                                    // +-------------------------------------------------+--------------------+
+                                                                                    // |                      GPR                        |       UGPR         |
+                                                                                    // |  # 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17  | # 0 1 2 3 4 5 6 7  |
+                                                                                    // +-------------------------------------------------+--------------------+
+        .global         scale_row                                                   // |                                                 |                    |
+        .type           scale_row,@function                                         // |                                                 |                    |
+        .size           scale_row,(.L_x_6 - scale_row)                              // |                                                 |                    |
+        .other          scale_row,@"STO_CUDA_ENTRY STV_DEFAULT"                     // |                                                 |                    |
+scale_row:                                                                          // |                                                 |                    |
+.text.scale_row:                                                                    // |                                                 |                    |
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;                          // |  1   ^                                          |                    |
+        /*0010*/                   S2R R7, SR_TID.X ;                               // |  2   :           ^                              |                    |
+        /*0020*/                   LDC.64 R2, c[0x0][0x388] ;                       // |  4   : ^ ^       :                              |                    |
+        /*0030*/                   LDCU.64 UR6, c[0x0][0x358] ;                     // |  4   : : :       :                              | 2             ^ ^  |
+        /*0040*/                   LDCU.64 UR4, c[0x0][0x390] ;                     // |  4   : : :       :                              | 4         ^ ^ : :  |
+        /*0050*/                   LDC.64 R4, c[0x0][0x380] ;                       // |  6   : : : ^ ^   :                              | 4         : : : :  |
+        /*0060*/                   IMAD.WIDE.U32 R2, R7, 0x4, R2 ;                  // |  6   : x x : :   v                              | 4         : : : :  |
+        /*0070*/                   LDG.E R3, desc[UR6][R2.64] ;                     // |  6   : v x : :   :                              | 4         : : v v  |
+        /*0080*/                   UI2FP.F32.U32 UR4, UR4 ;                         // |  5   :   : : :   :                              | 4         x : : :  |
+        /*0090*/                   IMAD.WIDE.U32 R4, R7, 0x4, R4 ;                  // |  5   :   : x x   v                              | 4         : : : :  |
+        /*00a0*/                   MUFU.RCP R0, UR4 ;                               // |  5 ^ :   : : :                                  | 4         v : : :  |
+        /*00b0*/                   FFMA R7, R0, R3, UR5 ;                           // |  6 v :   v : :   ^                              | 3           v : :  |
+        /*00c0*/                   STG.E desc[UR6][R4.64], R7 ;                     // |  4   :     v v   v                              | 2             v v  |
+.L_x_3:                                                                             // +.................................................+....................+
+        /*00d0*/                   EXIT ;                                           // |  1   :                                          |                    |
+.L_x_0:                                                                             // +.................................................+....................+
+        /*00e0*/                   BRA `(.L_x_0);                                   // |  1   :                                          |                    |
+.L_x_6:                                                                             // +-------------------------------------------------+--------------------+
+
+                                                                                    // Legend:
+                                                                                    //     ^       : Register assignment
+                                                                                    //     v       : Register usage
+                                                                                    //     x       : Register usage and reassignment
+                                                                                    //     :       : Register in use
+                                                                                    //     <space> : Register not in use
+                                                                                    //     #       : Number of occupied registers
+
+
+
+//--------------------- .text.scale_pair          --------------------------
+	.section	.text.scale_pair,"ax",@progbits
+	.align	128
+                                                                                    // +-------------------------------------------------+--------------------+
+                                                                                    // |                      GPR                        |       UGPR         |
+                                                                                    // |  # 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17  | # 0 1 2 3 4 5 6 7  |
+                                                                                    // +-------------------------------------------------+--------------------+
+        .global         scale_pair                                                  // |                                                 |                    |
+        .type           scale_pair,@function                                        // |                                                 |                    |
+        .size           scale_pair,(.L_x_7 - scale_pair)                            // |                                                 |                    |
+        .other          scale_pair,@"STO_CUDA_ENTRY STV_DEFAULT"                    // |                                                 |                    |
+scale_pair:                                                                         // |                                                 |                    |
+.text.scale_pair:                                                                   // |                                                 |                    |
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;                          // |  1   ^                                          |                    |
+        /*0010*/                   S2R R7, SR_TID.X ;                               // |  2   :           ^                              |                    |
+        /*0020*/                   LDC.64 R2, c[0x0][0x388] ;                       // |  4   : ^ ^       :                              |                    |
+        /*0030*/                   LDCU.64 UR4, c[0x0][0x358] ;                     // |  4   : : :       :                              | 2         ^ ^      |
+        /*0040*/                   LDC.64 R4, c[0x0][0x380] ;                       // |  6   : : : ^ ^   :                              | 2         : :      |
+        /*0050*/                   LDC R6, c[0x0][0x390] ;                          // |  7   : : : : : ^ :                              | 2         : :      |
+        /*0060*/                   IMAD.WIDE.U32 R2, R7, 0x4, R2 ;                  // |  7   : x x : : : v                              | 2         : :      |
+        /*0070*/                   LDG.E R0, desc[UR4][R2.64] ;                     // |  8 ^ : v v : : : :                              | 2         v v      |
+        /*0080*/                   IMAD.WIDE.U32 R4, R7, 0x4, R4 ;                  // |  8 : : : : x x : v                              | 2         : :      |
+        /*0090*/                   HFMA2 R7, R0, R6, -RZ ;                          // |  8 v : : : : : v ^                              | 2         : :      |
+        /*00a0*/                   STG.E desc[UR4][R4.64], R7 ;                     // |  7   : : : v v : v                              | 2         v v      |
+        /*00b0*/                   LDG.E R0, desc[UR4][R2.64+0x80] ;                // |  7 ^ : v v : : :                                | 2         v v      |
+        /*00c0*/                   HMUL2 R9, R0, R6 ;                               // |  8 v : : : : : v     ^                          | 2         : :      |
+        /*00d0*/                   STG.E desc[UR4][R4.64+0x80], R9 ;                // |  7   : : : v v :     v                          | 2         v v      |
+        /*00e0*/                   LDG.E R0, desc[UR4][R2.64+0x100] ;               // |  7 ^ : v v : : :                                | 2         v v      |
+        /*00f0*/                   HFMA2 R11, R0, R6, -RZ ;                         // |  8 v : : : : : v           ^                    | 2         : :      |
+        /*0100*/                   STG.E desc[UR4][R4.64+0x100], R11 ;              // |  7   : : : v v :           v                    | 2         v v      |
+        /*0110*/                   LDG.E R0, desc[UR4][R2.64+0x180] ;               // |  7 ^ : v v : : :                                | 2         v v      |
+        /*0120*/                   HMUL2 R13, R0, R6 ;                              // |  8 v : : : : : v                 ^              | 2         : :      |
+        /*0130*/                   STG.E desc[UR4][R4.64+0x180], R13 ;              // |  7   : : : v v :                 v              | 2         v v      |
+        /*0140*/                   LDG.E R0, desc[UR4][R2.64+0x200] ;               // |  7 ^ : v v : : :                                | 2         v v      |
+        /*0150*/                   HFMA2 R7, R0, R6, -RZ ;                          // |  8 v : : : : : v ^                              | 2         : :      |
+        /*0160*/                   STG.E desc[UR4][R4.64+0x200], R7 ;               // |  7   : : : v v : v                              | 2         v v      |
+        /*0170*/                   LDG.E R0, desc[UR4][R2.64+0x280] ;               // |  7 ^ : v v : : :                                | 2         v v      |
+        /*0180*/                   HMUL2 R9, R0, R6 ;                               // |  8 v : : : : : v     ^                          | 2         : :      |
+        /*0190*/                   STG.E desc[UR4][R4.64+0x280], R9 ;               // |  7   : : : v v :     v                          | 2         v v      |
+        /*01a0*/                   LDG.E R0, desc[UR4][R2.64+0x300] ;               // |  7 ^ : v v : : :                                | 2         v v      |
+        /*01b0*/                   HFMA2 R11, R0, R6, -RZ ;                         // |  8 v : : : : : v           ^                    | 2         : :      |
+        /*01c0*/                   STG.E desc[UR4][R4.64+0x300], R11 ;              // |  7   : : : v v :           v                    | 2         v v      |
+        /*01d0*/                   LDG.E R0, desc[UR4][R2.64+0x380] ;               // |  7 ^ : v v : : :                                | 2         v v      |
+        /*01e0*/                   HMUL2 R13, R0, R6 ;                              // |  6 v :     : : v                 ^              | 2         : :      |
+        /*01f0*/                   STG.E desc[UR4][R4.64+0x380], R13 ;              // |  4   :     v v                   v              | 2         v v      |
+.L_x_4:                                                                             // +.................................................+....................+
+        /*0200*/                   EXIT ;                                           // |  1   :                                          |                    |
+.L_x_1:                                                                             // +.................................................+....................+
+        /*0210*/                   BRA `(.L_x_1);                                   // |  1   :                                          |                    |
+.L_x_7:                                                                             // +-------------------------------------------------+--------------------+
+
+                                                                                    // Legend:
+                                                                                    //     ^       : Register assignment
+                                                                                    //     v       : Register usage
+                                                                                    //     x       : Register usage and reassignment
+                                                                                    //     :       : Register in use
+                                                                                    //     <space> : Register not in use
+                                                                                    //     #       : Number of occupied registers
+
+
+
+//--------------------- .text.byte_mma            --------------------------
+	.section	.text.byte_mma,"ax",@progbits
+	.align	128
+                                                                                    // +-------------------------------------------------+--------------------+
+                                                                                    // |                      GPR                        |       UGPR         |
+                                                                                    // |  # 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17  | # 0 1 2 3 4 5 6 7  |
+                                                                                    // +-------------------------------------------------+--------------------+
+        .global         byte_mma                                                    // |                                                 |                    |
+        .type           byte_mma,@function                                          // |                                                 |                    |
+        .size           byte_mma,(.L_x_8 - byte_mma)                                // |                                                 |                    |
+        .other          byte_mma,@"STO_CUDA_ENTRY STV_DEFAULT"                      // |                                                 |                    |
+byte_mma:                                                                           // |                                                 |                    |
+.text.byte_mma:                                                                     // |                                                 |                    |
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;                          // |  1   ^                                          |                    |
+        /*0010*/                   S2R R17, SR_TID.X ;                              // |  2   :                                       ^  |                    |
+        /*0020*/                   LDC.64 R4, c[0x0][0x390] ;                       // |  4   :     ^ ^                               :  |                    |
+        /*0030*/                   LDCU.64 UR4, c[0x0][0x358] ;                     // |  4   :     : :                               :  | 2         ^ ^      |
+        /*0040*/                   LDC.64 R2, c[0x0][0x388] ;                       // |  6   : ^ ^ : :                               :  | 2         : :      |
+        /*0050*/                   LDC.64 R6, c[0x0][0x380] ;                       // |  8   : : : : : ^ ^                           :  | 2         : :      |
+        /*0060*/                   IMAD.WIDE.U32 R4, R17, 0x8, R4 ;                 // |  8   : : : x x : :                           v  | 2         : :      |
+        /*0070*/                   IMAD.WIDE.U32 R2, R17.reuse, 0x10, R2 ;          // |  8   : x x : : : :                           v  | 2         : :      |
+        /*0080*/                   LDG.E.64 R4, desc[UR4][R4.64] ;                  // |  8   : : : x x : :                           :  | 2         v v      |
+        /*0090*/                   LDG.E.128 R8, desc[UR4][R2.64] ;                 // | 12   : v v : : : : ^ ^  ^  ^                 :  | 2         v v      |
+        /*00a0*/                   IMAD.WIDE.U32 R6, R17, 0x10, R6 ;                // | 10   :     : : x x : :  :  :                 v  | 2         : :      |
+        /*00b0*/                   IMMA.16816.S8.S8 R12, R8.ROW, R4.COL, RZ ;       // | 13   :     v : : : v v  :  :  ^  ^  ^  ^        | 2         : :      |
+        /*00c0*/                   @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ ;      // | 13   :     : : : : : :  :  :  :  :  :  :        | 2         : :      |
+        /*00d0*/                   @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ ;      // | 13   :     : : : : : :  :  :  :  :  :  :        | 2         : :      |
+        /*00e0*/                   IMMA.16832.S8.S8 R12, R8.ROW, R4.COL, R12 ;      // | 13   :     v v : : v v  v  v  x  x  x  x        | 2         : :      |
+        /*00f0*/                   @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ ;      // |  7   :         : :            :  :  :  :        | 2         : :      |
+        /*0100*/                   @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ ;      // |  7   :         : :            :  :  :  :        | 2         : :      |
+        /*0110*/                   STG.E.128 desc[UR4][R6.64], R12 ;                // |  7   :         v v            v  v  v  v        | 2         v v      |
+.L_x_5:                                                                             // +.................................................+....................+
+        /*0120*/                   EXIT ;                                           // |  1   :                                          |                    |
+.L_x_2:                                                                             // +.................................................+....................+
+        /*0130*/                   BRA `(.L_x_2);                                   // |  1   :                                          |                    |
+.L_x_8:                                                                             // +-------------------------------------------------+--------------------+
+
+                                                                                    // Legend:
+                                                                                    //     ^       : Register assignment
+                                                                                    //     v       : Register usage
+                                                                                    //     x       : Register usage and reassignment
+                                                                                    //     :       : Register in use
+                                                                                    //     <space> : Register not in use
+                                                                                    //     #       : Number of occupied registers
+
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4

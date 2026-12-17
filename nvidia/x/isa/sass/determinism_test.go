@@ -253,3 +253,69 @@ func TestDeterminismSource(t *testing.T) {
 		}
 	}
 }
+
+func TestDeterminismSplitLoad(t *testing.T) {
+	const load = "@!P0 LDG.E R18, desc[UR14][R26.64+0x2]"
+	const mix = "@P0 IMAD R18, R29, 0x10000, R28"
+	const src = `.section .text.split
+.text.split:
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ ISETP.NE.U32.AND P0, PT, R2, RZ, PT ;
+/*0020*/ @P0 LDG.E.U16 R28, desc[UR14][R26.64+0x2] ;
+/*0030*/ NOP ;
+/*0040*/ @P0 LDG.E.U16 R29, desc[UR14][R26.64+0x4] ;
+/*0050*/ @!P0 LDG.E R18, desc[UR14][R26.64+0x2] ;
+/*0060*/ @P0 IMAD R18, R29, 0x10000, R28 ;
+/*0070*/ IMMA.16832.S8.S8 R4, R4.ROW, R18.COL, RZ ;
+/*0080*/ FFMA.FTZ R14, R5, R4, R14 ;
+/*0090*/ EXIT ;
+`
+	for _, tt := range []struct {
+		name, old, new string
+		pass           bool
+	}{
+		{"word first", "", "", true},
+		{"word last", load + " ;\n/*0060*/ " + mix, mix + " ;\n/*0060*/ " + load, true},
+		{"reuse low", load + " ;\n/*0060*/ " + mix,
+			"@P0 IMAD R28, R29, 0x10000, R28 ;\n/*0060*/ @!P0 LDG.E R28, desc[UR14][R26.64+0x2]", true},
+		{"other base", "R26.64+0x4", "R24.64+0x4", false},
+		{"other descriptor", "UR14][R26.64+0x4", "UR12][R26.64+0x4", false},
+		{"other bytes", "0x4]", "0x6]", false},
+		{"wrong width", "U16 R28", "U8 R28", false},
+		{"different factor", "0x10000", "0x100", false},
+		{"same predicate", "@!P0 LDG", "@P0 LDG", false},
+		{"different predicate", "@!P0 LDG", "@!P1 LDG", false},
+		{"overwritten address", "NOP", "MOV R26, RZ", false},
+		{"overwritten high word", "NOP", "MOV R27, RZ", false},
+		{"overwritten descriptor", "NOP", "UMOV UR15, URZ", false},
+		{"overwritten half", "NOP", "MOV R28, RZ", false},
+		{"overwritten predicate", "NOP", "ISETP.EQ.U32.AND P0, PT, R2, RZ, PT", false},
+		{"intervening store", "NOP", "STG.E [R6.64], R2", false},
+		{"opaque instruction", "NOP", "NEWOP R2, R3", false},
+		{"atomic", "FFMA.FTZ R14, R5, R4, R14", "ATOMG.E.ADD [R8.64], R4", false},
+		{"grid dependency", "SR_CTAID.Y", "SR_NCTAID.X", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			text := strings.Replace(src, tt.old, tt.new, 1)
+			if tt.old != "" && text == src {
+				t.Fatal("unchanged fixture")
+			}
+			dst := 18
+			if tt.name == "reuse low" {
+				text = strings.Replace(text, "R18.COL", "R28.COL", 1)
+				dst = 28
+			}
+			d, err := ParseString(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tt.pass || tt.name == "atomic" || tt.name == "grid dependency"
+			if got := splitLoad(d.Functions[0].Instructions, 6, Register{Class: GPR, Num: dst}); got != want {
+				t.Fatalf("splitLoad = %t, want %t", got, want)
+			}
+			if got := AuditDeterminism(d.Functions[0]); got.Pass != tt.pass {
+				t.Fatalf("pass = %t, want %t: %v", got.Pass, tt.pass, got.Findings)
+			}
+		})
+	}
+}

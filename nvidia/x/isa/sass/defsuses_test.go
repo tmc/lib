@@ -94,6 +94,14 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 		{"", "USEL.64", "UR4, UR4, UR12, !UP0", "UR4 UR5", "UP0 UR12 UR13 UR4 UR5"},
 		// RET returns to the address in a register pair.
 		{"", "RET.REL.NODEC", "R14 `(div64_probe)", "", "R14 R15"},
+		// sm_121a matrix fragments, packed half multiply and uniform conversion.
+		{"", "IMMA.16816.S8.S8", "R40, R40.ROW, R92.COL, RZ", "R40 R41 R42 R43", "R40 R41 R92"},
+		{"", "IMMA.16832.S8.S8", "R56, R76.ROW, R56.COL, RZ", "R56 R57 R58 R59", "R56 R57 R76 R77 R78 R79"},
+		{"", "imma.16832.s8.s8", "R20, R12.ROW, R16.COL, R24", "R20 R21 R22 R23", "R12 R13 R14 R15 R16 R17 R24 R25 R26 R27"},
+		{"", "HMUL2", "R46, R46, R71", "R46", "R46 R71"},
+		{"", "UI2FP.F32.U32", "UR4, UR10", "UR4", "UR10"},
+		{"", "P2R", "R16, PR, RZ, 0x40", "R16", "P6"},
+		{"@!P3", "P2R", "R8, PR, RZ, 0x5", "R8", "P0 P2 P3"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.TrimSpace(tt.pred+" "+tt.opcode+" "+tt.operands), func(t *testing.T) {
@@ -111,10 +119,19 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 	}
 }
 
+func TestP2RRefusesUnknownMask(t *testing.T) {
+	for _, args := range []string{"R0, PR, RZ", "R0, PR, RZ, R7", "R0, PR, RZ, 0x80", "R0, PR, R2, 0x1", "R0, UPR, RZ, 1"} {
+		if _, _, ok := sass.DefsUses(sass.Instruction{Opcode: "P2R", Operands: args}); ok {
+			t.Errorf("classified P2R %s", args)
+		}
+	}
+}
+
 // TestClassifyRefusesUnseenModifiers checks that an opcode covered only
 // with listed modifiers is refused with any other, forms no witness holds.
 func TestClassifyRefusesUnseenModifiers(t *testing.T) {
-	for _, op := range []string{"WARPSYNC.EXCLUSIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64", "F2I.F64.TRUNC", "F2I.U64.F64.TRUNC", "F2I.S64.F64.TRUNC",
+	for _, op := range []string{"IMMA.1688.S8.S8", "IMMA.16816.S8.U8", "IMMA.16832.S8.S8.SATFINITE", "HMUL2.FTZ", "UI2FP.F32.U64", "UI2FP", "P2R.B1",
+		"WARPSYNC.EXCLUSIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64", "F2I.F64.TRUNC", "F2I.U64.F64.TRUNC", "F2I.S64.F64.TRUNC",
 		// F2I to a 64-bit integer is covered as F2I.U64.TRUNC and
 		// F2I.S64.TRUNC alone. nvdisasm prints the next five for the
 		// other roundings; no build recorded here holds the rest.

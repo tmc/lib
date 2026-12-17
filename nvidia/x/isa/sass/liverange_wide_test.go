@@ -38,7 +38,9 @@ var wideFixtures = []struct {
 	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 107},
 	// testdata/liverange/mma.cu, recorded by gen.sh with nvdisasm 13.5:
 	// a TMA load, mbarrier waits, ldmatrix and mma.sync.
-	{"testdata/liverange/mma.sm_121a.wide.sass", 197},
+	{"testdata/liverange/mma.sm_121a.wide.sass", 199},
+	// Signed-byte MMA, a packed half product and a uniform conversion.
+	{"testdata/liverange/bytes.sm_121a.wide.sass", 69},
 }
 
 // TestDefsUsesAgreesWithWideLifeRanges checks DefsUses instruction by
@@ -89,6 +91,14 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 							seen[f.name]++
 						}
 					}
+					if base == "P2R" {
+						// nvdisasm omits PR reads too. Check the use named
+						// by this fixture's single-bit mask separately.
+						if inst.Predicate != "" || !strings.HasSuffix(inst.Operands, ", PR, RZ, 0x1") || !slices.Equal(registerNames(uses), []string{"P0"}) {
+							t.Fatalf("%s %s: got uses %v, want P0", inst.Opcode, inst.Operands, uses)
+						}
+						uses = nil
+					}
 					if base == "R2P" {
 						// nvdisasm marks no write through PR; see
 						// TestR2PDefinesItsMaskPredicates.
@@ -107,7 +117,7 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "UFLO", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE", "R2P", "CGAERRBAR", "VOTEU", "UPOPC", "HMMA", "OMMA", "LDSM", "UTMALDG", "UTMACCTL", "SYNCS", "FENCE", "ACQBULK", "PREEXIT", "ELECT"} {
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "UFLO", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE", "P2R", "R2P", "IMMA", "HMUL2", "UI2FP", "CGAERRBAR", "VOTEU", "UPOPC", "HMMA", "OMMA", "LDSM", "UTMALDG", "UTMACCTL", "SYNCS", "FENCE", "ACQBULK", "PREEXIT", "ELECT"} {
 		if seen[op] == 0 {
 			t.Errorf("no fixture compares %s", op)
 		}
