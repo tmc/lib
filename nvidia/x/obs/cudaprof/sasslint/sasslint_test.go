@@ -408,3 +408,25 @@ ptxas info : Used 64 registers, 0 bytes smem
 	}
 	_ = fmt.Sprint(reports[1].Findings)
 }
+
+func TestParseSASSIgnoresSystemdStderr(t *testing.T) {
+	input := `Running as unit: run-r1234.scope; invocation ID: abcdef0123456789
+	// .text.k_sample
+	/*0000*/ LDC R1, c[0x0][0x37c] ;
+	/*0010*/ LOP3.LUT R5, R3, 0x70, R0, 0x78, !PT ;
+	/*0020*/ EXIT ;
+`
+	stats := sasslint.ParseSASS(input)
+	if len(stats) != 1 {
+		t.Fatalf("got %d kernels (%+v), want 1", len(stats), stats)
+	}
+	if stats[0].Kernel != "k_sample" {
+		t.Fatalf("got kernel %q, want k_sample", stats[0].Kernel)
+	}
+	if _, bad := stats[0].OpcodeCounts["RUNNING"]; bad {
+		t.Fatalf("systemd stderr leaked into OpcodeCounts: %+v", stats[0].OpcodeCounts)
+	}
+	if stats[0].Instructions != 3 {
+		t.Fatalf("got %d instructions, want 3", stats[0].Instructions)
+	}
+}

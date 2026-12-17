@@ -277,11 +277,18 @@ func parseSASSInstructionLine(line string) (opcode, operands string, ok bool) {
 	}
 
 	// First whitespace-delimited token is the opcode.
+	// Real nvdisasm/cuobjdump SASS opcodes are uppercase (e.g. LOP3.LUT, IMAD,
+	// STG.E, EXIT); reject mixed-case/lowercase prose such as systemd-run
+	// stderr ("Running as unit: ...").
 	fields := strings.Fields(s)
 	if len(fields) == 0 {
 		return "", "", false
 	}
-	op := strings.ToUpper(fields[0])
+	rawOp := fields[0]
+	if rawOp != strings.ToUpper(rawOp) {
+		return "", "", false
+	}
+	op := rawOp
 	// Valid SASS opcodes start with an uppercase ASCII letter and contain only
 	// uppercase letters, digits, dots, or underscores.
 	if !isSASSOpcode(op) {
