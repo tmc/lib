@@ -25,10 +25,24 @@ func TestWarpSpecPreviewMBarrierInit(t *testing.T) {
 					t.Errorf("%s:%d: %s: %s", f.Function, f.Line, f.Rule, f.Message)
 				}
 			}
-			// Only the initializing thread fences. All threads join at bar.sync.
-			lastInit := strings.LastIndex(ptx, "mbarrier.init.shared.b64")
-			if !strings.Contains(ptx[lastInit:], "    fence.mbarrier_init.release.cluster;\nring_ready:\n    bar.sync 0;") {
-				t.Error("missing release fence followed by CTA barrier after ring initialization")
+			// Only thread zero initializes and fences the ring. All threads
+			// join at the CTA barrier before using it.
+			const guard = `mov.u32 %thread, %tid.x;
+    setp.ne.u32 %not_first, %thread, 0;
+    @%not_first bra ring_ready;`
+			const join = `fence.mbarrier_init.release.cluster;
+ring_ready:
+    bar.sync 0;`
+			_, rest, ok := strings.Cut(ptx, guard)
+			if !ok {
+				t.Fatal("missing thread-zero guard")
+			}
+			ring, _, ok := strings.Cut(rest, join)
+			if !ok {
+				t.Fatal("missing release fence followed by CTA barrier after ring initialization")
+			}
+			if n := strings.Count(ring, "mbarrier.init.shared.b64"); n != 2*slots {
+				t.Errorf("got %d initializers inside the thread-zero guard, want %d", n, 2*slots)
 			}
 		})
 	}
