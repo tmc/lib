@@ -49,6 +49,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [fabric/weightxfer](fabric/weightxfer/) | Package weightxfer coordinates batched one-sided GPU weight transfers over a minimal RMA Engine contract with strict handle-release discipline, post-RDMA device synchronization, region coalescing with rollback retry, and non-latching data-plane health tracking. |
 | [host/bisect](host/bisect/) | Package bisect implements the target side of golang.org/x/tools/cmd/bisect for deterministic change bisection. |
 | [host/cubin](host/cubin/) | Package cubin reads, edits and writes CUDA ELF images (cubins). |
+| [host/cubincheck](host/cubincheck/) | Package cubincheck audits CUDA kernel images against their host bindings. |
 | [host/devloop](host/devloop/) | Package devloop implements a model-agnostic GPU kernel hot-reload dev-loop engine with layered security controls, compare-and-swap (CAS) generation management, redacted audit receipts, a live SSE event bus, append-only txtar session notebooks, and a canonical kernel slot registry. |
 | [host/elf](host/elf/) | Package elf reads ELF headers, sections, segments, and symbol tables. |
 | [host/equiv](host/equiv/) | Package equiv proves, with an SMT solver, that a candidate GPU kernel computes bit for bit what a reference kernel computes, for every input a launch contract allows. |
