@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 )
@@ -24,7 +25,7 @@ type CeilingMeasurement struct {
 	Notes      string     `json:"notes,omitempty"`
 }
 
-func (m CeilingMeasurement) validate(name string) error {
+func (m CeilingMeasurement) validate(name, unit string) error {
 	if math.IsNaN(m.Value) || math.IsInf(m.Value, 0) || m.Value < 0 {
 		return fmt.Errorf("cudaroofline: %s value %v must be finite and non-negative", name, m.Value)
 	}
@@ -33,6 +34,9 @@ func (m CeilingMeasurement) validate(name string) error {
 	}
 	if err := validProvenance(m.Provenance); err != nil {
 		return fmt.Errorf("cudaroofline: %s provenance: %w", name, err)
+	}
+	if m.Value > 0 && m.Unit != unit {
+		return fmt.Errorf("cudaroofline: %s unit %q, want %q", name, m.Unit, unit)
 	}
 	if m.Value > 0 && m.Provenance == Unmeasured {
 		return fmt.Errorf("cudaroofline: %s positive value cannot have unmeasured provenance", name)
@@ -71,7 +75,8 @@ type DeviceCeilingRecord struct {
 }
 
 // Validate checks that r has required provenance metadata and valid finite
-// measurements.
+// measurements. Positive measurements use TFLOP/s for compute, GB/s
+// for bandwidth, and us for launch latency.
 func (r DeviceCeilingRecord) Validate() error {
 	if r.Version != DeviceCeilingRecordVersion {
 		return fmt.Errorf("cudaroofline: ceiling record version %d, want %d", r.Version, DeviceCeilingRecordVersion)
@@ -94,20 +99,20 @@ func (r DeviceCeilingRecord) Validate() error {
 		return fmt.Errorf("cudaroofline: ceiling record unknown residency %q", r.Residency)
 	}
 	checks := []struct {
-		name string
-		m    CeilingMeasurement
+		name, unit string
+		m          CeilingMeasurement
 	}{
-		{"bf16_tensor", r.BF16Tensor},
-		{"fp32_fma", r.FP32FMA},
-		{"dram_read", r.DRAMRead},
-		{"dram_write", r.DRAMWrite},
-		{"dram_copy", r.DRAMCopy},
-		{"dram_triad", r.DRAMTriad},
-		{"l2_read", r.L2Read},
-		{"launch_latency", r.LaunchLatency},
+		{"bf16_tensor", "TFLOP/s", r.BF16Tensor},
+		{"fp32_fma", "TFLOP/s", r.FP32FMA},
+		{"dram_read", "GB/s", r.DRAMRead},
+		{"dram_write", "GB/s", r.DRAMWrite},
+		{"dram_copy", "GB/s", r.DRAMCopy},
+		{"dram_triad", "GB/s", r.DRAMTriad},
+		{"l2_read", "GB/s", r.L2Read},
+		{"launch_latency", "us", r.LaunchLatency},
 	}
 	for _, ch := range checks {
-		if err := ch.m.validate(ch.name); err != nil {
+		if err := ch.m.validate(ch.name, ch.unit); err != nil {
 			return err
 		}
 	}
@@ -137,23 +142,20 @@ func DecodeDeviceCeilingRecord(data []byte) (DeviceCeilingRecord, error) {
 	if err := dec.Decode(&r); err != nil {
 		return DeviceCeilingRecord{}, fmt.Errorf("cudaroofline: decode ceiling record: %w", err)
 	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return DeviceCeilingRecord{}, errors.New("cudaroofline: trailing data after ceiling record")
+	}
 	if err := r.Validate(); err != nil {
 		return DeviceCeilingRecord{}, err
 	}
 	return r, nil
 }
 
-// ToCeiling converts r into a validated [Ceiling] (the single authority in obsmodel).
+// ToCeiling converts r into a validated [Ceiling]. Tensor peaks require
+// the maximum SM clock. A sampled clock cannot establish that maximum.
 func (r DeviceCeilingRecord) ToCeiling() (Ceiling, error) {
 	if err := r.Validate(); err != nil {
 		return Ceiling{}, err
-	}
-	maxClk := r.MaxSMClockMHz
-	if maxClk == 0 {
-		maxClk = r.ClocksSMMHz
-	}
-	if maxClk == 0 {
-		maxClk = 1
 	}
 	recCopy := r
 	c := Ceiling{
@@ -161,7 +163,7 @@ func (r DeviceCeilingRecord) ToCeiling() (Ceiling, error) {
 		Residency:         r.Residency,
 		Device:            r.Device,
 		DeviceName:        r.Device,
-		MaxSMClockMHz:     maxClk,
+		MaxSMClockMHz:     r.MaxSMClockMHz,
 		PeakMemoryGBps:    r.DRAMRead.Value,
 		MemoryProvenance:  r.DRAMRead.Provenance,
 		DRAMWriteGBps:     r.DRAMWrite.Value,
