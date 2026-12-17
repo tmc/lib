@@ -450,9 +450,16 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 	if limit > 0 && limit < count {
 		count = limit
 		// The Summary above counts findings this report does not print. Say
-		// so here, beside the count, rather than only in a footer the reader
-		// reaches after forming an impression of how much there was.
-		sb.WriteString(fmt.Sprintf("*Showing %d of %d findings (use --format=json for all, or -limit=0).*\n\n", count, len(r.Items)))
+		// so here, beside the count, naming the ordering key rather than only
+		// in a footer the reader reaches after forming an impression of how
+		// much there was.
+		orderKey := "severity, then device time / sample share"
+		if r.Base != nil {
+			orderKey = "baseline gap, then severity"
+		} else if r.SampleOnly {
+			orderKey = "severity, then sample share"
+		}
+		sb.WriteString(fmt.Sprintf("*Showing %d of %d findings, ordered by %s (use --format=json for all, or -limit=0).*\n\n", count, len(r.Items), orderKey))
 	}
 	section := -1
 	for i := 0; i < count; i++ {

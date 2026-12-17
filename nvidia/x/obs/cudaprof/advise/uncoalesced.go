@@ -544,10 +544,10 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 			}
 			for _, c := range brCands[:brLimit] {
 				locationPC := c.pc
-				attribution := fmt.Sprintf("sampled at %s", c.opcode)
+				attribution := fmt.Sprintf("sampled at %s", instructionName(c.opcode))
 				if c.branchFound {
 					locationPC = c.branchPC
-					attribution = fmt.Sprintf("created by preceding %s at PC 0x%04x; sampled at %s at PC 0x%04x, which is awaiting warp reconvergence", c.branchOpcode, c.branchPC, c.opcode, c.pc)
+					attribution = fmt.Sprintf("created by preceding %s at PC 0x%04x; sampled at %s at PC 0x%04x, which is awaiting warp reconvergence", instructionName(c.branchOpcode), c.branchPC, instructionName(c.opcode), c.pc)
 				}
 				report.Items = append(report.Items, Item{
 					Rule:          "stall-branch",
@@ -915,35 +915,50 @@ func loadDestinations(in sass.Instruction) []string {
 	return out
 }
 
-// nearestLoadUse reports the first use of a register defined by a global load
-// before the sampled PC. It is intentionally a small SASS def-use heuristic:
-// predication, reuse flags, and memory-level parallelism can make a raw
-// instruction distance insufficient to establish causality.
+// nearestLoadUse reports the nearest global load before the sampled PC that
+// defines a register consumed by the instruction at pc, together with the
+// instruction distance between that load and pc.
+//
+// It requires pc to match an instruction in fn.Instructions so that a PC in a
+// different address space (for example, an image-absolute address against
+// kernel-relative disassembly) returns zero rather than fabricating a def-use
+// pair from an unrelated load. Walking backward from pc (mirroring
+// producerLoad) attributes the stall to a load whose destination it consumes
+// rather than the first load in the function.
 func nearestLoadUse(fn *sass.Function, pc uint64) (defPC, usePC uint64, distance int, register string) {
 	if fn == nil {
 		return 0, 0, 0, ""
 	}
-	for i, inst := range fn.Instructions {
-		if inst.Address >= pc {
-			break
+	at := slices.IndexFunc(fn.Instructions, func(in sass.Instruction) bool { return in.Address == pc })
+	if at <= 0 {
+		return 0, 0, 0, ""
+	}
+	waiting := make(map[string]bool)
+	if _, uses, ok := sass.DefsUses(fn.Instructions[at]); ok && len(uses) > 0 {
+		for _, r := range uses {
+			waiting[r.String()] = true
 		}
-		base := strings.ToUpper(sass.BaseOpcode(inst.Opcode))
-		if base != "LDG" && base != "LD" {
+	} else {
+		for _, r := range sassRegisterRE.FindAllString(fn.Instructions[at].Operands, -1) {
+			waiting[r] = true
+		}
+	}
+	for i := at - 1; i >= 0 && len(waiting) > 0; i-- {
+		in := fn.Instructions[i]
+		if isGlobalLoad(in.Opcode) {
+			for _, r := range loadDestinations(in) {
+				if waiting[r] {
+					return in.Address, fn.Instructions[at].Address, at - i, r
+				}
+			}
 			continue
 		}
-		regs := sassRegisterRE.FindAllString(inst.Operands, -1)
-		if len(regs) == 0 {
+		defs, _, ok := sass.DefsUses(in)
+		if !ok || in.Predicate != "" {
 			continue
 		}
-		reg := regs[0]
-		for j := i + 1; j < len(fn.Instructions); j++ {
-			next := fn.Instructions[j]
-			if next.Address > pc {
-				break
-			}
-			if slices.Contains(sassRegisterRE.FindAllString(next.Operands, -1), reg) {
-				return inst.Address, next.Address, j - i, reg
-			}
+		for _, r := range defs {
+			delete(waiting, r.String())
 		}
 	}
 	return 0, 0, 0, ""

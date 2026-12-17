@@ -288,6 +288,86 @@ Function : ds4_q2_k_selected_q8_1_gather
 	}
 }
 
+// TestNearestLoadUseDistinctKernelsAndAddressSpaceGuard is the B4 control:
+// two kernels with deliberately different def-use distances must report
+// different distances, a stall on a second load must not be attributed to an
+// earlier unrelated load, and an out-of-range (image-absolute) PC must return
+// zero rather than fabricating a def-use pair.
+func TestNearestLoadUseDistinctKernelsAndAddressSpaceGuard(t *testing.T) {
+	shortFn := &isa_sass.Function{
+		Name: "short_k",
+		Instructions: []isa_sass.Instruction{
+			{Address: 0x00, Opcode: "LDG.E", Operands: "R0, [R2]"},
+			{Address: 0x10, Opcode: "NOP"},
+			{Address: 0x20, Opcode: "FADD", Operands: "R1, R0, R3"},
+		},
+	}
+	longFn := &isa_sass.Function{
+		Name: "long_k",
+		Instructions: []isa_sass.Instruction{
+			{Address: 0x00, Opcode: "LDG.E", Operands: "R0, [R2]"},
+			{Address: 0x10, Opcode: "IADD3", Operands: "R1, R0, 0x1, RZ"},
+			{Address: 0x20, Opcode: "LDG.E", Operands: "R4, [R6]"},
+			{Address: 0x30, Opcode: "NOP"},
+			{Address: 0x40, Opcode: "NOP"},
+			{Address: 0x50, Opcode: "NOP"},
+			{Address: 0x60, Opcode: "NOP"},
+			{Address: 0x70, Opcode: "FADD", Operands: "R5, R4, R7"},
+		},
+	}
+
+	defA, useA, distA, regA := nearestLoadUse(shortFn, 0x20)
+	if defA != 0x00 || useA != 0x20 || distA != 2 || regA != "R0" {
+		t.Fatalf("short_k nearestLoadUse = (0x%x, 0x%x, %d, %q), want (0x0, 0x20, 2, R0)", defA, useA, distA, regA)
+	}
+
+	defB, useB, distB, regB := nearestLoadUse(longFn, 0x70)
+	if defB != 0x20 || useB != 0x70 || distB != 5 || regB != "R4" {
+		t.Fatalf("long_k nearestLoadUse = (0x%x, 0x%x, %d, %q), want (0x20, 0x70, 5, R4)", defB, useB, distB, regB)
+	}
+	if distA == distB {
+		t.Fatalf("distinct kernels reported identical def-use distance %d", distA)
+	}
+
+	// Out-of-range image-absolute PC against kernel-relative disassembly must refuse.
+	defOOB, useOOB, distOOB, regOOB := nearestLoadUse(longFn, 0x4874d0)
+	if defOOB != 0 || useOOB != 0 || distOOB != 0 || regOOB != "" {
+		t.Fatalf("out-of-range PC fabricated def-use = (0x%x, 0x%x, %d, %q), want zero", defOOB, useOOB, distOOB, regOOB)
+	}
+
+	// End-to-end Analyze control: image-absolute PC must not emit fabricated def-use text.
+	cap := &obsprofcore.Capture{
+		Files: map[string][]byte{"kernel.sass": []byte(`
+Function : k_rel
+        /*0000*/ LDG.E R0, [R2] ;
+        /*0010*/ FADD R1, R0, R3 ;
+        /*0020*/ EXIT ;
+`)},
+		Code: obsprofcore.CodeFiles{SASS: "kernel.sass"},
+		Profile: &profile.Profile{
+			SampleType: []*profile.ValueType{
+				{Type: "stall_scoreboard", Unit: "count"},
+				{Type: "stall_math", Unit: "count"},
+			},
+			Sample: []*profile.Sample{
+				{
+					Location: []*profile.Location{{Address: 0x4874d0, Line: []profile.Line{{Function: &profile.Function{Name: "k_rel"}}}}},
+					Value:    []int64{250, 50},
+				},
+			},
+		},
+	}
+	rep, err := Analyze(cap)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	for _, it := range findings(rep) {
+		if it.Rule == "stall-scoreboard" && strings.Contains(it.Finding, "instructions later") {
+			t.Errorf("image-absolute PC emitted fabricated def-use distance: %s", it.Finding)
+		}
+	}
+}
+
 func TestPrecedingControlFlowBranchIncludesZeroAndWarpSync(t *testing.T) {
 	fn := &isa_sass.Function{Instructions: []isa_sass.Instruction{
 		{Address: 0x00, Opcode: "BRA"},

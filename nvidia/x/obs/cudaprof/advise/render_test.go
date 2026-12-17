@@ -114,3 +114,67 @@ stally:
 		t.Error("expected a stall finding naming the LDG instruction; control cannot fire")
 	}
 }
+
+// TestBranchStallNamesUnnamedInstruction is the second half of the B5 control:
+// stall-branch findings used to format raw c.opcode into "sampled at %s",
+// leaving a trailing "sampled at " when no disassembly or opcode label existed.
+func TestBranchStallNamesUnnamedInstruction(t *testing.T) {
+	cap := &obsprofcore.Capture{
+		Profile: &profile.Profile{
+			SampleType: []*profile.ValueType{
+				{Type: "stall_branch", Unit: "count"},
+				{Type: "stall_math", Unit: "count"},
+			},
+			Location: []*profile.Location{{ID: 1, Address: 0x4874d0}},
+			Sample: []*profile.Sample{
+				{
+					Location: []*profile.Location{{ID: 1, Address: 0x4874d0}},
+					Value:    []int64{300, 100},
+					Label:    map[string][]string{"kernel": {"branchy_no_sass"}},
+				},
+			},
+		},
+	}
+	rep, err := Analyze(cap)
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	var branch *Item
+	for i := range rep.Items {
+		if rep.Items[i].Rule == "stall-branch" {
+			branch = &rep.Items[i]
+			break
+		}
+	}
+	if branch == nil {
+		t.Fatal("expected a stall-branch finding; control cannot fire")
+	}
+	if strings.HasSuffix(branch.Finding, "sampled at ") {
+		t.Errorf("branch finding has empty opcode after 'sampled at': %q", branch.Finding)
+	}
+	if !strings.Contains(branch.Finding, "sampled at an unnamed instruction") {
+		t.Errorf("branch finding = %q, want 'sampled at an unnamed instruction'", branch.Finding)
+	}
+}
+
+// TestMarkdownWithLimitNamesOrderingKey is the B2 ordering-key control: when
+// MarkdownWithLimit withholds findings, the "Showing N of M" line must name
+// the ordering key so the reader knows which findings were kept.
+func TestMarkdownWithLimitNamesOrderingKey(t *testing.T) {
+	rep := &Report{
+		Items: []Item{
+			{Severity: SeverityReadFirst, Category: CategoryMemory, Finding: "f1"},
+			{Severity: SeverityCost, Category: CategoryMemory, Finding: "f2"},
+			{Severity: SeverityContext, Category: CategoryMemory, Finding: "f3"},
+		},
+	}
+	md := rep.MarkdownWithLimit(2)
+	if !strings.Contains(md, "Showing 2 of 3 findings, ordered by severity, then device time / sample share") {
+		t.Errorf("MarkdownWithLimit(2) missing ordering key:\n%s", md)
+	}
+	rep.SampleOnly = true
+	mdSample := rep.MarkdownWithLimit(2)
+	if !strings.Contains(mdSample, "ordered by severity, then sample share") {
+		t.Errorf("SampleOnly MarkdownWithLimit(2) missing sample-share ordering key:\n%s", mdSample)
+	}
+}
