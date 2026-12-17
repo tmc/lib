@@ -30,6 +30,10 @@ type GapOptions struct {
 	// [cudacapture.MaxCaptureInputBytes].
 	JournalBytes int64
 
+	// SingleProcess rejects device work from multiple process generations
+	// before applying the warm-up or set-aside filters.
+	SingleProcess bool
+
 	// SetAside is intervals of the timeline that are not the workload's,
 	// such as those a capture spent sampling hardware counters: disjoint
 	// and ordered by start. A record overlapping one is left out, and the
@@ -65,6 +69,11 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 	}
 	if err := records.CheckTimed(); err != nil {
 		return nil, err
+	}
+	if opts.SingleProcess {
+		if err := timeline.CheckSingleProcess(records, "gaps"); err != nil {
+			return nil, err
+		}
 	}
 	// A graph replay envelope is excluded from the device timeline because it
 	// spans the records of the nodes replayed inside it, and counting both

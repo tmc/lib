@@ -410,9 +410,6 @@ func analyzeGaps(cap *cudaprof.Capture, opts gapOptions) (*GapReport, error) {
 	if err != nil {
 		return nil, withRemedy(filtered, decodeRemedy(filtered, err, opts.maxRecords, opts.journalBytes))
 	}
-	if err := timeline.CheckSingleProcess(timeline.Records{Journals: r.Journals}, "gaps"); err != nil {
-		return nil, err
-	}
 	if status, ok := readGapStatus(filtered); ok {
 		if m, ok := captureGraphTraceMode(status.Capability); ok {
 			r.GraphTraceMode = string(m)
@@ -424,12 +421,13 @@ func analyzeGaps(cap *cudaprof.Capture, opts gapOptions) (*GapReport, error) {
 // analysis returns the options of the analysis itself.
 func (o gapOptions) analysis() cudaprof.GapOptions {
 	return cudaprof.GapOptions{
-		APIDomain:    o.apiDomain,
-		WarmupMS:     o.warmupMS,
-		WarmupUntil:  o.warmupUntil,
-		MaxRecords:   o.maxRecords,
-		JournalBytes: o.journalBytes,
-		Partition:    o.partition,
+		SingleProcess: true,
+		APIDomain:     o.apiDomain,
+		WarmupMS:      o.warmupMS,
+		WarmupUntil:   o.warmupUntil,
+		MaxRecords:    o.maxRecords,
+		JournalBytes:  o.journalBytes,
+		Partition:     o.partition,
 	}
 }
 

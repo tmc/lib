@@ -143,7 +143,7 @@ func CheckSingleProcess(records Records, command string) error {
 		return nil
 	}
 	return &refusal{
-		msg: fmt.Sprintf("%s: capture contains %d active process journals (%s); single-process analysis cannot merge process-local stream IDs across processes: re-run with -per-process or select a single process generation",
+		msg: fmt.Sprintf("%s: capture contains %d active process journals (%s); single-process analysis cannot merge process-local stream IDs across processes: select one process with -process PID",
 			command, len(active), strings.Join(active, ", ")),
 		kind: ErrMultiProcess,
 	}

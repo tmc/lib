@@ -102,33 +102,33 @@ func TestMultiProcessSharedStream7Readers(t *testing.T) {
 	journals := multiProcessStream7Journals(t)
 	cap := testCapture(journals, completeStatus())
 
-	t.Run("gaps refuses multi-process with -per-process guidance", func(t *testing.T) {
+	t.Run("gaps refuses multi-process with -process PID guidance", func(t *testing.T) {
 		_, err := analyzeGaps(cap, gapOptions{warmupMS: 0, maxRecords: controllerMaxJournalRecords})
 		if !errors.Is(err, timeline.ErrMultiProcess) {
 			t.Fatalf("analyzeGaps err = %v, want ErrMultiProcess", err)
 		}
-		if !strings.Contains(err.Error(), "-per-process") {
-			t.Errorf("analyzeGaps err = %q, want -per-process guidance", err.Error())
+		if !strings.Contains(err.Error(), "-process PID") {
+			t.Errorf("analyzeGaps err = %q, want -process PID guidance", err.Error())
 		}
 	})
 
-	t.Run("iterations refuses multi-process with -per-process guidance", func(t *testing.T) {
+	t.Run("iterations refuses multi-process with -process PID guidance", func(t *testing.T) {
 		_, err := measureIterations(cap, regexp.MustCompile("tp_"), nil, iterationsOptions{skip: 0}, nil)
 		if !errors.Is(err, timeline.ErrMultiProcess) {
 			t.Fatalf("measureIterations err = %v, want ErrMultiProcess", err)
 		}
-		if !strings.Contains(err.Error(), "-per-process") {
-			t.Errorf("measureIterations err = %q, want -per-process guidance", err.Error())
+		if !strings.Contains(err.Error(), "-process PID") {
+			t.Errorf("measureIterations err = %q, want -process PID guidance", err.Error())
 		}
 	})
 
-	t.Run("kernels refuses multi-process with -per-process guidance", func(t *testing.T) {
+	t.Run("kernels refuses multi-process with -process PID guidance", func(t *testing.T) {
 		_, err := kernelReport(cap, regexp.MustCompile(""), compareOptions{phase: -1, allowUnresolved: true}, kernelOptions{})
 		if !errors.Is(err, timeline.ErrMultiProcess) {
 			t.Fatalf("kernelReport err = %v, want ErrMultiProcess", err)
 		}
-		if !strings.Contains(err.Error(), "-per-process") {
-			t.Errorf("kernelReport err = %q, want -per-process guidance", err.Error())
+		if !strings.Contains(err.Error(), "-process PID") {
+			t.Errorf("kernelReport err = %q, want -process PID guidance", err.Error())
 		}
 		_, err = listWindows(cap, compareOptions{phase: -1})
 		if !errors.Is(err, timeline.ErrMultiProcess) {
@@ -207,4 +207,33 @@ func TestMultiProcessSharedStream7Readers(t *testing.T) {
 			t.Fatalf("AnalyzeDependency: %v", err)
 		}
 	})
+}
+
+// A compiler helper can finalize its journal without launching any work.
+// Keep the journal for provenance, but do not count it as a GPU worker.
+func TestGapsEmptyHelper(t *testing.T) {
+	journals := map[string][]byte{
+		"worker-process-1001-1-capture.journal": newProcessJournalBuilder(1001, 1).kernel(1000, 2000, 1).finalize(),
+		"worker-process-1002-1-capture.journal": newProcessJournalBuilder(1002, 1).finalize(),
+	}
+	r, err := analyzeGaps(testCapture(journals, completeStatus()), gapOptions{maxRecords: controllerMaxJournalRecords})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Activities != 1 || len(r.Journals) != 2 {
+		t.Fatalf("got %d activities in %d journals, want 1 in 2", r.Activities, len(r.Journals))
+	}
+}
+
+// A set-aside interval must not turn a second worker into an empty helper.
+func TestGapsGraphWorker(t *testing.T) {
+	journals := map[string][]byte{
+		"worker-process-1001-1-capture.journal": newProcessJournalBuilder(1001, 1).kernel(1000, 2000, 1).finalize(),
+		"worker-process-1002-1-capture.journal": newProcessJournalBuilder(1002, 1).graphTrace(0, 3000, 4000, 1, 1).finalize(),
+	}
+	opts := gapOptions{maxRecords: controllerMaxJournalRecords}.analysis()
+	opts.SetAside = []timeline.Span{{Start: 3000, End: 4000}}
+	if _, err := cudaprof.AnalyzeGaps(testCapture(journals, completeStatus()), opts); !errors.Is(err, timeline.ErrMultiProcess) {
+		t.Fatalf("AnalyzeGaps returned %v, want ErrMultiProcess", err)
+	}
 }

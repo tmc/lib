@@ -137,8 +137,8 @@ func TestMultiProcessSharedStreamID7(t *testing.T) {
 	if !errors.Is(err, ErrMultiProcess) {
 		t.Fatalf("CheckSingleProcess err = %v, want ErrMultiProcess", err)
 	}
-	if !strings.Contains(err.Error(), "-per-process") {
-		t.Errorf("CheckSingleProcess error %q should mention -per-process", err.Error())
+	if !strings.Contains(err.Error(), "-process PID") {
+		t.Errorf("CheckSingleProcess error %q should mention -process PID", err.Error())
 	}
 }
 
