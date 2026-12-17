@@ -38,15 +38,19 @@ type nvrtcProgram struct {
 	options func(arch string) ([]nvrtc.Option, error)
 }
 
-// imageInclude is the include path nvrtcx.Compile adds to a program that
-// has an #include and names no include path: ToolkitIncludeDir in the
-// census image, on linux/arm64. On a device it is that host's toolkit.
-const imageInclude = "--include-path=/usr/local/cuda/targets/sbsa-linux/include"
+// imageIncludes are the include paths nvrtcx.Compile adds to a program
+// that has an #include and names no include path: ToolkitIncludeDir in
+// the census image, on linux/arm64, and its cccl directory, where CUDA 13
+// keeps libcu++. On a device they are that host's toolkit.
+var imageIncludes = []string{
+	"--include-path=/usr/local/cuda/targets/sbsa-linux/include",
+	"--include-path=/usr/local/cuda/targets/sbsa-linux/include/cccl",
+}
 
 // flagsOn returns the flags u compiles with for arch. For an NVRTC unit
 // they are the options nvrtcx.Compile passes to nvrtcCompileProgram:
 // nvrtcx.CompileFlags of the shipped options, which adds
-// --generate-line-info unless they turn it off, and imageInclude if src
+// --generate-line-info unless they turn it off, and imageIncludes if src
 // includes a file. The census records what nvrtcx.Compile actually
 // passed, and refuses to record a unit for which the two differ.
 func (u *unit) flagsOn(arch, src string) ([]string, error) {
@@ -66,7 +70,7 @@ func (u *unit) flagsOn(arch, src string) ([]string, error) {
 	}
 	include := func(f string) bool { return strings.HasPrefix(f, "-I") || strings.HasPrefix(f, "--include-path") }
 	if strings.Contains(src, "#include") && !slices.ContainsFunc(flags, include) {
-		flags = append(flags, imageInclude)
+		flags = append(flags, imageIncludes...)
 	}
 	return flags, nil
 }
