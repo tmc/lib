@@ -57,10 +57,10 @@ func TestDistributedNorm(t *testing.T) {
 	check("select context", ctx.SetCurrent())
 	stream, err := driver.NewStream(0)
 	check("stream", err)
-	defer func() { clean("stream destroy", stream.Destroy()) }()
+	defer func() { clean("stream close", stream.Close()) }()
 	h, err := cudensitymat.Create()
 	check("handle", err)
-	defer func() { clean("handle destroy", h.Destroy()) }()
+	defer func() { clean("handle close", h.Close()) }()
 	check("import duplicated native MPI communicator", h.ResetDistributedConfiguration(cudensitymat.DistributedProviderMpi, mpi.Pointer(), mpi.Bytes()))
 	extents := [3]int64{2, 2, 2}
 	state, err := h.CreateState(cudensitymat.StatePurityPure, 3, &extents[0], 1, cudensitymat.C64F)
@@ -71,7 +71,7 @@ func TestDistributedNorm(t *testing.T) {
 			clean("free device buffer", p.Free())
 		}
 	}()
-	defer func() { clean("state destroy", state.Destroy()) }()
+	defer func() { clean("state close", state.Close()) }()
 	alloc := func(n uint) driver.DevicePtr {
 		t.Helper()
 		p, e := driver.MemAllocBytes(n)
@@ -148,7 +148,7 @@ func TestDistributedNorm(t *testing.T) {
 	out := alloc(8)
 	sentinel := math.NaN()
 	check("norm sentinel", out.CopyFromHostPtr(unsafe.Pointer(&sentinel), 8))
-	check("global norm", state.ComputeNorm(h, uintptr(out), cudensitymat.Stream(stream)))
+	check("global norm", state.ComputeNorm(h, uintptr(out), stream))
 	check("synchronize", stream.Synchronize())
 	var got float64
 	check("download norm", out.CopyToHostPtr(unsafe.Pointer(&got), 8))

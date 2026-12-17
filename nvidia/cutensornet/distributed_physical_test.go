@@ -114,7 +114,7 @@ func TestDistributedContraction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cutensornetCreate: %v", err)
 	}
-	defer func() { clean("handle destroy", h.Destroy()) }()
+	defer func() { clean("handle close", h.Close()) }()
 	check("distributed reset with duplicated MPI communicator", h.DistributedResetConfiguration(mpi.Pointer(), mpi.Bytes()))
 	size, err := h.DistributedGetNumRanks()
 	check("rank count", err)
@@ -156,13 +156,13 @@ func TestDistributedContraction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateContractionOptimizerConfig: %v", err)
 	}
-	defer func() { clean("optimizer config", optCfg.Destroy()) }()
+	defer func() { clean("optimizer config", optCfg.Close()) }()
 	check("minimum slices", optCfg.SetInt32(h, cutensornet.ContractionOptimizerConfigSlicerMinSlices, 2))
 	info, err := h.CreateContractionOptimizerInfo(net.Descriptor())
 	if err != nil {
 		t.Fatalf("CreateContractionOptimizerInfo: %v", err)
 	}
-	defer func() { clean("info.Destroy()", info.Destroy()) }()
+	defer func() { clean("info.Close()", info.Close()) }()
 
 	const workspaceLimit = 64 << 20
 	if err := h.ContractionOptimize(net.Descriptor(), optCfg, workspaceLimit, info); err != nil {
@@ -251,11 +251,11 @@ func TestDistributedContraction(t *testing.T) {
 	}
 	defer func() {
 		clean("stream cleanup synchronize", stream.Synchronize())
-		clean("stream.Destroy()", stream.Destroy())
+		clean("stream.Close()", stream.Close())
 	}()
 
 	in := []uintptr{uintptr(dA), uintptr(dB)}
-	if err := plan.Contract(in, uintptr(dC), false, 0, cutensornet.Stream(stream)); err != nil {
+	if err := plan.Contract(in, uintptr(dC), false, 0, stream); err != nil {
 		t.Fatalf("ContractSlices: %v", err)
 	}
 	if err := stream.Synchronize(); err != nil {
