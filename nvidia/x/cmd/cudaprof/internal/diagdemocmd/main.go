@@ -36,7 +36,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 	switch args[0] {
 	case "run":
-		return cmdRun(args[1:], stdout, stderr)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return cmdRun(ctx, args[1:], stdout, stderr)
 	case "verify":
 		return cmdVerify(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -68,7 +70,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  -skip-trial                 Skip regression intervention trial replay")
 }
 
-func cmdRun(args []string, stdout, stderr io.Writer) error {
+func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -104,9 +106,6 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 
 	if native {
 		res, runErr := diag.RunNative(ctx, diag.NativeConfig{Device: device, Elements: elements, Rounds: rounds, HostDelay: hostDelay, LockDir: lockDir, OutputDir: outDir})

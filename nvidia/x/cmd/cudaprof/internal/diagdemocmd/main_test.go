@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
@@ -30,35 +32,36 @@ func TestCMD_NoArgs(t *testing.T) {
 	}
 }
 
-func TestCMD_RunAndVerify(t *testing.T) {
-	tempDir := t.TempDir()
-	outDir := filepath.Join(tempDir, "artifacts")
-
+// The demo compares its injected delay with the slowest baseline request.
+// Use a virtual clock so a descheduled baseline cannot hide the delay.
+func runDemo(t *testing.T, args ...string) string {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	args := []string{
-		"run",
+	synctest.Test(t, func(t *testing.T) {
+		if err := cmdRun(t.Context(), args, &stdout, &stderr); err != nil {
+			t.Fatalf("run: %v\nstderr: %s", err, stderr.String())
+		}
+	})
+	return stdout.String()
+}
+
+func TestCMD_RunAndVerify(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "artifacts")
+	outStr := runDemo(t,
 		"-n", "6",
 		"-c", "2",
 		"-host-delay", "5ms",
 		"-device-delay", "100us",
 		"-out-dir", outDir,
-	}
-
-	if err := run(args, &stdout, &stderr); err != nil {
-		t.Fatalf("cmd run failed: %v\nstderr: %s", err, stderr.String())
-	}
-
-	outStr := stdout.String()
+	)
 	if !strings.Contains(outStr, "=== Demonstration Summary ===") {
 		t.Fatalf("expected summary header, got:\n%s", outStr)
 	}
-	if !strings.Contains(outStr, "host_submission_delay") {
+	if !strings.Contains(outStr, "Host Delay Diagnosis: host_submission_delay") {
 		t.Fatalf("expected host_submission_delay in output, got:\n%s", outStr)
 	}
 
-	// Verify the generated artifacts using the verify subcommand
-	stdout.Reset()
-	stderr.Reset()
+	var stdout, stderr bytes.Buffer
 	verifyArgs := []string{"verify", "-dir", outDir}
 	if err := run(verifyArgs, &stdout, &stderr); err != nil {
 		t.Fatalf("cmd verify failed: %v\nstderr: %s", err, stderr.String())
@@ -70,27 +73,28 @@ func TestCMD_RunAndVerify(t *testing.T) {
 }
 
 func TestCMD_JSONOutput(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	args := []string{
-		"run",
+	out := runDemo(t,
 		"-n", "4",
 		"-c", "2",
 		"-host-delay", "5ms",
 		"-device-delay", "100us",
 		"-json",
-	}
-
-	if err := run(args, &stdout, &stderr); err != nil {
-		t.Fatalf("cmd run -json failed: %v\nstderr: %s", err, stderr.String())
-	}
+	)
 
 	var res diag.DemonstrationResult
-	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
-		t.Fatalf("failed to parse json output: %v\noutput: %s", err, stdout.String())
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("failed to parse json output: %v\noutput: %s", err, out)
 	}
 
 	if res.HostDelayDiagnosis.Mechanism != "host_submission_delay" {
 		t.Fatalf("expected mechanism host_submission_delay, got %q", res.HostDelayDiagnosis.Mechanism)
+	}
+	delay := res.HostDelayDiagnosis.TimeAccounting.PreEntryDuration
+	if delay == nil {
+		t.Fatal("missing pre-entry duration")
+	}
+	if *delay != 5*time.Millisecond {
+		t.Fatalf("pre-entry duration = %v, want 5ms", *delay)
 	}
 }
 
