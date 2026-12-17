@@ -225,9 +225,16 @@ func (e *buildError) Error() string { return e.err.Error() + ": " + e.out }
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(quarantineFakeEnv); mode != "" {
-		fakeQuarantineChild(mode)
+		// A fake child enters through ServeQuarantine like a real one.
+		serveRequest = func(string, string, string) *quarantineReport {
+			fakeQuarantineChild(mode)
+			panic("unreachable")
+		}
 	}
 	ServeQuarantine()
+	if mode := os.Getenv(quarantineWorkerEnv); mode != "" {
+		quarantineWorker(mode)
+	}
 	if os.Getenv(selfTestEnv) != "" {
 		// This process stands in for a package that runs its own tests
 		// under compute-sanitizer. TestSelfLaunchTerminates starts it.

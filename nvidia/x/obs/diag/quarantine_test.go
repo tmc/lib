@@ -293,8 +293,8 @@ func fakeQuarantineChild(mode string) {
 		after[1][len(after[1])-1] ^= 1
 	case "hang":
 		select {}
-	case "grandchild-hang":
-		os.WriteFile(os.Getenv("QUARANTINE_TEST_PIDFILE"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	case "pid-hang":
+		writeFakePID()
 		select {}
 	case "crash":
 		os.Exit(3)
@@ -360,8 +360,84 @@ func fakeQuarantineChild(mode string) {
 			writeReport(reportPath, rep)
 			os.Exit(0)
 		}
+	default:
+		if f := fakeQuarantineModes[mode]; f != nil {
+			f()
+		}
 	}
 	finish()
+}
+
+// fakeQuarantineModes holds the fake child behaviors only some systems have.
+var fakeQuarantineModes = map[string]func(){}
+
+// writeFakePID records the fake child's process ID for the test to find.
+func writeFakePID() {
+	path := os.Getenv(quarantinePIDFileEnv)
+	if err := os.WriteFile(path+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		os.Exit(4)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		os.Exit(4)
+	}
+}
+
+// Environment variables of the quarantine tests' helper processes.
+const (
+	// quarantinePIDFileEnv names the file a fake child writes its process ID to.
+	quarantinePIDFileEnv = "QUARANTINE_TEST_PIDFILE"
+
+	// quarantineWorkerEnv makes the test binary a worker: a process that
+	// quarantines the fake child the variable names and then exits.
+	quarantineWorkerEnv = "QUARANTINE_TEST_WORKER"
+
+	// quarantineWorkerWrapEnv makes the worker start its child under a
+	// shell ("shell") or start a sleep in its place ("sleep").
+	quarantineWorkerWrapEnv = "QUARANTINE_TEST_WORKER_WRAP"
+
+	// quarantineWorkerDirEnv names the worker's [QuarantineConfig.Dir].
+	quarantineWorkerDirEnv = "QUARANTINE_TEST_WORKER_DIR"
+
+	// quarantineWorkerSpecEnv names a file holding the [QuarantineSpec]
+	// the worker quarantines for real, in place of a fake child.
+	quarantineWorkerSpecEnv = "QUARANTINE_TEST_WORKER_SPEC"
+)
+
+// quarantineWorker quarantines a fake child acting out mode, or the spec
+// in the file quarantineWorkerSpecEnv names, the way a program using this
+// package would, so that a test can kill the worker and see what becomes
+// of the child.
+func quarantineWorker(mode string) {
+	exe, err := os.Executable()
+	if err != nil {
+		os.Exit(4)
+	}
+	cfg := QuarantineConfig{Command: []string{exe}, Dir: os.Getenv(quarantineWorkerDirEnv)}
+	var spec QuarantineSpec
+	if path := os.Getenv(quarantineWorkerSpecEnv); path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(b, &spec) != nil {
+			os.Exit(4)
+		}
+	} else {
+		if spec, err = newQuarantineFixture(); err != nil {
+			os.Exit(4)
+		}
+		spec.Deadline = time.Minute
+		cfg.Env = []string{quarantineFakeEnv + "=" + mode}
+	}
+	switch os.Getenv(quarantineWorkerWrapEnv) {
+	case "shell":
+		cfg.Command = []string{"/bin/sh", "-c", `"$0" & wait`, exe}
+	case "sleep":
+		// The process the worker starts, which is never a child of ours.
+		cfg.Command = []string{"/bin/sh", "-c", `echo $$ >"$0.tmp" && mv "$0.tmp" "$0" && exec sleep 600`, os.Getenv(quarantinePIDFileEnv)}
+	}
+	if mode == "pid-syscall" {
+		cfg.Env = append(cfg.Env, "GOMAXPROCS=1")
+	}
+	Quarantine(context.Background(), spec, cfg)
+	os.Exit(4)
 }
 
 func runFake(t *testing.T, mode string, cfg QuarantineConfig) *QuarantineVerdict {

@@ -106,3 +106,7 @@ func resumeProcess(pid uint32) error {
 	}
 	return fmt.Errorf("find suspended thread: process %d has no thread", pid)
 }
+
+// watchParent does nothing: the job is created with
+// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE and its handle lives in the parent.
+func watchParent() {}

@@ -259,6 +259,13 @@ type quarantineReport struct {
 // process group if it outlives Deadline+Startup, so a hung or faulting
 // kernel never touches the caller's process or context.
 //
+// The child does not outlive the parent. A child that has called
+// [ServeQuarantine] kills itself when the parent dies, even by SIGKILL,
+// also under a shell or compute-sanitizer if that passes open file
+// descriptors on to it. On Linux the kernel also kills the process the
+// parent started, whatever it is doing. Like any killed process, a child
+// blocked uninterruptibly in the driver is gone only when that call returns.
+//
 // On a node where GPU code can reach host memory, a hostile kernel can read
 // the fill and guard values in the child and restore them, so out-of-bounds
 // and unwritten detection are best effort against it. It cannot learn the

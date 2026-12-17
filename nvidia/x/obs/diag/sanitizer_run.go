@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -167,6 +168,13 @@ type Result struct {
 // the process tree. Other platforms currently kill only the direct child.
 // Either expiry produces [OutcomeToolFailure] with [ErrTimeout]; a timed-out
 // run is never reported as a pass.
+//
+// A run should not outlive the caller, which cannot kill the process group
+// if it is itself killed. On Linux the kernel kills the tool when the
+// caller dies. On Unix the tool also inherits the read end of a pipe, on
+// the descriptor numbered by the DIAG_PARENT_FD environment variable, that
+// reaches end of file when the run ends or the caller dies; a quarantine
+// child watches it.
 func RunSanitizer(ctx context.Context, cfg Config, prog string, args ...string) (*Result, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -279,6 +287,7 @@ type processCleanup interface {
 // output only through writers that synchronize with those writes.
 func runContext(ctx context.Context, cmd *exec.Cmd) error {
 	return runContextWithStart(ctx, cmd, func(cmd *exec.Cmd) (processCleanup, error) {
+		setParentDeath(cmd)
 		return startGroup(cmd)
 	})
 }
@@ -294,17 +303,37 @@ func runContextWithStart(ctx context.Context, cmd *exec.Cmd, start func(*exec.Cm
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	group, err := start(cmd)
-	if err != nil {
-		return err
+	type started struct {
+		group processCleanup
+		err   error
 	}
+	startc := make(chan started, 1)
+	done := make(chan error, 1)
+	go func() {
+		// On Linux the kernel kills the child when the thread that
+		// started it exits (see setParentDeath), and the runtime ends a
+		// thread when a goroutine locked to it exits. Keep the starting
+		// thread to this goroutine until the child has been waited for,
+		// so that no other goroutine can end it. If the child is
+		// abandoned, the thread stays locked for as long as Wait blocks.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		group, err := start(cmd)
+		startc <- started{group, err}
+		if err == nil {
+			done <- cmd.Wait()
+		}
+	}()
+	s := <-startc
+	if s.err != nil {
+		return s.err
+	}
+	group := s.group
 	defer func() {
 		if closeErr := group.close(); closeErr != nil {
 			err = errors.Join(err, &cleanupError{closeErr})
 		}
 	}()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
 		return err

@@ -29,20 +29,25 @@ const maxQuarantineRequest = 1 << 30
 // with guard bands, launches, writes every byte back for the parent to
 // judge, and exits. It never sees the reference. If the launch has not
 // finished at the request's deadline it reports a deadline and exits
-// without waiting for the kernel.
+// without waiting for the kernel. If the parent dies first, the child
+// kills itself.
 func ServeQuarantine() {
 	request := os.Getenv(quarantineRequestEnv)
 	if request == "" {
 		return
 	}
+	watchParent()
 	report, output := os.Getenv(quarantineReportEnv), os.Getenv(quarantineOutputEnv)
-	rep := serveQuarantine(request, report, output)
+	rep := serveRequest(request, report, output)
 	if err := writeReport(report, rep); err != nil {
 		fmt.Fprintf(os.Stderr, "quarantine: %v\n", err)
 		os.Exit(2)
 	}
 	os.Exit(0)
 }
+
+// serveRequest is serveQuarantine, except in tests that stand in for a GPU.
+var serveRequest = serveQuarantine
 
 // serveQuarantine runs the request at path and returns its report. On
 // completion it has written the output file; on a deadline it writes the

@@ -25,3 +25,6 @@ func (g *processGroup) kill() error {
 	return err
 }
 func (g *processGroup) close() error { return g.kill() }
+
+// watchParent does nothing: there is no liveness pipe on this system.
+func watchParent() {}
