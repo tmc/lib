@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -279,10 +280,12 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 			if err != nil {
 				return 0, err
 			}
+			if ms <= 0 || math.IsNaN(float64(ms)) || math.IsInf(float64(ms), 0) {
+				return 0, fmt.Errorf("invalid event duration %v ms", ms)
+			}
 			samples = append(samples, float64(ms))
 		}
-		slices.Sort(samples)
-		return samples[len(samples)/2], nil
+		return medianElapsed(samples), nil
 	}
 
 	// 1. BF16 Tensor Core peak via cublasGemmEx (both 8192^3 and 4096^3).
@@ -383,9 +386,15 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 		return err
 	}
 	defer dC.Free()
-	_ = dA.MemsetD32Async(0x3f800000, uint(readBytes/4), stream)
-	_ = dB.MemsetD32Async(0x3f800000, uint(triadBytes/4), stream)
-	_ = dC.MemsetD32Async(0x3f800000, uint(triadBytes/4), stream)
+	if err := dA.MemsetD32Async(0x3f800000, uint(readBytes/4), stream); err != nil {
+		return fmt.Errorf("initialize dA: %w", err)
+	}
+	if err := dB.MemsetD32Async(0x3f800000, uint(triadBytes/4), stream); err != nil {
+		return fmt.Errorf("initialize dB: %w", err)
+	}
+	if err := dC.MemsetD32Async(0x3f800000, uint(triadBytes/4), stream); err != nil {
+		return fmt.Errorf("initialize dC: %w", err)
+	}
 
 	bwBlocks := uint32(smCount * 8)
 	const bwThreads = uint32(256)
@@ -433,20 +442,35 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 	dramTriadGBps := float64(3*triadBytes) / (msTriad * 1e6)
 	log.Printf("DRAM: read=%.2f write=%.2f copy=%.2f triad=%.2f GB/s", dramReadGBps, dramWriteGBps, dramCopyGBps, dramTriadGBps)
 
-	// 4. L2 Read (8 MiB buffer fitting in 24 MiB L2, 64 passes per launch).
+	// 4. Only report an L2 rate when the working set fits the cache.
 	const l2Bytes = uint64(8 << 20)
 	const l2Passes = int32(64)
-	nL2F4 := l2Bytes / 16
-	msL2, err := timeOp(5, runs, func() error {
-		pIn, pSink, n, passes := dB, dSink, nL2F4, l2Passes
-		params := []unsafe.Pointer{unsafe.Pointer(&pIn), unsafe.Pointer(&pSink), unsafe.Pointer(&n), unsafe.Pointer(&passes)}
-		return fnL2.LaunchKernel(driver.Dim3{X: bwBlocks, Y: 1, Z: 1}, driver.Dim3{X: bwThreads, Y: 1, Z: 1}, 0, stream, params)
-	})
-	if err != nil {
-		return fmt.Errorf("l2 read: %w", err)
+	l2 := obsmodel.CeilingMeasurement{Provenance: obsmodel.Unmeasured}
+	l2Size, err := dev.Attribute(driver.DevAttrL2CacheSize)
+	switch {
+	case err != nil:
+		log.Printf("skipping L2 read: %v", err)
+	case l2Size < int32(l2Bytes):
+		log.Printf("skipping L2 read: %d bytes of cache for %d bytes of input", l2Size, l2Bytes)
+	default:
+		nL2F4 := l2Bytes / 16
+		msL2, err := timeOp(5, runs, func() error {
+			pIn, pSink, n, passes := dB, dSink, nL2F4, l2Passes
+			params := []unsafe.Pointer{unsafe.Pointer(&pIn), unsafe.Pointer(&pSink), unsafe.Pointer(&n), unsafe.Pointer(&passes)}
+			return fnL2.LaunchKernel(driver.Dim3{X: bwBlocks, Y: 1, Z: 1}, driver.Dim3{X: bwThreads, Y: 1, Z: 1}, 0, stream, params)
+		})
+		if err != nil {
+			return fmt.Errorf("l2 read: %w", err)
+		}
+		l2ReadGBps := float64(l2Bytes*uint64(l2Passes)) / (msL2 * 1e6)
+		log.Printf("L2 read (8 MiB x 64): %.2f GB/s (%.3f ms)", l2ReadGBps, msL2)
+		l2 = obsmodel.CeilingMeasurement{
+			Value:      round2(l2ReadGBps),
+			Unit:       "GB/s",
+			Method:     fmt.Sprintf("NVRTC l2_read_f4 __ldcg 8 MiB x %d passes median of %d runs", l2Passes, runs),
+			Provenance: obsmodel.Measured,
+		}
 	}
-	l2ReadGBps := float64(l2Bytes*uint64(l2Passes)) / (msL2 * 1e6)
-	log.Printf("L2 read (8 MiB x 64): %.2f GB/s (%.3f ms)", l2ReadGBps, msL2)
 
 	// 5. Launch latency (200 back-to-back empty launches).
 	const nLaunches = 200
@@ -484,7 +508,7 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 			Unit:       "TFLOP/s",
 			Method:     fmt.Sprintf("cublasGemmEx 8192x8192x8192 BF16->FP32 CUBLAS_COMPUTE_32F median of %d runs", runs),
 			Provenance: obsmodel.Measured,
-			Notes:      fmt.Sprintf("4096^3 measured %.2f TFLOP/s (%.3f ms) in same run; 8192^3 reaches full SM wave saturation", bf16_4096, ms4096),
+			Notes:      fmt.Sprintf("4096^3 measured %.2f TFLOP/s (%.3f ms) in same run", bf16_4096, ms4096),
 		},
 		FP32FMA: obsmodel.CeilingMeasurement{
 			Value:      round2(fp32TFLOPS),
@@ -497,7 +521,7 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 			Unit:       "GB/s",
 			Method:     fmt.Sprintf("NVRTC dram_read_f4 __ldcs 512 MiB (%dx256) median of %d runs", bwBlocks, runs),
 			Provenance: obsmodel.Measured,
-			Notes:      "device-resident cudaMalloc; single-geometry read vs 4 GiB 32-geometry sweep (239.6 GB/s) and triad (223.4 GB/s)",
+			Notes:      "device-resident cudaMalloc, single launch geometry",
 		},
 		DRAMWrite: obsmodel.CeilingMeasurement{
 			Value:      round2(dramWriteGBps),
@@ -517,16 +541,11 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 			Method:     fmt.Sprintf("NVRTC dram_triad_f4 256 MiB x3 (768 MiB moved) median of %d runs", runs),
 			Provenance: obsmodel.Measured,
 		},
-		L2Read: obsmodel.CeilingMeasurement{
-			Value:      round2(l2ReadGBps),
-			Unit:       "GB/s",
-			Method:     fmt.Sprintf("NVRTC l2_read_f4 __ldcg 8 MiB x %d passes median of %d runs", l2Passes, runs),
-			Provenance: obsmodel.Measured,
-		},
+		L2Read: l2,
 		LaunchLatency: obsmodel.CeilingMeasurement{
 			Value:      round2(launchUs),
 			Unit:       "us",
-			Method:     fmt.Sprintf("200 back-to-back empty_kernel launches on single stream, median of %d runs", runs),
+			Method:     fmt.Sprintf("amortized time per launch for 200 consecutive empty_kernel launches on one stream, median of %d runs", runs),
 			Provenance: obsmodel.Measured,
 		},
 	}
@@ -547,6 +566,13 @@ func runCeiling(outPath, commit string, gpu, runs int) error {
 
 func round2(v float64) float64 {
 	return float64(int64(v*100+0.5)) / 100.0
+}
+
+// medianElapsed sorts the nonempty set of event timings in place.
+func medianElapsed(samples []float64) float64 {
+	slices.Sort(samples)
+	n := len(samples)
+	return (samples[(n-1)/2] + samples[n/2]) / 2
 }
 
 func queryNvidiaSMI(gpu int) (smClk, maxClk uint32, powerW float64) {
