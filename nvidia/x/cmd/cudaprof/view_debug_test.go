@@ -1,6 +1,11 @@
 package main
 
 import (
+	"crypto/sha256"
+	"debug/elf"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/google/pprof/profile"
@@ -70,5 +75,31 @@ func TestSampleFrameAfterHeader(t *testing.T) {
 	bindSampleFrames([]cudaview.PipelineTier{tier}, c, m, fn)
 	if len(tier.Lines[0].TraceKeys) != 0 || len(tier.Lines[1].TraceKeys) != 1 {
 		t.Fatalf("wrong instruction: %+v", tier.Lines)
+	}
+}
+
+func TestDebugListingsLegacyCubin(t *testing.T) {
+	image := syntheticCubinForRepro("K", 90, 16, 0, 8, 0, nil)
+	// CUDA 12.6 writes the toolkit version to e_version.
+	image[elf.EI_ABIVERSION] = 7
+	binary.LittleEndian.PutUint32(image[20:24], 126)
+	binary.LittleEndian.PutUint32(image[48:52], 90)
+
+	m := cudaprof.Module{ID: "m", DriverID: 7, ImageSHA256: fmt.Sprintf("%x", sha256.Sum256(image))}
+	m.Code.Instructions = "listing.json"
+	m.Code.CUBIN = "m.cubin"
+	fn := cudaprof.InstructionBlock{Name: "K", Instructions: []cudaprof.TableInstruction{{Opcode: "EXIT"}}}
+	listing, err := json.Marshal(cudaprof.InstructionTable{ImageSHA256: m.ImageSHA256, Functions: []cudaprof.InstructionBlock{fn}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &cudaprof.Capture{Profile: &profile.Profile{}, Files: map[string][]byte{m.Code.CUBIN: image, m.Code.Instructions: listing}}
+	data := &cudaview.PipelineViewData{KernelTiers: make(map[string][]cudaview.PipelineTier)}
+	addDebugListings(data, c, m)
+	if len(data.Tiers) != 1 || data.Tiers[0].Language != "sass" || len(data.Tiers[0].Lines) != 2 {
+		t.Fatalf("got tiers %v, diagnostics %v, want SASS listing", data.Tiers, data.Diagnostics)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(image)); got != m.ImageSHA256 {
+		t.Error("opening the cubin changed the captured image")
 	}
 }

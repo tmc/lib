@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"debug/elf"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/internal/cudaview"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
@@ -50,7 +50,7 @@ func addDebugListings(data *cudaview.PipelineViewData, c *cudaprof.Capture, m cu
 	if fmt.Sprintf("%x", sha256.Sum256(image)) != m.ImageSHA256 {
 		return
 	}
-	f, err := elf.NewFile(bytes.NewReader(image))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		return
 	}
