@@ -1850,7 +1850,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			}
 			continue
 		}
-		reachNoValidFence := reachableStrict(n, ic.succs, []int{p}, validAcqFence)
+		reachNoValidFence := ic.orderReach(p, validAcqFence)
 		for _, ld := range maybeLoads {
 			x := ic.ins[ld]
 			if reachNoValidFence[ld] && !maybeSeen[x.Line] {
@@ -1898,7 +1898,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 			continue
 		}
 		// Path from poll to tile load lacks a valid >= minScope acquire.
-		reachNoAnyFence := reachableStrict(n, ic.succs, []int{p}, anyAcqFence)
+		reachNoAnyFence := ic.orderReach(p, anyAcqFence)
 		reachesLoadNoAny := false
 		for _, ld := range tileLoads {
 			if reachNoAnyFence[ld] {

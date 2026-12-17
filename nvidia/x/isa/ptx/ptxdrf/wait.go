@@ -23,8 +23,9 @@ type waitCheck struct {
 
 	// bars holds the results of bar.red.and/or.pred decided for the
 	// thread being followed; edges, the edges reachFrom last took.
-	bars  map[int]bool
-	edges map[[2]int]bool
+	bars   map[int]bool
+	edges  map[[2]int]bool
+	starts []bool
 
 	// dec holds the branches decided for the thread being followed
 	// from the values their predicates have on every path to them.
@@ -45,6 +46,10 @@ func (w *waitCheck) reachFrom(starts []int, arm map[int]int, stop []bool) []bool
 	ic := w.ic
 	vis := make([]bool, len(ic.ins))
 	w.edges = map[[2]int]bool{}
+	w.starts = make([]bool, len(ic.ins))
+	for _, s := range starts {
+		w.starts[s] = true
+	}
 	queue := slices.Clone(starts)
 	for len(queue) > 0 {
 		u := queue[0]
@@ -127,6 +132,33 @@ func (w *waitCheck) reachThread(f follow, all bool, stop []bool) []bool {
 	}
 }
 
+// orderReach returns the instructions reachable from the successors of
+// start without entering one in stop, on any values the polls read,
+// deciding only the bar.red.and and bar.red.or that the thread
+// following these paths settles from its own input to them, and the
+// branches whose predicate is then the same in every thread (see
+// uniform). It decides no branch for the one thread alone: the other
+// threads read the tile past the barrier on its paths too.
+func (ic *instCFG) orderReach(start int, stop []bool) []bool {
+	w := newWaitCheck(ic, make([]bool, len(ic.ins)), 0)
+	for {
+		r := w.reachFrom(ic.succs[start], nil, stop)
+		changed := false
+		for b := range r {
+			if _, done := w.bars[b]; done || !r[b] {
+				continue
+			}
+			if v, ok := w.barRed(b, -1, false); ok {
+				w.bars[b] = v
+				changed = true
+			}
+		}
+		if !changed {
+			return r
+		}
+	}
+}
+
 // barRed returns the result of bar.red.and.pred or bar.red.or.pred at
 // instruction b, over all threads of the CTA (PTX 9.7.13.1: the c
 // predicates of all participating threads are combined, and the result
@@ -195,7 +227,8 @@ const (
 // thread t (every thread when t is -1) on the paths reachFrom last
 // took: walking those edges back from i, each definition of r met must
 // be unguarded and give values defVals finds, and every path must meet
-// one. A predicate's values are 0 and 1.
+// one, and none may come from before where reachFrom started. A
+// predicate's values are 0 and 1.
 func (w *waitCheck) vals(i int, r string, t, depth int) ([]int64, bool) {
 	if depth > maxValDepth {
 		return nil, false
@@ -207,7 +240,9 @@ func (w *waitCheck) vals(i int, r string, t, depth int) ([]int64, bool) {
 	for len(queue) > 0 {
 		v := queue[0]
 		queue = queue[1:]
-		if len(ic.preds[v]) == 0 {
+		// A path that comes from before the paths taken holds a
+		// value not known here.
+		if len(ic.preds[v]) == 0 || w.starts[v] {
 			return nil, false
 		}
 		for _, u := range ic.preds[v] {

@@ -370,7 +370,16 @@
 //   - An async-proxy global store needs fence.proxy.async.global before
 //     the signal (8.6). Equal. Holds.
 //     TestCheckTileHandoffMutations/M7_*.
-//   - Paths are CFG paths, feasible or not. Stricter. Holds.
+//   - Paths are CFG paths, feasible or not, except as the rules below
+//     decide branches. On the paths from a poll to a tile load that
+//     the acquire fence checks follow, only a bar.red.and or bar.red.or
+//     the polling thread settles from its own input on those paths is
+//     decided, with the branches whose predicate then has one value in
+//     every thread; no branch is decided for the polling thread alone,
+//     and no poll value is assumed. Stricter. Fixed: a volatile poll
+//     fenced on its success path only was a race though bar.red.or
+//     skipped the load on the unfenced abort path.
+//     TestCheckTileHandoffForms/vol_*.
 //   - A tile load follows a poll that read a value other than the
 //     semaphore's initial one, HandoffOptions.SemInit (default 0,
 //     assumed and not checked): a release synchronizes with an acquire

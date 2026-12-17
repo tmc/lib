@@ -503,6 +503,18 @@ func TestCheckTileHandoffForms(t *testing.T) {
 			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
 		{name: "flag_one_arm", prod: prodP1, cons: consFlag(t, "mov.u32 %r4, 0;\n\t@%p1 bra L_join;", "@%p1 bra L_join;", "mov.u32 %r4, 7;\n\t@%p3 bra L_check;", "@%p3 bra L_check;", "mov.u32 %r4, 4;\n\t@%p7 bra L_check;", "@%p7 bra L_check;", "mov.u32 %r4, 0;\n\t@%p2 bra L_check;", "@%p2 bra L_check;"),
 			want: ptxdrf.Unknown, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait}},
+		// A volatile poll with the acquire fence on the success path
+		// only: the abort path is unfenced, but bar.red.or over the
+		// abort skips the load in every thread on it. Skipping on the
+		// waiter's own predicate leaves the other threads' loads after
+		// the unfenced poll.
+		{name: "vol_abort_red_or", prod: prodP1, cons: volAbort(t, "@%p4 bra L_abort;"), want: ptxdrf.Proved},
+		{name: "vol_abort_no_fence", prod: prodP1, cons: edit(t, volAbort(t, "@%p4 bra L_abort;"), "\tfence.acq_rel.gpu;\nL_join:", "L_join:"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingWeakConsumerPoll}},
+		{name: "vol_abort_local_pred", prod: prodP1, cons: volAbort(t, "@%p5 bra L_abort;"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait, ptxdrf.FindingWeakConsumerPoll}},
+		{name: "vol_abort_red_and", prod: prodP1, cons: edit(t, volAbort(t, "@%p4 bra L_abort;"), "bar.red.or", "bar.red.and", "\n{", " .reqntid 64\n{"),
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingNoWait, ptxdrf.FindingWeakConsumerPoll}},
 		// The same with an all-ready flag: every thread starts ready,
 		// the waiter clears it on a timeout, and bar.red.and gates the
 		// load. Here an undecided reduction must let the load run.
@@ -804,6 +816,16 @@ L_skip:
 	ret;
 }
 `
+}
+
+// volAbort is consAbort with a volatile poll and an acquire fence on
+// its success path only.
+func volAbort(t *testing.T, skip string) string {
+	t.Helper()
+	return consAbort(t, "or", "%p5", skip,
+		"ld.acquire.gpu.global.u32", "ld.volatile.global.u32",
+		"@%p2 bra L_join;", "@%p2 bra L_ok;",
+		"L_join:", "bra L_join;\nL_ok:\n\tfence.acq_rel.gpu;\nL_join:")
 }
 
 // consFlag returns a single-lane consumer shaped as nvcc lowers
