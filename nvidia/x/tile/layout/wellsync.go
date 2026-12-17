@@ -154,6 +154,12 @@ func (r *SyncResult) Successors(e int) []int {
 //
 // CheckSync analyzes the threads of one CTA. It returns an error only for
 // invalid arguments; kernels outside the model are SyncUnsupported.
+//
+// The model has neither the validity report of a reporting bulk copy nor
+// the conditional phase of a layout::v1 barrier. A kernel that uses a
+// barrier layout other than v0, mbarrier.check_layout, a phase_type wait or
+// an mbarrier::report copy anywhere is SyncUnsupported, even on a path the
+// launch does not take.
 func CheckSync(k *ptx.Kernel, l SyncLaunch) (*SyncResult, error) {
 	if k == nil {
 		return nil, fmt.Errorf("check sync: nil kernel")
@@ -177,6 +183,12 @@ func CheckSync(k *ptx.Kernel, l SyncLaunch) (*SyncResult, error) {
 		if l.CTA[i] < 0 || l.CTA[i] >= l.Grid[i] {
 			return nil, fmt.Errorf("check sync: CTA %v outside grid %v", l.CTA, l.Grid)
 		}
+	}
+	if inst, reason := unmodelledForm(k); reason != "" {
+		return &SyncResult{Verdict: SyncUnsupported, Witness: &SyncWitness{
+			Check: SyncCheckSpecialize, Lines: []int{inst.Line},
+			Message: fmt.Sprintf("%s: %s", inst.Opcode, reason),
+		}}, nil
 	}
 	roles, assumptions, err := specialize(k, l)
 	if err != nil {
@@ -1118,4 +1130,23 @@ func (f *flow) sourceSide(s int) []bool {
 		side[i] = l >= 0
 	}
 	return side
+}
+
+// unmodelledForm returns the first instruction of k whose mbarrier form
+// CheckSync does not model, and why.
+func unmodelledForm(k *ptx.Kernel) (ptx.Instruction, string) {
+	for _, inst := range k.Instructions {
+		op := inst.Opcode
+		switch {
+		case strings.HasPrefix(op, "mbarrier.check_layout"):
+			return inst, "barrier layout checks are outside the model"
+		case strings.Contains(op, ".layout::") && !strings.Contains(op, ".layout::v0"):
+			return inst, "barrier layouts other than v0 are outside the model"
+		case strings.Contains(op, ".phase_type::"):
+			return inst, "phase_type waits are outside the model"
+		case strings.Contains(op, "mbarrier::report::"):
+			return inst, "bulk copy reports are outside the model"
+		}
+	}
+	return ptx.Instruction{}, ""
 }
