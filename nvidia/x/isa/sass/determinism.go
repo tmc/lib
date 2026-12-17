@@ -2,6 +2,7 @@ package sass
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -38,18 +39,10 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 	}
 
 	rep.Function = fn.Name
-	tainted := make(map[Register]bool)
-	var sources []string
-
-	// Seed taint from SR_NCTAID reads and flag non-associative FP atomics.
+	var readsGrid bool
 	for _, inst := range fn.Instructions {
 		if strings.Contains(inst.Operands, "SR_NCTAID") {
-			if defs, _, ok := DefsUses(inst); ok {
-				for _, d := range defs {
-					tainted[d] = true
-				}
-			}
-			sources = append(sources, fmt.Sprintf("%#04x %s", inst.Address, inst.Operands))
+			readsGrid = true
 		}
 		if isFPAtomic(inst.Opcode) {
 			rep.Findings = append(rep.Findings, DeterminismFinding{
@@ -61,52 +54,120 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 		}
 	}
 
-	// Fixed-point forward taint propagation over program order (handles loop back-edges).
-	if len(tainted) > 0 {
-		reportedPC := make(map[uint64]bool)
-		for iter := 0; iter < len(fn.Instructions); iter++ {
-			changed := false
-			for _, inst := range fn.Instructions {
-				defs, uses, ok := DefsUses(inst)
-				if !ok {
-					continue
-				}
-				usesTainted := false
-				for _, u := range uses {
-					if tainted[u] {
-						usesTainted = true
-						break
-					}
-				}
-				if !usesTainted {
-					continue
-				}
-				if isFPReduction(inst.Opcode) {
-					if !reportedPC[inst.Address] {
-						reportedPC[inst.Address] = true
-						rep.Findings = append(rep.Findings, DeterminismFinding{
-							PC:     inst.Address,
-							Kind:   "grid-tainted-reduction",
-							Opcode: inst.Opcode,
-							Detail: fmt.Sprintf("SR_NCTAID (%s) taints floating-point reduction", strings.Join(sources, ", ")),
-						})
-					}
-				}
-				for _, d := range defs {
-					if !tainted[d] {
-						tainted[d] = true
-						changed = true
-					}
-				}
+	if readsGrid {
+		sources := gridReductions(fn)
+		for _, inst := range fn.Instructions {
+			if src := sources[inst.Address]; src != nil && isFPReduction(inst.Opcode) {
+				rep.Findings = append(rep.Findings, DeterminismFinding{
+					PC:     inst.Address,
+					Kind:   "grid-tainted-reduction",
+					Opcode: inst.Opcode,
+					Detail: fmt.Sprintf("SR_NCTAID (%#04x %s) taints floating-point reduction", src.Address, src.Operands),
+				})
 			}
-			if !changed {
+		}
+	}
+	rep.Pass = len(rep.Findings) == 0
+	return rep
+}
+
+// gridReductions records one grid-size read reaching each dependent
+// reduction. A register reused elsewhere need not carry the same value.
+func gridReductions(fn *Function) map[uint64]*Instruction {
+	g, err := NewCFG(fn)
+	complete := err == nil && !g.IsDegenerate
+	if complete {
+		for _, b := range g.Blocks {
+			if BaseOpcode(b.Instructions[len(b.Instructions)-1].Opcode) == "CALL" {
+				// The CFG does not connect returns to call sites.
+				complete = false
 				break
 			}
 		}
 	}
+	if !complete {
+		// With missing edges, keep all definitions and allow a use
+		// to precede its definition in the listing.
+		g = &CFG{Blocks: []BasicBlock{{Instructions: fn.Instructions}}, Edges: []FlowEdge{{From: 0, To: 0}}}
+	}
 
-	rep.Pass = len(rep.Findings) == 0
-	return rep
+	// At a join a register may depend on the grid size if it does
+	// on any incoming path. Each block input only grows.
+	type state map[Register]*Instruction
+	succ := make([][]int, len(g.Blocks))
+	for _, e := range g.Edges {
+		succ[e.From] = append(succ[e.From], e.To)
+	}
+	in := make([]state, len(g.Blocks))
+	in[0] = state{}
+	work := []int{0}
+	sources := make(map[uint64]*Instruction)
+	for len(work) > 0 {
+		b := work[0]
+		work = work[1:]
+		regs := maps.Clone(in[b])
+		cleared := make(map[Register]string)
+		insts := g.Blocks[b].Instructions
+		for i := range insts {
+			inst := &insts[i]
+			always, never := guard(inst.Predicate)
+			if never {
+				continue
+			}
+			defs, uses, ok := DefsUses(*inst)
+			if !ok {
+				clear(cleared)
+				continue
+			}
+			var src *Instruction
+			for _, r := range uses {
+				if regs[r] != nil && (always || cleared[r] != inst.Predicate) {
+					src = regs[r]
+					break
+				}
+			}
+			if src != nil && isFPReduction(inst.Opcode) {
+				sources[inst.Address] = src
+			}
+			if strings.Contains(inst.Operands, "SR_NCTAID") {
+				src = inst
+			}
+			for _, r := range defs {
+				delete(cleared, r)
+				switch {
+				case src != nil:
+					regs[r] = src
+				case complete && always:
+					delete(regs, r)
+				case complete && regs[r] != nil:
+					// A guarded write leaves the old value available
+					// except to a use under the same unchanged guard.
+					cleared[r] = inst.Predicate
+				}
+			}
+			for _, r := range defs {
+				if r.Class == Pred || r.Class == UPred {
+					clear(cleared)
+				}
+			}
+		}
+		for _, next := range succ[b] {
+			changed := in[next] == nil
+			if changed {
+				in[next] = state{}
+			}
+			for r, src := range regs {
+				if in[next][r] == nil {
+					in[next][r] = src
+					changed = true
+				}
+			}
+			if changed {
+				work = append(work, next)
+			}
+		}
+	}
+	return sources
 }
 
 func isFPAtomic(opcode string) bool {

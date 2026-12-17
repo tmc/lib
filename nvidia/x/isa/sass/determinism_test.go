@@ -60,3 +60,94 @@ func TestAuditDeterminism_CleanAndMutants(t *testing.T) {
 		t.Errorf("got kind %q, want fp-atomic", arep.Findings[0].Kind)
 	}
 }
+
+func TestAuditDeterminismReachingDefinitions(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		wantGrid   bool
+	}{
+		{"later definition", `
+/*0000*/ FFMA R10, R2, R8, R10 ;
+/*0010*/ S2R R2, SR_NCTAID.X ;`, false},
+		{"register reuse", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ MOV R2, RZ ;
+/*0020*/ FFMA R10, R2, R8, R10 ;`, false},
+		{"copied before reuse", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ MOV R3, R2 ;
+/*0020*/ MOV R2, RZ ;
+/*0030*/ FFMA R10, R3, R8, R10 ;`, true},
+		{"matching guard", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ @P0 MOV R2, RZ ;
+/*0020*/ @P0 FFMA R10, R2, R8, R10 ;`, false},
+		{"opposite guard", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ @P0 MOV R2, RZ ;
+/*0020*/ @!P0 FFMA R10, R2, R8, R10 ;`, true},
+		{"predicate rewritten", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ @P0 MOV R2, RZ ;
+/*0020*/ ISETP.NE.U32.AND P0, PT, R5, RZ, PT ;
+/*0030*/ @P0 FFMA R10, R2, R8, R10 ;`, true},
+		{"guarded overwrite", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ @P0 MOV R2, RZ ;
+/*0020*/ FFMA R10, R2, R8, R10 ;`, true},
+		{"never executed", `
+/*0000*/ @!PT S2R R2, SR_NCTAID.X ;
+/*0010*/ FFMA R10, R2, R8, R10 ;`, false},
+		{"grid dependent load", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ LDG.E.32 R8, [R2.64] ;
+/*0020*/ FFMA R10, R8, R8, R10 ;`, true},
+		{"join", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ @P0 BRA 0x30 ;
+/*0020*/ MOV R2, RZ ;
+/*0030*/ FFMA R10, R2, R8, R10 ;`, true},
+		{"both paths overwrite", `
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ @P0 BRA 0x40 ;
+/*0020*/ MOV R2, R4 ;
+/*0030*/ BRA 0x50 ;
+/*0040*/ MOV R2, R5 ;
+/*0050*/ FFMA R10, R2, R8, R10 ;`, false},
+		{"back edge", `
+/*0000*/ MOV R2, RZ ;
+/*0010*/ FFMA R10, R2, R8, R10 ;
+/*0020*/ S2R R2, SR_NCTAID.X ;
+/*0030*/ @P0 BRA 0x10 ;`, true},
+		{"unresolved jump", `
+/*0000*/ FFMA R10, R2, R8, R10 ;
+/*0010*/ S2R R2, SR_NCTAID.X ;
+/*0020*/ BRX R8 0x20 ;`, true},
+		{"returned value", `
+/*0000*/ CALL.REL.NOINC 0x30 ;
+/*0010*/ FFMA R10, R2, R8, R10 ;
+/*0020*/ EXIT ;
+/*0030*/ S2R R2, SR_NCTAID.X ;
+/*0040*/ RET ;`, true},
+		{"block index", `
+/*0000*/ S2R R2, SR_CTAID.Y ;
+/*0010*/ FFMA R10, R2, R8, R10 ;`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := ParseString(".section .text.test\n.text.test:" + tt.body + "\n/*0060*/ EXIT ;\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep := AuditDeterminism(d.Functions[0])
+			if !tt.wantGrid {
+				if !rep.Pass || len(rep.Findings) != 0 {
+					t.Fatalf("unexpected findings: %v", rep.Findings)
+				}
+				return
+			}
+			if rep.Pass || len(rep.Findings) != 1 || rep.Findings[0].Kind != "grid-tainted-reduction" || rep.Findings[0].Opcode != "FFMA" {
+				t.Fatalf("findings = %v, want one grid-tainted FFMA", rep.Findings)
+			}
+		})
+	}
+}
