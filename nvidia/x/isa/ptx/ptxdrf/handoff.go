@@ -1231,14 +1231,14 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 		case "atom":
 			if len(in.Args) >= 2 && ic.isGlobalMemOp(i, in, 1) {
 				param, _, _ := ic.addrOrigin(i, in.Args[1])
-				if opt.SemParam == "" || param == opt.SemParam {
+				if (opt.SemParam == "" || param == opt.SemParam) && !isDataParam(opt, param) {
 					signals = append(signals, i)
 				}
 			}
 		case "red":
 			if len(in.Args) >= 1 && ic.isGlobalMemOp(i, in, 0) {
 				param, _, _ := ic.addrOrigin(i, in.Args[0])
-				if opt.SemParam == "" || param == opt.SemParam {
+				if (opt.SemParam == "" || param == opt.SemParam) && !isDataParam(opt, param) {
 					signals = append(signals, i)
 				}
 			}
@@ -1273,6 +1273,13 @@ func checkProducer(ic *instCFG, opt HandoffOptions, minScope MemScope) producerR
 		if in.Mnemonic == "st" && len(in.Args) >= 1 && ic.isGlobalMemOp(i, in, 0) {
 			param, _, _ := ic.addrOrigin(i, in.Args[0])
 			if opt.DataParam == "" || param == opt.DataParam {
+				tileStores = append(tileStores, i)
+			}
+			continue
+		}
+		// An atom or red on the data parameter writes the tile.
+		if a := memAddrArg(in); (in.Mnemonic == "atom" || in.Mnemonic == "red") && a >= 0 && ic.isGlobalMemOp(i, in, a) {
+			if param, _, _ := ic.addrOrigin(i, in.Args[a]); isDataParam(opt, param) {
 				tileStores = append(tileStores, i)
 			}
 			continue
@@ -1524,7 +1531,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		case "atom":
 			if len(in.Args) >= 2 && ic.isGlobalMemOp(i, in, 1) {
 				param, _, _ := ic.addrOrigin(i, in.Args[1])
-				if opt.SemParam == "" || param == opt.SemParam {
+				if (opt.SemParam == "" || param == opt.SemParam) && !isDataParam(opt, param) {
 					polls = append(polls, i)
 				}
 			}
@@ -1548,6 +1555,12 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 		if in.Mnemonic == "ld" && len(in.Args) >= 2 && ic.isGlobalMemOp(i, in, 1) {
 			param, _, _ := ic.addrOrigin(i, in.Args[1])
 			if opt.DataParam == "" || param == opt.DataParam {
+				tileLoads = append(tileLoads, i)
+			}
+		}
+		// An atom or red on the data parameter accesses the tile.
+		if a := memAddrArg(in); (in.Mnemonic == "atom" || in.Mnemonic == "red") && a >= 0 && ic.isGlobalMemOp(i, in, a) {
+			if param, _, _ := ic.addrOrigin(i, in.Args[a]); isDataParam(opt, param) {
 				tileLoads = append(tileLoads, i)
 			}
 		}
@@ -1663,7 +1676,7 @@ func checkConsumer(ic *instCFG, opt HandoffOptions, minScope MemScope) consumerR
 	// A tile load must follow a poll that read a signaled value.
 	for _, i := range ic.noWait(polls, pollSet, tileLoads, singleLanePoll, opt.SemInit) {
 		what := "tile load"
-		if ic.ins[i].Mnemonic != "ld" && !isAsyncGlobalRead(ic.ins[i]) {
+		if !slices.Contains(tileLoads, i) {
 			what = "CTA barrier before a tile load"
 		}
 		res.findings = append(res.findings, HandoffFinding{
@@ -1950,4 +1963,9 @@ func findUnderscopedFenceScopeFrom(ic *instCFG, start int, targets []int, minSco
 		}
 	}
 	return best
+}
+
+// isDataParam reports whether param is the named data parameter.
+func isDataParam(opt HandoffOptions, param string) bool {
+	return opt.DataParam != "" && param == opt.DataParam
 }

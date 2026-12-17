@@ -432,6 +432,16 @@ func TestCheckTileHandoffForms(t *testing.T) {
 		{name: "sem_offset_byte_out", prod: globalSem(t, prodP1, sig1, "st.release.gpu.global.u8 [gsem+4], 1;"),
 			cons: globalSem(t, consC1, poll, "ld.acquire.gpu.global.u32 %r2, [gsem];"),
 			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingSemaphoreMismatch}},
+		// A red or atom on the data parameter writes the tile.
+		{name: "prod_red_data", prod: edit(t, prodP1, store, "red.global.add.f32 [%rd1], %f1;"), cons: consC1, opt: named, want: ptxdrf.Proved},
+		{name: "prod_atom_data", prod: edit(t, prodP1, store, "atom.global.add.f32 %f1, [%rd1], %f1;"), cons: consC1, opt: named, want: ptxdrf.Proved},
+		{name: "prod_red_data_after_signal", prod: edit(t, prodP1, store, "", "L_done:", "red.global.add.f32 [%rd1], %f1;\nL_done:"), cons: consC1, opt: named,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingStoreAfterSignal}},
+		{name: "prod_red_data_no_gather", prod: edit(t, prodP1, store, "red.global.add.f32 [%rd1], %f1;", "bar.sync 0;", ""), cons: consC1, opt: named,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingMissingGather}},
+		{name: "prod_red_data_only_dataparam", prod: edit(t, prodP1, store, "red.global.add.f32 [%rd1], %f1;"), cons: consC1, opt: ptxdrf.HandoffOptions{MultiThreadProducer: true, MultiThreadConsumer: true, DataParam: "data"}, want: ptxdrf.Proved},
+		{name: "cons_atom_data_before_poll", prod: prodP1, cons: edit(t, consC1, "mov.u32 %r1, %tid.x;", "atom.global.add.f32 %f1, [%rd1], 0f3F800000;\n\tmov.u32 %r1, %tid.x;"), opt: named,
+			want: ptxdrf.Racy, kinds: []ptxdrf.HandoffFindingKind{ptxdrf.FindingLoadBeforeAcquire, ptxdrf.FindingNoWait}},
 		// The semaphore is one object: the same symbol and offset on
 		// both sides, accessed only by morally strong operations.
 		{name: "sem_symbol_mismatch", prod: globalSem(t, prodP1, sig1, "atom.release.gpu.global.add.u32 %r2, [gsem], 1;"),

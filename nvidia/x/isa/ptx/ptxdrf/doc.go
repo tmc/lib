@@ -355,6 +355,12 @@
 //     the broadcast, it makes the verdict unknown, also when it is the
 //     only load. In a producer, a generic st after the signal does
 //     too. Stricter. TestCheckTileHandoffForms/gen_*, prod_gen_st_*.
+//   - With DataParam set, an atom or red on it is a tile access: a
+//     write in the producer and a read in the consumer, never a signal
+//     or a poll. Fixed: a producer that wrote the tile only by red was
+//     vacuous, and a consumer atom on the tile before its poll was
+//     proved. TestCheckTileHandoffForms/prod_red_*, prod_atom_data,
+//     cons_atom_data_before_poll.
 //   - An async-proxy global store needs fence.proxy.async.global before
 //     the signal (8.6). Equal. Holds.
 //     TestCheckTileHandoffMutations/M7_*.
