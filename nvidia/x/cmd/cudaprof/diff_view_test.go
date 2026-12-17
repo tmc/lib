@@ -171,7 +171,7 @@ func TestRenderDiffHTMLPCSamples(t *testing.T) {
 	}
 
 	for _, forbidden := range []string{
-		"Runtime:",
+		"Summed time:",
 		"speedup",
 	} {
 		if strings.Contains(html, forbidden) {
@@ -202,7 +202,8 @@ func TestRenderDiffHTMLDuration(t *testing.T) {
 	html := buf.String()
 
 	for _, want := range []string{
-		"Runtime:",
+		"Capture totals",
+		"Summed time:",
 		"100.00µs → 50.00µs",
 		"2.00× speedup",
 	} {
@@ -245,8 +246,8 @@ func TestBuildDiffViewDataPCSamples(t *testing.T) {
 	if !strings.Contains(out, "Sample Count Shift:") {
 		t.Errorf("missing Sample Count Shift in rendered HTML: %s", out)
 	}
-	if strings.Contains(out, "Runtime:") {
-		t.Errorf("rendered HTML erroneously contains Runtime: for PC samples: %s", out)
+	if strings.Contains(out, "Summed time:") {
+		t.Errorf("rendered HTML erroneously contains Summed time: for PC samples: %s", out)
 	}
 	if strings.Contains(out, "speedup") {
 		t.Errorf("rendered HTML erroneously contains speedup for PC samples: %s", out)
