@@ -109,10 +109,8 @@ const (
 	FindingSemaphoreRace HandoffFindingKind = "semaphore-race"
 
 	// FindingNoncoherentLoad is a tile load through ld.global.nc. The
-	// memory consistency model does not apply to it (PTX 8.1), and CUDA
-	// caches such loads only for data that is read-only for the entire
-	// lifetime of the kernel (CUDA C++ Programming Guide, Global
-	// Memory), which a tile another thread writes is not.
+	// memory consistency model does not apply to it (PTX 8.1), so no
+	// acquire orders it after the producer's stores.
 	FindingNoncoherentLoad HandoffFindingKind = "noncoherent-load"
 )
 
