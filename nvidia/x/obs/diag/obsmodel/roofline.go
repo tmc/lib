@@ -216,8 +216,8 @@ type ceilingKey struct {
 // normal. The asymmetry runs in the direction that manufactures refutations,
 // not the direction that hides them.
 //
-// The GB10 compute peaks are unverified and the GB10 L2 bandwidth was not
-// measured at all, so it is left zero.
+// The GB10 FP32 peak is unverified. The table lists L2 bandwidth only
+// for device-resident memory.
 //
 // An architecture has an entry only if exactly one cudadevicetable product
 // has that architecture and knownDeviceCeilings holds that product's

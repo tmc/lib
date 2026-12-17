@@ -103,9 +103,8 @@ func rooflineSpecFor(arch, device string, p devicetable.Profile, products []devi
 	return spec, nil
 }
 
-// deviceRooflineSpec returns arch's spec from cudaroofline ceiling c. A
-// ceiling c does not hold, such as GB10's L2 bandwidth, is zero and
-// omitted from the JSON.
+// deviceRooflineSpec returns arch's spec from cudaroofline ceiling c.
+// Missing ceilings are zero and omitted from the JSON.
 func deviceRooflineSpec(arch string, c diag.Ceiling) HardwareRooflineSpec {
 	return HardwareRooflineSpec{
 		Arch:                 arch,

@@ -12,27 +12,31 @@ import (
 )
 
 func TestRooflineResolveHardwareSpec(t *testing.T) {
+	gb10, err := diag.LookupDeviceCeiling("NVIDIA GB10", diag.DeviceResident)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		device     string
 		arch       string
 		wantDevice string
 		wantHBM    float64
+		wantL2     float64
 		wantFP32   float64 // 0 for unknown, and then no ridge point
 		wantMemSrc string
 	}{
-		// cudaroofline's GB10 entry: measured 239.6 GB/s, the FP32
-		// datasheet 40 TFLOPS, and no L2 figure.
-		{"", "sm_121a", "NVIDIA GB10", 239.6, 40000, "measured"},
+		// Pass through the table's device-resident L2 bandwidth.
+		{"", "sm_121a", "NVIDIA GB10", 239.6, gb10.L2BandwidthGBps, 40000, "measured"},
 		// cudaroofline's H200 entry, when the H200 is named: the measured
 		// copy bandwidth, not the 4800 GB/s datasheet figure.
-		{"NVIDIA H200", "sm_90a", "NVIDIA H200", 2740.48, 67000, "measured"},
+		{"NVIDIA H200", "sm_90a", "NVIDIA H200", 2740.48, 0, 67000, "measured"},
 		// An H100 has no cudaroofline entry: its datasheet bandwidth only.
-		{"NVIDIA H100 80GB HBM3", "sm_90a", "NVIDIA H100 SXM", 3350, 0, "unverified"},
+		{"NVIDIA H100 80GB HBM3", "sm_90a", "NVIDIA H100 SXM", 3350, 0, 0, "unverified"},
 		// cudadevicetable's B200 and GB200 bandwidth; no compute ceiling.
-		{"", "sm_100a", "NVIDIA B200 or GB200", 8000, 0, "unverified"},
+		{"", "sm_100a", "NVIDIA B200 or GB200", 8000, 0, 0, "unverified"},
 		// cudadevicetable's Rubin, the Vera Rubin NVL72 product page's
 		// 19.2 TB/s; no compute ceiling.
-		{"", "sm_107a", "NVIDIA Rubin", 19200, 0, "unverified"},
+		{"", "sm_107a", "NVIDIA Rubin", 19200, 0, 0, "unverified"},
 	}
 
 	for _, tc := range tests {
@@ -47,8 +51,8 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 			if got.PeakHBMBandwidthGBps != tc.wantHBM || got.MemoryProvenance != tc.wantMemSrc {
 				t.Fatalf("PeakHBMBandwidthGBps = %v (%s), want %v (%s)", got.PeakHBMBandwidthGBps, got.MemoryProvenance, tc.wantHBM, tc.wantMemSrc)
 			}
-			if got.PeakL2BandwidthGBps != 0 {
-				t.Fatalf("PeakL2BandwidthGBps = %v, want 0: no table holds an L2 ceiling", got.PeakL2BandwidthGBps)
+			if got.PeakL2BandwidthGBps != tc.wantL2 {
+				t.Fatalf("PeakL2BandwidthGBps = %v, want %v", got.PeakL2BandwidthGBps, tc.wantL2)
 			}
 			if got.PeakFP32GFLOPS != tc.wantFP32 {
 				t.Fatalf("PeakFP32GFLOPS = %v, want %v", got.PeakFP32GFLOPS, tc.wantFP32)
