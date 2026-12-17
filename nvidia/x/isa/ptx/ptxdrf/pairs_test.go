@@ -491,15 +491,22 @@ $L_done:
 			want: Unknown, unknown: "one-shot wait assumed true observes a phase the unit does not complete"},
 		// Found by independent review: a thread stopped at the
 		// unroll bound before a reachable access hides it, so the
-		// unit is unknown; a race before the bound stands.
-		{name: "loop_bound_store_after", src: boundLoop("", "\tst.shared.u32 [x], 1;\n"), unroll: 1,
+		// unit is unknown; a race before the bound stands. The
+		// loops synchronize, through a barrier induction does not
+		// cover, so they are not skipped.
+		{name: "loop_bound_store_after", src: boundLoop(arrive, "\tst.shared.u32 [x], 1;\n"), unroll: 1,
 			want: Unknown, unknown: "unroll bound reached"},
-		{name: "loop_bound_store_after_unroll3", src: boundLoop("", "\tst.shared.u32 [x], 1;\n"), unroll: 3, want: Racy},
+		{name: "loop_bound_store_after_unroll3", src: boundLoop(arrive, "\tst.shared.u32 [x], 1;\n"), unroll: 3, want: Racy},
 		{name: "loop_bound_store_in_body", src: boundLoop("\tst.shared.u32 [x], %r2;\n", ""), unroll: 1, want: Racy},
-		{name: "loop_bound_global_after", src: boundLoop("", "\tst.global.u32 [%rd5], 1;\n"), unroll: 1,
+		{name: "loop_bound_global_after", src: boundLoop(arrive, "\tst.global.u32 [%rd5], 1;\n"), unroll: 1,
 			want: Unknown, unknown: "unroll bound reached"},
-		{name: "loop_bound_barrier_after", src: boundLoop("", "\tbar.sync 0;\n"), unroll: 1,
+		{name: "loop_bound_barrier_after", src: boundLoop(arrive, "\tbar.sync 0;\n"), unroll: 1,
 			want: Unknown, unknown: "unroll bound reached"},
+		// A loop that neither touches shared memory nor synchronizes
+		// is skipped at the bound, so what follows it is explored.
+		{name: "loop_skipped_store_after", src: boundLoop("", "\tst.shared.u32 [x], 1;\n"), unroll: 1, want: Racy},
+		{name: "loop_skipped_global_after", src: boundLoop("", "\tst.global.u32 [%rd5], 1;\n"), unroll: 1, want: Vacuous},
+		{name: "loop_skipped_barrier_after", src: boundLoop("", "\tbar.sync 0;\n"), unroll: 1, want: Vacuous},
 		// The review's bar.red case: the result is not written exactly,
 		// so the guarded store is unknown, never vacuous.
 		{name: "bar_red_result", src: orderingHead + "\tmov.u32 %r2, 0;\n\tsetp.lt.u32 %p2, %r1, 64;\n\tbar.red.popc.u32 %r2, 0, %p2;\n\tsetp.eq.u32 %p5, %r2, 64;\n\t@%p5 st.shared.u32 [x], 2;\n\tret;\n}\n",
@@ -528,6 +535,10 @@ $L_done:
 		})
 	}
 }
+
+// arrive is a loop body that synchronizes through a barrier arrival,
+// which barrier induction does not cover.
+const arrive = "\tbar.arrive 1, 64;\n"
 
 // boundLoop returns a unit in which every thread runs a three-iteration
 // loop with body in it, then after.

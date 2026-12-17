@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
 // inductionHead opens a 64-thread kernel whose loop trip count is the
@@ -32,7 +34,12 @@ $L_loop:
 // inductionLoop returns a kernel whose loop body is body, closed by an
 // increment of %r2 and an exit when %r2 reaches n.
 func inductionLoop(body string) string {
-	return inductionHead + body + "\tadd.u32 %r2, %r2, 1;\n\tsetp.lt.u32 %p2, %r2, %r5;\n\t@%p2 bra $L_loop;\n\tret;\n}\n"
+	return inductionHead + body + "\tadd.u32 %r2, %r2, 1;\n\tsetp.lt.u32 %p2, %r2, %r5;\n\t@%p2 bra $L_loop;\n$L_out:\n\tret;\n}\n"
+}
+
+// withPre inserts pre before the loop of a kernel from inductionLoop.
+func withPre(pre, src string) string {
+	return strings.Replace(src, "\tmov.u32 %r2, 0;\n", "\tmov.u32 %r2, 0;\n"+pre, 1)
 }
 
 // publish is a loop body in which thread 0 stores x, a barrier
@@ -54,6 +61,15 @@ func crossIteration(ld, st string) string {
 	return inductionLoop("\tsetp.eq.u32 %p3, %r2, 0;\n\tmov.u32 %r8, arr;\n\tshl.b32 %r9, %r2, 2;\n\tadd.u32 %r10, %r8, %r9;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [" + ld + "];\n$L_l:\n\tbar.sync 0;\n\t@%p1 bra $L_s;\n\t@%p3 bra $L_s;\n\tst.shared.u32 [" + st + "], %r2;\n$L_s:\n")
 }
 
+type inductionCase struct {
+	name      string
+	src       string
+	unroll    int
+	want      Verdict
+	why       string // substring of an unknown note
+	induction string // substring of an induction note
+}
+
 // TestInduction checks parameter-bounded loops under barrier induction:
 // a loop proved for every trip count, and the loops that must never be
 // proved (design note: 20261216-ptxdrf-induction-design.md, (c)).
@@ -61,14 +77,7 @@ func crossIteration(ld, st string) string {
 // each names the condition that keeps it unknown under induction.
 func TestInduction(t *testing.T) {
 	const notProved = "not proved by barrier induction"
-	tests := []struct {
-		name      string
-		src       string
-		unroll    int
-		want      Verdict
-		why       string // substring of an unknown note
-		induction string // substring of an induction note
-	}{
+	tests := []inductionCase{
 		// Two barriers on every path through the loop, an affine
 		// counter and a uniform exit: proved at any unroll.
 		{name: "publish", src: inductionLoop(publish), want: Proved, induction: "loop at line 19 proved by barrier induction on bar.sync at line 20, assuming no affine register wraps"},
@@ -104,6 +113,89 @@ func TestInduction(t *testing.T) {
 		{name: "async_copy", src: inductionLoop(publish + "\tcp.async.bulk.commit_group;\n\tcp.async.bulk.wait_group 0;\n"),
 			want: Unknown, why: notProved + ": cp"},
 	}
+	// Each rule below is checked by a loop that the step would prove,
+	// wrongly, without it; unroll 4 shows the race is real.
+	for _, x := range []struct {
+		name, src, why string
+	}{
+		// S1: warp 1 leaves after the first iteration, so the later
+		// barriers do not order its store of arr[0] before thread
+		// 0's load of arr[r2-2] in the third iteration.
+		{"warp_exit", inductionLoop("\tbar.sync 0;\n\tsetp.ne.u32 %p3, %r1, 32;\n\t@%p3 bra $L_a;\n\tmov.u32 %r8, arr;\n\tshl.b32 %r9, %r2, 2;\n\tadd.u32 %r10, %r8, %r9;\n\tst.shared.u32 [%r10], %r2;\n$L_a:\n\t@%p1 bra $L_b;\n\tsetp.lt.u32 %p4, %r2, 2;\n\t@%p4 bra $L_b;\n\tmov.u32 %r8, arr;\n\tshl.b32 %r9, %r2, 2;\n\tadd.u32 %r10, %r8, %r9;\n\tld.shared.u32 %r3, [%r10+-8];\n$L_b:\n\tsetp.ge.u32 %p6, %r1, 32;\n\t@%p6 bra $L_out;\n"),
+			"exit at line 36 is not a uniform condition"},
+		// S3: %r4 is 1, 3, 9, 27: thread 0 stores arr[9] in the
+		// third iteration, after the barrier the others' load of
+		// arr[9] in the fourth precedes. Kept at its entry value 1,
+		// %r4 would never reach 9.
+		{"mul_index", withPre("\tmov.u32 %r4, 1;\n", inductionLoop("\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [arr+36];\n$L_l:\n\tbar.sync 0;\n\t@%p1 bra $L_s;\n\tmov.u32 %r8, arr;\n\tshl.b32 %r9, %r4, 2;\n\tadd.u32 %r10, %r8, %r9;\n\tst.shared.u32 [%r10], %r2;\n$L_s:\n\tmul.lo.u32 %r4, %r4, 3;\n")),
+			"may overlap: unknown address"},
+		// S3: %r4 steps by 3 in two definitions: thread 0 stores x
+		// when %r4 is 9 and the others load it in the next
+		// iteration. A step of 2 would never make %r4 9.
+		{"two_defs", withPre("\tmov.u32 %r4, 0;\n", inductionLoop("\tsetp.ne.u32 %p3, %r4, 12;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [x];\n$L_l:\n\tbar.sync 0;\n\tsetp.ne.u32 %p4, %r4, 9;\n\t@%p4 bra $L_s;\n\t@%p1 bra $L_s;\n\tst.shared.u32 [x], %r2;\n$L_s:\n\tadd.u32 %r4, %r4, 2;\n\tadd.u32 %r4, %r4, 1;\n")),
+			"branch outcome unknown per thread"},
+		// S3: when the parameter is 7, %r4 stays 0, thread 0 stores
+		// x every iteration and the others load it from the third.
+		// A step of 3 would make %r4 nonzero.
+		{"cond_def", withPre("\tmov.u32 %r4, 0;\n\tsetp.eq.u32 %p5, %r5, 7;\n", inductionLoop("\tsetp.lt.u32 %p3, %r2, 2;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [x];\n$L_l:\n\tbar.sync 0;\n\tsetp.ne.u32 %p4, %r4, 0;\n\t@%p4 bra $L_s;\n\t@%p1 bra $L_s;\n\tst.shared.u32 [x], %r2;\n$L_s:\n\t@%p5 bra $L_n;\n\tadd.u32 %r4, %r4, 3;\n$L_n:\n")),
+			"branch outcome unknown per thread"},
+		{"guarded_def", withPre("\tmov.u32 %r4, 0;\n\tsetp.eq.u32 %p5, %r5, 7;\n", inductionLoop("\tsetp.lt.u32 %p3, %r2, 2;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [x];\n$L_l:\n\tbar.sync 0;\n\tsetp.ne.u32 %p4, %r4, 0;\n\t@%p4 bra $L_s;\n\t@%p1 bra $L_s;\n\tst.shared.u32 [x], %r2;\n$L_s:\n\t@!%p5 add.u32 %r4, %r4, 3;\n")),
+			"branch outcome unknown per thread"},
+		// S3: %r4 adds the counter, so it is 0, 0, 1, 3: thread 0
+		// stores x from the third iteration and the others load it
+		// from the fourth. The step's entry value 0 would keep %r4 0.
+		{"variant_step", withPre("\tmov.u32 %r4, 0;\n\tmov.u32 %r6, 0;\n", inductionLoop("\tsetp.lt.u32 %p3, %r2, 3;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [x];\n$L_l:\n\tbar.sync 0;\n\tsetp.eq.u32 %p4, %r4, 0;\n\t@%p4 bra $L_s;\n\t@%p1 bra $L_s;\n\tst.shared.u32 [x], %r2;\n$L_s:\n\tmov.u32 %r6, %r2;\n\tadd.u32 %r4, %r4, %r6;\n")),
+			"branch outcome unknown per thread"},
+		// S3: %r4 steps by the parameter, which a step of its
+		// per-thread part alone would make 0.
+		{"symbolic_step", withPre("\tmov.u32 %r4, 0;\n", inductionLoop("\tsetp.lt.u32 %p3, %r2, 2;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [x];\n$L_l:\n\tbar.sync 0;\n\tsetp.eq.u32 %p4, %r4, 0;\n\t@%p4 bra $L_s;\n\t@%p1 bra $L_s;\n\tst.shared.u32 [x], %r2;\n$L_s:\n\tadd.u32 %r4, %r4, %r5;\n")),
+			"branch outcome unknown per thread"},
+		// S3: %p5 is set from the end of the third iteration on:
+		// thread 0 stores x in the fourth and the others load it in
+		// the fifth. Kept false, %p5 would never be set.
+		{"carried_pred", withPre("\tsetp.ne.u32 %p5, %r1, %r1;\n", inductionLoop("\tsetp.lt.u32 %p3, %r2, 4;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [x];\n$L_l:\n\tbar.sync 0;\n\t@!%p5 bra $L_s;\n\t@%p1 bra $L_s;\n\tst.shared.u32 [x], %r2;\n$L_s:\n\tsetp.eq.u32 %p6, %r2, 2;\n\tor.pred %p5, %p5, %p6;\n")),
+			"not proved"},
+		// S2: bar.warp.sync is on every path, but a warp barrier
+		// orders no other warp.
+		{"warp_barrier", strings.Replace(condBarrier, "$L_skip:\n", "$L_skip:\n\tbar.warp.sync -1;\n", 1),
+			"no full-CTA barrier on every path"},
+		// The loop is entered at its second barrier when the
+		// parameter is 7.
+		{"side_entry", withPre("\tsetp.eq.u32 %p3, %r5, 7;\n\t@%p3 bra $L_mid;\n", inductionLoop("\t@!%p1 st.shared.u32 [x], %r2;\n\tbar.sync 0;\n$L_mid:\n\tld.shared.u32 %r3, [x];\n\tbar.sync 0;\n")),
+			"entered other than through its header"},
+		// An inner loop, run in the first iteration only.
+		{"nested", inductionLoop(publish + "\tsetp.ne.u32 %p6, %r2, 0;\n\t@%p6 bra $L_ni;\n\tmov.u32 %r6, 0;\n$L_in:\n\tadd.u32 %r6, %r6, 1;\n\tsetp.lt.u32 %p6, %r6, 2;\n\t@%p6 bra $L_in;\n$L_ni:\n"),
+			"nested loop"},
+	} {
+		tests = append(tests,
+			inductionCase{name: x.name, src: x.src, want: Unknown, why: notProved},
+			inductionCase{name: x.name + "_why", src: x.src, want: Unknown, why: x.why})
+		if x.name != "side_entry" && x.name != "nested" && x.name != "warp_barrier" {
+			tests = append(tests, inductionCase{name: x.name + "_unroll4", src: x.src, unroll: 4, want: Racy})
+		}
+	}
+	// A store before the loop is ordered before the loop's loads from
+	// the second iteration on by the first iteration's barrier, which
+	// the step does not run.
+	tests = append(tests, inductionCase{name: "pre_loop_store", src: withPre("\t@!%p1 st.shared.u32 [x], %r2;\n", inductionLoop("\tsetp.eq.u32 %p3, %r2, 0;\n\t@%p3 bra $L_s;\n\tld.shared.u32 %r3, [x];\n$L_s:\n\tbar.sync 0;\n")), want: Proved})
+	// %r4 counts down from 10: thread 0 stores x in the third
+	// iteration and the others load it in the fourth.
+	tests = append(tests, inductionCase{name: "count_down", src: withPre("\tmov.u32 %r4, 10;\n", inductionLoop("\tsetp.lt.u32 %p3, %r2, 3;\n\t@%p3 bra $L_l;\n\t@!%p1 bra $L_l;\n\tld.shared.u32 %r3, [x];\n$L_l:\n\tbar.sync 0;\n\tsetp.ne.u32 %p4, %r4, 8;\n\t@%p4 bra $L_s;\n\t@%p1 bra $L_s;\n\tst.shared.u32 [x], %r2;\n$L_s:\n\tsub.u32 %r4, %r4, 1;\n")), want: Racy})
+	// v1-H: a loop that neither touches shared memory nor
+	// synchronizes is skipped at the bound, and the registers it
+	// writes become unknown.
+	sum := withPre("\tmov.u32 %r4, 0;\n", inductionLoop("\tld.global.u32 %r3, [%rd1];\n\tadd.u32 %r4, %r4, %r3;\n"))
+	sum = strings.Replace(sum, "\t.reg .b32 %r<12>;\n", "\t.reg .b32 %r<12>;\n\t.reg .b64 %rd<2>;\n", 1)
+	tests = append(tests,
+		inductionCase{name: "access_free", src: strings.Replace(sum, "\tret;\n", "\t@!%p1 st.shared.u32 [x], %r4;\n\tret;\n", 1), want: Vacuous},
+		// The sum is unknown after the loop, so the address it gives
+		// is too.
+		inductionCase{name: "access_free_sum", src: strings.Replace(sum, "\tret;\n", "\tmov.u32 %r8, arr;\n\tadd.u32 %r9, %r8, %r4;\n\tst.shared.u32 [%r9], %r4;\n\tret;\n", 1),
+			want: Unknown, why: "unknown address"},
+		// A shared load in the loop keeps the bound.
+		inductionCase{name: "shared_in_loop", src: strings.Replace(sum, "\tld.global.u32 %r3, [%rd1];\n", "\tld.shared.u32 %r3, [x];\n", 1),
+			want: Unknown, why: "unroll bound reached"},
+	)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rs, err := Check([]byte(tt.src), Options{Solver: solver(t), Unroll: tt.unroll})
@@ -148,4 +240,64 @@ func ringNoEmptyWait(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return []byte(blank("%p4")(string(b)))
+}
+
+func TestAffineStep(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string // the step, "-" before a subtracted one, or "" for none
+	}{
+		{"add.u32 %r4, %r4, 3;", "3"},
+		{"add.s64 %rd4, %rd4, %rd1;", "%rd1"},
+		{"add.u32 %r4, 3, %r4;", "3"},
+		{"sub.u32 %r4, %r4, 3;", "-3"},
+		{"sub.u32 %r4, 3, %r4;", ""},
+		{"add.u32 %r4, %r4, %r6;", ""}, // %r6 is written in the loop
+		{"@%p1 add.u32 %r4, %r4, 3;", ""},
+		{"mul.lo.u32 %r4, %r4, 3;", ""},
+		{"add.f32 %f4, %f4, 0f3F800000;", ""},
+		{"add.cc.u32 %r4, %r4, 3;", ""},
+		{"add.f64 %fd4, %fd4, %fd1;", ""},
+		{"add.sat.s32 %r4, %r4, 3;", ""},
+		{"add.u16x2 %r4, %r4, %r1;", ""},
+		{"addc.u32 %r4, %r4, 3;", ""},
+	}
+	for _, tt := range tests {
+		m, err := ptxast.Parse([]byte(".version 8.6\n.target sm_90a\n.address_size 64\n.visible .entry k()\n{\n\t" + tt.in + "\n}\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", tt.in, err)
+		}
+		var in *ptxast.Instr
+		f := m.Decls[len(m.Decls)-1].(*ptxast.Func)
+		ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
+			if x, ok := s.(*ptxast.Instr); ok {
+				in = x
+			}
+			return true
+		})
+		r := in.Args[0].(*ptxast.Reg).Name
+		defs := map[string][]int{r: {0}, "%r6": {1}}
+		got := ""
+		switch k := affineStep(in, r, defs).(type) {
+		case nil:
+		case negOperand:
+			got = "-" + operandText(k.Operand)
+		default:
+			got = operandText(k)
+		}
+		if got != tt.want {
+			t.Errorf("affineStep(%s) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func operandText(x ptxast.Operand) string {
+	switch x := x.(type) {
+	case *ptxast.Reg:
+		return x.Name
+	case *ptxast.Imm:
+		k, _ := x.Int()
+		return fmt.Sprint(k)
+	}
+	return fmt.Sprintf("%T", x)
 }

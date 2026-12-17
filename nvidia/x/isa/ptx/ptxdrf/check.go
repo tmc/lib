@@ -88,9 +88,12 @@ func (o Options) maxSteps() int {
 
 // An Access is one side of a race.
 type Access struct {
-	Line      int
-	Thread    int // the thread, or the thread that issued an async copy
-	Iteration int // 1 for the first pass through a loop body
+	Line   int
+	Thread int // the thread, or the thread that issued an async copy
+	// Iteration is 1 for the first pass through a loop body. In a
+	// race found by barrier induction, it counts from the iteration
+	// the race's Path names J+1.
+	Iteration int
 	Write     bool
 	Async     bool // performed by a bulk copy in the async proxy
 }
@@ -175,59 +178,42 @@ func checkEntry(m *ptxast.Module, f *ptxast.Func, opt Options) (r Report) {
 		return r
 	}
 	p.den = den
-	seenNote := map[Note]bool{}
-	err = p.explore(func(w *world) {
-		r.Paths++
-		o := newOrder(p, w)
-		o.notes = append(o.notes, w.unknown...)
-		// Races before the unroll bound stand; what follows it is
-		// unknown.
-		o.notes = append(o.notes, w.bound...)
-		// A path the explorer could not finish has no complete order.
-		if len(w.unknown) == 0 && o.run() {
-			if o.oneshotInfeasible() {
-				return
-			}
-			for i := range o.ev {
-				if k := o.ev[i].kind; o.alive[i] && (k == evAccess || k == evCopy || k == evBulkRead) {
-					den.executed[p.ins[o.ev[i].pc]] = true
-				}
-			}
-			races, pairs := o.races()
-			oraces, opairs := o.objectRaces()
-			races = append(races, oraces...)
-			r.Pairs += pairs + opairs
-			faults := o.faults
-			for i := range o.alive {
-				if !o.alive[i] {
-					r.Dropped++
-				}
-			}
-			if len(races) > 0 || len(faults) > 0 {
-				feasible := p.feasible(w)
-				if feasible == "unsat" {
-					return
-				}
-				for _, x := range races {
-					x.Feasible = feasible
-					r.Races = append(r.Races, x)
-				}
-				for _, n := range faults {
-					if !slices.Contains(r.Faults, n) {
-						r.Faults = append(r.Faults, n)
-					}
-				}
-			}
-		}
-		for _, n := range o.notes {
-			if !seenNote[n] {
-				seenNote[n] = true
-				r.Unknown = append(r.Unknown, n)
-			}
-		}
-	})
+	c := &collector{r: &r, seen: map[Note]bool{}, bounds: map[int][]Note{}}
+	err = p.explore(c.world(p))
 	if err != nil {
 		r.Unknown = append(r.Unknown, Note{Line: f.Line, Reason: err.Error()})
+	}
+	var heads []int
+	for h := range c.bounds {
+		heads = append(heads, h)
+	}
+	slices.Sort(heads)
+	for _, h := range heads {
+		notes := c.bounds[h]
+		var step Report
+		sc := &collector{r: &step, seen: map[Note]bool{}}
+		why := p.induct(h, sc.world)
+		switch {
+		case why == "" && len(step.Races) > 0:
+			r.Races = append(r.Races, step.Races...)
+			r.Pairs += step.Pairs
+		case why == "" && len(step.Unknown)+len(step.Faults) > 0:
+			n := slices.Concat(step.Unknown, step.Faults)[0]
+			why = fmt.Sprintf("its step has at line %d: %s", n.Line, n.Reason)
+		case why == "":
+			r.Pairs += step.Pairs
+			r.Dropped += step.Dropped
+			l, _ := p.loopAt(h)
+			r.Induction = append(r.Induction, Note{Line: p.ins[h].Line,
+				Reason: fmt.Sprintf("loop at line %d proved by barrier induction on %s at line %d, assuming no affine register wraps", p.ins[h].Line, p.ins[l.barrier].Opcode(), p.ins[l.barrier].Line)})
+			continue
+		}
+		for _, n := range notes {
+			c.add(n)
+		}
+		if why != "" {
+			c.add(Note{Line: p.ins[h].Line, Reason: fmt.Sprintf("loop at line %d not proved by barrier induction: %s", p.ins[h].Line, why)})
+		}
 	}
 	switch {
 	case len(r.Races) > 0 || len(r.Faults) > 0:
@@ -332,4 +318,80 @@ func (p *prog) feasible(w *world) string {
 		return "unchecked"
 	}
 	return res.Status.String()
+}
+
+// A collector gathers the results of the worlds of one exploration into
+// a report.
+type collector struct {
+	r    *Report
+	seen map[Note]bool
+	// bounds holds the unroll-bound notes by loop header, for barrier
+	// induction to discharge; nil keeps them as unknown notes.
+	bounds map[int][]Note
+}
+
+func (c *collector) add(n Note) {
+	if !c.seen[n] {
+		c.seen[n] = true
+		c.r.Unknown = append(c.r.Unknown, n)
+	}
+}
+
+func (c *collector) world(p *prog) func(*world) {
+	r, den := c.r, p.den
+	return func(w *world) {
+		r.Paths++
+		o := newOrder(p, w)
+		o.notes = append(o.notes, w.unknown...)
+		// Races before the unroll bound stand; what follows it is
+		// unknown.
+		for i, n := range w.bound {
+			if c.bounds != nil {
+				if !slices.Contains(c.bounds[w.heads[i]], n) {
+					c.bounds[w.heads[i]] = append(c.bounds[w.heads[i]], n)
+				}
+				continue
+			}
+			o.notes = append(o.notes, n)
+		}
+		// A path the explorer could not finish has no complete order.
+		if len(w.unknown) == 0 && o.run() {
+			if o.oneshotInfeasible() {
+				return
+			}
+			for i := range o.ev {
+				if k := o.ev[i].kind; o.alive[i] && (k == evAccess || k == evCopy || k == evBulkRead) {
+					den.executed[p.ins[o.ev[i].pc]] = true
+				}
+			}
+			races, pairs := o.races()
+			oraces, opairs := o.objectRaces()
+			races = append(races, oraces...)
+			r.Pairs += pairs + opairs
+			faults := o.faults
+			for i := range o.alive {
+				if !o.alive[i] {
+					r.Dropped++
+				}
+			}
+			if len(races) > 0 || len(faults) > 0 {
+				feasible := p.feasible(w)
+				if feasible == "unsat" {
+					return
+				}
+				for _, x := range races {
+					x.Feasible = feasible
+					r.Races = append(r.Races, x)
+				}
+				for _, n := range faults {
+					if !slices.Contains(r.Faults, n) {
+						r.Faults = append(r.Faults, n)
+					}
+				}
+			}
+		}
+		for _, n := range o.notes {
+			c.add(n)
+		}
+	}
 }

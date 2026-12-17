@@ -27,7 +27,7 @@ func (o *order) races() (races []Race, pairs int) {
 	var recs []rec
 	for i := range o.ev {
 		e := &o.ev[i]
-		if !o.alive[i] {
+		if !o.alive[i] || e.pre {
 			continue
 		}
 		switch e.kind {
@@ -263,10 +263,16 @@ func (o *order) fenceMissing(a, b *rec, fences map[int][]int) string {
 
 func (o *order) who(r *rec) string {
 	e := &o.ev[r.ev]
-	if r.thr >= o.p.n {
-		return fmt.Sprintf("bulk copy issued by thread %d, iteration %d", o.agThr[r.thr-o.p.n], e.iter+1)
+	it := fmt.Sprint(e.iter + 1)
+	if o.p.win != nil {
+		// In the step of barrier induction the group's first
+		// iteration is iteration J+1, J >= 1.
+		it = fmt.Sprintf("J+%d", e.iter+1)
 	}
-	return fmt.Sprintf("thread %d, iteration %d", r.thr, e.iter+1)
+	if r.thr >= o.p.n {
+		return fmt.Sprintf("bulk copy issued by thread %d, iteration %s", o.agThr[r.thr-o.p.n], it)
+	}
+	return fmt.Sprintf("thread %d, iteration %s", r.thr, it)
 }
 
 func (o *order) access(r *rec) Access {

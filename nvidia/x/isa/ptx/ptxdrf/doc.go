@@ -7,9 +7,8 @@
 // twice). A thread that would take a back edge once more stops there; if
 // it could still reach a shared or global access or a synchronization,
 // the verdict is unknown ("unroll bound reached"), though a race found
-// before the bound stands. So a loop proves only when its trip count is
-// within the bound; a loop bounded by a parameter does not. The induction
-// that would cover every iteration count is outside this package.
+// before the bound stands. A loop whose trip count exceeds the bound is
+// proved for every trip count only by barrier induction (see Loops).
 //
 // Check reports one of four verdicts per entry:
 //
@@ -131,6 +130,53 @@
 // never completes ends its trace); the lifetime of an mbarrier object
 // (init, inval, reuse) beyond init-before-use; and accesses to an
 // initialized mbarrier object by anything other than mbarrier operations.
+//
+// # Loops
+//
+// A loop that reaches the unroll bound is proved for every trip count by
+// barrier induction when all of these hold; otherwise its bound note
+// stands, with a note naming the failed condition:
+//
+//   - S1: it is a natural loop with no nested loop, and every thread
+//     leaves it in the same iteration: each exit branch is a uniform
+//     condition, and the loop has no ret, exit, trap or call.
+//   - S2: a full-CTA barrier B (bar.sync, barrier.sync or bar.red,
+//     unguarded, with no thread count or one covering the CTA) lies on
+//     every path from the header to a back edge, so every thread runs
+//     it in every iteration. PTX 9.7.15.1: with no count, all threads
+//     of the CTA participate, and the barrier is reinitialized for
+//     immediate reuse.
+//   - S3: each register the loop writes is affine, written once per
+//     iteration by an unguarded scalar integer add or sub, without .sat
+//     or .cc, of a constant or of a register the loop does not write
+//     holding one known integer in every thread; any other becomes
+//     unknown.
+//   - S4: the loop holds no mbarrier, cp, wgmma or tcgen05 operation
+//     and no barrier other than full-CTA and warp barriers.
+//
+// The base is the unit itself, which covers the loop's first two
+// iterations. The step explores the entry again, and moves each group
+// that reaches the header to iteration J >= 1, a new uniform unknown:
+// affine registers become their entry value plus J steps, and the
+// other registers the loop writes become unknown. It takes the back
+// edge once, so it covers iterations J and J+1 and the exits from
+// both. Accesses before the header are left to the base. Two accesses
+// separated by an instance of B are ordered (8.9.4, 8.9.5); two in the
+// same segment between instances of B lie in the base or in the step
+// for some J. Races the step finds are reported with J in their path
+// and iterations counted from J+1.
+//
+// The proof assumes affine registers do not wrap for any J below the
+// trip count. That is an assumption about the kernel, like the one on
+// uniform unknowns above, not a PTX rule; Report.Induction names each
+// loop so proved with it.
+// Asynchronous copies and mbarrier rings are not inducted over, and a
+// loop whose step stops at another loop's unroll bound is not proved.
+//
+// A loop that neither touches shared memory nor synchronizes, and has
+// one exit target, is skipped at the unroll bound instead: the registers
+// it writes become unknown, as for a branch whose outcome is unknown per
+// thread.
 //
 // # Rule ledger
 //
@@ -442,11 +488,12 @@
 //
 // # Where a mechanized proof would be needed
 //
-// Three steps are argued, not proved: that exploring groups and forking
+// Four steps are argued, not proved: that exploring groups and forking
 // on uniform conditions covers every execution of the unit; that the
 // phase assignment, once its checks pass, holds in every execution (an
-// induction on execution order); and that the vector-clock closure
-// computes the transitive happens-before relation. The Lean statements
+// induction on execution order); that the vector-clock closure
+// computes the transitive happens-before relation; and that the base
+// and step of barrier induction cover every pair of a loop (Loops). The Lean statements
 // in nvidia/x/isa/ptxsync/lean cover mbarrier lifetime and publication
 // for straight-line idioms, not these.
 //

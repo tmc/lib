@@ -31,6 +31,8 @@ type prog struct {
 	// regNames holds the declared registers, which inline assembly
 	// may name without a % prefix.
 	regNames map[string]bool
+	// win is set in the step of barrier induction.
+	win *window
 }
 
 var errNoShape = errors.New("no .reqntid or .maxntid and no Options.Block")
@@ -268,6 +270,9 @@ type event struct {
 	// oneshot marks the wait of a one-shot test assumed true: a phase
 	// that never completes makes the world infeasible, not a deadlock.
 	oneshot bool
+	// pre marks an event of the induction step that precedes the
+	// loop. Its pairs are the base's to check.
+	pre bool
 }
 
 type gstate uint8
@@ -291,6 +296,7 @@ type group struct {
 	iter    int
 	occ     map[string]int
 	state   gstate
+	pre     bool // in the induction step, not yet at the loop's header
 }
 
 func (g *group) clone() *group {
@@ -313,6 +319,7 @@ type world struct {
 	steps   int
 	unknown []Note
 	bound   []Note // back edges where a group stopped at the unroll bound before an access
+	heads   []int  // pc of each bound note's loop header
 }
 
 func (w *world) clone() *world {
@@ -325,6 +332,7 @@ func (w *world) clone() *world {
 	}
 	v.unknown = slices.Clip(w.unknown)
 	v.bound = slices.Clip(w.bound)
+	v.heads = slices.Clip(w.heads)
 	for _, g := range w.groups {
 		v.groups = append(v.groups, g.clone())
 	}
@@ -347,7 +355,7 @@ func (p *prog) abort(pc int, format string, args ...any) error {
 
 // explore runs every world to completion and calls done on each.
 func (p *prog) explore(done func(*world)) error {
-	root := &group{pc: 0, regs: map[string]*val{}, preds: map[string]*pval{}, last: -1, back: map[int]int{}, occ: map[string]int{}}
+	root := &group{pc: 0, regs: map[string]*val{}, preds: map[string]*pval{}, last: -1, back: map[int]int{}, occ: map[string]int{}, pre: p.win != nil}
 	for t := range p.n {
 		root.members = append(root.members, t)
 	}
@@ -448,6 +456,7 @@ func (w *world) emit(g *group, e event) int {
 	}
 	e.owners = g.members
 	e.iter = g.iter
+	e.pre = g.pre
 	w.ev = append(w.ev, e)
 	g.last = len(w.ev) - 1
 	return g.last
@@ -490,7 +499,16 @@ func (p *prog) guard(w *world, g *group, in *ptxast.Instr) (run, maybe []int, er
 }
 
 func (p *prog) step(w *world, g *group) error {
+	if p.win != nil && g.pre && g.pc == p.win.l.head {
+		p.enter(w, g)
+	}
 	in := p.ins[g.pc]
+	if p.win != nil && !g.pre && in.Mnemonic == "bra" && p.win.l.exits(p, g.pc) {
+		// S1: every thread leaves the loop in the same iteration.
+		if pv := g.preds[in.Guard.Pred]; pv == nil || pv.cond == "" {
+			return p.abort(g.pc, "the loop's exit at line %d is not a uniform condition", in.Line)
+		}
+	}
 	run, maybe, err := p.guard(w, g, in)
 	if err != nil {
 		return err
@@ -579,7 +597,17 @@ func (p *prog) jump(w *world, g *group, tgt int) error {
 	if tgt <= g.pc {
 		g.back[tgt]++
 		g.iter++
-		if g.back[tgt] > p.opt.unroll() {
+		if p.win != nil && tgt == p.win.l.head && !g.pre {
+			// The step covers iterations J and J+1.
+			if g.back[tgt] > 1 {
+				g.state = truncated
+				return nil
+			}
+		} else if g.back[tgt] > p.opt.unroll() {
+			if exit, ok := p.skipLoop(g, tgt); ok {
+				g.pc = exit
+				return nil
+			}
 			// The group stops here. What it would do next is not in
 			// the unit: if that includes an access or a barrier,
 			// the unit cannot prove or dismiss it.
@@ -587,6 +615,7 @@ func (p *prog) jump(w *world, g *group, tgt int) error {
 			if pc := p.reachesAccess(tgt); pc >= 0 {
 				w.bound = append(w.bound, Note{Line: p.ins[g.pc].Line,
 					Reason: fmt.Sprintf("unroll bound reached: the back edge to line %d is taken more than %d times, and %s at line %d is not explored after it", p.ins[tgt].Line, p.opt.unroll(), p.ins[pc].Opcode(), p.ins[pc].Line)})
+				w.heads = append(w.heads, tgt)
 			}
 			return nil
 		}
