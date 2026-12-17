@@ -175,6 +175,17 @@ func TestParitySubcommands(t *testing.T) {
 		if rep.FirstSetMismatchLayer != 1 || rep.FirstDifferingLayer != 1 {
 			t.Fatalf("unexpected router report: %+v", rep)
 		}
+		raw, err := os.ReadFile(recPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec cudaprofparity.Receipt
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.FirstDiffPos != -1 || rec.TokenTotal != 0 || !strings.Contains(rec.Detail, "first_set_layer=1") {
+			t.Fatalf("router receipt confused layer with position: %+v", rec)
+		}
 	})
 
 	t.Run("binflip_cli", func(t *testing.T) {

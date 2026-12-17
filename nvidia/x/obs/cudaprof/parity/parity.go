@@ -60,7 +60,10 @@ func CaptureArgs(cfg Config) []string {
 // and rejecting 60s mtime-only matching when strict is true.
 func ValidateReceipt(r *Receipt, expBin, expPrompt, expCap string, strict bool) *diff.ParityInput {
 	if r == nil {
-		return &diff.ParityInput{Status: diff.StatusUnmeasured, Detail: "no parity receipt attached", HowToMeasure: "attach hash-bound parity.Receipt via parity.RecordAndDiff"}
+		return &diff.ParityInput{
+			Status: diff.StatusUnmeasured, FirstDiffPos: -1,
+			Detail: "no parity receipt attached", HowToMeasure: "attach hash-bound parity.Receipt via parity.RecordAndDiff",
+		}
 	}
 	out := r.ParityInput
 	out.Status, out.BinarySHA256, out.PromptSHA256, out.CaptureSHA256 = diff.StatusMeasured, strings.TrimSpace(out.BinarySHA256), strings.TrimSpace(out.PromptSHA256), strings.TrimSpace(out.CaptureSHA256)

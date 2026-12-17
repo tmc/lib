@@ -184,6 +184,7 @@ func buildParityInput(opts SnapshotOptions, snap *diff.Snapshot) *diff.ParityInp
 	}
 	return &diff.ParityInput{
 		Status:       diff.StatusUnmeasured,
+		FirstDiffPos: -1,
 		Detail:       "no parity receipt attached",
 		HowToMeasure: "attach hash-bound parity.Receipt via --parity-receipt",
 	}

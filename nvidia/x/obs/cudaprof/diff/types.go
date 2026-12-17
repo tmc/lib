@@ -63,7 +63,7 @@ type ParityInput struct {
 	MTimeOnly     bool     `json:"mtime_only,omitempty"` // true => rejected in strict hash-bound mode
 	TokenAgree    int      `json:"token_agree,omitempty"`
 	TokenTotal    int      `json:"token_total,omitempty"`
-	FirstDiffPos  int      `json:"first_diff_pos,omitempty"` // -1 if none
+	FirstDiffPos  int      `json:"first_diff_pos"` // zero-based, -1 if unknown or no difference
 	MaxAbsDiff    *float64 `json:"max_abs_diff,omitempty"`
 	CosineSim     *float64 `json:"cosine_sim,omitempty"`
 	OutsideFrac   *float64 `json:"outside_frac,omitempty"`

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 type TensorOpts struct {
 	Atol          float64 // elementwise absolute tolerance for outside_frac
 	Rtol          float64 // elementwise relative tolerance for outside_frac
+	CheckElemTol  bool    // also gate on Atol and Rtol with logits or other thresholds
 	RelTol        float64 // optional aggregate/non-BOS rel-RMSE pass gate (>0)
 	CosineMin     float64 // optional minimum per-row cosine pass gate (>0)
 	MaxAbsMax     float64 // optional max_abs_diff pass gate (>0)
@@ -112,6 +115,8 @@ type RoPEPhaseSummary struct {
 
 // TensorReport holds comprehensive tensor/logit parity and attribution metrics.
 type TensorReport struct {
+	RefSHA256               string            `json:"ref_sha256,omitempty"` // set by callers comparing files
+	CandSHA256              string            `json:"cand_sha256,omitempty"`
 	Passed                  bool              `json:"passed"`
 	Rows                    int               `json:"rows"`
 	Cols                    int               `json:"cols"`
@@ -149,6 +154,26 @@ type TensorReport struct {
 
 // CompareTensors compares ref and cand of shape rows x cols in float64.
 func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*TensorReport, error) {
+	return compareTensors(ref, cand, rows, cols, opts, true)
+}
+
+func validThresholds(values ...float64) bool {
+	for _, v := range values {
+		if !isFinite(v) || v < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Directory comparisons use the same metrics but need no column ranking or SVD.
+func compareTensors(ref, cand []float64, rows, cols int, opts TensorOpts, attribute bool) (*TensorReport, error) {
+	if !validThresholds(opts.Atol, opts.Rtol, opts.RelTol, opts.CosineMin, opts.MaxAbsMax, opts.MaxKL, opts.BOSWarnShare) || opts.CosineMin > 1 {
+		return nil, fmt.Errorf("parity: invalid tensor threshold")
+	}
+	if !opts.Logits && opts.MaxKL > 0 {
+		return nil, fmt.Errorf("parity: KL threshold requires logits")
+	}
 	if rows <= 0 || cols <= 0 {
 		return nil, fmt.Errorf("parity: invalid shape %dx%d", rows, cols)
 	}
@@ -159,7 +184,7 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 	if len(ref) != elems || len(cand) != elems {
 		return nil, fmt.Errorf("parity: length mismatch ref=%d cand=%d want=%d (%dx%d)", len(ref), len(cand), elems, rows, cols)
 	}
-	if (opts.RoPETailEnd > 0 || opts.RoPETailStart > 0) &&
+	if (opts.RoPETailEnd != 0 || opts.RoPETailStart != 0) &&
 		(opts.RoPETailStart < 0 || opts.RoPETailEnd <= opts.RoPETailStart || opts.RoPETailEnd > cols || (opts.RoPETailEnd-opts.RoPETailStart)%2 != 0) {
 		return nil, fmt.Errorf("parity: invalid rope tail [%d:%d) for cols=%d", opts.RoPETailStart, opts.RoPETailEnd, cols)
 	}
@@ -204,9 +229,11 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 	refRowSq, candRowSq, diffRowSq := make([]float64, rows), make([]float64, rows), make([]float64, rows)
 	rowCos, rowRel, rowMaxAbs := make([]float64, rows), make([]float64, rows), make([]float64, rows)
 	rowOut, rowZeroMismatch := make([]bool, rows), make([]bool, rows)
-	colErrSq, deltas := make([]float64, cols), make([]float64, elems)
+	var colErrSq, deltas []float64
+	if attribute {
+		colErrSq, deltas = make([]float64, cols), make([]float64, elems)
+	}
 	var totalRefSq, totalCandSq, totalDiffSq, totalDot float64
-	zeroNormMismatch := false
 
 	for r := range rows {
 		base := r * cols
@@ -214,7 +241,6 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 		for c := range cols {
 			rv, cv := ref[base+c], cand[base+c]
 			d := cv - rv
-			deltas[base+c] = d
 			ad := math.Abs(d)
 			rMaxAbs = max(rMaxAbs, ad)
 			rep.MaxAbsDiff = max(rep.MaxAbsDiff, ad)
@@ -226,7 +252,10 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 			cSq += cv * cv
 			dSq += d * d
 			dot += rv * cv
-			colErrSq[c] += d * d
+			if attribute {
+				deltas[base+c] = d
+				colErrSq[c] += d * d
+			}
 		}
 		rowMaxAbs[r] = rMaxAbs
 		refRowSq[r], candRowSq[r], diffRowSq[r] = rSq, cSq, dSq
@@ -234,28 +263,18 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 
 		if rSq == 0 || cSq == 0 {
 			rep.ZeroNormRows = append(rep.ZeroNormRows, r)
-			if rSq == 0 && cSq == 0 {
-				rowCos[r], rowRel[r] = 1.0, 0.0
-			} else {
-				zeroNormMismatch = true
+			if rSq != cSq {
 				rowZeroMismatch[r] = true
-				rowCos[r] = 0.0
-				rowRel[r] = relRMSE(dSq, rSq)
 			}
-		} else {
-			rowCos[r] = dot / (math.Sqrt(rSq) * math.Sqrt(cSq))
-			rowRel[r] = math.Sqrt(dSq / rSq)
 		}
+		rowCos[r] = cosine(rSq, cSq, dSq, dot)
+		rowRel[r] = relRMSE(dSq, rSq)
 	}
 
 	rep.RMSE = math.Sqrt(totalDiffSq / float64(elems))
 	rep.OutsideFrac = float64(rep.OutsideCount) / float64(elems)
 	rep.AggregateRelRMSE = relRMSE(totalDiffSq, totalRefSq)
-	if totalRefSq > 0 && totalCandSq > 0 {
-		rep.AggregateCosine = totalDot / (math.Sqrt(totalRefSq) * math.Sqrt(totalCandSq))
-	} else if totalRefSq == 0 && totalCandSq == 0 {
-		rep.AggregateCosine = 1.0
-	}
+	rep.AggregateCosine = cosine(totalRefSq, totalCandSq, totalDiffSq, totalDot)
 
 	if totalRefSq > 0 {
 		rep.Row0RefEnergyShare = refRowSq[0] / totalRefSq
@@ -285,6 +304,53 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 		rep.NonBOS = &nb
 	}
 
+	if attribute {
+		rep.attributeErrors(svdTop, totalDiffSq, diffRowSq, colErrSq, deltas)
+	}
+
+	if opts.RoPETailEnd > opts.RoPETailStart {
+		rp, err := computeRoPEPhase(ref, cand, rows, cols, opts.RoPETailStart, opts.RoPETailEnd)
+		if err != nil {
+			return nil, err
+		}
+		rep.RoPEPhase = rp
+	}
+	var rowKLs []float64
+	if opts.Logits {
+		ls, kls, err := computeLogitSummary(ref, cand, rows, cols, topK, opts.ExcludeIDs)
+		if err != nil {
+			return nil, err
+		}
+		rep.Logits = ls
+		rep.FirstArgmaxChangeRow = ls.FirstMismatchRow
+		rowKLs = kls
+	}
+
+	// A relative threshold covers the aggregate and each non-BOS row.
+	// Only blame row zero if the aggregate failed as well.
+	badAggregate := opts.RelTol > 0 && rep.AggregateRelRMSE > opts.RelTol
+	checkElem := opts.CheckElemTol || (!opts.Logits && opts.RelTol == 0 && opts.CosineMin == 0 && opts.MaxAbsMax == 0)
+	for r := range rows {
+		if rowZeroMismatch[r] ||
+			(checkElem && rowOut[r]) ||
+			(opts.RelTol > 0 && (r > 0 || badAggregate) && rowRel[r] > opts.RelTol) ||
+			(opts.CosineMin > 0 && rowCos[r] < opts.CosineMin) ||
+			(opts.MaxAbsMax > 0 && rowMaxAbs[r] > opts.MaxAbsMax) ||
+			(opts.MaxKL > 0 && rowKLs[r] > opts.MaxKL) {
+			rep.FirstThresholdBreachRow = r
+			break
+		}
+	}
+	rep.FirstDiffPos = rep.FirstThresholdBreachRow
+	if r := rep.FirstArgmaxChangeRow; r >= 0 && (rep.FirstDiffPos < 0 || r < rep.FirstDiffPos) {
+		rep.FirstDiffPos = r
+	}
+	rep.Passed = !badAggregate && rep.FirstDiffPos < 0
+	return rep, nil
+}
+
+func (rep *TensorReport) attributeErrors(svdTop int, totalDiffSq float64, diffRowSq, colErrSq, deltas []float64) {
+	rows, cols := rep.Rows, rep.Cols
 	// Per-dim column attribution.
 	kDims := min(svdTop, cols)
 	dimOrder := argsortDesc(cols, func(i int) float64 { return colErrSq[i] })
@@ -312,75 +378,16 @@ func CompareTensors(ref, cand []float64, rows, cols int, opts TensorOpts) (*Tens
 			rep.SVDTopDimLoadings = append(rep.SVDTopDimLoadings, DimLoading{Dim: j, EnergyShare: colErrSq[j] / totalDiffSq, Loading: vVec[j]})
 		}
 	}
+}
 
-	if opts.RoPETailEnd > opts.RoPETailStart {
-		rp, err := computeRoPEPhase(ref, cand, rows, cols, opts.RoPETailStart, opts.RoPETailEnd)
-		if err != nil {
-			return nil, err
-		}
-		rep.RoPEPhase = rp
+func cosine(refSq, candSq, diffSq, dot float64) float64 {
+	if diffSq == 0 {
+		return 1
 	}
-	var rowKLs []float64
-	if opts.Logits {
-		ls, kls, err := computeLogitSummary(ref, cand, rows, cols, topK, opts.ExcludeIDs)
-		if err != nil {
-			return nil, err
-		}
-		rep.Logits = ls
-		rep.FirstArgmaxChangeRow = ls.FirstMismatchRow
-		rowKLs = kls
+	if refSq == 0 || candSq == 0 {
+		return 0
 	}
-
-	hasNumericGate := opts.RelTol > 0 || opts.CosineMin > 0 || opts.MaxAbsMax > 0 || (opts.Logits && opts.MaxKL > 0)
-	for r := range rows {
-		breach := rowZeroMismatch[r]
-		if hasNumericGate {
-			if opts.RelTol > 0 && rowRel[r] > opts.RelTol {
-				breach = true
-			}
-			if opts.CosineMin > 0 && rowCos[r] < opts.CosineMin {
-				breach = true
-			}
-			if opts.MaxAbsMax > 0 && rowMaxAbs[r] > opts.MaxAbsMax {
-				breach = true
-			}
-			if opts.Logits && opts.MaxKL > 0 && rowKLs[r] > opts.MaxKL {
-				breach = true
-			}
-		} else if !opts.Logits && rowOut[r] {
-			breach = true
-		}
-		if breach {
-			rep.FirstThresholdBreachRow = r
-			break
-		}
-	}
-	switch {
-	case rep.FirstThresholdBreachRow >= 0 && rep.FirstArgmaxChangeRow >= 0:
-		rep.FirstDiffPos = min(rep.FirstThresholdBreachRow, rep.FirstArgmaxChangeRow)
-	case rep.FirstArgmaxChangeRow >= 0:
-		rep.FirstDiffPos = rep.FirstArgmaxChangeRow
-	default:
-		rep.FirstDiffPos = rep.FirstThresholdBreachRow
-	}
-
-	pass := !zeroNormMismatch
-	hasCustomGate := opts.RelTol > 0 || opts.CosineMin > 0 || opts.MaxAbsMax > 0 || opts.MaxKL > 0
-	if opts.RelTol > 0 && (rep.AggregateRelRMSE > opts.RelTol || (rep.NonBOS != nil && rep.NonBOS.MaxRelRMSE > opts.RelTol)) {
-		pass = false
-	}
-	if (opts.CosineMin > 0 && rep.AllRows.MinCosine < opts.CosineMin) || (opts.MaxAbsMax > 0 && rep.MaxAbsDiff > opts.MaxAbsMax) {
-		pass = false
-	}
-	if opts.Logits {
-		if rep.Logits.TokenAgree != rep.Logits.TokenTotal || (opts.MaxKL > 0 && rep.Logits.MaxKL > opts.MaxKL) {
-			pass = false
-		}
-	} else if !hasCustomGate && rep.OutsideCount > 0 {
-		pass = false
-	}
-	rep.Passed = pass
-	return rep, nil
+	return max(-1, min(1, dot/(math.Sqrt(refSq)*math.Sqrt(candSq))))
 }
 
 func relRMSE(diffSq, refSq float64) float64 {
@@ -848,7 +855,7 @@ type TapBisectOpts struct {
 	MaxAbsMax     float64 // optional maximum absolute diff threshold (>0)
 	RoPETailStart int
 	RoPETailEnd   int
-	AllowPartial  bool       // opt-in partial comparison when ref keys are missing on cand (non-qualifying)
+	AllowPartial  bool       // compare only common keys (non-qualifying)
 	TapMap        *TapDirMap // optional explicit producer filename -> (position, layer, tap, dtype) map
 }
 
@@ -889,12 +896,25 @@ type TapBisectReport struct {
 	RoPEMaxPhaseRad   *float64         `json:"rope_max_phase_rad,omitempty"`
 }
 
-var canonicalTapOrder = map[string]int{
-	"in": 0, "hc_attn_pre": 1, "attn_norm": 2, "Qraw": 3, "KVraw": 4,
-	"KVnorm": 5, "Qcur": 6, "KVrope": 7, "KVcur": 8, "heads": 9,
-	"heads_post": 10, "attn_low": 11, "attn_out": 12, "after_attn": 13,
-	"ffn_norm": 14, "out": 15,
-}
+// Order the two residual paths as in DS4, including the intermediates
+// dumped by the C and Go backends. Parallel branches have no causal order.
+var canonicalTapOrder = func() map[string]int {
+	order := []string{
+		"in", "hc_attn_pre_mixes", "hc_attn_pre_weights", "hc_attn_pre_post_weights", "hc_attn_pre_comb",
+		"hc_attn_pre", "attn_norm", "q_lora", "q_lora_norm", "Qraw", "KVraw", "KVnorm", "Qnorm",
+		"Qcur", "KVrope", "KVcur", "attn_comp_kv_raw", "attn_comp_score_raw", "KVcompress",
+		"heads", "kqv_out", "heads_post", "kqv_back", "attn_low", "attn_out", "hc_attn_post", "after_attn",
+		"hc_ffn_pre_mixes", "hc_ffn_pre_weights", "hc_ffn_pre_post_weights", "hc_ffn_pre_comb",
+		"hc_ffn_pre", "ffn_norm", "ffn_shexp", "ffn_moe_logits", "ffn_moe_probs", "ffn_moe_weights_scaled",
+		"ffn_moe_gate_clamped", "ffn_moe_up_clamped", "ffn_moe_weighted_swiglu", "ffn_moe_down",
+		"ffn_moe_out", "ffn_out", "hc_ffn_post", "out",
+	}
+	ranks := make(map[string]int, len(order))
+	for i, name := range order {
+		ranks[name] = i + 1
+	}
+	return ranks
+}()
 
 type tapDumpKey struct {
 	pos, layer int
@@ -922,22 +942,12 @@ func compareTapOrder(aLayer int, aTap string, bLayer int, bTap string) int {
 		}
 		return 1
 	}
-	oi, oki := canonicalTapOrder[aTap]
-	oj, okj := canonicalTapOrder[bTap]
-	if oki != okj {
-		if oki {
+	oi, oj := canonicalTapOrder[aTap], canonicalTapOrder[bTap]
+	if oi != oj {
+		if oi != 0 && (oj == 0 || oi < oj) {
 			return -1
 		}
 		return 1
-	}
-	if oki {
-		if oi < oj {
-			return -1
-		}
-		if oi > oj {
-			return 1
-		}
-		return 0
 	}
 	return strings.Compare(aTap, bTap)
 }
@@ -959,30 +969,31 @@ func formatSortedTapKeys(ks []tapDumpKey) []string {
 	return out
 }
 
-// CompareTapDirs walks P<pos>.L<layer>.<tap>[.forced].<dtype> (or opts.TapMap)
-// files in refDir and candDir, verifies in[L] == out[L-1] continuity, requires
-// full coverage of reference taps unless opts.AllowPartial is set, and enforces
-// all configured numerical thresholds on every matched tap.
+// CompareTapDirs compares P<pos>.L<layer>.<tap>[.forced].<dtype> dumps
+// and checks continuity between adjacent layers. Both sets of ordinary
+// keys must agree unless opts.AllowPartial is set. An explicit TapMap
+// replaces the built-in DS4 filename mapping.
 func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectReport, error) {
-	if opts.Cols < 0 || opts.Atol < 0 || opts.Rtol < 0 || opts.RelTol < 0 || opts.MaxAbsMax < 0 || opts.CosineMin < 0 || opts.CosineMin > 1 {
+	if opts.Cols < 0 || !validThresholds(opts.Atol, opts.Rtol, opts.RelTol, opts.MaxAbsMax, opts.CosineMin) || opts.CosineMin > 1 {
 		return nil, fmt.Errorf("parity: invalid tap-dir options (cols=%d atol=%g rtol=%g rel_tol=%g cos_min=%g max_abs=%g)",
 			opts.Cols, opts.Atol, opts.Rtol, opts.RelTol, opts.CosineMin, opts.MaxAbsMax)
 	}
 	var refMap, candMap map[string]TapFileSpec
 	if opts.TapMap != nil {
-		if err := validateTapSpecMap("ref", opts.TapMap.Ref); err != nil {
+		// Normalization must not mutate maps shared by concurrent comparisons.
+		refMap, candMap = maps.Clone(opts.TapMap.Ref), maps.Clone(opts.TapMap.Cand)
+		if err := validateTapSpecMap("ref", refMap); err != nil {
 			return nil, fmt.Errorf("parity: invalid tap map: %w", err)
 		}
-		if err := validateTapSpecMap("cand", opts.TapMap.Cand); err != nil {
+		if err := validateTapSpecMap("cand", candMap); err != nil {
 			return nil, fmt.Errorf("parity: invalid tap map: %w", err)
 		}
-		refMap, candMap = opts.TapMap.Ref, opts.TapMap.Cand
 	}
-	refFiles, err := scanTapDir(refDir, refMap)
+	refFiles, err := scanTapDir(refDir, refMap, opts.TapMap == nil)
 	if err != nil {
 		return nil, err
 	}
-	candFiles, err := scanTapDir(candDir, candMap)
+	candFiles, err := scanTapDir(candDir, candMap, opts.TapMap == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -990,7 +1001,7 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 		if opts.TapMap != nil {
 			return nil, fmt.Errorf("parity: tap dirs must contain P<pos>.L<layer>.<tap>.<dtype> or tap-map files (ref=%d, cand=%d)", len(refFiles), len(candFiles))
 		}
-		return nil, fmt.Errorf("parity: tap dirs must contain P<pos>.L<layer>.<tap>.<dtype> files (ref=%d, cand=%d)", len(refFiles), len(candFiles))
+		return nil, fmt.Errorf("parity: tap dirs must contain P<pos>.L<layer>.<tap>.<dtype> or DS4 files (ref=%d, cand=%d)", len(refFiles), len(candFiles))
 	}
 	refEdges, err := verifyTapChain(refDir, refFiles)
 	if err != nil {
@@ -1013,10 +1024,13 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 	}
 	positionsByLT := make(map[ltKey][]int)
 	var missingRef, extraCand []tapDumpKey
-	var refCount, candCount, matchedCount int
+	var refCount, candCount, matchedCount, boundaries int
 	for k := range refFiles {
 		if k.forced {
-			continue
+			return nil, fmt.Errorf("parity: forced tap in reference: %s", refFiles[k].path)
+		}
+		if k.tap == "in" && k.layer > 0 {
+			boundaries++
 		}
 		refCount++
 		if _, ok := candFiles[k]; ok {
@@ -1067,7 +1081,7 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 		FirstBadPos:       -1,
 		FirstBadLayer:     -1,
 	}
-	if len(missingRefKeys) > 0 && !opts.AllowPartial {
+	if !opts.AllowPartial && (len(missingRefKeys) > 0 || len(extraCandKeys) > 0) {
 		rep.Passed = false
 	}
 
@@ -1083,7 +1097,6 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 		var sumRefSq, sumDiffSq, maxAbs, forcedRefSq, forcedDiffSq float64
 		minCos, maxRel, maxPos, hasForced := 2.0, -1.0, posList[0], false
 		entryFirstBadPos := -1
-		entryPosExceeds := false
 
 		for _, p := range posList {
 			rk := tapDumpKey{pos: p, layer: lk.layer, tap: lk.tap}
@@ -1099,15 +1112,18 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 				return nil, fmt.Errorf("parity: tap P%04d.L%02d.%s length mismatch (%d vs %d)", p, lk.layer, lk.tap, len(rv), len(cv))
 			}
 			rows, cols := 1, len(rv)
-			if opts.Cols > 0 && len(rv)%opts.Cols == 0 {
+			if opts.Cols > 0 {
+				if len(rv)%opts.Cols != 0 {
+					return nil, fmt.Errorf("parity: tap %s length %d is not divisible by %d", rk, len(rv), opts.Cols)
+				}
 				rows, cols = len(rv)/opts.Cols, opts.Cols
 			}
-			tr, err := CompareTensors(rv, cv, rows, cols, TensorOpts{
+			tr, err := compareTensors(rv, cv, rows, cols, TensorOpts{
 				Atol:          opts.Atol,
 				Rtol:          opts.Rtol,
 				RoPETailStart: opts.RoPETailStart,
 				RoPETailEnd:   opts.RoPETailEnd,
-			})
+			}, false)
 			if err != nil {
 				return nil, err
 			}
@@ -1121,28 +1137,12 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 			tapMinCos := min(tr.AggregateCosine, tr.AllRows.MinCosine)
 			minCos, maxAbs = min(minCos, tapMinCos), max(maxAbs, tr.MaxAbsDiff)
 
-			posExceeds := false
-			if !hasAnyGate {
-				posExceeds = tr.MaxAbsDiff > 0
-			} else {
-				if opts.RelTol > 0 && tr.AggregateRelRMSE > opts.RelTol {
-					posExceeds = true
-				}
-				if opts.MaxAbsMax > 0 && tr.MaxAbsDiff > opts.MaxAbsMax {
-					posExceeds = true
-				}
-				if opts.CosineMin > 0 && tapMinCos < opts.CosineMin {
-					posExceeds = true
-				}
-				if elemCheck && tr.OutsideCount > 0 {
-					posExceeds = true
-				}
-			}
-			if posExceeds {
-				entryPosExceeds = true
-				if entryFirstBadPos < 0 {
-					entryFirstBadPos = p
-				}
+			if entryFirstBadPos < 0 && ((!hasAnyGate && tr.MaxAbsDiff > 0) ||
+				(opts.RelTol > 0 && tr.AggregateRelRMSE > opts.RelTol) ||
+				(opts.MaxAbsMax > 0 && tr.MaxAbsDiff > opts.MaxAbsMax) ||
+				(opts.CosineMin > 0 && tapMinCos < opts.CosineMin) ||
+				(elemCheck && tr.OutsideCount > 0)) {
+				entryFirstBadPos = p
 			}
 
 			for idx := range rv {
@@ -1158,35 +1158,24 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 				if err != nil {
 					return nil, err
 				}
-				if len(fv) == len(rv) {
-					hasForced = true
-					for idx := range rv {
-						d := fv[idx] - rv[idx]
-						forcedRefSq += rv[idx] * rv[idx]
-						forcedDiffSq += d * d
-					}
+				if len(fv) != len(rv) {
+					return nil, fmt.Errorf("parity: forced tap %s length mismatch", cf.path)
+				}
+				hasForced = true
+				for idx := range rv {
+					d := fv[idx] - rv[idx]
+					forcedRefSq += rv[idx] * rv[idx]
+					forcedDiffSq += d * d
 				}
 			}
 		}
 
 		aggRel := relRMSE(sumDiffSq, sumRefSq)
-		exceeds := entryPosExceeds
-		if !hasAnyGate && maxAbs > 0 {
-			exceeds = true
+		if entryFirstBadPos < 0 && opts.RelTol > 0 && aggRel > opts.RelTol {
+			entryFirstBadPos = maxPos
 		}
-		if opts.RelTol > 0 && (maxRel > opts.RelTol || aggRel > opts.RelTol) {
-			exceeds = true
-		}
-		if opts.MaxAbsMax > 0 && maxAbs > opts.MaxAbsMax {
-			exceeds = true
-		}
-		if opts.CosineMin > 0 && minCos < opts.CosineMin {
-			exceeds = true
-		}
+		exceeds := entryFirstBadPos >= 0
 		if exceeds {
-			if entryFirstBadPos < 0 {
-				entryFirstBadPos = maxPos
-			}
 			rep.Passed = false
 			if rep.FirstBadLayer < 0 {
 				rep.FirstBadPos, rep.FirstBadLayer, rep.FirstBadTap = entryFirstBadPos, lk.layer, lk.tap
@@ -1207,11 +1196,17 @@ func CompareTapDirs(refDir, candDir string, opts TapBisectOpts) (*TapBisectRepor
 	if hasRoPE {
 		rep.RoPEMaxPhaseRad = &maxRoPE
 	}
-	rep.ChainVerified = rep.Passed && !rep.Partial && len(rep.MissingRefKeys) == 0 && rep.VerifiedEdgeCount > 0
+	rep.ChainVerified = rep.Passed && !rep.Partial && boundaries > 0 && rep.VerifiedEdgeCount == boundaries
 	return rep, nil
 }
 
-func scanTapDir(dir string, tapMap map[string]TapFileSpec) (map[tapDumpKey]tapDumpFile, error) {
+// Also accept the paired C and Go FP32 dumps emitted by DS4.
+var (
+	cTap  = regexp.MustCompile(`^c_(.+)-([0-9]+)_pos([0-9]+)\.bin$`)
+	goTap = regexp.MustCompile(`^go-L([0-9]+)-(.+)-pos([0-9]+)\.f32le$`)
+)
+
+func scanTapDir(dir string, tapMap map[string]TapFileSpec, native bool) (map[tapDumpKey]tapDumpFile, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -1222,39 +1217,61 @@ func scanTapDir(dir string, tapMap map[string]TapFileSpec) (map[tapDumpKey]tapDu
 			continue
 		}
 		name := e.Name()
-		if spec, ok := tapMap[name]; ok {
-			k := tapDumpKey{pos: spec.Position, layer: spec.Layer, tap: spec.Tap, forced: spec.Forced}
-			if prev, dup := out[k]; dup {
-				return nil, fmt.Errorf("parity: duplicate tap key %s in %s (%s and %s)", k, dir, filepath.Base(prev.path), name)
+		spec, ok := tapMap[name]
+		if !ok {
+			var err error
+			spec, err = parseTapName(name, native)
+			if err != nil {
+				return nil, err
 			}
-			out[k] = tapDumpFile{path: filepath.Join(dir, name), dtype: spec.DType}
-			continue
-		}
-		parts := strings.Split(name, ".")
-		if (len(parts) != 4 && len(parts) != 5) || !strings.HasPrefix(parts[0], "P") || !strings.HasPrefix(parts[1], "L") {
-			continue
-		}
-		pos, err1 := strconv.Atoi(parts[0][1:])
-		layer, err2 := strconv.Atoi(parts[1][1:])
-		if err1 != nil || err2 != nil || pos < 0 || layer < 0 {
-			continue
-		}
-		forced, ext := false, parts[3]
-		if len(parts) == 5 {
-			if parts[3] != "forced" {
+			if spec.Tap == "" {
 				continue
 			}
-			forced, ext = true, parts[4]
 		}
-		if dt, err := ParseDType(ext); err == nil {
-			k := tapDumpKey{pos: pos, layer: layer, tap: parts[2], forced: forced}
-			if prev, dup := out[k]; dup {
-				return nil, fmt.Errorf("parity: duplicate tap key %s in %s (%s and %s)", k, dir, filepath.Base(prev.path), name)
+		k := tapDumpKey{pos: spec.Position, layer: spec.Layer, tap: spec.Tap, forced: spec.Forced}
+		if prev, ok := out[k]; ok {
+			return nil, fmt.Errorf("parity: duplicate tap key %s in %s (%s and %s)", k, dir, filepath.Base(prev.path), name)
+		}
+		out[k] = tapDumpFile{path: filepath.Join(dir, e.Name()), dtype: spec.DType}
+	}
+	for k, f := range out {
+		if k.forced {
+			k.forced = false
+			if _, ok := out[k]; !ok {
+				return nil, fmt.Errorf("parity: forced tap without ordinary dump: %s", f.path)
 			}
-			out[k] = tapDumpFile{path: filepath.Join(dir, name), dtype: dt}
 		}
 	}
 	return out, nil
+}
+
+// parseTapName returns a zero spec for unrelated files.
+func parseTapName(name string, native bool) (TapFileSpec, error) {
+	if native {
+		if m := cTap.FindStringSubmatch(name); m != nil {
+			name = "P" + m[3] + ".L" + m[2] + "." + m[1] + ".f32"
+		} else if m := goTap.FindStringSubmatch(name); m != nil {
+			name = "P" + m[3] + ".L" + m[1] + "." + m[2] + ".f32"
+		} else if (strings.HasPrefix(name, "c_") && strings.Contains(name, "_pos") && strings.HasSuffix(name, ".bin")) ||
+			(strings.HasPrefix(name, "go-L") && strings.HasSuffix(name, ".f32le")) {
+			return TapFileSpec{}, fmt.Errorf("parity: invalid tap name %q", name)
+		}
+	}
+	parts := strings.Split(name, ".")
+	if len(parts) < 2 || !strings.HasPrefix(parts[0], "P") || !strings.HasPrefix(parts[1], "L") {
+		return TapFileSpec{}, nil
+	}
+	pos, e1 := strconv.Atoi(parts[0][1:])
+	layer, e2 := strconv.Atoi(parts[1][1:])
+	forced := len(parts) == 5 && parts[3] == "forced"
+	if e1 != nil || e2 != nil || pos < 0 || layer < 0 || (len(parts) != 4 && !forced) || parts[2] == "" {
+		return TapFileSpec{}, fmt.Errorf("parity: invalid tap name %q", name)
+	}
+	dt, err := ParseDType(parts[len(parts)-1])
+	if err != nil {
+		return TapFileSpec{}, fmt.Errorf("%s: %w", name, err)
+	}
+	return TapFileSpec{Position: pos, Layer: layer, Tap: parts[2], DType: dt, Forced: forced}, nil
 }
 
 func verifyTapChain(dir string, files map[tapDumpKey]tapDumpFile) (map[tapEdge]bool, error) {

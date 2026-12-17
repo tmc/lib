@@ -1,7 +1,9 @@
 package parity_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/x/nn/parity"
 	cudaprofparity "github.com/tmc/lib/nvidia/x/obs/cudaprof/parity"
@@ -56,4 +58,56 @@ func ExampleBuildTensorReceipt() {
 	fmt.Printf("passed=%v agree=%d/%d\n", validated.Passed, validated.TokenAgree, validated.TokenTotal)
 	// Output:
 	// passed=true agree=1/1
+}
+
+func ExampleTapBisectEntry_MarshalJSON() {
+	e := parity.TapBisectEntry{MaxRelRMSE: math.Inf(1), ExceedsTol: true}
+	b, err := json.Marshal(e)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("%s %s\n", fields["max_rel_rmse"], fields["exceeds_tol"])
+	// Output: null true
+}
+
+func ExampleTensorReport_MarshalJSON() {
+	r, err := parity.CompareTensors([]float64{0}, []float64{1}, 1, 1, parity.TensorOpts{})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("%s %s\n", fields["aggregate_rel_rmse"], fields["passed"])
+	// Output: null false
+}
+
+func ExampleRowSummary_MarshalJSON() {
+	s := parity.RowSummary{MaxRelRMSE: math.Inf(1), MaxRelRMSERow: 7}
+	b, err := json.Marshal(s)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("%s %s\n", fields["max_rel_rmse"], fields["max_rel_rmse_row"])
+	// Output: null 7
 }

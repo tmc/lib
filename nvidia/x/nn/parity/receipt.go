@@ -102,9 +102,6 @@ func BuildTensorReceipt(rep *TensorReport, meta ReceiptMeta) (*cudaprofparity.Re
 	maxAbs := rep.MaxAbsDiff
 	outFrac := rep.OutsideFrac
 	cosSim := rep.AllRows.MinCosine
-	if rep.NonBOS != nil {
-		cosSim = rep.NonBOS.MinCosine
-	}
 	r.MaxAbsDiff = &maxAbs
 	r.OutsideFrac = &outFrac
 	r.CosineSim = &cosSim
@@ -153,7 +150,7 @@ func BuildTapReceipt(rep *TapBisectReport, meta ReceiptMeta) (*cudaprofparity.Re
 	if rep == nil {
 		return nil, fmt.Errorf("parity: nil tap bisect report")
 	}
-	qualifyingPass := rep.Passed && !rep.Partial && len(rep.MissingRefKeys) == 0
+	qualifyingPass := rep.Passed && !rep.Partial && len(rep.MissingRefKeys) == 0 && len(rep.ExtraCandKeys) == 0
 	r, err := meta.resolveBase(qualifyingPass)
 	if err != nil {
 		return nil, err
@@ -182,6 +179,9 @@ func BuildTapReceipt(rep *TapBisectReport, meta ReceiptMeta) (*cudaprofparity.Re
 	if len(rep.MissingRefKeys) > 0 {
 		parts = append(parts, fmt.Sprintf("missing_ref=%d", len(rep.MissingRefKeys)))
 	}
+	if len(rep.ExtraCandKeys) > 0 {
+		parts = append(parts, fmt.Sprintf("extra_cand=%d", len(rep.ExtraCandKeys)))
+	}
 	if rep.FirstBadPos >= 0 {
 		parts = append(parts, fmt.Sprintf("first_bad_pos=%d", rep.FirstBadPos))
 	}
@@ -206,12 +206,11 @@ func BuildRouterReceipt(rep *RouterReport, meta ReceiptMeta) (*cudaprofparity.Re
 	}
 	allFinite := true
 	r.AllFinite = &allFinite
-	r.TokenAgree = rep.Counts[string(RouterExactMatch)]
-	r.TokenTotal = rep.NumLayers
 
+	// Route logs identify layers. Leave token statistics unset.
 	parts := []string{
 		fmt.Sprintf("router=%s", rep.Verdict),
-		fmt.Sprintf("exact=%d/%d", r.TokenAgree, rep.NumLayers),
+		fmt.Sprintf("exact_layers=%d/%d", rep.Counts[string(RouterExactMatch)], rep.NumLayers),
 	}
 	if rep.FirstDifferingLayer >= 0 {
 		parts = append(parts, fmt.Sprintf("first_diff_layer=%d", rep.FirstDifferingLayer))

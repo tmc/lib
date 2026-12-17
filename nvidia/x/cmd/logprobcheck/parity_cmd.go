@@ -170,7 +170,7 @@ func parseSubcmdFlags(fs *flag.FlagSet, args []string, usage string, stdout io.W
 }
 
 func runTensorCmd(args []string, stdout io.Writer) (int, error) {
-	const usage = "usage: logprobcheck tensor -shape R,C [flags] ref.bin cand.bin"
+	const usage = "usage: logprobcheck tensor -shape R,C [flags] ref.bin cand.bin\n       logprobcheck tensor -tap-dir [flags] refdir canddir"
 	start := time.Now()
 	fs := flag.NewFlagSet("tensor", flag.ContinueOnError)
 	var (
@@ -188,10 +188,10 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 		bosWarn      = fs.Float64("bos-warn", 0.80, "Frobenius energy share threshold for BOS/single-row outlier warning")
 		svdTop       = fs.Int("svd-top", 5, "top dims and rank-1 SVD loadings to report")
 		ropeTail     = fs.String("rope-tail", "", "optional complex RoPE channel range start:end (e.g. 448:512)")
-		tapDir       = fs.Bool("tap-dir", false, "walk P<pos>.L<layer>.<tap>.<dtype> directories")
+		tapDir       = fs.Bool("tap-dir", false, "compare P<pos>.L<layer>.<tap>.<dtype> or DS4 tensor dumps")
 		tapCols      = fs.Int("tap-cols", 0, "optional column width for -tap-dir dumps")
 		tapMapPath   = fs.String("tap-map", "", "optional JSON file mapping tap filenames to {position,layer,tap,dtype} (-tap-dir)")
-		allowPartial = fs.Bool("allow-partial", false, "opt-in partial comparison when ref taps are missing on cand (non-qualifying, -tap-dir)")
+		allowPartial = fs.Bool("allow-partial", false, "compare only common taps (non-qualifying, -tap-dir)")
 		excludeIDs   intSliceFlag
 		rf           receiptFlags
 	)
@@ -206,14 +206,32 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 	}
 	visited := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
-	if *atol < 0 || *rtol < 0 || *relTol < 0 || *maxAbs < 0 || *maxKL < 0 || *cosMin < 0 || *cosMin > 1 || *tapCols < 0 {
-		return diff.ExitUsage, errors.New("threshold flags must be non-negative (and -cos-min <= 1)")
+	// A zero optional threshold disables that gate in the Go API. Do not
+	// silently discard an explicit command-line constraint.
+	for _, gate := range []struct {
+		name  string
+		value float64
+	}{
+		{"rel-tol", *relTol}, {"cos-min", *cosMin}, {"max-abs", *maxAbs}, {"max-kl", *maxKL},
+	} {
+		if visited[gate.name] && gate.value == 0 {
+			return diff.ExitUsage, fmt.Errorf("-%s must be positive", gate.name)
+		}
 	}
 	ropeStart, ropeEnd, err := parseRoPETailFlag(*ropeTail)
 	if err != nil {
 		return diff.ExitUsage, err
 	}
 
+	elem := visited["atol"] || visited["rtol"]
+	if elem || *tapDir {
+		if !visited["atol"] {
+			*atol = 0
+		}
+		if !visited["rtol"] {
+			*rtol = 0
+		}
+	}
 	if *tapDir {
 		for _, unsupported := range []string{"bos-warn", "dtype", "exclude-id", "logits", "max-kl", "ref-dtype", "shape", "svd-top", "topk"} {
 			if visited[unsupported] {
@@ -229,6 +247,9 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 		}
 		opts := nnparity.TapBisectOpts{
 			Cols:          *tapCols,
+			CheckElemTol:  elem,
+			Atol:          *atol,
+			Rtol:          *rtol,
 			RelTol:        *relTol,
 			CosineMin:     *cosMin,
 			MaxAbsMax:     *maxAbs,
@@ -237,24 +258,15 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 			AllowPartial:  *allowPartial,
 			TapMap:        tapMap,
 		}
-		if visited["atol"] || visited["rtol"] {
-			opts.CheckElemTol = true
-			if visited["atol"] {
-				opts.Atol = *atol
-			}
-			if visited["rtol"] {
-				opts.Rtol = *rtol
-			}
-		}
 		rep, err := nnparity.CompareTapDirs(files[0], files[1], opts)
 		if err != nil {
 			return diff.ExitUsage, err
 		}
-		if code, err := rf.emit(func(m nnparity.ReceiptMeta) (*cudaprofparity.Receipt, error) { return buildTapReceipt(rep, m) }, start); err != nil {
-			return code, err
-		}
 		if err := writeJSONReport(stdout, rep); err != nil {
 			return diff.ExitError, err
+		}
+		if code, err := rf.emit(func(m nnparity.ReceiptMeta) (*cudaprofparity.Receipt, error) { return nnparity.BuildTapReceipt(rep, m) }, start); err != nil {
+			return code, err
 		}
 		return rf.exitCode(rep.Passed), nil
 	}
@@ -291,38 +303,31 @@ func runTensorCmd(args []string, stdout io.Writer) (int, error) {
 		return diff.ExitUsage, err
 	}
 	rep, err := nnparity.CompareTensors(refT.Values, candT.Values, rows, cols, nnparity.TensorOpts{
-		Atol: *atol, Rtol: *rtol, RelTol: *relTol, CosineMin: *cosMin, MaxAbsMax: *maxAbs, MaxKL: *maxKL,
+		Atol: *atol, Rtol: *rtol, CheckElemTol: elem, RelTol: *relTol, CosineMin: *cosMin, MaxAbsMax: *maxAbs, MaxKL: *maxKL,
 		BOSWarnShare: *bosWarn, SVDTopK: *svdTop, Logits: *logits, TopK: *topK, ExcludeIDs: excludeIDs,
 		RoPETailStart: ropeStart, RoPETailEnd: ropeEnd,
 	})
 	if err != nil {
 		return diff.ExitUsage, err
 	}
+	rep.RefSHA256, rep.CandSHA256 = refT.SHA256, candT.SHA256
+	if err := writeJSONReport(stdout, rep); err != nil {
+		return diff.ExitError, err
+	}
 	if code, err := rf.emit(func(m nnparity.ReceiptMeta) (*cudaprofparity.Receipt, error) {
 		return nnparity.BuildTensorReceipt(rep, m)
 	}, start); err != nil {
 		return code, err
 	}
-	out := struct {
-		RefSHA256  string `json:"ref_sha256"`
-		CandSHA256 string `json:"cand_sha256"`
-		*nnparity.TensorReport
-	}{refT.SHA256, candT.SHA256, rep}
-	if err := writeJSONReport(stdout, out); err != nil {
-		return diff.ExitError, err
-	}
 	return rf.exitCode(rep.Passed), nil
 }
 
-func buildTapReceipt(rep *nnparity.TapBisectReport, meta nnparity.ReceiptMeta) (*cudaprofparity.Receipt, error) {
-	return nnparity.BuildTapReceipt(rep, meta)
-}
-
 func runRouterCmd(args []string, stdout io.Writer) (int, error) {
-	const usage = "usage: logprobcheck router [flags] ref.log cand.log"
+	const usage = "usage: logprobcheck router [flags] ref.log cand.log\n       logprobcheck router -id-dir -position N [flags] refdir canddir"
 	start := time.Now()
 	fs := flag.NewFlagSet("router", flag.ContinueOnError)
 	var (
+		idDir         = fs.Bool("id-dir", false, "compare DS4 router ID dumps only (no weight or score evidence)")
 		experts       = fs.Int("experts", 384, "number of routed experts")
 		layers        = fs.Int("layers", 0, "expected layer count (0 = infer from matched logs)")
 		topK          = fs.Int("topk", 6, "selected experts per token")
@@ -332,7 +337,7 @@ func runRouterCmd(args []string, stdout io.Writer) (int, error) {
 		refResDir     = fs.String("ref-residuals", "", "optional directory of reference L<layer>.f32/.bf16 residuals")
 		candResDir    = fs.String("cand-residuals", "", "optional directory of candidate L<layer>.f32/.bf16 residuals")
 		residualWidth = fs.Int("residual-width", 20480, "elements per token residual row")
-		position      = fs.Int("position", 42, "token position for multi-row residual dumps")
+		position      = fs.Int("position", 42, "token position for residuals or first position of router ID dumps")
 		rf            receiptFlags
 	)
 	rf.register(fs)
@@ -351,6 +356,33 @@ func runRouterCmd(args []string, stdout io.Writer) (int, error) {
 		NumExperts: *experts, TopK: *topK, ExpectedLayers: *layers,
 		NearTieThreshold: *nearTie, WeightAtol: *weightAtol, BisectCutoff: *bisectCutoff,
 		Position: *position, ResidualWidth: *residualWidth,
+	}
+	if *idDir {
+		var hasPos bool
+		var invalid string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "position":
+				hasPos = true
+			case "id-dir", "experts", "topk", "layers", "exit-blocked":
+			default:
+				invalid = f.Name
+			}
+		})
+		if !hasPos {
+			return diff.ExitUsage, errors.New("-id-dir requires -position")
+		}
+		if invalid != "" {
+			return diff.ExitUsage, fmt.Errorf("-%s does not apply to -id-dir", invalid)
+		}
+		rep, err := compareRouterIDs(files[0], files[1], opts)
+		if err != nil {
+			return diff.ExitUsage, err
+		}
+		if err := writeJSONReport(stdout, rep); err != nil {
+			return diff.ExitError, err
+		}
+		return rf.exitCode(rep.Passed), nil
 	}
 	refLayers, err := nnparity.LoadRouteFile(files[0], opts)
 	if err != nil {

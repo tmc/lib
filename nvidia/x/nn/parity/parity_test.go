@@ -1190,3 +1190,32 @@ func TestReceiptStrictValidation(t *testing.T) {
 		t.Fatalf("diff.Compare on mismatched receipt ExitCode = %d, want %d", dBad.ExitCode, diff.ExitBlocked)
 	}
 }
+
+func TestNonfiniteThresholds(t *testing.T) {
+	for _, v := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
+		for _, opts := range []parity.TensorOpts{{Atol: v}, {Rtol: v}, {RelTol: v}, {MaxAbsMax: v}, {CosineMin: v}, {Logits: true, MaxKL: v}} {
+			if _, err := parity.CompareTensors([]float64{1}, []float64{2}, 1, 1, opts); err == nil {
+				t.Errorf("accepted invalid threshold %+v", opts)
+			}
+		}
+	}
+}
+
+func TestCompareTapDirsPreservesMap(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "dump"), []byte{0, 0, 128, 63}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec := parity.TapFileSpec{Tap: "input", DType: "f32le"}
+	files := map[string]parity.TapFileSpec{"dump": spec}
+	opts := parity.TapBisectOpts{TapMap: &parity.TapDirMap{Ref: files, Cand: files}}
+	for i := range 4 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			rep, err := parity.CompareTapDirs(dir, dir, opts)
+			if err != nil || !rep.Passed || files["dump"] != spec {
+				t.Fatalf("comparison changed source map: %v, %v, %v", files, rep, err)
+			}
+		})
+	}
+}

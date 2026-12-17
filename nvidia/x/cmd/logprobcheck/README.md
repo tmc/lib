@@ -79,3 +79,67 @@ What each check rules out, and where it lives:
 - Localization: compare per-block inputs and outputs, and blame a block
   only when its inputs match (`TestLocalizeRef64`). Per-block dumps from
   the CUDA serve step are not built yet.
+
+## Comparing tensor dumps
+
+    logprobcheck tensor -tap-dir -rel-tol 0.001 -max-abs 0.05 ref/ cand/
+
+Use matching `P<position>.L<layer>.<tap>.<dtype>` files. The DS4 names
+`c_ffn_norm-0_pos31.bin` and `go-L00-ffn_norm-pos31.f32le` both identify
+`P31.L0.ffn_norm.f32`. Compare the same set of taps on each side. Missing
+and extra keys fail the comparison. Duplicate keys, malformed names and
+incompatible shapes are input errors. A candidate `.forced` file is an
+optional diagnostic alongside its ordinary counterpart. Router IDs in
+`.i32` files are separate.
+
+Use `-tap-map file.json` to replace the built-in DS4 filename mapping.
+Canonical names still work. Each side maps filenames to logical keys.
+For example, the following map pairs the layer outputs in two dumps.
+
+    {
+      "ref": {
+        "c_hc_ffn_post-0_pos31.bin": {"position":31, "layer":0, "tap":"hc_ffn_post", "dtype":"f32"}
+      },
+      "cand": {
+        "go-L00-layer_out_hc-pos31.f32le": {"position":31, "layer":0, "tap":"hc_ffn_post", "dtype":"f32le"}
+      }
+    }
+
+To diagnose captures of different sizes, `-allow-partial` compares only
+common keys. The exit status describes those comparisons. Even if all of
+them match, `partial` is true and the receipt and `chain_verified` are
+false. Check `matched_count` against the expected number of taps.
+
+Without thresholds the tap comparison is exact. All supplied thresholds
+must hold. Use positive `-rel-tol` for relative RMSE per position,
+`-max-abs` for the largest absolute element error, and `-cos-min` for
+the minimum of the row and aggregate cosines. For an elementwise gate
+set `-atol` or `-rtol`. This gate applies even with logits or other
+thresholds. The omitted component is zero. Use `-tap-cols`
+to specify row width.
+
+The report gives the first bad position for the first failing layer and
+tap in model order. Unrecognized tap names follow the known taps in
+lexical order. A nonzero error against an all-zero reference has an
+undefined relative error (`null` in JSON) and fails any relative
+threshold. `verified_edge_count` counts adjacent output/input pairs
+verified on both sides. A comparison without such connections reports
+`chain_verified=false`.
+
+For flat logits, `tensor -logits -shape 128,129280 -max-abs 0.05` reports
+`first_threshold_breach_row` separately from `first_argmax_change_row`.
+The former can precede the first change in the selected token.
+
+## Comparing selected experts
+
+    logprobcheck router -id-dir -position 31 -layers 43 -experts 256 -topk 6 ref/ cand/
+
+This reads the little-endian expert IDs in `c_ffn_moe_topk-0_pos31.i32`
+and `go-L00-router_ids-pos31.i32` for layer 0 and the corresponding files
+for each later layer. The position names the first row in each file.
+A batch contains consecutive rows of `-topk` distinct IDs.
+
+The report counts reordered selections separately from membership changes
+and gives the first layer and position for each. Either kind of difference
+fails the ID comparison. For a router receipt, use the ordinary `router`
+command with full route logs. The ID files contain no weights or scores.
