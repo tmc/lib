@@ -23,7 +23,7 @@ func Version(ctx context.Context, opts ...Option) (path, version string, err err
 		return "", "", ErrNotFound
 	}
 	cmd := exec.CommandContext(ctx, path, "--version")
-	cmd.Env = cfg.assemblerEnv
+	cmd.Env = cfg.tileirasEnv(cmd.Path)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return path, "", fmt.Errorf("tileiras: reading version: %w", err)

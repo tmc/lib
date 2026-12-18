@@ -165,7 +165,8 @@ func WithPath(path string) Option {
 }
 
 // WithAssemblerEnv sets the environment of tileiras subprocesses.
-// A nil environment inherits the current process environment.
+// A nil environment inherits the process environment, with CUDA_HOME
+// set to the assembler's toolkit when it includes ptxas.
 func WithAssemblerEnv(env []string) Option {
 	return func(c *config) {
 		c.assemblerEnv = slices.Clone(env)
@@ -235,7 +236,7 @@ func BytecodeVersions(ctx context.Context, opts ...Option) ([]string, error) {
 		return nil, ErrNotFound
 	}
 	cmd := exec.CommandContext(ctx, bin, "--list-versions")
-	cmd.Env = cfg.assemblerEnv
+	cmd.Env = cfg.tileirasEnv(cmd.Path)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("tileiras: listing versions: %w", err)
@@ -343,7 +344,7 @@ func Assemble(ctx context.Context, input []byte, opts ...Option) (*Result, error
 	args = append(args, inputPath)
 
 	cmd := exec.CommandContext(ctx, tileirasBin, args...)
-	cmd.Env = cfg.assemblerEnv
+	cmd.Env = cfg.tileirasEnv(cmd.Path)
 	// Stop waiting for a child that holds the output open soon after a
 	// killed tileiras exits.
 	cmd.WaitDelay = time.Second
@@ -438,6 +439,22 @@ func buildFatbinary(ctx context.Context, cfg config, tmpDir string, cubin, tileb
 // an assembler that predates the dialect we emit rejects it as malformed
 // rather than as too new. [cudatool.SearchPaths] lists what is tried. A
 // non-empty custom path is a decision and is used as given.
+// tileiras uses CUDA_HOME to locate companion tools. The selected
+// assembler may come from a newer installation than the caller's.
+func (c *config) tileirasEnv(path string) []string {
+	if c.assemblerEnv != nil {
+		return c.assemblerEnv
+	}
+	dir := filepath.Dir(path)
+	if !filepath.IsAbs(dir) || filepath.Base(dir) != "bin" {
+		return nil
+	}
+	if _, err := exec.LookPath(filepath.Join(dir, "ptxas")); err != nil {
+		return nil
+	}
+	return append(os.Environ(), "CUDA_HOME="+filepath.Dir(dir))
+}
+
 func findTileiras(custom string) string { return findTool("tileiras", custom) }
 
 func findFatbinary(custom string) string { return findTool("fatbinary", custom) }
