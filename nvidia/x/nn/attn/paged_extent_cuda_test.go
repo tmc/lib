@@ -21,7 +21,7 @@ func TestBatchedPagedAttentionDecodeTableExtent(t *testing.T) {
 	// seq_len 9 with block size 4 needs three table columns; the table
 	// has two, and max_seq_len (16) admits the length. Token 8 needs
 	// column 2, which is row 1's column 0.
-	checkTableExtent(t, 9, 16)
+	checkTableExtent(t, "BatchedPagedAttentionDecode", 9, 16)
 }
 
 // TestBatchedPagedAttentionDecodeTableExtentWrap checks the extent guard
@@ -33,10 +33,18 @@ func TestBatchedPagedAttentionDecodeTableExtent(t *testing.T) {
 // runs in its own test because such a fault poisons the context.
 func TestBatchedPagedAttentionDecodeTableExtentWrap(t *testing.T) {
 	const blockSize = 4
-	checkTableExtent(t, math.MaxInt32-blockSize+2, math.MaxInt32)
+	checkTableExtent(t, "BatchedPagedAttentionDecode", math.MaxInt32-blockSize+2, math.MaxInt32)
 }
 
-func checkTableExtent(t *testing.T, seqLen0, maxSeqLen int32) {
+func TestBatchedPagedAttentionCausalTableExtent(t *testing.T) {
+	checkTableExtent(t, "BatchedPagedAttentionCausal", 9, 16)
+}
+
+func TestBatchedPagedAttentionCausalTableExtentWrap(t *testing.T) {
+	checkTableExtent(t, "BatchedPagedAttentionCausal", math.MaxInt32-2, math.MaxInt32)
+}
+
+func checkTableExtent(t *testing.T, kernel string, seqLen0, maxSeqLen int32) {
 	t.Helper()
 	dev := cudatest.Require(t)
 	defer dev.Close()
@@ -53,7 +61,7 @@ func checkTableExtent(t *testing.T, seqLen0, maxSeqLen int32) {
 		t.Fatalf("Load: %v", err)
 	}
 	defer mod.Close()
-	attention, err := mod.Function("BatchedPagedAttentionDecode")
+	attention, err := mod.Function(kernel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +94,7 @@ func checkTableExtent(t *testing.T, seqLen0, maxSeqLen int32) {
 	dtable := deviceSlice(t, dev, table)
 	dlens := deviceSlice(t, dev, lens)
 	dout := deviceZeros[float32](t, dev, len(q))
-	dstatus := deviceSlice(t, dev, []int32{0})
+	dstatus := deviceZeros[int32](t, dev, seqs)
 	for _, s := range []interface{ Close() error }{dq, dk, dv, dtable, dlens, dout, dstatus} {
 		defer s.Close()
 	}
@@ -94,11 +102,23 @@ func checkTableExtent(t *testing.T, seqLen0, maxSeqLen int32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cuda.RawKernel(attention).Grid(qHeads, seqs, 1).Block(threads, 1, 1).SharedMem(uint32(shared)).On(stream).Launch(
-		dq, dk, dv, dtable, dlens, dout,
-		int32(maxBlocks), int32(blockSize), int32(qHeads), int32(kvHeads), int32(headDim),
-		float32(0.5), int32(seqs), int32(totalBlocks), maxSeqLen, dstatus,
-	); err != nil {
+	launch := cuda.RawKernel(attention).Grid(qHeads, seqs, 1).Block(threads, 1, 1).SharedMem(uint32(shared)).On(stream)
+	if kernel == "BatchedPagedAttentionCausal" {
+		gens := deviceSlice(t, dev, []uint64{1, 2})
+		defer gens.Close()
+		rows := deviceSlice(t, dev, []int32{0, 1})
+		defer rows.Close()
+		positions := deviceSlice(t, dev, []int32{seqLen0 - 1, 3})
+		defer positions.Close()
+		err = launch.Launch(dq, dk, dv, dtable, dlens, gens, rows, positions, dlens, gens, dout,
+			int32(maxBlocks), int32(blockSize), int32(qHeads), int32(kvHeads), int32(headDim),
+			float32(0.5), int32(seqs), int32(seqs), int32(totalBlocks), maxSeqLen, dstatus)
+	} else {
+		err = launch.Launch(dq, dk, dv, dtable, dlens, dout,
+			int32(maxBlocks), int32(blockSize), int32(qHeads), int32(kvHeads), int32(headDim),
+			float32(0.5), int32(seqs), int32(totalBlocks), maxSeqLen, dstatus)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -106,7 +126,7 @@ func checkTableExtent(t *testing.T, seqLen0, maxSeqLen int32) {
 	if err := stream.Synchronize(ctx); err != nil {
 		t.Fatalf("seq_len %d: kernel accepted a sequence its table row cannot cover: %v", seqLen0, err)
 	}
-	status := []int32{0}
+	status := make([]int32, seqs)
 	out := make([]float32, len(q))
 	if err := dev.WithContext(func() error {
 		if err := dstatus.CopyToHost(status); err != nil {
@@ -119,5 +139,8 @@ func checkTableExtent(t *testing.T, seqLen0, maxSeqLen int32) {
 	if status[0] != 1 || !math.IsNaN(float64(out[0])) {
 		t.Errorf("seq_len %d over a %d-column table row: status = %d, out[0] = %g; want status 1 and NaN",
 			seqLen0, maxBlocks, status[0], out[0])
+	}
+	if status[1] != 0 || !(out[headDim] > 0 && out[headDim] < 1) {
+		t.Errorf("valid neighbor: status = %d, output = %g", status[1], out[headDim])
 	}
 }

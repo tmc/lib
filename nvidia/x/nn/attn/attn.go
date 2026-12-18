@@ -403,7 +403,7 @@ extern "C" __global__ void BatchedPagedAttentionCausal(
         num_kv_heads > 0 && head_dim > 0 && num_q_heads % num_kv_heads == 0 &&
         position >= 0 && position < final_seq_lens[row] &&
         seq_len > 0 && seq_len <= final_seq_lens[row] && seq_len <= max_seq_len &&
-		(seq_len + block_size - 1) / block_size <= max_blocks_per_seq &&
+		(seq_len - 1) / block_size + 1 <= max_blocks_per_seq &&
         token_generations[token_idx] != 0 && token_generations[token_idx] == row_generations[row];
     if (!valid) {
         if (threadIdx.x == 0 && metadata_rows > 0) atomicExch(row_status + (valid_row ? row : 0), 1);
