@@ -21,6 +21,12 @@ and [doc.go](doc.go).
 - Capture retains memory events. Profiler accounting includes graph replays
   that lack usable node timings and avoids counting timed nodes twice.
   Telemetry rejects mismatched field and port replies.
+- `cudavet` reports discarded launch errors and flags grid dimensions
+  that may be zero or exceed the Y or Z limit.
+- The experimental `x/isa/ptx/ptxdrf` checker looks for shared-memory
+  races within a thread block. It reports unknown when it cannot decide
+  within its bounds. `x/obs/racedet` now traces `st.bulk.shared::cta`.
+  `x/tile/tilesync` models per-tile synchronization between kernels.
 - Paged attention checks the extent of each sequence's block table.
   Qwen3 training honors the configured end token and rejects attention
   heads wider than the CUDA kernel supports.
