@@ -88,7 +88,7 @@ func DecodeFunction(sm string, fn *Function) (*Function, error) {
 		ELFSection:  fn.ELFSection,
 		Symbols:     slices.Clone(fn.Symbols),
 		Labels:      make(map[string]uint64),
-		targetSM:    parseSMVersion(sm),
+		ntidX:       ntidXWord(sm),
 	}
 
 	decoded := make([]DecodedInst, len(fn.Instructions))
@@ -340,7 +340,7 @@ func decodeCUBIN(cubin []byte, only string) (*Disassembly, error) {
 			Symbols:      subSyms,
 			ELFSection:   sec.Name,
 			Labels:       fnLabels,
-			targetSM:     parseSMVersion(sm),
+			ntidX:        ntidXWord(sm),
 		}
 		dis.Functions = append(dis.Functions, fn)
 		dis.funcMap[kname] = fn

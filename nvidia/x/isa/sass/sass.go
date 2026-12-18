@@ -56,43 +56,24 @@ type Function struct {
 	// omitted.
 	Labels map[string]uint64
 
-	// targetSM is the parsed numeric SM architecture (e.g. 121 for sm_121a),
-	// or 0 when the target architecture was not declared.
-	targetSM int
+	// ntidX is the constant-bank word holding blockDim.x, or "" if unknown.
+	ntidX string
 }
 
-// parseSMVersion extracts the numeric SM version from a target string such
-// as "sm_121a" or "sm_90", returning 0 if unrecognized.
-func parseSMVersion(target string) int {
-	s, ok := strings.CutPrefix(strings.TrimSpace(target), "sm_")
-	if !ok {
-		return 0
-	}
-	end := 0
-	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
-		end++
-	}
-	if end == 0 {
-		return 0
-	}
-	n, err := strconv.Atoi(s[:end])
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return n
-}
-
-// ntidXConst returns the constant-bank word holding blockDim.x (NTID.X)
-// for fn's declared SM architecture, or "" when the target is unknown.
-func (f *Function) ntidXConst() string {
-	switch {
-	case f.targetSM >= 100:
-		return "c[0x0][0x360]"
-	case f.targetSM >= 70:
-		return "c[0x0][0x0]"
-	default:
+// ntidXWord returns the blockDim.x location for known target layouts.
+// A new SM may move the word, so do not extrapolate from older targets.
+func ntidXWord(target string) string {
+	t, err := ParseTarget(target)
+	if err != nil || t.String() != target {
 		return ""
 	}
+	switch t.SM {
+	case 70, 72, 75, 80, 86, 87, 89, 90:
+		return "c[0x0][0x0]"
+	case 100, 103, 120, 121:
+		return "c[0x0][0x360]"
+	}
+	return ""
 }
 
 // A Symbol is a function symbol declared inside another function's section,
@@ -599,9 +580,9 @@ func Parse(r io.Reader) (*Disassembly, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	if sm := parseSMVersion(d.Target); sm > 0 {
+	if word := ntidXWord(d.Target); word != "" {
 		for _, fn := range d.Functions {
-			fn.targetSM = sm
+			fn.ntidX = word
 		}
 	}
 	return d, nil

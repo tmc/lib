@@ -822,6 +822,66 @@ func TestSharedUnsignedRegBound(t *testing.T) {
 	})
 }
 
+func TestSharedUnsignedRegBoundR0(t *testing.T) {
+	const s = "/*0000*/ LDG.E R0, [R2.64] ;\n" +
+		"/*0010*/ ISETP.GT.U32.AND P0, PT, R0, 0x1f, PT ;\n" +
+		"/*0020*/ @P0 BRA 0x50 ;\n" +
+		"/*0030*/ LEA R3, R0, RZ, 0x2 ;\n" +
+		"/*0040*/ STS [R3], R2 ;\n" +
+		"/*0050*/ EXIT ;\n"
+	got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: 128, BlockX: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Verdict != sass.SharedInBounds {
+		t.Fatalf("got %v, want 1 SharedInBounds", got)
+	}
+}
+
+func TestSharedRangeOverflow(t *testing.T) {
+	// R4=4 and R5=0 pass both guards, then the address wraps to byte 16.
+	const s = "/*0000*/ LDG.E R4, [R2.64] ;\n" +
+		"/*0010*/ LDG.E R5, [R2.64+0x4] ;\n" +
+		"/*0020*/ ISETP.GE.U32.AND P0, PT, R4, 0xfffffffc, PT ;\n" +
+		"/*0030*/ @P0 EXIT ;\n" +
+		"/*0040*/ ISETP.GE.U32.AND P0, PT, R5, 0xfffffffc, PT ;\n" +
+		"/*0050*/ @P0 EXIT ;\n" +
+		"/*0060*/ IMAD R4, R4, 0x40000004, RZ ;\n" +
+		"/*0070*/ IMAD R4, R5, 0x40000004, R4 ;\n" +
+		"/*0080*/ STS [R4], R3 ;\n" +
+		"/*0090*/ EXIT ;\n"
+	got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: 4, BlockX: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Verdict != sass.SharedUnknown {
+		t.Fatalf("got %v, want 1 SharedUnknown", got)
+	}
+}
+
+func TestSharedNTIDXRequiresFullWord(t *testing.T) {
+	for _, op := range []string{"LDC.S8", "LDC.U8"} {
+		t.Run(op, func(t *testing.T) {
+			s := ".target sm_121a\nFunction : k\n" +
+				"/*0000*/ " + op + " R8, c[0x0][0x360] ;\n" +
+				"/*0010*/ IADD3 R8, PT, PT, R8, -0x80, RZ ;\n" +
+				"/*0020*/ STS [R8], R2 ;\n" +
+				"/*0030*/ EXIT ;\n"
+			d, err := sass.ParseString(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := sass.CheckSharedBounds(d.Function("k"), sass.SharedLimit{Bytes: 4, BlockX: 128})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != sass.SharedUnknown {
+				t.Fatalf("got %v, want 1 SharedUnknown", got)
+			}
+		})
+	}
+}
+
 func TestSharedGuardAcrossCFG(t *testing.T) {
 	// Models AttentionPrefillSoftmax's @!P1 R11 base surviving an intervening loop
 	// that touches neither P1 nor R11.

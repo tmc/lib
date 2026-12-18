@@ -328,10 +328,18 @@ func (f *symFlow) phiSpanVisit(addr sym, runLo, runHi, maxX int64, rel tidRelCon
 		default:
 			return 0, 0, false
 		}
-		if t.coef >= 0 {
-			lo, hi = lo+t.coef*a, hi+t.coef*b
-		} else {
-			lo, hi = lo+t.coef*b, hi+t.coef*a
+		addLo, addHi := t.coef*a, t.coef*b
+		if t.coef < 0 {
+			addLo, addHi = addHi, addLo
+		}
+		var ok bool
+		lo, ok = addNoOverflow(lo, addLo)
+		if !ok {
+			return 0, 0, false
+		}
+		hi, ok = addNoOverflow(hi, addHi)
+		if !ok {
+			return 0, 0, false
 		}
 	}
 	return lo, hi, true

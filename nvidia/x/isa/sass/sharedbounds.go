@@ -139,13 +139,26 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 		default:
 			return 0, 0, "depends on " + t.key, false
 		}
-		if t.coef >= 0 {
-			min, max = min+t.coef*a, max+t.coef*b
-		} else {
-			min, max = min+t.coef*b, max+t.coef*a
+		addLo, addHi := t.coef*a, t.coef*b
+		if t.coef < 0 {
+			addLo, addHi = addHi, addLo
+		}
+		var ok bool
+		min, ok = addNoOverflow(min, addLo)
+		if !ok {
+			return 0, 0, "address range overflows int64", false
+		}
+		max, ok = addNoOverflow(max, addHi)
+		if !ok {
+			return 0, 0, "address range overflows int64", false
 		}
 	}
 	return min, max, "", true
+}
+
+func addNoOverflow(a, b int64) (int64, bool) {
+	s := a + b
+	return s, b <= 0 && s <= a || b >= 0 && s >= a
 }
 
 // CheckSharedBounds returns the verdict on each shared memory access of
@@ -207,16 +220,15 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if maxX <= 0 || maxX > 1024 {
 		maxX = 1024
 	}
-	ntidKey := fn.ntidXConst()
 	ntidVal := symUnknown
-	if ntidKey != "" {
+	if fn.ntidX != "" {
 		if lim.BlockX > 0 {
 			ntidVal = symConst(int64(lim.BlockX))
 		} else {
 			ntidVal = symBounded("ntid.x", 1, maxX, true)
 		}
 	}
-	f, err := newSymFlowWithNTID(g, ntidKey, ntidVal)
+	f, err := newSymFlowWithNTID(g, fn.ntidX, ntidVal)
 	if err != nil {
 		return nil, err
 	}

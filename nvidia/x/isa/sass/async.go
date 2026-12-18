@@ -338,7 +338,7 @@ type tidFact struct{ t, f tidRange }
 // its immutable symbolic value at the ISETP, if known) when a predicate
 // is true or false.
 type regFact struct {
-	reg  Register // compared register, or zero once overwritten
+	reg  Register // compared register, or RZ once overwritten
 	val  sym      // symbolic value of reg at the ISETP, or symUnknown
 	t    tidRange
 	f    tidRange
@@ -701,6 +701,10 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 		}
 		return sym{}, false
 	case "LDC", "LDCU", "ULDC":
+		// A narrow load may truncate or sign-extend the bank word.
+		if mods != "" {
+			return symUnknown, true
+		}
 		if c := strings.TrimSpace(src[0]); strings.HasPrefix(c, "c[") && !strings.ContainsAny(c[2:], "RU") {
 			if s.ntidXKey != "" && c == s.ntidXKey {
 				return s.ntidXVal, true
@@ -933,7 +937,7 @@ func (s *asyncState) step(inst Instruction) {
 					if rf.val.unknown {
 						delete(s.regFacts, p)
 					} else {
-						rf.reg = Register{}
+						rf.reg = Register{Num: RZNum}
 						s.regFacts[p] = rf
 					}
 				}
@@ -1812,7 +1816,7 @@ func refine(g *CFG, o asyncState, p, b int) asyncState {
 	}
 	o = o.clone()
 	o.tid = o.tid.meet(tid)
-	if rfOK && rf.reg != (Register{}) && !regRng.empty() && regRng.lo >= 0 && regRng.hi < math.MaxUint32 {
+	if rfOK && !rf.reg.Sink() && !regRng.empty() && regRng.lo >= 0 && regRng.hi < math.MaxUint32 {
 		cur := o.get(rf.reg)
 		if cur.unknown || (cur.c == 0 && len(cur.terms) == 1 && cur.terms[0].coef == 1 && !cur.terms[0].hasRange && cur.terms[0].deps == nil && cur.terms[0].tidShift == 0 && cur.terms[0].key != "tid") {
 			o.regs[rf.reg] = symBounded(fmt.Sprintf("reg@%d:%s[%d..%d]", b, rf.reg, regRng.lo, regRng.hi), regRng.lo, regRng.hi, cur.uniform())
