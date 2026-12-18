@@ -1303,7 +1303,11 @@ func (s *serveStep) layout(rows []serveRow, outputs []int, exact ...exactFP8Wave
 	fixedM8 := len(exact) > 0 && exact[0].active
 	n := len(rows)
 	if s.verifying {
-		if n < 1 || n > max(serveBatchVerifyRows, s.verifyRows) || len(outputs) != n {
+		limit := serveVerifyRows
+		if s.slots > 1 {
+			limit = serveBatchVerifyRows
+		}
+		if n < 1 || n > max(limit, s.verifyRows) || len(outputs) != n {
 			return serveShape{}, fmt.Errorf("serve verify: invalid row/output counts %d/%d", n, len(outputs))
 		}
 		var seenSlots uint64

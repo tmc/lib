@@ -22,7 +22,7 @@ func TestServeSpecNgramLayoutUnchanged(t *testing.T) {
 		4: "{rows:4 outputs:4 singles:4 tiles:false sampled:false sequenceTokens:90} 23a6f8ae4fdcbfcd",
 	}
 	for n := 1; n <= 4; n++ {
-		s := &serveStep{serveShared: serveShared{maxRows: 512, slots: 2}, tiled: true, verifying: true, hostIO: make([]int32, ioOut*512)}
+		s := &serveStep{serveShared: serveShared{maxRows: 512, slots: 2, prefillTile: 16}, tiled: true, verifying: true, hostIO: make([]int32, ioOut*512)}
 		s.cfg.VocabSize, s.cfg.MaxSeqLen = 256, 64
 		var rows []serveRow
 		var outputs []int
@@ -43,27 +43,47 @@ func TestServeSpecNgramLayoutUnchanged(t *testing.T) {
 	}
 }
 
-// TestServeSpecVerifyRows checks that a verification step takes up to
-// serveVerifyRows rows, a DNeo block, and no more.
+// TestServeSpecVerifyRows checks both sides of the single-slot,
+// packed batch, and explicitly configured verification limits.
 func TestServeSpecVerifyRows(t *testing.T) {
 	for _, tt := range []struct {
-		rows int
-		ok   bool
-	}{{serveVerifyRows, true}, {serveVerifyRows + 1, false}} {
-		s := &serveStep{serveShared: serveShared{maxRows: 512, slots: 1}, verifying: true, hostIO: make([]int32, ioOut*512)}
-		s.cfg.VocabSize, s.cfg.MaxSeqLen = 256, 64
-		var rows []serveRow
-		var outputs []int
-		for i := range tt.rows {
-			rows = append(rows, serveRow{token: 1, slot: 0, pos: 4 + i})
-			outputs = append(outputs, i)
-		}
-		sh, err := s.layout(rows, outputs)
-		if (err == nil) != tt.ok {
-			t.Errorf("%d rows: err %v, want ok=%v", tt.rows, err, tt.ok)
-		}
-		if err == nil && (sh.tiles || sh.singles < tt.rows || sh.outputs < tt.rows) {
-			t.Errorf("%d rows: shape %+v, want every row single and an output", tt.rows, sh)
-		}
+		name                     string
+		slots, verifyRows, limit int
+	}{
+		{"single", 1, 0, serveVerifyRows},
+		{"batched", serveBatchedSpecMaxSlots, 0, serveBatchVerifyRows},
+		{"explicit", 1, 2 * serveVerifyRows, 2 * serveVerifyRows},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const capacity = 512
+			s := &serveStep{
+				serveShared: serveShared{
+					cfg:         ModelConfig{VocabSize: 256, MaxSeqLen: capacity},
+					maxRows:     capacity,
+					slots:       tt.slots,
+					prefillTile: 16,
+				},
+				tiled:      true,
+				verifying:  true,
+				verifyRows: tt.verifyRows,
+				hostIO:     make([]int32, ioOut*capacity),
+			}
+			rows := make([]serveRow, tt.limit+1)
+			outputs := make([]int, len(rows))
+			for i := range rows {
+				rows[i] = serveRow{token: 1, slot: min(i/serveVerifyRows, tt.slots-1), pos: 4 + i}
+				outputs[i] = i
+			}
+			sh, err := s.layout(rows[:tt.limit], outputs[:tt.limit])
+			if err != nil {
+				t.Fatalf("%d rows: %v", tt.limit, err)
+			}
+			if sh.tiles || sh.singles < tt.limit || sh.outputs < tt.limit {
+				t.Errorf("%d rows: shape %+v, want every row single and an output", tt.limit, sh)
+			}
+			if _, err := s.layout(rows, outputs); err == nil {
+				t.Errorf("accepted %d rows, limit %d", len(rows), tt.limit)
+			}
+		})
 	}
 }
