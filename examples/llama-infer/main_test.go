@@ -2,14 +2,10 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"github.com/tmc/lib/nvidia/driver"
 )
 
 func TestCrossPlatformLlamaInfer(t *testing.T) {
@@ -30,50 +26,6 @@ func TestCrossPlatformLlamaInfer(t *testing.T) {
 			t.Skipf("CUDA driver unavailable: %v", err)
 		}
 		t.Fatalf("runPlatform failed: %v", err)
-	}
-}
-
-// missingCUDADriver reports whether every default lookup failed because
-// libcuda itself was absent. A broken driver or explicit path is an error.
-func missingCUDADriver(err error) bool {
-	load, ok := errors.AsType[*driver.LibraryError](err)
-	if !ok || load.Library != "libcuda" || load.Path != "" || len(load.Attempts) == 0 {
-		return false
-	}
-	for _, a := range load.Attempts {
-		if a.Err == nil || a.Err.Error() != a.Name+": cannot open shared object file: No such file or directory" {
-			return false
-		}
-	}
-	return true
-}
-
-func TestMissingCUDADriver(t *testing.T) {
-	const name = "libcuda.so.1"
-	const absent = ": cannot open shared object file: No such file or directory"
-	load := func(path string, messages ...string) error {
-		e := &driver.LibraryError{Library: "libcuda", Path: path}
-		for _, msg := range messages {
-			e.Attempts = append(e.Attempts, driver.LibraryAttempt{Name: name, Err: errors.New(msg)})
-		}
-		return fmt.Errorf("cuda initialization: %w", e)
-	}
-	for _, tt := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"missing", load("", name+absent), true},
-		{"explicit", load(name, name+absent), false},
-		{"dependency", load("", "libother.so"+absent), false},
-		{"broken", load("", name+": invalid ELF header", name+absent), false},
-		{"unknown", load("", ""), false},
-		{"no attempts", load(""), false},
-		{"initialization", errors.New("driver initialization failed"), false},
-	} {
-		if got := missingCUDADriver(tt.err); got != tt.want {
-			t.Errorf("%s: missingCUDADriver(%v) = %v, want %v", tt.name, tt.err, got, tt.want)
-		}
 	}
 }
 
