@@ -470,7 +470,9 @@ func main() {
 		log.Fatalf("llama-infer: %v", err)
 	}
 	switch family {
-	case modelQwen35, modelQwen35MoE, modelQwen3Next, modelAFMoE:
+	case modelQwen35, modelQwen35MoE, modelQwen3Next:
+		log.Fatalf("llama-infer: unsupported checkpoint type %s", family)
+	case modelAFMoE:
 		if *batchArgmaxManifest != "" {
 			log.Fatal("BatchArgmax deployment requires generic LLaMA serving")
 		}
@@ -480,16 +482,11 @@ func main() {
 		if *serveCert != "" || *serveCertID != "" || logprobs != nil || *mmapPack != "" {
 			log.Fatalf("llama-infer: %s serving does not support certificate, logprob or mmap packing options", family)
 		}
-		var err error
-		if family == modelAFMoE {
-			p := *precision
-			if p == "" {
-				p = *dtypeFlag
-			}
-			err = runAFMoE(*modelPath, *httpAddr, *maxSeqLenFlag, *serveSlots, maxSeqLenSet, p)
-		} else {
-			err = runQwen35(*modelPath, *httpAddr, *maxSeqLenFlag, *serveSlots, maxSeqLenSet)
+		p := *precision
+		if p == "" {
+			p = *dtypeFlag
 		}
+		err := runAFMoE(*modelPath, *httpAddr, *maxSeqLenFlag, *serveSlots, maxSeqLenSet, p)
 		if err != nil {
 			log.Fatalf("llama-infer: %v", err)
 		}

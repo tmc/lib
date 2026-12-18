@@ -26,18 +26,3 @@ func fp4PagedUnit() unit {
 		},
 	}
 }
-
-func qwen35KVQuantUnit() unit {
-	const quantSource = "qwen35_kv_quant.cu"
-	const kvFile = "kv_quant_cuda.go"
-	return unit{
-		name: "qwen35/kv-quant", archs: []string{sm121a},
-		source:  goConst(qwen35Dir, "kvQuantSource"),
-		kernels: []kernel{{entry: "qwen35_kv_quant_project", block: 256, launcher: qwen35Dir + "/" + kvFile + " launchQuantizedKVStore"}},
-		nvrtc: &nvrtcProgram{
-			name:    quantSource,
-			headers: func() (map[string]string, error) { return nil, nil },
-			options: shippedOptions(&goPackage{dir: qwen35Dir, goos: "linux"}, kvFile, "Engine.allocQuantizedKV", quantSource),
-		},
-	}
-}

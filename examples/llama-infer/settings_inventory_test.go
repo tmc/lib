@@ -232,13 +232,6 @@ func unregisteredSettingsInputs(inputs []settingsInput) []string {
 			env[name] = true
 		}
 	}
-	// The standalone Qwen command has its own flag parser and does not
-	// populate the unified server's settings record. Keep its distinct
-	// option names inventoried at that command's path.
-	qwenFlags := map[string]bool{
-		"model-name": true, "parity": true, "addr": true, "max-tokens": true,
-		"max-batch": true, "max-seq": true, "device": true, "graph": true, "exact-replay": true, "batch-invariant": true,
-	}
 	// Each offline command parses its own FlagSet before serving bootstrap.
 	commandFlags := map[string]map[string]bool{
 		"batch_argmax_campaign.go": {
@@ -327,9 +320,6 @@ func unregisteredSettingsInputs(inputs []settingsInput) []string {
 			continue
 		}
 		if in.kind == "flag" && commandFlags[path][in.name] {
-			continue
-		}
-		if in.kind == "flag" && filepath.ToSlash(in.pos.Filename) == "cmd/qwen35-serve/main.go" && qwenFlags[in.name] {
 			continue
 		}
 		if in.kind == "env" && strings.HasPrefix(in.name, "LLAMA_SERVE_") {
