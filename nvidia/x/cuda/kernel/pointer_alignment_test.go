@@ -60,3 +60,43 @@ func ExampleCheckPointerAlignment() {
 	// <nil>
 	// cudakernel: buffer "output": device pointer 0x1004 is not 16-byte aligned
 }
+
+func TestPointerAlignmentSchema(t *testing.T) {
+	for _, name := range []string{"", "in", "out\x00", " "} {
+		for _, align := range []int{-1, 0, 1, 2, 3, 4, 8, 16, 32} {
+			for _, ptr := range []driver.DevicePtr{0, 1, 4, 16, ^driver.DevicePtr(0)} {
+				var want error
+				if align <= 0 {
+					want = fmt.Errorf("cudakernel: buffer %q has invalid alignment %d", name, align)
+				} else if _, err := NewSchema(Param{Name: name, Type: "u8", ByteWidth: 1, Alignment: align}); err != nil {
+					want = err
+				} else if uint64(ptr)%uint64(align) != 0 {
+					want = fmt.Errorf("cudakernel: buffer %q: device pointer 0x%x is not %d-byte aligned", name, uint64(ptr), align)
+				}
+				if got := CheckPointerAlignment(name, ptr, align); fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("CheckPointerAlignment(%q, %#x, %d) = %v, want %v", name, ptr, align, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestPointerAlignmentAllocs(t *testing.T) {
+	allocs := testing.AllocsPerRun(1000, func() {
+		if err := CheckPointerAlignment("out", 0x1000, 16); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("checking one aligned pointer took %g allocations", allocs)
+	}
+}
+
+func BenchmarkCheckPointerAlignment(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := CheckPointerAlignment("out", 0x1000, 16); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -16,11 +16,12 @@ func CheckPointerAlignment(name string, ptr driver.DevicePtr, alignment int) err
 	if alignment <= 0 {
 		return fmt.Errorf("cudakernel: buffer %q has invalid alignment %d", name, alignment)
 	}
-	schema, err := NewSchema(Param{Name: name, Type: "u8", ByteWidth: 1, Alignment: alignment})
-	if err != nil {
-		return err
+	// A single byte parameter at offset zero needs no layout computation.
+	p := Param{Name: name, Type: "u8", ByteWidth: 1, Alignment: alignment}
+	if err := validateParam(p); err != nil {
+		return fmt.Errorf("cudakernel: param 0: %w", err)
 	}
-	if uint64(ptr)%uint64(schema.Params[0].Alignment) != 0 {
+	if uint64(ptr)%uint64(alignment) != 0 {
 		return fmt.Errorf("cudakernel: buffer %q: device pointer 0x%x is not %d-byte aligned", name, uint64(ptr), alignment)
 	}
 	return nil
