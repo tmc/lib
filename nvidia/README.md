@@ -54,7 +54,7 @@ cuFile, for example, is a Linux-only package.
 ## Quick start
 
 ```sh
-go get github.com/tmc/lib/nvidia@v0.1.4
+go get github.com/tmc/lib/nvidia@v0.1.5
 ```
 
 ```go

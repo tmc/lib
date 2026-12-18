@@ -7,10 +7,9 @@ build time.
 ## Repository layout
 
 There is no root module. Each directory below is an independent Go module.
-The public repository has release tags for `nvidia` (`v0.1.0` through `v0.1.4`),
-`nvidia/x/cmd/cudahotswapmcp` (`v0.1.0` and `v0.1.2`), `ebpfhost`, `egraphcore`,
-`gguf`, and `treesitter`. Each tag starts with the module directory, as in
-`nvidia/v0.1.4`. See the [tag ledger](scripts/tags.txt) for the commit of each tag.
+Each release tag starts with its module directory. For example, the tag
+for version `v0.1.5` of the NVIDIA module is `nvidia/v0.1.5`. The
+[tag ledger](scripts/tags.txt) lists published tags and their commits.
 
 | Module | Import path | Description |
 |---|---|---|

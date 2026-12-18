@@ -4,7 +4,7 @@ All notable changes to `github.com/tmc/lib/nvidia` are documented in this file.
 Versioning and compatibility rules are defined in [VERSIONING.md](VERSIONING.md)
 and [doc.go](doc.go).
 
-## Unreleased
+## v0.1.5
 
 - The NVIDIA module now includes the commands under `x/cmd`, including
   `cudaprof`, `cudabin`, and `nvtelemetry`. Their import paths are unchanged.
@@ -17,7 +17,9 @@ and [doc.go](doc.go).
   capture limits.
 - `cudaprof compare -summary` compares groups of repeated captures in text,
   JSON, and HTML. It reports kernel time changes and distinguishes measured
-  bandwidth from estimates.
+  bandwidth from estimates. Submillisecond times use three significant
+  digits. When device provenance is missing, the report can identify a
+  single GPU from telemetry.
 - Capture retains memory events. Profiler accounting includes graph replays
   that lack usable node timings and avoids counting timed nodes twice.
   Telemetry rejects mismatched field and port replies.
@@ -27,7 +29,11 @@ and [doc.go](doc.go).
   races within a thread block. It reports unknown when it cannot decide
   within its bounds. `x/obs/racedet` now traces `st.bulk.shared::cta`.
   `x/tile/tilesync` models per-tile synchronization between kernels.
-- Paged attention checks the extent of each sequence's block table.
+- Paged decode and causal attention reject sequences longer than their
+  block tables cover, including lengths near the signed 32-bit limit.
+- Tile IR assembly uses the toolkit containing `tileiras` and `ptxas`
+  even if `CUDA_HOME` points to an older toolkit without `tileiras`.
+  An explicit `WithAssemblerEnv` still takes precedence.
 - Removed the experimental `x/swepretrain` packages and commands. Projects
   that import them can stay on `nvidia/v0.1.4`.
 - If the driver rejects NVRTC's PTX version, `x/ir/lower` retries compilation
