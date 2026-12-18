@@ -28,10 +28,8 @@ and [doc.go](doc.go).
   within its bounds. `x/obs/racedet` now traces `st.bulk.shared::cta`.
   `x/tile/tilesync` models per-tile synchronization between kernels.
 - Paged attention checks the extent of each sequence's block table.
-  Qwen3 training honors the configured end token and rejects attention
-  heads wider than the CUDA kernel supports.
-- `x/swepretrain/ckpt` writes scalar shapes as `[]` for PyTorch. A metadata
-  encoding error now leaves the previous weights and manifest intact.
+- Removed the experimental `x/swepretrain` packages and commands. Projects
+  that import them can stay on `nvidia/v0.1.4`.
 - If the driver rejects NVRTC's PTX version, `x/ir/lower` retries compilation
   once with `nvcc` from the toolkit matching the driver's CUDA version.
 - The experimental `x/` packages include FP8 rounding, NaN, and partial-warp

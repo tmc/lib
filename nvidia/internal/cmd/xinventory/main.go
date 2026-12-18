@@ -25,17 +25,16 @@ import (
 // allowedTopDirs is the target allowlist for direct subdirectories of
 // nvidia/x/ (D1, D7).
 var allowedTopDirs = map[string]bool{
-	"cmd":         true,
-	"compile":     true,
-	"cuda":        true,
-	"fabric":      true,
-	"host":        true,
-	"ir":          true,
-	"isa":         true,
-	"nn":          true,
-	"obs":         true,
-	"swepretrain": true,
-	"tile":        true,
+	"cmd":     true,
+	"compile": true,
+	"cuda":    true,
+	"fabric":  true,
+	"host":    true,
+	"ir":      true,
+	"isa":     true,
+	"nn":      true,
+	"obs":     true,
+	"tile":    true,
 }
 
 // allowedDirectRequires lists the dependencies shared by libraries and commands.
@@ -395,23 +394,17 @@ func checkDuplicateBasenames(nvidiaDir string) error {
 	return nil
 }
 
-// isAllowedTier1Pair reports whether got consists of exactly one Tier 1
-// *.gen.go root binding (github.com/tmc/lib/nvidia/<lib>) and one domain
-// wrapper package under github.com/tmc/lib/nvidia/x/<domain>/...
-
-// isAllowedSpecCrossDomainPair reports whether got is an intentional
-// cross-domain pair ([nvidia/x/cuda/graph, nvidia/x/ir/graph] or
-// [nvidia/x/nn/ckpt, nvidia/x/swepretrain/ckpt]).
+// isAllowedSpecCrossDomainPair reports whether got names both graph packages.
 func isAllowedSpecCrossDomainPair(got []string) bool {
 	return slices.Equal(got, []string{
 		"github.com/tmc/lib/nvidia/x/cuda/graph",
 		"github.com/tmc/lib/nvidia/x/ir/graph",
-	}) || slices.Equal(got, []string{
-		"github.com/tmc/lib/nvidia/x/nn/ckpt",
-		"github.com/tmc/lib/nvidia/x/swepretrain/ckpt",
 	})
 }
 
+// isAllowedTier1Pair reports whether got consists of exactly one Tier 1
+// *.gen.go root binding (github.com/tmc/lib/nvidia/<lib>) and one domain
+// wrapper package under github.com/tmc/lib/nvidia/x/<domain>/...
 func isAllowedTier1Pair(got []string, pkgByImport map[string]discoveredPkg) bool {
 	if len(got) != 2 {
 		return false
