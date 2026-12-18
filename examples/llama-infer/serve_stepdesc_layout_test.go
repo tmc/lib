@@ -69,7 +69,16 @@ func TestPlanGraphKeyMatchesLayout(t *testing.T) {
 // geometry its graph key names, so checkShape accepts the step.
 func TestStepPlanDescriptorLayout(t *testing.T) {
 	const R = 2048
-	s := &serveStep{serveShared: serveShared{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R}, hostIO: make([]int32, ioOut*R), tiled: true}
+	s := &serveStep{
+		serveShared: serveShared{
+			cfg:         ModelConfig{VocabSize: 1000, MaxSeqLen: 4096},
+			slots:       64,
+			maxRows:     R,
+			prefillTile: stepPlanPrefillTile,
+		},
+		hostIO: make([]int32, ioOut*R),
+		tiled:  true,
+	}
 	for i, d := range stepPlanDescriptors(t, 500) {
 		rows := make([]serveRow, len(d.Rows))
 		for j, row := range d.Rows {

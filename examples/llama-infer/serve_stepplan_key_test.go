@@ -10,6 +10,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
+const stepPlanPrefillTile = 16 // Llama 3.2 1B's prefill attention tile
+
 // stepPlanDescriptors returns the descriptors stepplan.LowerStep writes for
 // n random steps of decode rows and one prompt chunk, under a mixed and a
 // decode-then-prefill schedule. Every row's slot is below 64 and every
@@ -80,13 +82,12 @@ func stepPlanDescriptors(t *testing.T, n int) []*mega.Descriptor {
 // ties the planner's key to the executor's own layout, and
 // TestStepPlanDescriptorLayout runs stepplan's descriptors through it.
 func TestStepPlanDescriptorGraphKey(t *testing.T) {
-	const tile = 16 // Llama 3.2 1B's prefill attention tile
 	descs := stepPlanDescriptors(t, 500)
 	if len(descs) < 1000 {
 		t.Fatalf("%d descriptors, want at least 1000", len(descs))
 	}
 	for i, d := range descs {
-		sh := serveShapeOfGraphKey(servePlanGraphKey(d.Rows, len(d.Outputs), true, tile))
+		sh := serveShapeOfGraphKey(servePlanGraphKey(d.Rows, len(d.Outputs), true, stepPlanPrefillTile))
 		if err := checkGraphKey(d.GraphKey, sh); err != nil {
 			t.Fatalf("descriptor %d (%d rows, %d outputs): %v", i, len(d.Rows), len(d.Outputs), err)
 		}

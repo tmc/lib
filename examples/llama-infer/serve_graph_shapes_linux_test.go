@@ -11,10 +11,11 @@ import (
 // This exercises the actual CPU row layout without a CUDA device. It is
 // type-checked by cross-OS vet; executing it still requires a Linux host.
 func TestWarmShapesCoverLayout(t *testing.T) {
-	for _, tiled := range []bool{false, true} {
+	for _, tile := range []int{0, 8, 16, 32, 64} {
+		tiled := tile > 0
 		for _, cap := range []int{1, 128, 256, 512} {
 			for _, budget := range []bool{false, true} {
-				t.Run(fmt.Sprintf("tiled=%v/cap=%d/budget=%v", tiled, cap, budget), func(t *testing.T) {
+				t.Run(fmt.Sprintf("tile=%d/cap=%d/budget=%v", tile, cap, budget), func(t *testing.T) {
 					next := warmTestSnapshot(cap, budget)
 					prepared := make(map[serveShape]bool)
 					for _, sh := range settingsWarmShapes(next, tiled, 64) {
@@ -22,9 +23,10 @@ func TestWarmShapesCoverLayout(t *testing.T) {
 					}
 					s := &serveStep{
 						serveShared: serveShared{
-							cfg:     ModelConfig{VocabSize: 8, MaxSeqLen: 4096},
-							slots:   64,
-							maxRows: 4096,
+							cfg:         ModelConfig{VocabSize: 8, MaxSeqLen: 4096},
+							slots:       64,
+							maxRows:     4096,
+							prefillTile: tile,
 						},
 						tiled:  tiled,
 						hostIO: make([]int32, ioOut*4096),

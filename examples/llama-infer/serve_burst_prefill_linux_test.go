@@ -10,12 +10,14 @@ import (
 
 // Exercise the wide I/O stride without allocating CUDA resources.
 func TestBurstPrefillLayout(t *testing.T) {
+	const tile = 16
 	for _, capacity := range []int{512, 2048, 4096} {
 		s := &serveStep{
 			serveShared: serveShared{
-				cfg:     ModelConfig{VocabSize: 100, MaxSeqLen: 512},
-				slots:   64,
-				maxRows: capacity,
+				cfg:         ModelConfig{VocabSize: 100, MaxSeqLen: 512},
+				slots:       64,
+				maxRows:     capacity,
+				prefillTile: tile,
 			},
 			tiled:  true,
 			hostIO: make([]int32, ioOut*capacity),
@@ -35,7 +37,7 @@ func TestBurstPrefillLayout(t *testing.T) {
 		if sh.rows != capacity || sh.outputs != mega.PadRows(len(outputs)) || !sh.tiles || sh.singles != 0 {
 			t.Fatalf("capacity %d: shape %+v", capacity, sh)
 		}
-		if got := s.hostIO[ioTiles*capacity+capacity-1]; got != int32(capacity/16) {
+		if got := s.hostIO[ioTiles*capacity+capacity-1]; got != int32(capacity/tile) {
 			t.Fatalf("tile count %d", got)
 		}
 		for i, r := range rows {
