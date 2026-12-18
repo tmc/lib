@@ -125,10 +125,9 @@ type captureLoss struct {
 	// them a capacity drop is a count with no cause.
 	BackpressureMaxNanos uint64 `json:"backpressure_max_nanos,omitempty"`
 	DrainWriteMaxNanos   uint64 `json:"drain_write_max_nanos,omitempty"`
-	// LaunchSlots is present when kernel records lost the launch that names
-	// their module: the slot table wrapped before the record arrived, or no
-	// launch filled the slot. Those kernels carry no module_id, which is
-	// otherwise indistinguishable from a kernel whose module is unknown.
+	// LaunchSlots reports activity in the launch table, including runs
+	// with no misses. A hit may still have an unknown module. An unused
+	// table or a producer without these counters leaves the field nil.
 	LaunchSlots *captureLaunchSlots `json:"launch_slots,omitempty"`
 	// BufferPool is present when CUPTI asked for an activity buffer and
 	// every buffer in the agent's pool was held. CUPTI drops records for as
@@ -204,9 +203,7 @@ func (l captureLoss) poolNote() string {
 	return fmt.Sprintf(" (%d buffer request(s) found all %d buffers of %d MiB held; CUDAPROF_BUFFER_POOL raises the count)", p.Exhausted, p.Buffers, p.BufferBytes>>20)
 }
 
-// orNil drops an all-zero breakdown so a capture that lost nothing, and one
-// from a producer that reports no breakdown, publish no field rather than a
-// row of zeros that reads like a measurement.
+// orNil omits the breakdown when the producer reported no activity.
 func (l captureLoss) orNil() *captureLoss {
 	if l == (captureLoss{}) {
 		return nil
@@ -222,7 +219,7 @@ func (l captureLoss) orNil() *captureLoss {
 // offering it to a run that already declined it would be wrong advice.
 func (l captureLoss) dominant(capability json.RawMessage) string {
 	switch {
-	case l == captureLoss{}:
+	case l.Native == 0 && l.Queue == 0 && l.QueueCapacity == 0:
 		return ""
 	case l.QueueCapacity >= l.Native && l.QueueCapacity >= l.Queue:
 		return fmt.Sprintf("%d lost to the agent's pending ring filling up: the producer outran the drain%s%s", l.QueueCapacity, l.writeLatencyNote(), volumeRemedy(capability))

@@ -140,6 +140,8 @@ func TestCaptureLossDominant(t *testing.T) {
 		want string
 	}{
 		{"nothing lost", captureLoss{}, ""},
+		{"all retained", captureLoss{Offered: 2, Retained: 2}, ""},
+		{"launch hits", captureLoss{LaunchSlots: &captureLaunchSlots{Hits: 2}}, ""},
 		{"ring capacity", captureLoss{Queue: 90, QueueCapacity: 90, Native: 10}, "pending ring filling up"},
 		{"cupti", captureLoss{Native: 90, Queue: 10, QueueOversize: 10}, "dropped by CUPTI"},
 		{"queue but not capacity", captureLoss{Queue: 90, QueueOversize: 60, QueueContention: 30, Native: 10}, "refused by the agent queue"},

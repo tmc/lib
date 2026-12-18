@@ -2121,3 +2121,59 @@ func TestObserveJournalReadsBufferPool(t *testing.T) {
 		})
 	}
 }
+
+// A launch table with no misses is a measurement. An absent field or
+// just the configured capacity says nothing about lookups.
+func TestObserveJournalLaunchSlots(t *testing.T) {
+	const sessionHex = "0123456789abcdef0123456789abcdef"
+	raw, _ := hex.DecodeString(sessionHex)
+	var sid [16]byte
+	copy(sid[:], raw)
+	for _, tt := range []struct {
+		name  string
+		slots string
+		want  *captureLaunchSlots
+	}{
+		{"absent", "", nil},
+		{"unused", `,"launch_slots":{"capacity":16}`, nil},
+		{"launches", `,"launch_slots":{"capacity":16,"launches":2}`, &captureLaunchSlots{Capacity: 16, Launches: 2}},
+		{"hits", `,"launch_slots":{"capacity":16,"hits":1}`, &captureLaunchSlots{Capacity: 16, Hits: 1}},
+		{"exit misses", `,"launch_slots":{"capacity":16,"exit_misses":1}`, &captureLaunchSlots{Capacity: 16, ExitMisses: 1}},
+		{"unfilled", `,"launch_slots":{"capacity":16,"unfilled":1}`, &captureLaunchSlots{Capacity: 16, Unfilled: 1}},
+		{"overwritten", `,"launch_slots":{"capacity":16,"overwritten":1}`, &captureLaunchSlots{Capacity: 16, Overwritten: 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "capture.journal")
+			appendRecords(t, path, sid, 1234, 1, []wire.Record{
+				{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+				{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability"}`)},
+				{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"k","valid":true,"start":100,"end":200,"device":0,"correlation":9}`)},
+				{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1` + tt.slots + `}`)},
+			})
+			_, _, m, _, _, _, err := observeJournal(path, sessionHex, 1234, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(captureResult{RecordLoss: m.loss.orNil()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result captureResult
+			if err := json.Unmarshal(data, &result); err != nil {
+				t.Fatal(err)
+			}
+			if tt.want == nil {
+				if result.RecordLoss != nil {
+					t.Errorf("unexpected record_loss: %+v", result.RecordLoss)
+				}
+				return
+			}
+			if result.RecordLoss == nil {
+				t.Fatal("missing record_loss")
+			}
+			if got := result.RecordLoss.LaunchSlots; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("launch slots = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

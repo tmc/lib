@@ -2041,7 +2041,8 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				cp := *payload.HWTrace
 				metrics.hwTrace = &cp
 			}
-			if ls := payload.LaunchSlots; ls.Overwritten+ls.Unfilled > 0 {
+			ls := payload.LaunchSlots
+			if ls.Launches != 0 || ls.Hits != 0 || ls.Overwritten != 0 || ls.Unfilled != 0 || ls.ExitMisses != 0 {
 				metrics.loss.LaunchSlots = &ls
 			}
 			if bp := payload.BufferPool; bp != nil && bp.Exhausted > 0 {
