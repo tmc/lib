@@ -393,3 +393,40 @@ func TestCompareSummaryBandwidth(t *testing.T) {
 		})
 	}
 }
+
+func TestSummaryMS(t *testing.T) {
+	for _, tt := range []struct {
+		ms   float64
+		want string
+	}{
+		{0, "0.00"},
+		{0.002656, "0.00266"},
+		{0.005, "0.005"},
+		{0.005728, "0.00573"},
+		{0.1234, "0.123"},
+		{1, "1.00"},
+	} {
+		if got := summaryMS(tt.ms); got != tt.want {
+			t.Errorf("summaryMS(%g) = %q, want %q", tt.ms, got, tt.want)
+		}
+	}
+}
+
+func TestCompareDevice(t *testing.T) {
+	for _, tt := range []struct {
+		name, provenance string
+		devices          []gpuDeviceTelemetry
+		device, cc       string
+	}{
+		{"single", "{}", []gpuDeviceTelemetry{{Name: "NVIDIA GB10"}}, "NVIDIA GB10", "12.1"},
+		{"ambiguous", "{}", []gpuDeviceTelemetry{{Name: "NVIDIA GB10"}, {Name: "NVIDIA H100"}}, "", ""},
+		{"unlisted", "{}", []gpuDeviceTelemetry{{Name: "other"}}, "other", ""},
+		{"explicit", `{"device":"other","compute_capability":"9.0","arch":"sm_80"}`, []gpuDeviceTelemetry{{Name: "NVIDIA GB10"}}, "other", "9.0"},
+	} {
+		cap := &cudaprof.Capture{Files: map[string][]byte{"capture-provenance.json": []byte(tt.provenance)}}
+		name, cc := compareDevice(cap, &gpuTelemetrySummary{Devices: tt.devices})
+		if name != tt.device || cc != tt.cc {
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", tt.name, name, cc, tt.device, tt.cc)
+		}
+	}
+}

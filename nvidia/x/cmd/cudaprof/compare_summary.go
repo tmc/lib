@@ -637,7 +637,7 @@ func (r *summaryReport) write(w io.Writer) error {
 }
 
 func summaryMS(ms float64) string {
-	if ms > 0 && ms < .005 {
+	if ms > 0 && ms < 1 {
 		return fmt.Sprintf("%.3g", ms)
 	}
 	return fmt.Sprintf("%.2f", ms)
@@ -667,7 +667,10 @@ func summaryCount(n float64) string {
 	if n == math.Trunc(n) {
 		return fmt.Sprintf("%.0f", n)
 	}
-	return summaryMS(n)
+	if n < .005 {
+		return fmt.Sprintf("%.3g", n)
+	}
+	return fmt.Sprintf("%.2f", n)
 }
 
 func summaryMemset(ms *float64) string {

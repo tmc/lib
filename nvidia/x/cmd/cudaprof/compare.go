@@ -17,6 +17,7 @@ import (
 	"github.com/ianlancetaylor/demangle"
 	"github.com/tmc/lib/nvidia/cupti"
 
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
@@ -1685,6 +1686,30 @@ func measureCompareSide(cap *cudaprof.Capture, rules opRules, stages stageBounda
 	return side, nil
 }
 
+// NVML enumerates visible GPUs in its own order. Use a sole device
+// when provenance is missing. A module's build target alone does not
+// identify the device that ran it.
+func compareDevice(cap *cudaprof.Capture, telemetry *gpuTelemetrySummary) (string, string) {
+	dev := captureDeviceOf(cap)
+	if dev.Name == "" && telemetry != nil && len(telemetry.Devices) == 1 {
+		dev.Name = strings.TrimSpace(telemetry.Devices[0].Name)
+	}
+	var prov deviceProvenance
+	if json.Unmarshal(cap.Files["capture-provenance.json"], &prov) == nil && prov.ComputeCapability != "" {
+		return dev.Name, prov.ComputeCapability
+	}
+	if dev.Arch == "" && dev.Name != "" {
+		if p, err := devicetable.LookupDeviceName(dev.Name); err == nil {
+			dev.Arch = p.Target
+		}
+	}
+	sm := strings.TrimPrefix(devicetable.Normalize(dev.Arch), "sm_")
+	if len(sm) < 2 || strings.Trim(sm, "0123456789") != "" {
+		return dev.Name, ""
+	}
+	return dev.Name, sm[:len(sm)-1] + "." + sm[len(sm)-1:]
+}
+
 // openCompareSide decodes a capture's journals and selects its window.
 func openCompareSide(cap *cudaprof.Capture, opts compareOptions) (*CompareSide, timeline.Records, error) {
 	filtered, chosen, err := filterCaptureByRank(cap, opts.rank)
@@ -1699,12 +1724,7 @@ func openCompareSide(cap *cudaprof.Capture, opts compareOptions) (*CompareSide, 
 	if records.Activities, side.SetAside, err = dropSetAside(status.Metrics, records.Activities, opts.includeSampled); err != nil {
 		return nil, timeline.Records{}, err
 	}
-	if data, ok := cap.Files["capture-provenance.json"]; ok {
-		var prov deviceProvenance
-		if json.Unmarshal(data, &prov) == nil {
-			side.Device, side.ComputeCapability = prov.Device, prov.ComputeCapability
-		}
-	}
+	side.Device, side.ComputeCapability = compareDevice(filtered, status.GPUTelemetry)
 	side.GraphTraceMode, _ = captureGraphTraceMode(status.Capability)
 	side.Memsets = captureMemsets(status.Capability)
 	side.AgentRevision = agentRevision(status.Capability)
