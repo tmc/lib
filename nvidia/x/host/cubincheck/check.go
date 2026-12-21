@@ -33,13 +33,118 @@ func Decode(cubin []byte, name string) (fn *cudasass.Function, native, err error
 	return fn, native, nil
 }
 
+// BlockBounds holds validated CTA block dimensions for shared-memory
+// bounds analysis. Zero Y or Z bounds fail closed so isa/sass leaves
+// threadIdx.y and threadIdx.z unknown.
+type BlockBounds struct {
+	BlockX, MaxBlockX int
+	BlockY, MaxBlockY int
+	BlockZ, MaxBlockZ int
+}
+
+// ValidateBlockBounds computes the fail-closed 3D CTA block bounds for k
+// and launch shape block.
+//
+// Y and Z bounds are populated only when block is a valid 3D CTA shape
+// (x, y, z > 0; x <= 1024; y <= 1024; z <= 64; x*y*z <= 1024), does not
+// conflict with k.ReqNTID, and fits within k.MaxNTID when declared.
+// When block is zero (static-only fallback), k.ReqNTID is used only if
+// it satisfies the same validity and MaxNTID checks; otherwise Y and Z
+// remain zero so isa/sass fails closed.
+func ValidateBlockBounds(k elfinspect.Kernel, block [3]int) BlockBounds {
+	exactX, boundX := blockX(k, block)
+	bb := BlockBounds{BlockX: exactX, MaxBlockX: boundX}
+	var d [3]int
+	switch {
+	case block != [3]int{}:
+		if !validBlockDim(block) {
+			return bb
+		}
+		if k.ReqNTID != [3]int{} && k.ReqNTID != block {
+			return bb
+		}
+		if !fitsMaxNTID(block, k.MaxNTID) {
+			return bb
+		}
+		d = block
+	case k.ReqNTID != [3]int{}:
+		if !validBlockDim(k.ReqNTID) || !fitsMaxNTID(k.ReqNTID, k.MaxNTID) {
+			return bb
+		}
+		d = k.ReqNTID
+	default:
+		return bb
+	}
+	bb.BlockX, bb.MaxBlockX = d[0], d[0]
+	bb.BlockY, bb.MaxBlockY = d[1], d[1]
+	bb.BlockZ, bb.MaxBlockZ = d[2], d[2]
+	return bb
+}
+
+// validBlockDim reports whether d is a valid 3D CUDA CTA shape without
+// multiplying any untrusted dimensions.
+func validBlockDim(d [3]int) bool {
+	x, y, z := d[0], d[1], d[2]
+	if x <= 0 || y <= 0 || z <= 0 {
+		return false
+	}
+	if x > 1024 || y > 1024 || z > 64 {
+		return false
+	}
+	if y > 1024/x {
+		return false
+	}
+	return z <= 1024/(x*y)
+}
+
+// maxNTIDThreads returns the thread cap declared by EIATTR_MAX_THREADS,
+// clamped to 1024 to avoid overflow, and false if undeclared or malformed.
+func maxNTIDThreads(m [3]int) (int, bool) {
+	if m == [3]int{} || m[0] <= 0 || m[1] < 0 || m[2] < 0 {
+		return 0, false
+	}
+	mx := int64(m[0])
+	my := int64(max(m[1], 1))
+	mz := int64(max(m[2], 1))
+	if mx >= 1024 || my >= 1024 || mz >= 1024 {
+		return 1024, true
+	}
+	prod := mx * my * mz
+	if prod > 1024 {
+		return 1024, true
+	}
+	return int(prod), true
+}
+
+// fitsMaxNTID reports whether a valid block dim d fits within maxNTID
+// when maxNTID is declared.
+func fitsMaxNTID(d, maxNTID [3]int) bool {
+	if maxNTID == [3]int{} {
+		return true
+	}
+	capThreads, ok := maxNTIDThreads(maxNTID)
+	if !ok {
+		return false
+	}
+	return d[0]*d[1]*d[2] <= capThreads
+}
+
 // SharedLimit computes the shared address window for a launch. A negative
 // dynamic size means the caller did not specify a size. In that case the
 // device must supply an opt-in limit.
 func SharedLimit(k elfinspect.Kernel, sm int, dynamic int64, dev cudasass.DeviceProperties, block [3]int) (cudasass.SharedLimit, bool) {
 	lo, hi, ok := sharedWindow(k, sm, dynamic, dev)
-	exact, bound := blockX(k, block)
-	return cudasass.SharedLimit{Bytes: lo, MaxBytes: hi, BlockX: exact, MaxBlockX: bound}, ok
+	bb := ValidateBlockBounds(k, block)
+	return cudasass.SharedLimit{
+		Bytes:     lo,
+		MaxBytes:  hi,
+		BlockX:    bb.BlockX,
+		MaxBlockX: bb.MaxBlockX,
+		BlockY:    bb.BlockY,
+		MaxBlockY: bb.MaxBlockY,
+		BlockZ:    bb.BlockZ,
+		MaxBlockZ: bb.MaxBlockZ,
+	}, ok
 }
 
 const reservedShared = 1024
@@ -90,7 +195,9 @@ func blockX(k elfinspect.Kernel, block [3]int) (exact, bound int) {
 	case block[0] > 0:
 		return block[0], block[0]
 	case k.MaxNTID != [3]int{}:
-		return 0, k.MaxNTID[0] * max(k.MaxNTID[1], 1) * max(k.MaxNTID[2], 1)
+		if maxThreads, ok := maxNTIDThreads(k.MaxNTID); ok {
+			return 0, maxThreads
+		}
 	}
 	return 0, 0
 }

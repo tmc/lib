@@ -34,3 +34,9 @@ func ExampleSharedLimit() {
 	fmt.Println(ok, limit.Bytes, limit.MaxBytes, limit.BlockX)
 	// Output: true 3600 4608 128
 }
+
+func ExampleValidateBlockBounds() {
+	bb := cubincheck.ValidateBlockBounds(elf.Kernel{}, [3]int{16, 8, 4})
+	fmt.Println(bb.BlockX, bb.MaxBlockY, bb.MaxBlockZ)
+	// Output: 16 8 4
+}
