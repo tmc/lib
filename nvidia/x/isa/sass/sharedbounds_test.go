@@ -962,6 +962,8 @@ func TestCheckSharedBoundsTidYZ(t *testing.T) {
 		{"tid.z in bounds", srcZ, sass.SharedLimit{Bytes: 0x504, BlockX: 1, BlockZ: 2}, sass.SharedInBounds},
 		{"negative: tid.z unspecified BlockZ fails closed", srcZ, sass.SharedLimit{Bytes: 0x504, BlockX: 1}, sass.SharedUnknown},
 		{"negative: tid.z unspecified BlockZ fails closed even for large window", srcZ, sass.SharedLimit{Bytes: 0x1000000, BlockX: 1}, sass.SharedUnknown},
+		{"negative: BlockX*BlockY > 1024 fails closed on tid.y", srcY, sass.SharedLimit{Bytes: 0x2000, BlockX: 512, BlockY: 4, BlockZ: 1}, sass.SharedUnknown},
+		{"negative: BlockX*BlockY*BlockZ > 1024 fails closed on tid.z", srcZ, sass.SharedLimit{Bytes: 0x2000, BlockX: 32, BlockY: 8, BlockZ: 5}, sass.SharedUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

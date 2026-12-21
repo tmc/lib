@@ -325,6 +325,12 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if maxZ <= 0 || maxZ > 64 {
 		maxZ = 0
 	}
+	effY := max(maxY, 1)
+	effZ := max(maxZ, 1)
+	if lim.BlockX > 1024 || lim.MaxBlockX > 1024 || effY > 1024/maxX || effZ > 1024/(maxX*effY) {
+		maxY = 0
+		maxZ = 0
+	}
 	ntidVal := symUnknown
 	if fn.ntidX != "" {
 		if lim.BlockX > 0 {
