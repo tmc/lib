@@ -50,6 +50,9 @@ const (
 	HoldClockDrift   HoldReason = "HOLD_CLOCK_DRIFT"
 	HoldToolchain    HoldReason = "HOLD_TOOLCHAIN"
 	HoldCV           HoldReason = "HOLD_CV"
+	HoldPrerequisite HoldReason = "HOLD_PREREQUISITE"
+	HoldRevisionPin  HoldReason = "HOLD_REVISION_PIN"
+	HoldSyncWitness  HoldReason = "HOLD_SYNC_WITNESS"
 )
 
 // GPUProcessSample records one active compute process observed on a GPU.

@@ -50,40 +50,51 @@ type GuardConfig struct {
 // RunSummary captures all telemetry, memory, exit-status, and gate facts from
 // one guarded run (or one offline ABBA run record).
 type RunSummary struct {
-	Arm               string              `json:"arm,omitempty"`
-	Command           []string            `json:"command,omitempty"`
-	Status            string              `json:"status"`
-	GuardExitCode     int                 `json:"guard_exit_code"`
-	ChildExitCode     int                 `json:"child_exit_code"`
-	KilledByFloor     bool                `json:"killed_by_floor,omitempty"`
-	ForeignGPUAborted bool                `json:"foreign_gpu_aborted,omitempty"`
-	TimedOut          bool                `json:"timed_out,omitempty"`
-	ProcessWallMS     float64             `json:"process_wall_ms"`
-	GPUUUID           string              `json:"gpu_uuid,omitempty"`
-	ConsistentGPUUUID bool                `json:"consistent_gpu_uuid"`
-	Tick0Primed       bool                `json:"tick0_primed"`
-	TickCount         int                 `json:"tick_count"`
-	InteriorGaps      int                 `json:"interior_gaps"`
-	ErrorCount        int                 `json:"error_count"`
-	ForeignAppCount   int                 `json:"foreign_app_count"`
-	ForeignPIDs       []int               `json:"foreign_pids,omitempty"`
-	ForeignApps       []GPUProcessSample  `json:"foreign_apps,omitempty"`
-	MinMemAvailKiB    uint64              `json:"min_mem_avail_kib,omitempty"`
-	FloorKiB          uint64              `json:"floor_kib,omitempty"`
-	SwPowerCapStartNS uint64              `json:"sw_power_cap_start_ns"`
-	SwPowerCapEndNS   uint64              `json:"sw_power_cap_end_ns"`
-	SwPowerCapDeltaNS int64               `json:"sw_power_cap_delta_ns"`
-	SwPowerCapStatus  diff.Status         `json:"sw_power_cap_status,omitempty"`
-	SMClockMedianMHz  float64             `json:"sm_clock_median_mhz,omitempty"`
-	SMClockMinMHz     uint32              `json:"sm_clock_min_mhz,omitempty"`
-	SMClockMaxMHz     uint32              `json:"sm_clock_max_mhz,omitempty"`
-	PhaseSMClockMHz   map[string]float64  `json:"phase_sm_clock_mhz,omitempty"`
-	ThrottleBits      uint64              `json:"throttle_bits,omitempty"`
-	LoadedNVRTCPath   string              `json:"loaded_nvrtc_path,omitempty"`
-	HoldReasons       []HoldReason        `json:"hold_reasons,omitempty"`
-	Ticks             []TickRecord        `json:"ticks,omitempty"`
-	Memory            diff.MemoryInput    `json:"memory"`
-	Telemetry         diff.TelemetryInput `json:"telemetry"`
+	Arm                      string              `json:"arm,omitempty"`
+	Command                  []string            `json:"command,omitempty"`
+	Status                   string              `json:"status"`
+	GuardExitCode            int                 `json:"guard_exit_code"`
+	ChildExitCode            int                 `json:"child_exit_code"`
+	KilledByFloor            bool                `json:"killed_by_floor,omitempty"`
+	ForeignGPUAborted        bool                `json:"foreign_gpu_aborted,omitempty"`
+	TimedOut                 bool                `json:"timed_out,omitempty"`
+	ProcessWallMS            float64             `json:"process_wall_ms"`
+	GPUUUID                  string              `json:"gpu_uuid,omitempty"`
+	ConsistentGPUUUID        bool                `json:"consistent_gpu_uuid"`
+	Tick0Primed              bool                `json:"tick0_primed"`
+	TickCount                int                 `json:"tick_count"`
+	InteriorGaps             int                 `json:"interior_gaps"`
+	ErrorCount               int                 `json:"error_count"`
+	ForeignAppCount          int                 `json:"foreign_app_count"`
+	ForeignPIDs              []int               `json:"foreign_pids,omitempty"`
+	ForeignApps              []GPUProcessSample  `json:"foreign_apps,omitempty"`
+	InWindowIsolationChecked bool                `json:"in_window_isolation_checked,omitempty"`
+	InWindowForeignPIDs      []int               `json:"in_window_foreign_pids,omitempty"`
+	MinMemAvailKiB           uint64              `json:"min_mem_avail_kib,omitempty"`
+	FloorKiB                 uint64              `json:"floor_kib,omitempty"`
+	SwPowerCapStartNS        uint64              `json:"sw_power_cap_start_ns"`
+	SwPowerCapEndNS          uint64              `json:"sw_power_cap_end_ns"`
+	SwPowerCapDeltaNS        int64               `json:"sw_power_cap_delta_ns"`
+	SwPowerCapStatus         diff.Status         `json:"sw_power_cap_status,omitempty"`
+	SMClockMedianMHz         float64             `json:"sm_clock_median_mhz,omitempty"`
+	SMClockMinMHz            uint32              `json:"sm_clock_min_mhz,omitempty"`
+	SMClockMaxMHz            uint32              `json:"sm_clock_max_mhz,omitempty"`
+	WorkWindowSMClockMHz     []float64           `json:"work_window_sm_clock_mhz,omitempty"`
+	ClockSampleScope         ClockSampleScope    `json:"clock_sample_scope,omitempty"`
+	ClockSamples             []ClockSample       `json:"clock_samples,omitempty"`
+	PhaseSMClockMHz          map[string]float64  `json:"phase_sm_clock_mhz,omitempty"`
+	ThrottleBits             uint64              `json:"throttle_bits,omitempty"`
+	LoadedNVRTCPath          string              `json:"loaded_nvrtc_path,omitempty"`
+	DroppedRecords           int64               `json:"dropped_records,omitempty"`
+	NativeDropped            int64               `json:"native_dropped,omitempty"`
+	GapCount                 int64               `json:"gap_count,omitempty"`
+	CompletionMarkers        int                 `json:"completion_markers,omitempty"`
+	ParticipatingContexts    int                 `json:"participating_contexts,omitempty"`
+	SyncedContexts           int                 `json:"synced_contexts,omitempty"`
+	HoldReasons              []HoldReason        `json:"hold_reasons,omitempty"`
+	Ticks                    []TickRecord        `json:"ticks,omitempty"`
+	Memory                   diff.MemoryInput    `json:"memory"`
+	Telemetry                diff.TelemetryInput `json:"telemetry"`
 
 	// Optional benchmark metrics and parity bindings for ABBA / Snapshot bridging.
 	Metrics       map[string]float64 `json:"metrics,omitempty"`
@@ -355,12 +366,18 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 				}
 				if gs.SMClockMHz > 0 {
 					smClocks = append(smClocks, gs.SMClockMHz)
+					if !isTick0 {
+						sum.WorkWindowSMClockMHz = append(sum.WorkWindowSMClockMHz, float64(gs.SMClockMHz))
+					}
 					if len(smClocks) == 1 || gs.SMClockMHz < sum.SMClockMinMHz {
 						sum.SMClockMinMHz = gs.SMClockMHz
 					}
 					if len(smClocks) == 1 || gs.SMClockMHz > sum.SMClockMaxMHz {
 						sum.SMClockMaxMHz = gs.SMClockMHz
 					}
+				}
+				if !isTick0 {
+					sum.InWindowIsolationChecked = true
 				}
 				if gs.SwPowerCapStatus != diff.StatusUnsupported {
 					if !hasPower {
@@ -377,9 +394,13 @@ func RunGuarded(ctx context.Context, cfg GuardConfig) (*RunSummary, error) {
 							if !slices.Contains(sum.ForeignPIDs, fa.PID) {
 								sum.ForeignPIDs = append(sum.ForeignPIDs, fa.PID)
 							}
+							if !isTick0 && !slices.Contains(sum.InWindowForeignPIDs, fa.PID) {
+								sum.InWindowForeignPIDs = append(sum.InWindowForeignPIDs, fa.PID)
+							}
 							addHold(&sum.HoldReasons, HoldForeignApp)
 						}
 						slices.Sort(sum.ForeignPIDs)
+						slices.Sort(sum.InWindowForeignPIDs)
 						mergeForeignApps(&sum.ForeignApps, fapps)
 						sawForeignGPU = true
 					}

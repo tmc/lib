@@ -677,6 +677,15 @@ func TestEvaluateABBAGatesAndStats(t *testing.T) {
 		mutate   func(*ABBAInput)
 		wantHold HoldReason
 	}{
+		{name: "held_status", mutate: func(x *ABBAInput) { x.Quartets[0].Runs[0].Status = "hold" }, wantHold: HoldIncomplete},
+		{name: "guard_failed", mutate: func(x *ABBAInput) { x.Quartets[0].Runs[0].GuardExitCode = ExitBlocked }, wantHold: HoldIncomplete},
+		{name: "foreign_abort", mutate: func(x *ABBAInput) { x.Quartets[0].Runs[0].ForeignGPUAborted = true }, wantHold: HoldForeignApp},
+		{name: "foreign_samples", mutate: func(x *ABBAInput) { x.Quartets[0].Runs[0].ForeignApps = []GPUProcessSample{{}} }, wantHold: HoldForeignApp},
+		{name: "replayed_quartet", mutate: func(x *ABBAInput) { x.Quartets[1] = x.Quartets[0] }, wantHold: HoldIncomplete},
+		{name: "duplicate_metric", mutate: func(x *ABBAInput) {
+			x.Config.Metrics = []MetricSpec{{Name: "steady_tps"}, {Name: "steady_tps", HigherIsBetter: true}}
+		}, wantHold: HoldIncomplete},
+		{name: "overflow_ratio", mutate: func(x *ABBAInput) { x.Quartets[0].Runs[0].Metrics["steady_tps"] = math.SmallestNonzeroFloat64 }, wantHold: HoldIncomplete},
 		{
 			name: "incomplete_warmup_rc",
 			mutate: func(x *ABBAInput) {

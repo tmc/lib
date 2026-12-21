@@ -43,6 +43,8 @@ type ABBAConfig struct {
 	StalenessWindowMS      int64        `json:"staleness_window_ms,omitempty"`
 	ExpectedNVRTCSubstring string       `json:"expected_nvrtc_substring,omitempty"`
 	RequireTokenTotal      int          `json:"require_token_total,omitempty"`
+	RequireGateC           bool         `json:"require_gate_c,omitempty"`
+	PinnedUpstreamSHA      string       `json:"pinned_upstream_sha,omitempty"`
 	Metrics                []MetricSpec `json:"metrics,omitempty"`
 }
 
@@ -54,6 +56,8 @@ type ABBAInput struct {
 	GitSHA        string        `json:"git_sha,omitempty"`
 	GitDirty      bool          `json:"git_dirty,omitempty"`
 	OverrideFlags []string      `json:"override_flags,omitempty"`
+	GateAPassed   bool          `json:"gate_a_passed,omitempty"`
+	UpstreamSHA   string        `json:"upstream_sha,omitempty"`
 }
 
 // ArmStats holds per-arm descriptive statistics across the 2K ABBA runs.
@@ -117,18 +121,20 @@ type MetricSummary struct {
 
 // ABBAReport is the fail-closed output of [EvaluateABBA].
 type ABBAReport struct {
-	Verdict      string                   `json:"verdict"`
-	ExitCode     int                      `json:"exit_code"`
-	BaseArm      string                   `json:"base_arm"`
-	CandArm      string                   `json:"cand_arm"`
-	GPUUUID      string                   `json:"gpu_uuid,omitempty"`
-	NPairs       int                      `json:"n_pairs"`
-	HoldReasons  []HoldReason             `json:"hold_reasons,omitempty"`
-	HoldDetails  []string                 `json:"hold_details,omitempty"`
-	Pairs        []PairedRow              `json:"pairs,omitempty"`
-	MetricOrder  []string                 `json:"metric_order,omitempty"`
-	Metrics      map[string]MetricSummary `json:"metrics,omitempty"`
-	ClaimSummary string                   `json:"claim_summary"`
+	Verdict            string                   `json:"verdict"`
+	ExitCode           int                      `json:"exit_code"`
+	SpeedClaimAllowed  bool                     `json:"speed_claim_allowed"`
+	BaseArm            string                   `json:"base_arm"`
+	CandArm            string                   `json:"cand_arm"`
+	GPUUUID            string                   `json:"gpu_uuid,omitempty"`
+	NPairs             int                      `json:"n_pairs"`
+	DiagnosticIdleGaps int64                    `json:"diagnostic_idle_gaps,omitempty"`
+	HoldReasons        []HoldReason             `json:"hold_reasons,omitempty"`
+	HoldDetails        []string                 `json:"hold_details,omitempty"`
+	Pairs              []PairedRow              `json:"pairs,omitempty"`
+	MetricOrder        []string                 `json:"metric_order,omitempty"`
+	Metrics            map[string]MetricSummary `json:"metrics,omitempty"`
+	ClaimSummary       string                   `json:"claim_summary"`
 }
 
 // EvaluateABBA validates every warmup and ABBA quartet against all fail-closed
@@ -162,6 +168,11 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		fail(HoldIncomplete, fmt.Sprintf("got %d warmups, want >= %d", len(in.Warmups), in.Config.ExpectedWarmups))
 	}
 
+	enforceGateC := in.Config.RequireGateC || in.Config.PinnedUpstreamSHA != ""
+	if enforceGateC {
+		validateRevisionAndPrerequisites(in.GateAPassed, in.UpstreamSHA, in.Config.PinnedUpstreamSHA, fail)
+	}
+
 	floorKiB := resolveFloorKiB(in.Config.FloorGiB, in.Config.DisableMemFloor, DefaultABBAFloorGiB)
 	maxDrift := defaultFloat(in.Config.MaxClockDriftFrac, DefaultMaxClockDriftFrac)
 	maxCV := defaultFloat(in.Config.MaxCV, DefaultMaxCV)
@@ -172,8 +183,8 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		for _, hr := range r.HoldReasons {
 			fail(hr, fmt.Sprintf("%s recorded %s", label, hr))
 		}
-		if r.TimedOut || r.ChildExitCode != 0 || r.Status == "admission_busy" || r.Status == "timeout" || r.Status == "child_failed" {
-			fail(HoldIncomplete, fmt.Sprintf("%s incomplete (status=%q child_rc=%d timed_out=%v)", label, r.Status, r.ChildExitCode, r.TimedOut))
+		if r.TimedOut || r.ChildExitCode != 0 || r.GuardExitCode != ExitOK || r.Status != "ok" {
+			fail(HoldIncomplete, fmt.Sprintf("%s incomplete (status=%q guard_rc=%d child_rc=%d timed_out=%v)", label, r.Status, r.GuardExitCode, r.ChildExitCode, r.TimedOut))
 		}
 		if r.KilledByFloor {
 			fail(HoldMemFloor, fmt.Sprintf("%s killed by memory floor", label))
@@ -214,8 +225,31 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 				}
 			}
 		}
-		if r.ForeignAppCount > 0 || len(r.ForeignPIDs) > 0 {
-			fail(HoldForeignApp, fmt.Sprintf("%s observed foreign compute apps (count=%d pids=%v)", label, r.ForeignAppCount, r.ForeignPIDs))
+		if r.hasForeignGPU() {
+			fail(HoldForeignApp, fmt.Sprintf("%s foreign compute apps (aborted=%t count=%d pids=%v in_window=%v samples=%d)", label, r.ForeignGPUAborted, r.ForeignAppCount, r.ForeignPIDs, r.InWindowForeignPIDs, len(r.ForeignApps)))
+		}
+		if enforceGateC && !r.InWindowIsolationChecked {
+			fail(HoldForeignApp, fmt.Sprintf("%s continuous in-window GPU isolation unchecked", label))
+		}
+		if r.DroppedRecords != 0 || r.NativeDropped != 0 {
+			fail(HoldTelemetryGap, fmt.Sprintf("%s CUPTI lost activity (dropped_records=%d native_dropped=%d)", label, r.DroppedRecords, r.NativeDropped))
+		}
+		if r.GapCount < 0 {
+			fail(HoldTelemetryGap, fmt.Sprintf("%s negative idle gap_count=%d", label, r.GapCount))
+		} else {
+			rep.DiagnosticIdleGaps += r.GapCount
+		}
+		if r.CompletionMarkers < 0 {
+			fail(HoldSyncWitness, fmt.Sprintf("%s negative completion_markers=%d", label, r.CompletionMarkers))
+		}
+		if r.ParticipatingContexts < 0 || r.SyncedContexts < 0 || (r.ParticipatingContexts > 0 && r.SyncedContexts < r.ParticipatingContexts) {
+			fail(HoldSyncWitness, fmt.Sprintf("%s incomplete context sync (%d/%d)", label, r.SyncedContexts, r.ParticipatingContexts))
+		}
+		if enforceGateC && r.CompletionMarkers <= 0 {
+			fail(HoldSyncWitness, fmt.Sprintf("%s missing terminal sync witness (completion_markers=%d)", label, r.CompletionMarkers))
+		}
+		if len(r.WorkWindowSMClockMHz) > 0 || len(r.ClockSamples) > 0 || r.ClockSampleScope != "" || enforceGateC {
+			validateWorkWindowClocks(label, r.ClockSampleScope, r.WorkWindowSMClockMHz, r.ClockSamples, maxDrift, fail)
 		}
 		if r.SwPowerCapStatus == diff.StatusUnmeasured {
 			fail(HoldPowerCap, fmt.Sprintf("%s sw_power_cap unmeasured", label))
@@ -245,12 +279,17 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 	}
 
 	wantOrder := [4]string{baseArm, candArm, candArm, baseArm}
+	lastQuartet := 0
 	for qi := range in.Quartets {
 		q := &in.Quartets[qi]
 		qNum := q.Index
-		if qNum <= 0 {
+		if qNum == 0 {
 			qNum = qi + 1
 		}
+		if qNum <= lastQuartet {
+			fail(HoldIncomplete, fmt.Sprintf("quartet index %d does not follow %d", qNum, lastQuartet))
+		}
+		lastQuartet = qNum
 		for slot := range 4 {
 			r := &q.Runs[slot]
 			if r.Arm != wantOrder[slot] {
@@ -261,7 +300,12 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 	}
 
 	metricSpecs := resolveMetricSpecs(in)
+	seenMetrics := make(map[string]bool)
 	for _, ms := range metricSpecs {
+		if strings.TrimSpace(ms.Name) == "" || seenMetrics[ms.Name] {
+			fail(HoldIncomplete, fmt.Sprintf("empty or duplicate metric %q", ms.Name))
+		}
+		seenMetrics[ms.Name] = true
 		rep.MetricOrder = append(rep.MetricOrder, ms.Name)
 	}
 	if len(metricSpecs) == 0 && len(in.Quartets) > 0 {
@@ -278,7 +322,7 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 	for qi := range in.Quartets {
 		q := &in.Quartets[qi]
 		qNum := q.Index
-		if qNum <= 0 {
+		if qNum == 0 {
 			qNum = qi + 1
 		}
 		rawPairs = append(rawPairs,
@@ -311,7 +355,7 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		for _, ms := range metricSpecs {
 			bv, bok := rp.base.Metrics[ms.Name]
 			cv, cok := rp.cand.Metrics[ms.Name]
-			if !bok || !cok || !isPositiveFinite(bv) || !isPositiveFinite(cv) {
+			if !bok || !cok || !isPositiveFinite(bv) || !isPositiveFinite(cv) || !isPositiveFinite(cv/bv) {
 				fail(HoldIncomplete, fmt.Sprintf("%s metric %q invalid or missing (base=%v/%v cand=%v/%v)", pairLabel, ms.Name, bv, bok, cv, cok))
 				continue
 			}
@@ -368,7 +412,7 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 	}
 
 	if len(rep.HoldReasons) > 0 {
-		rep.Verdict, rep.ExitCode = "HOLD", ExitBlocked
+		rep.Verdict, rep.ExitCode, rep.SpeedClaimAllowed = "HOLD", ExitBlocked, false
 		strs := make([]string, len(rep.HoldReasons))
 		for i, hr := range rep.HoldReasons {
 			strs[i] = string(hr)
@@ -377,7 +421,7 @@ func EvaluateABBA(in ABBAInput) *ABBAReport {
 		return rep
 	}
 
-	rep.Verdict, rep.ExitCode = "PASS", ExitOK
+	rep.Verdict, rep.ExitCode, rep.SpeedClaimAllowed = "PASS", ExitOK, true
 	var parts []string
 	for _, name := range rep.MetricOrder {
 		if m, ok := rep.Metrics[name]; ok {
@@ -948,7 +992,7 @@ func aggregateArmSnapshot(label string, runs []*RunSummary, floorGiB float64, gi
 			absPower = -absPower
 		}
 		maxPowerDelta = max(maxPowerDelta, absPower)
-		if r.ForeignAppCount > 0 || len(r.ForeignPIDs) > 0 {
+		if r.hasForeignGPU() {
 			cotenant = true
 		}
 		if minKiB, ok := effectiveRunMinMemKiB(r); ok {
@@ -1079,4 +1123,8 @@ func lnChoose(n, k int) float64 {
 	gK, _ := math.Lgamma(float64(k + 1))
 	gNK, _ := math.Lgamma(float64(n - k + 1))
 	return gN - gK - gNK
+}
+
+func (r RunSummary) hasForeignGPU() bool {
+	return r.ForeignGPUAborted || r.ForeignAppCount > 0 || len(r.ForeignPIDs) > 0 || len(r.InWindowForeignPIDs) > 0 || len(r.ForeignApps) > 0
 }
