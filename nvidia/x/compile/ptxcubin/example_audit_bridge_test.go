@@ -1,6 +1,7 @@
 package ptxcubin_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/compile/ptxcubin"
@@ -25,4 +26,12 @@ func ExampleAuditFinalCUBIN() {
 	receipt, err := ptxcubin.AuditFinalCUBIN(nil, req)
 	fmt.Println(err != nil, receipt.OK, receipt.Verdict)
 	// Output: true false FAIL
+}
+
+func ExampleLoadAudited() {
+	// A stale image is rejected before any device access.
+	req := ptxcubin.FinalCUBINRequest{ExpectedSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("known image")))}
+	mod, receipt, err := ptxcubin.LoadAudited(nil, []byte("stale"), req)
+	fmt.Println(mod == nil, receipt.DigestVerified, err != nil)
+	// Output: true false true
 }

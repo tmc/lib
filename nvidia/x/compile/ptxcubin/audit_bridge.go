@@ -140,6 +140,7 @@ type FinalCUBINReceipt struct {
 	OK                bool                `json:"ok"`
 	Verdict           string              `json:"verdict"` // PASS or FAIL
 	CubinSHA256       string              `json:"cubin_sha256"`
+	DigestVerified    bool                `json:"digest_verified"` // matched an independently supplied SHA-256
 	CubinBytes        int                 `json:"cubin_bytes"`
 	RequestedTarget   string              `json:"requested_target"`
 	CompilerTarget    string              `json:"compiler_target"`
@@ -162,7 +163,9 @@ type FinalCUBINReceipt struct {
 // AuditFinalCUBIN performs a fail-closed host-only audit of the exact immutable
 // cubin bytes to be passed to cuda.LoadModule.
 //
-// It verifies the SHA-256 digest, ELF target, symbol table, ReqNTID/ConfigFor
+// It computes the SHA-256 digest and verifies it if ExpectedSHA256 is set.
+// DigestVerified reports whether a supplied digest matched.
+// The audit checks the ELF target, symbol table, ReqNTID/ConfigFor
 // launch contract, host/cubincheck.Check coverage (requiring err == nil,
 // len(Entries) > 0, requested == checked, failed == 0, unavailable == 0), and
 // native isa/sass audits. Any missing ISA table, target/suffix mismatch,
@@ -192,11 +195,13 @@ func AuditFinalCUBIN(cubin []byte, req FinalCUBINRequest) (*FinalCUBINReceipt, e
 	sum := sha256.Sum256(cubin)
 	receipt.CubinSHA256 = fmt.Sprintf("%x", sum)
 	receipt.CubinBytes = len(cubin)
-	if want := strings.TrimSpace(req.ExpectedSHA256); want != "" && !strings.EqualFold(receipt.CubinSHA256, want) {
+	if want := strings.TrimSpace(req.ExpectedSHA256); req.ExpectedSHA256 != "" && !strings.EqualFold(receipt.CubinSHA256, want) {
 		err := fmt.Errorf("ptxcubin: cubin sha256 mismatch: got %s, want %s", receipt.CubinSHA256, want)
 		receipt.Diagnostics = append(receipt.Diagnostics, fmt.Sprintf("<module>:0x0: digest: %s", err))
 		return receipt, err
 	}
+
+	receipt.DigestVerified = req.ExpectedSHA256 != ""
 
 	if len(req.Entries) == 0 {
 		err := errors.New("ptxcubin: audit requires at least one entry launch spec")

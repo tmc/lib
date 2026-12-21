@@ -146,7 +146,7 @@ func compileVecModuleForTarget(extra string, arch, output nvrtc.Option, opts ...
 		}
 	}
 	o := []nvrtc.Option{
-		nvrtc.WithName("vec.cu"),
+		nvrtc.WithName("/vec.cu"),
 		nvrtc.WithHeadersFS(vecModuleFiles),
 		nvrtc.WithNameExpressions(exprs...),
 		arch, output,

@@ -24,6 +24,9 @@
 //
 //	//go:generate go run github.com/tmc/lib/nvidia/x/cmd/cudabind -type vecModule -I shim -std c++20 vec.cu
 //
+// Generated code names the embedded program relative to the virtual root /
+// so that vec.cu appears as /vec.cu in diagnostics and __FILE__.
+//
 // For a SIMT kernel
 //
 //	__global__ void step(Env* envs, const float* actions, int n)

@@ -67,7 +67,7 @@ func TestPhysicalVetSharesPTXInputs(t *testing.T) {
 	if !strings.Contains(string(test), `compileKForTarget("", nvrtc.WithDeviceArch(dev), nvrtc.WithOutput(nvrtc.OutputCUBIN))`) || strings.Contains(string(test), "nvrtc.Compile(") {
 		t.Fatal("physical vet bypassed the shared compilation path")
 	}
-	for _, want := range []string{"compileKForTarget(extra, nvrtc.WithArch(major, minor), nvrtc.WithOutput(nvrtc.OutputPTX)", "has changed since", "exprs = append(exprs, gl.name)", "tbl::x"} {
+	for _, want := range []string{`nvrtc.WithName("/k.cu")`, "compileKForTarget(extra, nvrtc.WithArch(major, minor), nvrtc.WithOutput(nvrtc.OutputPTX)", "has changed since", "exprs = append(exprs, gl.name)", "tbl::x"} {
 		if !strings.Contains(string(binding), want) {
 			t.Errorf("missing %q", want)
 		}

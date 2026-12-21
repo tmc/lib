@@ -243,7 +243,8 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		g.p("}")
 	}
 	g.p("o := []nvrtc.Option{")
-	g.p("nvrtc.WithName(%q),", cfg.file)
+	// An absolute virtual name keeps NVRTC line tables independent of getcwd.
+	g.p("nvrtc.WithName(%q),", path.Join("/", cfg.file))
 	if !cfg.deviceOnly {
 		g.p("nvrtc.WithHeadersFS(%sFiles),", t)
 	}
