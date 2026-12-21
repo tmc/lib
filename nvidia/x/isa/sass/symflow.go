@@ -34,12 +34,13 @@ func exits(inst Instruction) bool {
 
 // newSymFlow computes the fixpoint of [asyncState.step] over g.
 func newSymFlow(g *CFG) (*symFlow, error) {
-	return newSymFlowWithNTID(g, "", symUnknown)
+	return newSymFlowWithLimits(g, "", symUnknown, 0, 0)
 }
 
-// newSymFlowWithNTID computes the fixpoint of [asyncState.step] over g,
-// optionally binding constant-bank word ntidKey (blockDim.x) to ntidVal.
-func newSymFlowWithNTID(g *CFG, ntidKey string, ntidVal sym) (*symFlow, error) {
+// newSymFlowWithLimits computes the fixpoint of [asyncState.step] over g,
+// optionally binding constant-bank word ntidKey (blockDim.x) to ntidVal
+// and bounding SR_TID.Y / SR_TID.Z to [0, maxY-1] / [0, maxZ-1].
+func newSymFlowWithLimits(g *CFG, ntidKey string, ntidVal sym, maxY, maxZ int64) (*symFlow, error) {
 	n := len(g.Blocks)
 	f := &symFlow{g: g, exit: n, in: make([]asyncState, n), seen: make([]bool, n), succ: make([][]int, n+1)}
 	for _, e := range g.Edges {
@@ -68,6 +69,7 @@ func newSymFlowWithNTID(g *CFG, ntidKey string, ntidVal sym) (*symFlow, error) {
 		}
 	}
 	f.preds = preds
+	callSums := calleeClobbers(g)
 	work := &blockQueue{pos: reversePostorder(inner), queued: make([]bool, n)}
 	outs := make([]asyncState, n)
 	done := make([]bool, n)
@@ -85,6 +87,9 @@ func newSymFlowWithNTID(g *CFG, ntidKey string, ntidVal sym) (*symFlow, error) {
 				entry.ntidXKey = ntidKey
 				entry.ntidXVal = ntidVal
 			}
+			entry.tidYMax = maxY
+			entry.tidZMax = maxZ
+			entry.callSummaries = callSums
 			from = append(from, entry)
 		}
 		for _, p := range preds[b] {

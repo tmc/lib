@@ -2,6 +2,7 @@ package sass
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -25,6 +26,16 @@ type SharedLimit struct {
 
 	// MaxBlockX bounds blockDim.x when BlockX is 0; zero means 1024.
 	MaxBlockX int
+
+	// BlockY and BlockZ are blockDim.y and blockDim.z when the launch
+	// fixes them, or 0.
+	BlockY int
+	BlockZ int
+
+	// MaxBlockY and MaxBlockZ bound blockDim.y and blockDim.z when BlockY
+	// or BlockZ is 0. Zero leaves threadIdx.y / threadIdx.z unknown.
+	MaxBlockY int
+	MaxBlockZ int
 }
 
 // A SharedVerdict says what is known of one shared memory access.
@@ -156,22 +167,102 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 	return min, max, "", true
 }
 
+// splitTidMasked splits s into the constant plus terms that evalTidMasked
+// evaluates exactly as a function of threadIdx.x, and the remaining terms.
+// It reports whether s has any exact threadIdx.x-dependent terms (or is a
+// pure constant, matching evalTidMasked's behavior when no thread runs).
+func splitTidMasked(s sym) (tidPart, otherPart sym, ok bool) {
+	if s.unknown {
+		return sym{}, sym{}, false
+	}
+	tidPart = sym{c: s.c}
+	for _, tm := range s.terms {
+		if tm.key == "tid" || tm.tidShift != 0 {
+			tidPart.terms = append(tidPart.terms, tm)
+			continue
+		}
+		if _, isAnd := evalAndKey(tm.key, 0); isAnd {
+			tidPart.terms = append(tidPart.terms, tm)
+			continue
+		}
+		otherPart.terms = append(otherPart.terms, tm)
+	}
+	return tidPart, otherPart, len(tidPart.terms) > 0 || len(otherPart.terms) == 0
+}
+
 func addNoOverflow(a, b int64) (int64, bool) {
 	s := a + b
 	return s, b <= 0 && s <= a || b >= 0 && s >= a
 }
 
+func endInWindow(hi int64, w int, limit int64) (int64, bool) {
+	if w < 0 || limit < 0 {
+		return 0, false
+	}
+	end, ok := addNoOverflow(hi, int64(w))
+	return end, ok && end <= limit
+}
+
+// A guardedAddress remembers one predicated multiply-add in a block.
+// Its predicate may bound an otherwise opaque index loaded from memory.
+// Keep the result separate from symbolic flow: on the next iteration
+// the same register can hold an unrelated index.
+type guardedAddress struct {
+	dst, pred Register
+	guard     string
+	value     sym
+}
+
+func (a *guardedAddress) step(s asyncState, inst Instruction) {
+	if a.guard == "" && (inst.Opcode != "IMAD" || inst.Predicate == "") {
+		return
+	}
+	defs, uses, ok := DefsUses(inst)
+	if a.guard != "" {
+		if !ok || BaseOpcode(inst.Opcode) == "CALL" {
+			a.guard = ""
+		}
+		for _, r := range defs {
+			if r == a.dst || r == a.pred {
+				a.guard = ""
+			}
+		}
+	}
+	if !ok || inst.Opcode != "IMAD" || inst.Predicate == "" {
+		return
+	}
+	tok := strings.TrimPrefix(inst.Predicate, "@")
+	fact, ok := s.regFactTok(tok)
+	if !ok || fact.sink || fact.reg.Sink() || fact.t.empty() || fact.t == u32Any {
+		return
+	}
+	if !slices.Contains(uses, fact.reg) || len(defs) != 1 || defs[0].Class != GPR || defs[0].Sink() {
+		return
+	}
+	pred, ok := parseRegister(tok)
+	if !ok || pred.Class != Pred {
+		return
+	}
+	st := s.underGuard(inst.Predicate).clone()
+	st.set(fact.reg, symBounded(fmt.Sprintf("index@%#x", inst.Address), fact.t.lo, fact.t.hi, false))
+	v, ok := st.value(inst)
+	if ok && !v.unknown {
+		*a = guardedAddress{defs[0], pred, inst.Predicate, v}
+	}
+}
+
 // CheckSharedBounds returns the verdict on each shared memory access of
 // fn, in address order, against lim.
 //
-// An address is followed as a symbolic value of threadIdx.x and
-// constants, as for the asynchronous copy check: anything else, such as a
-// value loaded from memory, a parameter, blockIdx or a register that
-// paths disagree on, leaves it unknown. A register a guarded instruction
-// writes is known to an access under the same guard later in the block,
-// as ptxas writes a short if. An address of threadIdx.x and masks of it,
-// such as (4*threadIdx.x) ^ 0x3fc, is evaluated for each thread;
-// otherwise a mask and(X, M) is taken to range over [0, M].
+// The checker follows symbolic expressions of threadIdx.x, constants
+// and, when BlockY/MaxBlockY or BlockZ/MaxBlockZ is given, threadIdx.y
+// and threadIdx.z. An unsigned comparison can bound a memory-loaded
+// index in a predicated multiply-add even when the index itself is
+// unknown. A register a guarded instruction writes is known to an access
+// under the same guard later in the block, as ptxas writes a short if.
+// An address of threadIdx.x and masks of it, such as
+// (4*threadIdx.x) ^ 0x3fc, is evaluated for each thread; otherwise a
+// mask and(X, M) is taken to range over [0, M].
 //
 // An access is in bounds if every thread's address, over every
 // threadIdx.x below blockDim.x, stays in [0, lim.Bytes). Threads that
@@ -220,6 +311,20 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if maxX <= 0 || maxX > 1024 {
 		maxX = 1024
 	}
+	maxY := int64(lim.MaxBlockY)
+	if lim.BlockY > 0 {
+		maxY = int64(lim.BlockY)
+	}
+	if maxY <= 0 || maxY > 1024 {
+		maxY = 0
+	}
+	maxZ := int64(lim.MaxBlockZ)
+	if lim.BlockZ > 0 {
+		maxZ = int64(lim.BlockZ)
+	}
+	if maxZ <= 0 || maxZ > 64 {
+		maxZ = 0
+	}
 	ntidVal := symUnknown
 	if fn.ntidX != "" {
 		if lim.BlockX > 0 {
@@ -228,7 +333,7 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			ntidVal = symBounded("ntid.x", 1, maxX, true)
 		}
 	}
-	f, err := newSymFlowWithNTID(g, fn.ntidX, ntidVal)
+	f, err := newSymFlowWithLimits(g, fn.ntidX, ntidVal, maxY, maxZ)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +376,9 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 		}
 		all := f.postDominates(b, 0)
+		var guarded guardedAddress
 		f.each(b, func(i int, inst Instruction, c *instCtx) {
+			defer guarded.step(c.st, inst)
 			tok, w, lanes, ok := sharedAccess(inst)
 			if !ok {
 				return
@@ -286,7 +393,13 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 				a.Verdict = SharedInBounds
 				return
 			}
-			addr, ok := window(c.under(inst.Predicate).sharedAddress(tok))
+			st := c.under(inst.Predicate)
+			addr, ok := window(st.sharedAddress(tok))
+			if !ok && guarded.guard != "" && inst.Predicate == guarded.guard {
+				st = st.clone()
+				st.set(guarded.dst, guarded.value)
+				addr, ok = window(st.sharedAddress(tok))
+			}
 			if !ok {
 				a.Reason = "address not followed"
 				return
@@ -301,25 +414,27 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 			lo, hi, why, ok := span(addr, run.lo, run.hi)
 			if !ok {
-				if hi, bounded := f.countedSharedUpper(b, i, tok); bounded &&
-					hi+int64(w) <= lim.Bytes && hi+int64(w) <= top {
-					a.Verdict = SharedInBounds
-					return
+				if hi, bounded := f.countedSharedUpper(b, i, tok); bounded {
+					if _, ok := endInWindow(hi, w, min(lim.Bytes, top)); ok {
+						a.Verdict = SharedInBounds
+						return
+					}
 				}
 				rel, hasRel := c.guardTidRel(inst.Predicate)
-				if pLo, pHi, bounded := f.phiSpan(addr, run.lo, run.hi, maxX, rel, hasRel); bounded &&
-					pLo >= 0 && pHi+int64(w) <= lim.Bytes && pHi+int64(w) <= top {
-					a.Verdict = SharedInBounds
-					return
+				if pLo, pHi, bounded := f.phiSpan(addr, run.lo, run.hi, maxX, rel, hasRel); bounded && pLo >= 0 {
+					if _, ok := endInWindow(pHi, w, min(lim.Bytes, top)); ok {
+						a.Verdict = SharedInBounds
+						return
+					}
 				}
 				a.Reason = "address " + why
 				return
 			}
-			if _, exact := evalTidMasked(addr, 0); exact {
+			if tidPart, otherPart, hasTid := splitTidMasked(addr); hasTid {
 				// An exit or guard can exclude a lane only when its outcome
 				// is known for that lane.
 				cond, known := c.guardCond(inst.Predicate)
-				lo, hi = 1<<62, -1<<62
+				tidLo, tidHi := int64(1<<62), int64(-1<<62)
 			threads:
 				for t := run.lo; t <= run.hi; t++ {
 					for _, exit := range precedingExits {
@@ -332,22 +447,33 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 							continue
 						}
 					}
-					v, _ := evalTidMasked(addr, t)
-					lo, hi = min(lo, v), max(hi, v)
+					v, _ := evalTidMasked(tidPart, t)
+					tidLo, tidHi = min(tidLo, v), max(tidHi, v)
 				}
-				if lo > hi { // no thread runs it
+				if tidLo > tidHi { // no thread runs it
 					lo, hi = 0, 0
+				} else if otherLo, otherHi, _, ok := span(otherPart, run.lo, run.hi); ok {
+					if sumLo, ok1 := addNoOverflow(tidLo, otherLo); ok1 {
+						if sumHi, ok2 := addNoOverflow(tidHi, otherHi); ok2 {
+							lo, hi = sumLo, sumHi
+						}
+					}
 				}
 			}
-			if lo >= 0 && hi+int64(w) <= lim.Bytes {
+			end, ok := addNoOverflow(hi, int64(w))
+			if !ok {
+				a.Reason = "address range overflows int64"
+				return
+			}
+			if lo >= 0 && end <= lim.Bytes {
 				a.Verdict = SharedInBounds
 				return
 			}
 			if maxBytes == lim.Bytes {
-				a.Reason = fmt.Sprintf("window offsets [%#x, %#x) reach outside [0, %#x)", lo, hi+int64(w), lim.Bytes)
+				a.Reason = fmt.Sprintf("window offsets [%#x, %#x) reach outside [0, %#x)", lo, end, lim.Bytes)
 			} else {
 				a.Reason = fmt.Sprintf("window offsets [%#x, %#x) reach outside guaranteed size %#x (upper bound %#x)",
-					lo, hi+int64(w), lim.Bytes, maxBytes)
+					lo, end, lim.Bytes, maxBytes)
 			}
 			if !all || !lanes || !f.reaches(b, i) {
 				a.Reason += ", but the access is not shown to run in every thread"
@@ -360,7 +486,11 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 			for t := min(exist, run.hi); t >= run.lo; t-- {
 				l, h, ok := bounds(t)
-				if !ok || l+int64(w) <= maxBytes || h >= top {
+				if !ok {
+					continue
+				}
+				end, ok := addNoOverflow(l, int64(w))
+				if !ok || end <= maxBytes || h >= top {
 					continue
 				}
 				if run, ok := cond.eval(t); ok && run {

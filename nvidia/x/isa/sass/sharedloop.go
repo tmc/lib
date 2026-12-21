@@ -231,6 +231,13 @@ func (f *symFlow) phiRangeVisit(phiKey string, maxX int64, visiting map[string]b
 			hasHalving = true
 			continue
 		}
+		// 1b. General post-increment edge guard: unsigned branch bounds v <= u directly.
+		if u, ok := edgeSymUpper(f.g, f.outs[p], p, h, func(s sym) bool { return s.equal(v) }); ok && u <= math.MaxUint32 {
+			minLo = min(minLo, 0)
+			maxHi = max(maxHi, u)
+			hasNonHalving = true
+			continue
+		}
 		// 2. Edge-guarded pre-increment (x + step with x <= u) or post-increment (v <= u).
 		if v.c > 0 && v.c < 1<<windowBits && len(v.terms) == 1 && v.terms[0].coef == 1 {
 			step := v.c
@@ -325,6 +332,13 @@ func (f *symFlow) phiSpanVisit(addr sym, runLo, runHi, maxX int64, rel tidRelCon
 			if !ok {
 				return 0, 0, false
 			}
+		case t.shrSrc != "" && strings.HasPrefix(t.shrSrc, "phi@"):
+			var ok bool
+			a, b, ok = f.phiRangeVisit(t.shrSrc, maxX, visiting)
+			if !ok || a < 0 || b > math.MaxUint32 {
+				return 0, 0, false
+			}
+			a, b = a>>t.shrShift, b>>t.shrShift
 		default:
 			return 0, 0, false
 		}

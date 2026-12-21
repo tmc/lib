@@ -171,7 +171,11 @@ func symAdd(a, b sym) sym {
 			j++
 		default:
 			t := a.terms[i]
-			t.coef = n32(t.coef + b.terms[j].coef)
+			u := b.terms[j]
+			if (t.hasRange || u.hasRange) && (t.hasRange != u.hasRange || t.rangeLo != u.rangeLo || t.rangeHi != u.rangeHi) {
+				return symUnknown
+			}
+			t.coef = n32(t.coef + u.coef)
 			if t.coef != 0 {
 				out.terms = append(out.terms, t)
 			}
@@ -345,6 +349,14 @@ type regFact struct {
 	sink bool // true only when produced by PT/UPT in regFactTok
 }
 
+// A callSummary records the registers and local memory an internal callee
+// may overwrite. When clobbersAll is true, the call is treated as opaque.
+type callSummary struct {
+	clobbersAll   bool
+	clobbersLocal bool
+	regs          map[Register]bool
+}
+
 // An asyncState is the dataflow fact at one program point.
 type asyncState struct {
 	regs     map[Register]sym // absent: in:R, or unknown once clobbered
@@ -367,6 +379,15 @@ type asyncState struct {
 	// (e.g. "c[0x0][0x360]" on sm_100+) and ntidXVal is its symbolic value.
 	ntidXKey string
 	ntidXVal sym
+
+	// tidYMax and tidZMax, when positive, bound SR_TID.Y to [0, tidYMax-1]
+	// and SR_TID.Z to [0, tidZMax-1].
+	tidYMax int64
+	tidZMax int64
+
+	// callSummaries maps CALL instruction addresses to their internal
+	// callee clobber summaries, when computed for the enclosing CFG.
+	callSummaries map[uint64]callSummary
 }
 
 // A slot is the 4-byte word of local memory at base+off, where base is
@@ -380,17 +401,20 @@ func (k slot) String() string { return fmt.Sprintf("L[%s%+#x]", k.base, k.off) }
 
 func (s asyncState) clone() asyncState {
 	out := asyncState{
-		regs:      make(map[Register]sym, len(s.regs)),
-		flights:   make(map[uint64]flight, len(s.flights)),
-		local:     maps.Clone(s.local),
-		tid:       s.tid,
-		facts:     maps.Clone(s.facts),
-		regFacts:  maps.Clone(s.regFacts),
-		guarded:   maps.Clone(s.guarded),
-		uniform:   make(map[Register]bool, len(s.uniform)),
-		clobbered: s.clobbered,
-		ntidXKey:  s.ntidXKey,
-		ntidXVal:  s.ntidXVal,
+		regs:          make(map[Register]sym, len(s.regs)),
+		flights:       make(map[uint64]flight, len(s.flights)),
+		local:         maps.Clone(s.local),
+		tid:           s.tid,
+		facts:         maps.Clone(s.facts),
+		regFacts:      maps.Clone(s.regFacts),
+		guarded:       maps.Clone(s.guarded),
+		uniform:       make(map[Register]bool, len(s.uniform)),
+		clobbered:     s.clobbered,
+		ntidXKey:      s.ntidXKey,
+		ntidXVal:      s.ntidXVal,
+		tidYMax:       s.tidYMax,
+		tidZMax:       s.tidZMax,
+		callSummaries: s.callSummaries,
 	}
 	for r := range s.uniform {
 		out.uniform[r] = true
@@ -442,6 +466,9 @@ func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 	res := newAsyncState()
 	res.ntidXKey = outs[0].ntidXKey
 	res.ntidXVal = outs[0].ntidXVal
+	res.tidYMax = outs[0].tidYMax
+	res.tidZMax = outs[0].tidZMax
+	res.callSummaries = outs[0].callSummaries
 	res.tid = noTid
 	for _, o := range outs {
 		res.tid = res.tid.join(o.tid)
@@ -678,11 +705,17 @@ func isPredicateOperand(tok string) bool {
 }
 
 // value returns the 32-bit value inst writes to its first general-purpose
-// destination, if this file models it.
+// destination, if this file models it. For 64-bit integer instructions
+// (IADD.64, IMAD.WIDE / IMAD.WIDE.U32), it returns the low 32-bit word;
+// step leaves the high word unknown.
 func (s asyncState) value(inst Instruction) (sym, bool) {
 	base, mods, _ := strings.Cut(inst.Opcode, ".")
 	ops := splitOperands(inst.Operands)
-	if len(ops) < 2 || strings.Contains("."+mods+".", ".64.") || strings.Contains(mods, "WIDE") {
+	if len(ops) < 2 {
+		return sym{}, false
+	}
+	wide64 := strings.Contains("."+mods+".", ".64.") || strings.Contains(mods, "WIDE")
+	if wide64 && base != "IADD" && base != "IMAD" {
 		return sym{}, false
 	}
 	src := ops[1:]
@@ -696,6 +729,10 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 			return symConst(0), true
 		case sr == "SR_TID.X":
 			return symAtom("tid", false), true
+		case sr == "SR_TID.Y" && base == "S2R" && mods == "" && s.tidYMax > 0 && s.tidYMax <= 1024:
+			return symBounded("tid.y", 0, s.tidYMax-1, false), true
+		case sr == "SR_TID.Z" && base == "S2R" && mods == "" && s.tidZMax > 0 && s.tidZMax <= 64:
+			return symBounded("tid.z", 0, s.tidZMax-1, false), true
 		case uniformSR[sr]:
 			return symAtom("sr:"+sr, true), true
 		}
@@ -716,6 +753,9 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 		if mods == "X" || strings.Contains(mods, "X") {
 			return sym{}, false
 		}
+		if wide64 && (base != "IADD" || mods != "64" || len(src) != 2) {
+			return sym{}, false
+		}
 		v := symConst(0)
 		for _, o := range src {
 			if !isPredicateOperand(o) {
@@ -724,7 +764,7 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 		}
 		return v, true
 	case "IMAD", "UIMAD":
-		if mods != "" && mods != "MOV" && mods != "MOV.U32" && mods != "U32" && mods != "SHL" && mods != "SHL.U32" && mods != "IADD" {
+		if mods != "" && mods != "MOV" && mods != "MOV.U32" && mods != "U32" && mods != "SHL" && mods != "SHL.U32" && mods != "IADD" && mods != "WIDE" && mods != "WIDE.U32" {
 			return sym{}, false
 		}
 		if len(src) != 3 {
@@ -739,14 +779,45 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 		}
 		return symUnknown, true
 	case "LEA", "ULEA":
-		if mods != "" || len(src) != 3 {
+		if mods == "" && len(src) == 4 && isPredicateOperand(src[0]) {
+			src = src[1:]
+		}
+		if mods == "" && len(src) == 3 {
+			sh, ok := effectImmediate(strings.TrimSpace(src[2]))
+			if !ok || sh < 0 || sh > 31 {
+				return sym{}, false
+			}
+			return symAdd(symScale(s.operand(src[0]), 1<<sh), s.operand(src[1])), true
+		}
+		if mods == "HI" && len(src) == 4 {
+			hi, ok := parseRegister(strings.TrimSpace(src[2]))
+			if !ok || !hi.Sink() {
+				return sym{}, false
+			}
+			sh, ok := effectImmediate(strings.TrimSpace(src[3]))
+			if !ok || sh <= 0 || sh > 31 {
+				return sym{}, false
+			}
+			return symAdd(symShr(s.operand(src[0]), uint(32-sh)), s.operand(src[1])), true
+		}
+		return sym{}, false
+	case "VIMNMX":
+		// VIMNMX.U32 Rd, Ra, Rb, PT computes min_u32(Ra, Rb).
+		if mods != "U32" || len(src) != 3 || strings.TrimSpace(src[2]) != "PT" {
 			return sym{}, false
 		}
-		sh, ok := effectImmediate(strings.TrimSpace(src[2]))
-		if !ok || sh < 0 || sh > 31 {
-			return sym{}, false
+		a, b := s.operand(src[0]), s.operand(src[1])
+		switch {
+		case a.isConst() && b.isConst():
+			return symConst(int64(min(uint32(a.c), uint32(b.c)))), true
+		case b.isConst():
+			k := int64(uint32(b.c))
+			return symBounded(fmt.Sprintf("umin@%#x(%s,%#x)", inst.Address, strings.TrimSpace(src[0]), uint32(b.c)), 0, k, a.uniform()), true
+		case a.isConst():
+			k := int64(uint32(a.c))
+			return symBounded(fmt.Sprintf("umin@%#x(%s,%#x)", inst.Address, strings.TrimSpace(src[1]), uint32(a.c)), 0, k, b.uniform()), true
 		}
-		return symAdd(symScale(s.operand(src[0]), 1<<sh), s.operand(src[1])), true
+		return symUnknown, true
 	case "SHF", "USHF":
 		if len(src) != 3 {
 			return sym{}, false
@@ -837,14 +908,26 @@ func swapAB(lut uint8) uint8 {
 
 // underGuard returns the register state an instruction guarded by g sees.
 func (s asyncState) underGuard(g string) asyncState {
-	if always, _ := guard(g); always || len(s.guarded) == 0 {
+	if always, never := guard(g); always || never {
 		return s
 	}
 	g = strings.TrimSpace(g)
+	predTok := strings.TrimPrefix(g, "@")
+	rf, rfOK := s.regFactTok(predTok)
+	hasRF := rfOK && !rf.reg.Sink() && !rf.t.empty() && rf.t.lo >= 0 && rf.t.hi < math.MaxUint32
+	if len(s.guarded) == 0 && !hasRF {
+		return s
+	}
 	st := s.clone()
 	for r, gv := range s.guarded {
 		if gv.guard == g {
 			st.set(r, gv.v)
+		}
+	}
+	if hasRF {
+		cur := st.get(rf.reg)
+		if cur.unknown || (cur.c == 0 && len(cur.terms) == 1 && cur.terms[0].coef == 1 && !cur.terms[0].hasRange && cur.terms[0].deps == nil && cur.terms[0].tidShift == 0 && cur.terms[0].key != "tid") {
+			st.regs[rf.reg] = symBounded(fmt.Sprintf("guard:%s[%d..%d]", rf.reg, rf.t.lo, rf.t.hi), rf.t.lo, rf.t.hi, cur.uniform())
 		}
 	}
 	return st
@@ -854,6 +937,38 @@ func (s asyncState) underGuard(g string) asyncState {
 func (s *asyncState) step(inst Instruction) {
 	base, _, _ := strings.Cut(inst.Opcode, ".")
 	if base == "CALL" {
+		if sum, ok := s.callSummaries[inst.Address]; ok && !sum.clobbersAll {
+			if sum.clobbersLocal {
+				clear(s.local)
+			}
+			for r := range sum.regs {
+				delete(s.facts, r)
+				delete(s.regFacts, r)
+				delete(s.uniform, r)
+				if r.Class == Pred || r.Class == UPred {
+					pName := r.String()
+					for gr, val := range s.guarded {
+						if strings.TrimPrefix(strings.TrimPrefix(val.guard, "@"), "!") == pName {
+							delete(s.guarded, gr)
+						}
+					}
+				} else if r.Class == GPR || r.Class == UGPR {
+					s.set(r, symUnknown)
+					delete(s.guarded, r)
+					for p, rf := range s.regFacts {
+						if rf.reg == r {
+							if rf.val.unknown {
+								delete(s.regFacts, p)
+							} else {
+								rf.reg = Register{Num: RZNum}
+								s.regFacts[p] = rf
+							}
+						}
+					}
+				}
+			}
+			return
+		}
 		// The callee may write any register, and local memory.
 		clear(s.regs)
 		clear(s.local)
@@ -1780,6 +1895,98 @@ func calleeCopies(g *CFG, succ [][]int) map[uint64]int {
 	return out
 }
 
+// calleeClobbers summarizes the registers and local memory each internal
+// CALL in g may write. Calls without an in-function target, or callees
+// containing unknown instructions, indirect jumps, or external calls,
+// fail closed with clobbersAll set.
+func calleeClobbers(g *CFG) map[uint64]callSummary {
+	out := make(map[uint64]callSummary)
+	callTarget := make(map[int]int) // caller block -> callee entry block, or -1
+	for b, blk := range g.Blocks {
+		if n := len(blk.Instructions); n > 0 && BaseOpcode(blk.Instructions[n-1].Opcode) == "CALL" {
+			callTarget[b] = -1
+		}
+	}
+	if len(callTarget) == 0 {
+		return out
+	}
+	succ := make([][]int, len(g.Blocks))
+	for _, e := range g.Edges {
+		if e.Kind == Call {
+			callTarget[e.From] = e.To
+		} else if !slices.Contains(succ[e.From], e.To) {
+			succ[e.From] = append(succ[e.From], e.To)
+		}
+	}
+	memo := make(map[int]callSummary)
+	for b, to := range callTarget {
+		blk := g.Blocks[b].Instructions
+		call := blk[len(blk)-1]
+		if to < 0 {
+			out[call.Address] = callSummary{clobbersAll: true}
+			continue
+		}
+		if sum, ok := memo[to]; ok {
+			out[call.Address] = sum
+			continue
+		}
+		sum := callSummary{regs: make(map[Register]bool)}
+		seen := map[int]bool{to: true}
+		for work := []int{to}; len(work) > 0 && !sum.clobbersAll; {
+			x := work[0]
+			work = work[1:]
+			for _, inst := range g.Blocks[x].Instructions {
+				if guardNever(inst.Predicate) {
+					continue
+				}
+				op, _, _ := strings.Cut(inst.Opcode, ".")
+				switch op {
+				case "BRX", "BRXU", "JMX", "JMXU":
+					sum.clobbersAll = true
+				case "CALL":
+					if nested, ok := callTarget[x]; !ok || nested < 0 {
+						sum.clobbersAll = true
+					} else if !seen[nested] {
+						seen[nested] = true
+						work = append(work, nested)
+					}
+					continue
+				case "STL", "ST", "ATOM", "RED":
+					sum.clobbersLocal = true
+				}
+				if sum.clobbersAll {
+					break
+				}
+				defs, _, ok := DefsUses(inst)
+				if !ok {
+					sum.clobbersAll = true
+					break
+				}
+				for _, r := range defs {
+					if !r.Sink() {
+						sum.regs[r] = true
+					}
+				}
+			}
+			if sum.clobbersAll {
+				break
+			}
+			for _, y := range succ[x] {
+				if !seen[y] {
+					seen[y] = true
+					work = append(work, y)
+				}
+			}
+		}
+		if sum.clobbersAll {
+			sum.regs = nil
+		}
+		memo[to] = sum
+		out[call.Address] = sum
+	}
+	return out
+}
+
 // refine returns the state o at the end of block p as it reaches block b:
 // along the edge of a guarded branch or exit, only the threads whose guard
 // sends them that way.
@@ -1818,7 +2025,7 @@ func refine(g *CFG, o asyncState, p, b int) asyncState {
 	o.tid = o.tid.meet(tid)
 	if rfOK && !rf.reg.Sink() && !regRng.empty() && regRng.lo >= 0 && regRng.hi < math.MaxUint32 {
 		cur := o.get(rf.reg)
-		if cur.unknown || (cur.c == 0 && len(cur.terms) == 1 && cur.terms[0].coef == 1 && !cur.terms[0].hasRange && cur.terms[0].deps == nil && cur.terms[0].tidShift == 0 && cur.terms[0].key != "tid") {
+		if !cur.isConst() && !cur.equal(tidAtom) {
 			o.regs[rf.reg] = symBounded(fmt.Sprintf("reg@%d:%s[%d..%d]", b, rf.reg, regRng.lo, regRng.hi), regRng.lo, regRng.hi, cur.uniform())
 		}
 	}

@@ -930,3 +930,433 @@ func TestSharedGuardAcrossCFG(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckSharedBoundsTidYZ(t *testing.T) {
+	srcY := `
+		/*0000*/                   S2R R0, SR_TID.Y ;
+		/*0010*/                   S2R R7, SR_TID.X ;
+		/*0020*/                   MOV R2, 0x400 ;
+		/*0030*/                   LEA R0, R0, R2, 0xa ;
+		/*0040*/                   IMAD R12, R7, 0x4, R0 ;
+		/*0050*/                   STS [R12+0x380], R7 ;
+		/*0060*/                   EXIT ;
+`
+	srcZ := `
+		/*0000*/                   S2R R0, SR_TID.Z ;
+		/*0010*/                   MOV R2, 0x400 ;
+		/*0020*/                   LEA R0, R0, R2, 0x8 ;
+		/*0030*/                   STS [R0], RZ ;
+		/*0040*/                   EXIT ;
+`
+	tests := []struct {
+		name string
+		src  string
+		lim  sass.SharedLimit
+		want sass.SharedVerdict
+	}{
+		{"tid.y in bounds", srcY, sass.SharedLimit{Bytes: 0x1400, BlockX: 32, BlockY: 4}, sass.SharedInBounds},
+		{"negative: tid.y unspecified BlockY fails closed", srcY, sass.SharedLimit{Bytes: 0x1400, BlockX: 32}, sass.SharedUnknown},
+		{"negative: tid.y unspecified BlockY fails closed even for large window", srcY, sass.SharedLimit{Bytes: 0x1000000, BlockX: 32}, sass.SharedUnknown},
+		{"negative: tid.y window 4 bytes short", srcY, sass.SharedLimit{Bytes: 0x13fc, BlockX: 32, BlockY: 4}, sass.SharedUnknown},
+		{"negative: tid.y base past window is OOB", srcY, sass.SharedLimit{Bytes: 0x700, BlockX: 32, BlockY: 4}, sass.SharedOutOfBounds},
+		{"tid.z in bounds", srcZ, sass.SharedLimit{Bytes: 0x504, BlockX: 1, BlockZ: 2}, sass.SharedInBounds},
+		{"negative: tid.z unspecified BlockZ fails closed", srcZ, sass.SharedLimit{Bytes: 0x504, BlockX: 1}, sass.SharedUnknown},
+		{"negative: tid.z unspecified BlockZ fails closed even for large window", srcZ, sass.SharedLimit{Bytes: 0x1000000, BlockX: 1}, sass.SharedUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", tt.src), tt.lim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckSharedBoundsGuardedRegFact(t *testing.T) {
+	base := `
+		/*0000*/                   S2R R0, SR_TID.Y ;
+		/*0010*/                   MOV R2, 0x400 ;
+		/*0020*/                   LEA R0, R0, R2, 0xa ;
+		/*0030*/                   LDG.E R13, [R8.64] ;
+		/*0040*/                   ISETP.GT.U32.AND P0, PT, R13, 0xff, PT ;
+		/*0050*/                   NOP ;
+		/*0060*/              @!P0 IMAD R6, R13, 0x4, R0 ;
+		/*0070*/              @!P0 LDS R7, [R6] ;
+		/*0080*/                   EXIT ;
+`
+	tests := []struct {
+		name     string
+		from, to string
+		bytes    int64
+		want     sass.SharedVerdict
+	}{
+		{"guarded regFact in bounds", "", "", 0x1400, sass.SharedInBounds},
+		{"negative: window 4 bytes short", "", "", 0x13fc, sass.SharedUnknown},
+		{"negative: wrong guard polarity", "@!P0 IMAD R6, R13, 0x4, R0 ;\n\t\t/*0070*/              @!P0 LDS R7, [R6]", "@P0 IMAD R6, R13, 0x4, R0 ;\n\t\t/*0070*/               @P0 LDS R7, [R6]", 0x1400, sass.SharedUnknown},
+		{"negative: clobbered between ISETP and use", "/*0050*/                   NOP", "/*0050*/                   MOV R13, R9", 0x1400, sass.SharedUnknown},
+		{"negative: signed ISETP without U32", "ISETP.GT.U32.AND", "ISETP.GT.AND", 0x1400, sass.SharedUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: tt.bytes, BlockX: 32, BlockY: 4})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckSharedBoundsInternalCallClobbers(t *testing.T) {
+	base := `
+		/*0000*/                   S2R R5, SR_TID.Y ;
+		/*0010*/                   MOV R2, 0x400 ;
+		/*0020*/                   CALL.REL.NOINC ` + "`" + `(.L_helper) ;
+		/*0030*/                   LEA R5, R5, R2, 0x2 ;
+		/*0040*/                   LDS R3, [R5+0x70] ;
+		/*0050*/                   EXIT ;
+	.L_helper:
+		/*0060*/                   MOV R22, RZ ;
+		/*0070*/                   RET.ABS.NODEC R20 0x0 ;
+`
+	tests := []struct {
+		name     string
+		from, to string
+		want     sass.SharedVerdict
+		wantErr  error
+	}{
+		{"internal call preserves non-clobbered R5", "", "", sass.SharedInBounds, nil},
+		{"negative: callee clobbers R5", "MOV R22, RZ", "MOV R5, R22", sass.SharedUnknown, nil},
+		{"negative: external call target fails closed", "CALL.REL.NOINC `(.L_helper)", "CALL.REL.NOINC `($external_fn)", sass.SharedUnknown, nil},
+		{"negative: callee unknown opcode fails closed", "MOV R22, RZ", "BOGUSOP R22, RZ", sass.SharedUnknown, nil},
+		{"negative: callee indirect branch fails closed", "MOV R22, RZ", "BRX R22", sass.SharedUnknown, sass.ErrDegenerate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: 0x480, BlockX: 32, BlockY: 4})
+			if tt.wantErr != nil {
+				if err != tt.wantErr {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckSharedBoundsWide64AndSplitTidMasked(t *testing.T) {
+	base := `
+		/*0000*/                   S2R R0, SR_TID.Y ;
+		/*0010*/                   S2R R21, SR_TID.X ;
+		/*0020*/                   MOV R20, 0x400 ;
+		/*0030*/                   LOP3.LUT R7, R21, 0xf, RZ, 0xc0, !PT ;
+		/*0040*/                   SHF.R.U32.HI R19, RZ, 0x2, R21 ;
+		/*0050*/                   LOP3.LUT R6, R19, 0xfc, RZ, 0xc0, !PT ;
+		/*0060*/                   IMAD R10, R7, 0x4c, RZ ;
+		/*0070*/                   IMAD R8, R0, 0x4c0, RZ ;
+		/*0080*/                   IADD3 R221, PT, PT, R10, R6, R8 ;
+		/*0090*/                   IMAD.WIDE.U32 R218, R221, 0x4, R20 ;
+		/*00a0*/                   IADD.64 R204, R218, 0x1480 ;
+		/*00b0*/                   LEA R216, P0, R221, R20, 0x2 ;
+		/*00c0*/                   IADD.64 R186, R216, 0x1500 ;
+		/*00d0*/                   LDSM.16.M88.4 R72, [R204] ;
+		/*00e0*/                   LDSM.16.M88.4 R116, [R186] ;
+		/*00f0*/                   EXIT ;
+`
+	// Max offset for R204: 0x400 + 0x1480 + 4*(0x4c*15 + 4 + 0x4c0*7) = 0xaf60 (+16 = 0xaf70).
+	// Max offset for R186: 0x400 + 0x1500 + 4*(0x4c*15 + 4 + 0x4c0*7) = 0xafe0 (+16 = 0xaff0).
+	tests := []struct {
+		name     string
+		from, to string
+		bytes    int64
+		want0    sass.SharedVerdict
+		want1    sass.SharedVerdict
+	}{
+		{"wide64 + LEA carry-out + splitTidMasked in bounds", "", "", 0xaff0, sass.SharedInBounds, sass.SharedInBounds},
+		{"negative: 16 bytes short for second LDSM", "", "", 0xafe0, sass.SharedInBounds, sass.SharedUnknown},
+		{"negative: IADD.64.X carry-in rejected", "IADD.64 R204", "IADD.64.X R204", 0xaff0, sass.SharedUnknown, sass.SharedInBounds},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: tt.bytes, BlockX: 32, BlockY: 8})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || got[0].Verdict != tt.want0 || got[1].Verdict != tt.want1 {
+				t.Fatalf("got %v, want [%v %v]", got, tt.want0, tt.want1)
+			}
+		})
+	}
+}
+
+func TestCheckSharedBoundsRefineMultiTerm(t *testing.T) {
+	base := `
+		/*0000*/                   S2R R5, SR_TID.Y ;
+		/*0010*/                   S2R R0, SR_TID.X ;
+		/*0020*/                   MOV R2, 0x400 ;
+		/*0030*/                   IMAD R6, R5, 0x20, R0 ;
+		/*0040*/                   ISETP.GT.U32.AND P0, PT, R6, 0x1f, PT ;
+		/*0050*/               @P0 BRA ` + "`" + `(.L_end) ;
+		/*0060*/                   LEA R3, R6, R2, 0x2 ;
+		/*0070*/                   STS [R3], RZ ;
+	.L_end:
+		/*0080*/                   EXIT ;
+`
+	tests := []struct {
+		name     string
+		from, to string
+		bytes    int64
+		want     sass.SharedVerdict
+	}{
+		{"refined multi-term R6 <= 31 in bounds", "", "", 0x480, sass.SharedInBounds},
+		{"negative: 4 bytes short", "", "", 0x47c, sass.SharedUnknown},
+		{"negative: inverted branch polarity", "@P0 BRA", "@!P0 BRA", 0x480, sass.SharedUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: tt.bytes, BlockX: 32, BlockY: 4})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckSharedBoundsVIMNMXAndLEAHI(t *testing.T) {
+	base := `
+		/*0000*/                   S2R R22, SR_TID.X ;
+		/*0010*/                   LDC R10, c[0x0][0x360] ;
+		/*0020*/                   MOV R2, 0x400 ;
+		/*0030*/                   VIMNMX.U32 R4, R9, 0x10, PT ;
+		/*0040*/                   IMAD R5, R4, 0x4, R2 ;
+		/*0050*/                   STS [R5], RZ ;
+		/*0060*/                   SHF.R.U32.HI R13, RZ, 0x7, R22 ;
+	.L_loop:
+		/*0070*/                   LEA R6, R13, R2, 0x2 ;
+		/*0080*/                   LDS R7, [R6] ;
+		/*0090*/                   LEA.HI R13, R10, R13, RZ, 0x19 ;
+		/*00a0*/                   ISETP.GE.U32.AND P0, PT, R13, 0x10, PT ;
+		/*00b0*/              @!P0 BRA ` + "`" + `(.L_loop) ;
+		/*00c0*/                   EXIT ;
+`
+	tests := []struct {
+		name     string
+		from, to string
+		bytes    int64
+		want0    sass.SharedVerdict
+		want1    sass.SharedVerdict
+	}{
+		{"VIMNMX.U32 min and LEA.HI post-inc loop in bounds", "", "", 0x444, sass.SharedInBounds, sass.SharedInBounds},
+		{"negative: VIMNMX.U32 max (!PT) fails closed", "VIMNMX.U32 R4, R9, 0x10, PT", "VIMNMX.U32 R4, R9, 0x10, !PT", 0x444, sass.SharedUnknown, sass.SharedInBounds},
+		{"negative: LEA.HI non-zero high word fails closed", "LEA.HI R13, R10, R13, RZ, 0x19", "LEA.HI R13, R10, R13, R9, 0x19", 0x444, sass.SharedInBounds, sass.SharedUnknown},
+		{"negative: 4 bytes short for R4=16", "", "", 0x440, sass.SharedUnknown, sass.SharedInBounds},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := base
+			if tt.from != "" {
+				s = strings.Replace(s, tt.from, tt.to, 1)
+				if s == base {
+					t.Fatalf("pattern %q not found", tt.from)
+				}
+			}
+			got, err := sass.CheckSharedBounds(parseListing(t, "k", s), sass.SharedLimit{Bytes: tt.bytes, BlockX: 256})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || got[0].Verdict != tt.want0 || got[1].Verdict != tt.want1 {
+				t.Fatalf("got %v, want [%v %v]", got, tt.want0, tt.want1)
+			}
+		})
+	}
+}
+
+// The guarded index is opaque and the row base is overwritten before
+// the load. Only the address computed at the IMAD sees both bounds.
+func TestGuardedSharedRow(t *testing.T) {
+	const body = `
+ /*0000*/ S2R R0, SR_TID.Y ;
+ /*0010*/ MOV R1, 0x400 ;
+ /*0020*/ LEA R0, R0, R1, 0xa ;
+ /*0030*/ S2R R2, SR_TID.X ;
+ /*0040*/ IMAD R4, R2, 0x4, R0 ;
+ /*0050*/ STS [R4+0x380], R7 ;
+ /*0060*/ LDG.E R13, [R8.64] ;
+ /*0070*/ ISETP.GT.U32.AND P0, PT, R13.reuse, 0xff, PT ;
+ /*0080*/ NOP ;
+ /*0090*/ @!P0 IMAD R6, R13, 0x4, R0 ;
+ /*00a0*/ MOV R0, RZ ;
+ /*00b0*/ @!P0 LDS R7, [R6] ;
+ /*00c0*/ EXIT ;
+`
+	for _, tt := range []struct {
+		name, from, to string
+		y              int
+		store, load    bool
+	}{
+		{"valid", "", "", 4, true, true},
+		{"missing height", "", "", 0, false, false},
+		{"fifth row", "", "", 5, false, false},
+		{"row stride", "0xa ;", "0xb ;", 4, false, false},
+		{"last store", "0x380", "0x384", 4, false, true},
+		{"last load", "[R6]", "[R6+0x4]", 4, true, false},
+		{"upper bound", "0xff", "0x100", 4, true, false},
+		{"signed", "GT.U32", "GT", 4, true, false},
+		{"different index", "R6, R13", "R6, R15", 4, true, false},
+		{"clobbered index", "NOP", "MOV R13, R20", 4, true, false},
+		{"clobbered address", "MOV R0, RZ", "MOV R6, R20", 4, true, false},
+		{"clobbered guard", "MOV R0, RZ", "ISETP.NE.U32.AND P0, PT, R7, RZ, PT", 4, true, false},
+		{"wrong guard", "@!P0 LDS", "@P0 LDS", 4, true, false},
+		{"other dimension", "SR_TID.Y", "SR_TID.Z", 4, false, false},
+		{"unconditional load", "@!P0 LDS", "LDS", 4, true, false},
+		{"unconditional address", "@!P0 IMAD", "IMAD", 4, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := strings.Replace(body, tt.from, tt.to, 1)
+			if tt.from != "" && s == body {
+				t.Fatal("no mutation")
+			}
+			a, err := sass.CheckSharedBounds(parseListing(t, "test", s), sass.SharedLimit{Bytes: 0x1400, BlockX: 32, MaxBlockY: tt.y})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(a) != 2 || (a[0].Verdict == sass.SharedInBounds) != tt.store || (a[1].Verdict == sass.SharedInBounds) != tt.load {
+				t.Fatalf("unexpected accesses %v", a)
+			}
+		})
+	}
+}
+
+// The greatest address in the symbolic interval is MaxInt64. Adding
+// the four-byte access width must not wrap it into the shared window.
+func TestGuardedSharedEndOverflow(t *testing.T) {
+	const body = `
+ /*0000*/ S2R R0, SR_TID.Y ;
+ /*0010*/ MOV R1, 0x1 ;
+ /*0020*/ IMAD R0, R0, 0x7fffffff, R1 ;
+ /*0030*/ LDG.E R13, [R8.64] ;
+ /*0040*/ ISETP.GT.U32.AND P0, PT, R13, 0xfffffffe, PT ;
+ /*0050*/ @!P0 IMAD R6, R13, 0x7fffffff, R0 ;
+ /*0060*/ @!P0 LDS R7, [R6] ;
+ /*0070*/ EXIT ;
+`
+	a, err := sass.CheckSharedBounds(parseListing(t, "test", body), sass.SharedLimit{Bytes: 0x1400, BlockX: 32, MaxBlockY: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a) != 1 || a[0].Verdict != sass.SharedUnknown {
+		t.Fatalf("unexpected accesses %v", a)
+	}
+}
+
+// Two VIMNMX.U32 instructions over a reloaded register must not share an
+// atom key and cancel to zero on subtraction (in either operand order).
+func TestSharedVIMNMXKeyCollision(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "const in src1",
+			src: `
+ /*0000*/ LDG.E R9, [R8.64] ;
+ /*0010*/ VIMNMX.U32 R4, R9, 0x10000, PT ;
+ /*0020*/ LDG.E R9, [R10.64] ;
+ /*0030*/ VIMNMX.U32 R5, R9, 0x10000, PT ;
+ /*0040*/ IADD3 R6, R4, -R5, RZ ;
+ /*0050*/ STS [R6], RZ ;
+ /*0060*/ EXIT ;
+`,
+		},
+		{
+			name: "const in src0",
+			src: `
+ /*0000*/ LDG.E R9, [R8.64] ;
+ /*0010*/ VIMNMX.U32 R4, 0x10000, R9, PT ;
+ /*0020*/ LDG.E R9, [R10.64] ;
+ /*0030*/ VIMNMX.U32 R5, 0x10000, R9, PT ;
+ /*0040*/ IADD3 R6, R4, -R5, RZ ;
+ /*0050*/ STS [R6], RZ ;
+ /*0060*/ EXIT ;
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, err := sass.CheckSharedBounds(parseListing(t, "test", tt.src), sass.SharedLimit{Bytes: 0x100, BlockX: 32})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(a) != 1 || a[0].Verdict != sass.SharedUnknown {
+				t.Fatalf("got %v, want SharedUnknown", a)
+			}
+		})
+	}
+}
+
+// A post-increment loop phi whose symbolic upper bound reaches MaxInt64
+// must not wrap into the shared window when adding the access width.
+func TestSharedPhiEndOverflow(t *testing.T) {
+	const body = `
+ /*0000*/ S2R R0, SR_TID.Y ;
+ /*0010*/ MOV R1, 0x1 ;
+ /*0020*/ IMAD R0, R0, 0x7fffffff, R1 ;
+ /*0030*/ MOV R2, RZ ;
+ /*0040*/ IMAD R6, R2, 0x7fffffff, R0 ;
+ /*0050*/ LDS R7, [R6] ;
+ /*0060*/ IADD3 R2, R2, 0x1, RZ ;
+ /*0070*/ ISETP.LT.U32.AND P0, PT, R2, 0xffffffff, PT ;
+ /*0080*/ @P0 BRA 0x40 ;
+ /*0090*/ EXIT ;
+`
+	a, err := sass.CheckSharedBounds(parseListing(t, "test", body), sass.SharedLimit{Bytes: 0x1400, BlockX: 32, MaxBlockY: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a) != 1 || a[0].Verdict != sass.SharedUnknown {
+		t.Fatalf("got %v, want SharedUnknown", a)
+	}
+}
