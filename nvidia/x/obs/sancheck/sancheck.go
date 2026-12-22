@@ -305,6 +305,12 @@ func Run(ctx context.Context, bin string, tool Tool, targetCmd string, targetArg
 // RunWithEnv executes bin with tool wrapping targetCmd and targetArgs,
 // appending extraEnv (KEY=VALUE) to the child process environment.
 func RunWithEnv(ctx context.Context, bin string, tool Tool, extraEnv []string, targetCmd string, targetArgs ...string) (RunResult, error) {
+	return RunInDir(ctx, bin, tool, "", extraEnv, targetCmd, targetArgs...)
+}
+
+// RunInDir executes bin with tool wrapping targetCmd and targetArgs in workDir
+// (when non-empty), appending extraEnv (KEY=VALUE) to the child environment.
+func RunInDir(ctx context.Context, bin string, tool Tool, workDir string, extraEnv []string, targetCmd string, targetArgs ...string) (RunResult, error) {
 	flags, err := ToolArgs(tool)
 	if err != nil {
 		return RunResult{}, err
@@ -316,6 +322,9 @@ func RunWithEnv(ctx context.Context, bin string, tool Tool, extraEnv []string, t
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, bin, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)
 	}

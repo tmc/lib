@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -127,5 +129,16 @@ func TestCollectToolReceipts(t *testing.T) {
 	}
 	if checked != 2 || excluded != 1 || total != 3 {
 		t.Fatalf("counts = (%d,%d,%d), want (2,1,3)", checked, excluded, total)
+	}
+}
+
+func TestResolvePkgDir(t *testing.T) {
+	t.Parallel()
+	dir, err := resolvePkgDir(context.Background(), "../../obs/sancheck")
+	if err != nil {
+		t.Fatalf("resolvePkgDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sancheck.go")); err != nil {
+		t.Fatalf("resolved dir %q missing sancheck.go: %v", dir, err)
 	}
 }

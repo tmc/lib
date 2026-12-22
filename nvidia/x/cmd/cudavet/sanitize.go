@@ -40,6 +40,21 @@ func buildGoTestCompileArgs(cfg pkgSanitizeConfig, binPath string) []string {
 	return []string{"test", "-c", "-tags", tags, "-o", binPath, cfg.Pkg}
 }
 
+// resolvePkgDir returns the on-disk directory of pkg (matching go test's
+// working directory when running the compiled test binary).
+func resolvePkgDir(ctx context.Context, pkg string) (string, error) {
+	out, err := exec.CommandContext(ctx, "go", "list", "-f", "{{.Dir}}", pkg).CombinedOutput()
+	if err == nil {
+		if dir := strings.TrimSpace(string(out)); dir != "" {
+			return dir, nil
+		}
+	}
+	if fi, sErr := os.Stat(pkg); sErr == nil && fi.IsDir() {
+		return filepath.Abs(pkg)
+	}
+	return "", fmt.Errorf("resolve package dir for %q: %w (%s)", pkg, err, strings.TrimSpace(string(out)))
+}
+
 func buildPkgToolCommand(
 	cfg pkgSanitizeConfig,
 	sanitizerBin, testBin string,
@@ -326,6 +341,11 @@ func runPkgSanitize(cfg pkgSanitizeConfig, receiptPath string, asJSON bool, stdo
 
 	testBin := filepath.Join(tmpDir, "sancheck.test")
 	ctx := context.Background()
+	pkgDir, err := resolvePkgDir(ctx, cfg.Pkg)
+	if err != nil {
+		fmt.Fprintf(stderr, "cudavet sanitize: %v\n", err)
+		return 2
+	}
 	compileArgs := buildGoTestCompileArgs(cfg, testBin)
 	compileCmd := exec.CommandContext(ctx, "go", compileArgs...)
 	if out, err := compileCmd.CombinedOutput(); err != nil {
@@ -381,6 +401,7 @@ func runPkgSanitize(cfg pkgSanitizeConfig, receiptPath string, asJSON bool, stdo
 		if tool == sancheck.ToolSanpatch {
 			toolVer = "sanpatch-multi"
 			cmd := exec.CommandContext(ctx, cmdName, cmdArgs...)
+			cmd.Dir = pkgDir
 			cmd.Env = append(os.Environ(), extraEnv...)
 			out, runErr := cmd.CombinedOutput()
 			rawOutput = string(out)
@@ -404,7 +425,7 @@ func runPkgSanitize(cfg pkgSanitizeConfig, receiptPath string, asJSON bool, stdo
 			if cfg.RunRegex != "" {
 				testArgs = append(testArgs, "-test.run="+cfg.RunRegex)
 			}
-			res, runErr := sancheck.RunWithEnv(ctx, sanBin, tool, extraEnv, testBin, testArgs...)
+			res, runErr := sancheck.RunInDir(ctx, sanBin, tool, pkgDir, extraEnv, testBin, testArgs...)
 			if runErr != nil {
 				fmt.Fprintf(stderr, "cudavet sanitize: %v\n", runErr)
 				return 2

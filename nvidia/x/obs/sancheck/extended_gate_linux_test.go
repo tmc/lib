@@ -32,6 +32,13 @@ import (
 	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
+type rawRange struct {
+	ptr  driver.DevicePtr
+	size uint64
+}
+
+func (r rawRange) Allocation() (driver.DevicePtr, uint64) { return r.ptr, r.size }
+
 func compilePTX(t *testing.T, nvcc, arch, dir, name, ptxSrc string) []byte {
 	t.Helper()
 	ptxPath := filepath.Join(dir, name+".ptx")
@@ -831,9 +838,33 @@ func TestLibNvidiaExtendedKernelsSanpatch(t *testing.T) {
 			if wantKernel("ArgmaxLogits", "nn_quant_sample") {
 				cubin := compileCU(t, nvcc, arch, dir, "argmax_logits", cudasample.ArgmaxKernelTemplate)
 				dumpCubin(t, "argmax_logits", cubin)
-				mod, err := cuda.LoadModule(dev, cubin)
+				var rawMod driver.Module
+				var bestPtr, donePtr driver.DevicePtr
+				var bestSz, doneSz uint
+				if err := pctx.Run(func() error {
+					var mErr error
+					rawMod, mErr = driver.ModuleLoadData(cubin)
+					if mErr != nil {
+						return mErr
+					}
+					bestPtr, bestSz, mErr = rawMod.Global("argmax_best")
+					if mErr != nil {
+						_ = rawMod.Close()
+						return mErr
+					}
+					donePtr, doneSz, mErr = rawMod.Global("argmax_done")
+					if mErr != nil {
+						_ = rawMod.Close()
+						return mErr
+					}
+					return nil
+				}); err != nil {
+					t.Fatalf("LoadModule/Global(ArgmaxLogits): %v", err)
+				}
+				mod, err := cuda.OwnModule(dev, rawMod)
 				if err != nil {
-					t.Fatalf("LoadModule(ArgmaxLogits): %v", err)
+					_ = pctx.Run(func() error { return rawMod.Close() })
+					t.Fatalf("OwnModule(ArgmaxLogits): %v", err)
 				}
 				defer func() { _ = mod.Close() }()
 				fn, err := mod.Function("ArgmaxLogits")
@@ -845,12 +876,14 @@ func TestLibNvidiaExtendedKernelsSanpatch(t *testing.T) {
 					Tested: []map[string]int{{"vocab": 1024}},
 					Params: []sancheck.ParamBound{{Name: "vocab", Min: 1, Max: 4097, Align: 1, Tile: 256, AllowOdd: true}},
 				}, 8)
+				bestRange := rawRange{ptr: bestPtr, size: uint64(bestSz)}
+				doneRange := rawRange{ptr: donePtr, size: uint64(doneSz)}
 				var entries []sancheck.Entry
 				for _, sh := range shapes {
 					vocab := sh.Params["vocab"]
 					logB := allocZero[float32](t, dev, vocab)
 					outB, _ := cuda.Alloc[int32](dev, 1)
-					setRanges(logB, outB)
+					setRanges(logB, outB, bestRange, doneRange)
 					snap, err := runLaunch(func() error {
 						return fn.Grid(1, 1, 1).Block(256, 1, 1).On(stream).Launch(logB, outB, int32(vocab))
 					})
@@ -1612,7 +1645,10 @@ template <typename T> __device__ __forceinline__ void eg_det_store(T* p, T v) { 
 			}
 
 			if wantKernel("k8_fp8_e4m3_reduce", "kernelfuzz_k1_k8") {
-				cubin := compileCUFlags(t, nvcc, arch, dir, "k8_fp8_e4m3_reduce", wrapExternC(consts["K8FP8E4M3ReduceSrc"]), "-std=c++17")
+				k8Src := consts["K8FP8E4M3ReduceSrc"]
+				k8Src = strings.ReplaceAll(k8Src, "std::numeric_limits<float>::quiet_NaN()", `nanf("")`)
+				k8Src = strings.ReplaceAll(k8Src, "std::ldexp(", "ldexpf(")
+				cubin := compileCUFlags(t, nvcc, arch, dir, "k8_fp8_e4m3_reduce", wrapExternC(k8Src), "-std=c++17")
 				dumpCubin(t, "k8_fp8_e4m3_reduce", cubin)
 				mod, _ := cuda.LoadModule(dev, cubin)
 				fn, _ := mod.Function("k8_fp8_e4m3_reduce")
