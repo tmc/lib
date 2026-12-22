@@ -159,7 +159,8 @@ __global__ void k(unsigned* out) {
 // on atomics waiting for a lane of its own warp: with __nanosleep in the
 // loop the lanes switch and the wait ends, and without it the run fails,
 // naming the cause, after EG_EMU_WAIT_TIMEOUT_MS. The default engine runs
-// both.
+// both, as does Schedule.Fibers off arm64, where it selects the pooled
+// thread engine rather than fibers.
 func TestFiberAtomicSpin(t *testing.T) {
 	t.Parallel()
 	const src = `
@@ -188,7 +189,7 @@ __global__ void k(unsigned* flag, unsigned* ok) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			want := "" // error substring, or "" for success
-			if !tt.nap && (tt.fibers || allFibers) {
+			if !tt.nap && (tt.fibers || allFibers) && runtime.GOARCH == "arm64" {
 				want = "with no fiber switch"
 			}
 			flags := []string{"-DNAP=0"}
