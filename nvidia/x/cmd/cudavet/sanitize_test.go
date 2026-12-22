@@ -62,7 +62,7 @@ func TestBuildPkgToolCommand(t *testing.T) {
 		DumpCubinDir: "/tmp/cubins",
 	}
 
-	cmd, args, env, err := buildPkgToolCommand(cfg, "/usr/local/cuda-13.5/bin/compute-sanitizer", "/tmp/sancheck.test", sancheck.ToolSanpatch, "/tmp/out/sanpatch")
+	cmd, args, env, err := buildPkgToolCommand(cfg, "/usr/local/cuda/bin/compute-sanitizer", "/tmp/sancheck.test", sancheck.ToolSanpatch, "/tmp/out/sanpatch")
 	if err != nil {
 		t.Fatalf("sanpatch: %v", err)
 	}
@@ -84,11 +84,11 @@ func TestBuildPkgToolCommand(t *testing.T) {
 		}
 	}
 
-	cmd, args, env, err = buildPkgToolCommand(cfg, "/usr/local/cuda-13.5/bin/compute-sanitizer", "/tmp/sancheck.test", sancheck.ToolMemcheck, "/tmp/out/memcheck")
+	cmd, args, env, err = buildPkgToolCommand(cfg, "/usr/local/cuda/bin/compute-sanitizer", "/tmp/sancheck.test", sancheck.ToolMemcheck, "/tmp/out/memcheck")
 	if err != nil {
 		t.Fatalf("memcheck: %v", err)
 	}
-	if cmd != "/usr/local/cuda-13.5/bin/compute-sanitizer" {
+	if cmd != "/usr/local/cuda/bin/compute-sanitizer" {
 		t.Fatalf("memcheck cmd = %q", cmd)
 	}
 	wantArgs := []string{"--tool", "memcheck", "--leak-check=full", "--error-exitcode=1", "/tmp/sancheck.test", "-test.v", "-test.run=^TestLibNvidia"}
