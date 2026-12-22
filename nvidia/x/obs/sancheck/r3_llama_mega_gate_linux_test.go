@@ -1299,7 +1299,14 @@ func TestLibNvidiaR3LlamaAndMegaSanpatch(t *testing.T) {
 				words := allocZero[uint32](t, dev, 4)
 				acks := allocZero[uint32](t, dev, 1)
 				buf := allocZero[uint32](t, dev, 64)
-				setRanges(words, acks, buf)
+				ranges := []allocRange{words, acks, buf}
+				if err := mod.WithGlobal("cudamega_bg_pad", func(ptr driver.DevicePtr, sz uint) error {
+					ranges = append(ranges, rawRange{ptr: ptr, size: uint64(sz)})
+					return nil
+				}); err != nil {
+					t.Fatalf("WithGlobal(cudamega_bg_pad): %v", err)
+				}
+				setRanges(ranges...)
 				snap, err := runLaunch(func() error {
 					return fn.Grid(1, 1, 1).Block(32, 1, 1).On(stream).Launch(
 						words, acks, uint64(1), uint32(1), uint64(1000000), uint32(0), buf, uint64(256), uint32(64), uint32(0))

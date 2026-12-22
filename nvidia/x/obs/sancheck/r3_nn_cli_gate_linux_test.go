@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -864,7 +865,7 @@ func TestLibNvidiaR3NNAndCLISanpatch(t *testing.T) {
 			if wantKernel("pd_folded_latent", "r3_nn_spec_pd") {
 				fn, _ := mod.Function("pd_folded_latent")
 				vocab, rank, folded := 16, 33, 17
-				smem := uint32(4 * rank)
+				smem := uint32(((4*rank + 15) / 16) * 16)
 				sh := sancheck.LegalShape{Source: "edge", Params: map[string]int{"rank": rank, "folded": folded}}
 				proj := allocZero[float32](t, dev, rank)
 				cb := allocZero[float32](t, dev, vocab*rank)
@@ -1044,7 +1045,8 @@ func TestLibNvidiaR3NNAndCLISanpatch(t *testing.T) {
 				if err != nil {
 					t.Fatalf("read kernelrankdevice/kernels.cu: %v", err)
 				}
-				cubin := compileCUFlags(t, nvcc, arch, dir, "r3_cli_kernelrank", string(src), "-DUNROLL=4")
+				patched := strings.ReplaceAll(string(src), "UNROLL", "4")
+				cubin := compileCU(t, nvcc, arch, dir, "r3_cli_kernelrank", patched)
 				dumpCubin(t, "r3_cli_kernelrank", cubin)
 				mod, err := cuda.LoadModule(dev, cubin)
 				if err != nil {

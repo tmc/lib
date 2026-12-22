@@ -284,7 +284,11 @@ func (m *Module) FoldedRollout(s *cuda.Stream, h DeviceFoldedHead, base, hidden 
 			h.HiddenProjection, hidden.Slice(r*h.Width, (r+1)*h.Width), proj, uint32(h.Width)); err != nil {
 			return err
 		}
-		if err := m.launch(s, "pd_folded_latent", [2]int{1, 1}, [2]int{256, 1}, 4*h.Rank,
+		// Round dynamic shared memory up to 16 bytes because nvcc vectorizes
+		// inter[k] loads in pd_folded_latent into 16-byte LDS.128 instructions,
+		// which otherwise read up to 12 bytes past 4*h.Rank on non-multiple-of-4 ranks.
+		smemBytes := ((4*h.Rank + 15) / 16) * 16
+		if err := m.launch(s, "pd_folded_latent", [2]int{1, 1}, [2]int{256, 1}, smemBytes,
 			proj, h.Codebook, h.FoldedEmbed, h.LatentProjection, h.DSparkScale, h.DF2Scale, proposal, latent,
 			uint32(h.Rank), uint32(h.Folded), uint32(r), uint32(anchor)); err != nil {
 			return err
