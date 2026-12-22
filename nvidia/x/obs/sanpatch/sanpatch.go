@@ -18,8 +18,38 @@ import (
 	"github.com/tmc/lib/nvidia/sanitizer"
 )
 
-// DefaultSymbol is the device patch callback exported by [BoundsPatchSource].
+// DefaultSymbol is the global-memory device patch callback exported by [BoundsPatchSource].
 const DefaultSymbol = "sanpatch_global_memaccess"
+
+// SharedSymbol is the shared-memory bounds device patch callback exported by [BoundsPatchSource].
+const SharedSymbol = "sanpatch_shared_memaccess"
+
+// BarrierSymbol is the CTA barrier divergence device patch callback exported by [BoundsPatchSource].
+const BarrierSymbol = "sanpatch_barrier"
+
+// Violation kind tags encoded in the high byte of [Violation.Flags].
+const (
+	KindMask           uint32 = 0xff000000
+	KindGlobalOOB      uint32 = 0x01000000
+	KindSharedOOB      uint32 = 0x02000000
+	KindBarrierDiverge uint32 = 0x04000000
+)
+
+// Hook pairs a Compute Sanitizer instruction class with the device callback
+// symbol exported by the patch cubin.
+type Hook struct {
+	Instruction sanitizer.InstructionId
+	Symbol      string
+}
+
+// SharedAndBarrierHooks returns the optional shared-memory bounds and CTA
+// barrier divergence hooks exported by [BoundsPatchSource].
+func SharedAndBarrierHooks() []Hook {
+	return []Hook{
+		{Instruction: sanitizer.InstructionSharedMemoryAccess, Symbol: SharedSymbol},
+		{Instruction: sanitizer.InstructionBarrier, Symbol: BarrierSymbol},
+	}
+}
 
 // MaxRanges is the fixed capacity of registered device address intervals in
 // [Tracker], matching SANPATCH_MAX_RANGES in patch_bounds.cu.
@@ -64,15 +94,27 @@ type Violation struct {
 // host stages Ranges and RangeCount before each launch and snapshots the
 // result after stream synchronization.
 type Tracker struct {
-	Accesses   uint64
-	Violations uint64
-	FirstPC    uint64
-	FirstAddr  uint64
-	FirstSize  uint32
-	FirstFlags uint32
-	RangeCount uint32
-	Reserved   uint32
-	Ranges     [MaxRanges]Range
+	Accesses           uint64
+	Violations         uint64
+	FirstPC            uint64
+	FirstAddr          uint64
+	FirstSize          uint32
+	FirstFlags         uint32
+	RangeCount         uint32
+	Reserved           uint32
+	Ranges             [MaxRanges]Range
+	SharedLimit        uint64
+	SharedAccesses     uint64
+	SharedViolations   uint64
+	BarrierHits        uint64
+	BarrierDivergences uint64
+}
+
+// SetSharedLimit configures the legal CTA shared-memory window [0, bytes)
+// checked by [SharedSymbol]. Passing 0 leaves shared-memory bounds unarmed
+// while still counting shared accesses.
+func (t *Tracker) SetSharedLimit(bytes uint64) {
+	t.SharedLimit = bytes
 }
 
 // SetRanges replaces the active legal device ranges on t. Passing zero ranges
@@ -93,7 +135,7 @@ func (t *Tracker) SetRanges(ranges ...Range) error {
 }
 
 // ResetCounters zeroes access and violation counters while preserving the
-// registered legal ranges.
+// registered legal ranges and shared-memory limit.
 func (t *Tracker) ResetCounters() {
 	t.Accesses = 0
 	t.Violations = 0
@@ -101,6 +143,10 @@ func (t *Tracker) ResetCounters() {
 	t.FirstAddr = 0
 	t.FirstSize = 0
 	t.FirstFlags = 0
+	t.SharedAccesses = 0
+	t.SharedViolations = 0
+	t.BarrierHits = 0
+	t.BarrierDivergences = 0
 }
 
 // Violation returns the first violation recorded in t, if any.
@@ -141,7 +187,47 @@ func (t *Tracker) CheckAccess(pc, addr uint64, size, flags uint32) bool {
 		t.FirstPC = pc
 		t.FirstAddr = addr
 		t.FirstSize = size
-		t.FirstFlags = flags
+		t.FirstFlags = (flags & 0x00ffffff) | KindGlobalOOB
+	}
+	t.Violations++
+	return false
+}
+
+// CheckSharedAccess evaluates one shared-memory access against t.SharedLimit
+// using the exact rules of sanpatch_shared_memaccess in patch_bounds.cu.
+func (t *Tracker) CheckSharedAccess(pc, offset uint64, size, flags uint32) bool {
+	t.SharedAccesses++
+	if t.SharedLimit == 0 {
+		return true
+	}
+	end := offset + uint64(size)
+	if end >= offset && end <= t.SharedLimit {
+		return true
+	}
+	t.SharedViolations++
+	if t.Violations == 0 {
+		t.FirstPC = pc
+		t.FirstAddr = offset
+		t.FirstSize = size
+		t.FirstFlags = (flags & 0x00ffffff) | KindSharedOOB
+	}
+	t.Violations++
+	return false
+}
+
+// CheckBarrier evaluates one full-CTA warp barrier arrival using the exact
+// rules of sanpatch_barrier in patch_bounds.cu.
+func (t *Tracker) CheckBarrier(pc uint64, barIndex, activeMask, expectedMask uint32) bool {
+	t.BarrierHits++
+	if activeMask == expectedMask {
+		return true
+	}
+	t.BarrierDivergences++
+	if t.Violations == 0 {
+		t.FirstPC = pc
+		t.FirstAddr = uint64(activeMask)
+		t.FirstSize = expectedMask
+		t.FirstFlags = KindBarrierDiverge | (barIndex & 0xff)
 	}
 	t.Violations++
 	return false
@@ -201,6 +287,10 @@ type Config struct {
 	// Instruction is the sanitizer instruction class to patch. Zero defaults to
 	// [sanitizer.InstructionGlobalMemoryAccess].
 	Instruction sanitizer.InstructionId
+
+	// ExtraHooks registers additional instruction callbacks exported by the
+	// same patch cubin (for example [SharedAndBarrierHooks]).
+	ExtraHooks []Hook
 
 	// ContextLog receives subscription results and process-local context
 	// handles from module and launch callbacks. Its Write must not call
@@ -268,6 +358,7 @@ type Oracle struct {
 	info        PatchCubinInfo
 	symbol      string
 	instruction sanitizer.InstructionId
+	extraHooks  []Hook
 	ops         sanOps
 
 	contextLog     io.Writer
@@ -311,7 +402,17 @@ func Install(cfg Config) (*Oracle, error) {
 		cubin = append([]byte(nil), cubin...)
 	}
 
-	info, err := VerifyPatchCubin(cubin, symbol)
+	syms := make([]string, 0, 1+len(cfg.ExtraHooks))
+	syms = append(syms, symbol)
+	extraHooks := make([]Hook, len(cfg.ExtraHooks))
+	for i, h := range cfg.ExtraHooks {
+		if h.Instruction == 0 || h.Symbol == "" {
+			return nil, fmt.Errorf("sanpatch: install: extra hook[%d] requires instruction and symbol", i)
+		}
+		extraHooks[i] = h
+		syms = append(syms, h.Symbol)
+	}
+	info, err := VerifyPatchCubinSymbols(cubin, syms...)
 	if err != nil {
 		return nil, fmt.Errorf("sanpatch: install: %w", err)
 	}
@@ -325,6 +426,7 @@ func Install(cfg Config) (*Oracle, error) {
 		info:        info,
 		symbol:      symbol,
 		instruction: instr,
+		extraHooks:  extraHooks,
 		ops:         defaultSanOps(),
 		contextLog:  cfg.ContextLog,
 		contexts:    make(map[driver.Context]*ctxState),
@@ -394,6 +496,16 @@ func (o *Oracle) SetRanges(ranges ...Range) error {
 	}
 	o.staged.ResetCounters()
 	return nil
+}
+
+// SetSharedLimit configures the legal CTA shared-memory window [0, bytes)
+// checked by [SharedSymbol] on subsequent launches. Passing 0 leaves shared
+// bounds unarmed.
+func (o *Oracle) SetSharedLimit(bytes uint64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.staged.SetSharedLimit(bytes)
+	o.staged.ResetCounters()
 }
 
 // Snapshot synchronizes stream and reads back the device [Tracker] for ctx.
@@ -598,6 +710,13 @@ func (o *Oracle) onResource(cbid sanitizer.CallbackIdResource, cbdata unsafe.Poi
 		cs.mu.Unlock()
 		o.recordPatchErr(fmt.Errorf("patch instructions %q: %w", o.symbol, err))
 		return
+	}
+	for _, h := range o.extraHooks {
+		if err := o.ops.patchInstructions(h.Instruction, md.Module, h.Symbol); err != nil {
+			cs.mu.Unlock()
+			o.recordPatchErr(fmt.Errorf("patch instructions %q: %w", h.Symbol, err))
+			return
+		}
 	}
 	if err := o.ops.patchModule(md.Module); err != nil {
 		cs.mu.Unlock()

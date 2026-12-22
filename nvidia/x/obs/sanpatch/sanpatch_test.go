@@ -22,8 +22,8 @@ import (
 func TestTrackerLayoutMatchesCUDA(t *testing.T) {
 	t.Parallel()
 	var trk Tracker
-	if got := unsafe.Sizeof(trk); got != 304 {
-		t.Fatalf("sizeof(Tracker) = %d, want 304", got)
+	if got := unsafe.Sizeof(trk); got != 344 {
+		t.Fatalf("sizeof(Tracker) = %d, want 344", got)
 	}
 	checks := []struct {
 		name string
@@ -39,6 +39,11 @@ func TestTrackerLayoutMatchesCUDA(t *testing.T) {
 		{"RangeCount", unsafe.Offsetof(trk.RangeCount), 40},
 		{"Reserved", unsafe.Offsetof(trk.Reserved), 44},
 		{"Ranges", unsafe.Offsetof(trk.Ranges), 48},
+		{"SharedLimit", unsafe.Offsetof(trk.SharedLimit), 304},
+		{"SharedAccesses", unsafe.Offsetof(trk.SharedAccesses), 312},
+		{"SharedViolations", unsafe.Offsetof(trk.SharedViolations), 320},
+		{"BarrierHits", unsafe.Offsetof(trk.BarrierHits), 328},
+		{"BarrierDivergences", unsafe.Offsetof(trk.BarrierDivergences), 336},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -97,8 +102,9 @@ func TestTrackerBoundsChecking(t *testing.T) {
 			}
 			if !tc.want {
 				v, ok := trk.Violation()
-				if !ok || v.PC != 0x88 || v.Addr != tc.addr || v.Size != tc.size || v.Flags != 3 {
-					t.Errorf("%s: violation = (%+v, %v), want pc=0x88 addr=%#x size=%d flags=3", tc.name, v, ok, tc.addr, tc.size)
+				wantFlags := uint32(3) | KindGlobalOOB
+				if !ok || v.PC != 0x88 || v.Addr != tc.addr || v.Size != tc.size || v.Flags != wantFlags {
+					t.Errorf("%s: violation = (%+v, %v), want pc=0x88 addr=%#x size=%d flags=%#x", tc.name, v, ok, tc.addr, tc.size, wantFlags)
 				}
 			}
 		}
@@ -119,8 +125,49 @@ func TestTrackerBoundsChecking(t *testing.T) {
 			t.Fatalf("violations = %d, want 2", trk.Violations)
 		}
 		v, ok := trk.Violation()
-		if !ok || v.PC != 0x111 || v.Addr != 0x2000 || v.Size != 4 || v.Flags != 1 {
+		if !ok || v.PC != 0x111 || v.Addr != 0x2000 || v.Size != 4 || v.Flags != (1|KindGlobalOOB) {
 			t.Fatalf("first violation overwritten: got %+v", v)
+		}
+	})
+
+	t.Run("shared_bounds_and_barrier_divergence", func(t *testing.T) {
+		var trk Tracker
+		if !trk.CheckSharedAccess(0x10, 0x1000, 4, 0) {
+			t.Fatal("unarmed shared check rejected access")
+		}
+		if trk.SharedAccesses != 1 || trk.SharedViolations != 0 {
+			t.Fatalf("unarmed shared counts = (%d, %d), want (1, 0)", trk.SharedAccesses, trk.SharedViolations)
+		}
+
+		trk.SetSharedLimit(1024)
+		trk.ResetCounters()
+		if !trk.CheckSharedAccess(0x20, 1020, 4, 1) {
+			t.Fatal("in-bounds shared access rejected")
+		}
+		if trk.CheckSharedAccess(0x24, 1024, 4, 2) {
+			t.Fatal("out-of-bounds shared access allowed")
+		}
+		if trk.SharedViolations != 1 || trk.Violations != 1 {
+			t.Fatalf("shared violations = (%d, %d), want (1, 1)", trk.SharedViolations, trk.Violations)
+		}
+		v, ok := trk.Violation()
+		if !ok || v.PC != 0x24 || v.Addr != 1024 || v.Size != 4 || v.Flags != (2|KindSharedOOB) {
+			t.Fatalf("shared violation = (%+v, %v)", v, ok)
+		}
+
+		trk.ResetCounters()
+		if !trk.CheckBarrier(0x30, 0, 0xffffffff, 0xffffffff) {
+			t.Fatal("convergent barrier flagged")
+		}
+		if trk.CheckBarrier(0x34, 0, 0x0000ffff, 0xffffffff) {
+			t.Fatal("divergent barrier missed")
+		}
+		if trk.BarrierHits != 2 || trk.BarrierDivergences != 1 || trk.Violations != 1 {
+			t.Fatalf("barrier stats = (%d, %d, %d), want (2, 1, 1)", trk.BarrierHits, trk.BarrierDivergences, trk.Violations)
+		}
+		v, ok = trk.Violation()
+		if !ok || v.PC != 0x34 || v.Addr != 0x0000ffff || v.Size != 0xffffffff || v.Flags != KindBarrierDiverge {
+			t.Fatalf("barrier violation = (%+v, %v)", v, ok)
 		}
 	})
 

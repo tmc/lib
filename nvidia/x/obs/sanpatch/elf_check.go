@@ -75,6 +75,25 @@ func VerifyPatchCubin(image []byte, symbol string) (PatchCubinInfo, error) {
 	}, nil
 }
 
+// VerifyPatchCubinSymbols verifies that image is a valid raw CUDA ELF cubin
+// carrying exactly one defined STT_FUNC entry for every symbol in symbols.
+func VerifyPatchCubinSymbols(image []byte, symbols ...string) (PatchCubinInfo, error) {
+	if len(symbols) == 0 {
+		return PatchCubinInfo{}, fmt.Errorf("sanpatch: verify patch cubin: at least one symbol is required")
+	}
+	var first PatchCubinInfo
+	for i, sym := range symbols {
+		info, err := VerifyPatchCubin(image, sym)
+		if err != nil {
+			return info, err
+		}
+		if i == 0 {
+			first = info
+		}
+	}
+	return first, nil
+}
+
 // VerifyPatchCubinFile reads path and validates it with [VerifyPatchCubin].
 func VerifyPatchCubinFile(path, symbol string) (PatchCubinInfo, error) {
 	data, err := os.ReadFile(path)
