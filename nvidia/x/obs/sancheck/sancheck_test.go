@@ -2,7 +2,6 @@ package sancheck
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +17,7 @@ func TestFindBinaryRejectsStaleUsrBin(t *testing.T) {
 	stat := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 	lookPath := func(string) (string, error) { return "/usr/bin/compute-sanitizer", nil }
 
-	_, err := findBinaryWith(getenv, stat, lookPath)
+	_, err := findBinaryWith(getenv, stat, lookPath, []string{"/usr/local/cuda/bin/compute-sanitizer"})
 	if err == nil || !strings.Contains(err.Error(), "refusing stale") {
 		t.Fatalf("findBinaryWith = %v, want stale /usr/bin rejection", err)
 	}
@@ -26,26 +25,23 @@ func TestFindBinaryRejectsStaleUsrBin(t *testing.T) {
 
 func TestFindBinaryPrefersToolkit(t *testing.T) {
 	t.Parallel()
-	getenv := func(k string) string {
-		if k == "CUDA_HOME" {
-			return "/usr/local/cuda-13.5"
-		}
-		return ""
-	}
+	const toolkit = "/opt/cuda/bin/compute-sanitizer"
+	getenv := func(string) string { return "" }
 	stat := func(p string) (os.FileInfo, error) {
-		if p == "/usr/local/cuda-13.5/bin/compute-sanitizer" {
+		if p == toolkit {
 			return nil, nil
 		}
 		return nil, os.ErrNotExist
 	}
-	lookPath := func(string) (string, error) { return "", errors.New("not found") }
+	lookPath := func(string) (string, error) { return "/usr/bin/compute-sanitizer", nil }
 
-	got, err := findBinaryWith(getenv, stat, lookPath)
+	candidates := []string{"/usr/local/cuda/bin/compute-sanitizer", toolkit}
+	got, err := findBinaryWith(getenv, stat, lookPath, candidates)
 	if err != nil {
 		t.Fatalf("findBinaryWith: %v", err)
 	}
-	if got != "/usr/local/cuda-13.5/bin/compute-sanitizer" {
-		t.Fatalf("got %q, want /usr/local/cuda-13.5/bin/compute-sanitizer", got)
+	if got != toolkit {
+		t.Fatalf("got %q, want %s", got, toolkit)
 	}
 }
 

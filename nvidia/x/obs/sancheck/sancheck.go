@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/host/cubincheck"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
@@ -199,17 +200,20 @@ func (r *Receipt) WriteJSON(path string) error {
 	return nil
 }
 
-// FindBinary resolves a modern compute-sanitizer binary, preferring explicit
-// SANCHECK_COMPUTE_SANITIZER, CUDA_HOME/CUDA_PATH, and /usr/local/cuda-13.5..12
-// over stale /usr/bin installations.
+// FindBinary resolves a modern compute-sanitizer binary. An explicit
+// SANCHECK_COMPUTE_SANITIZER wins. Otherwise it tries the CUDA toolkit
+// installs (CUDA_HOME, CUDA_PATH and CUDA_ROOT, /usr/local/cuda, then each
+// installed /usr/local/cuda-X.Y, newest first) and then PATH, refusing a
+// stale /usr/bin installation.
 func FindBinary() (string, error) {
-	return findBinaryWith(os.Getenv, os.Stat, exec.LookPath)
+	return findBinaryWith(os.Getenv, os.Stat, exec.LookPath, cudatool.SearchPaths("compute-sanitizer"))
 }
 
 func findBinaryWith(
 	getenv func(string) string,
 	stat func(string) (os.FileInfo, error),
 	lookPath func(string) (string, error),
+	candidates []string,
 ) (string, error) {
 	if explicit := strings.TrimSpace(getenv("SANCHECK_COMPUTE_SANITIZER")); explicit != "" {
 		if _, err := stat(explicit); err == nil {
@@ -218,20 +222,6 @@ func findBinaryWith(
 		return "", fmt.Errorf("sancheck: SANCHECK_COMPUTE_SANITIZER=%q not found", explicit)
 	}
 
-	var candidates []string
-	for _, env := range []string{"CUDA_HOME", "CUDA_PATH", "CUDA_ROOT"} {
-		if root := strings.TrimSpace(getenv(env)); root != "" {
-			candidates = append(candidates, filepath.Join(root, "bin", "compute-sanitizer"))
-		}
-	}
-	candidates = append(candidates,
-		"/usr/local/cuda-13.5/bin/compute-sanitizer",
-		"/usr/local/cuda-13.4/bin/compute-sanitizer",
-		"/usr/local/cuda-13/bin/compute-sanitizer",
-		"/usr/local/cuda/bin/compute-sanitizer",
-		"/usr/local/cuda-12.8/bin/compute-sanitizer",
-		"/usr/local/cuda-12/bin/compute-sanitizer",
-	)
 	for _, c := range candidates {
 		if _, err := stat(c); err == nil {
 			return c, nil
