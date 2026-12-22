@@ -267,7 +267,10 @@ func ParseOutput(out string) (int, []Finding) {
 			strings.HasPrefix(body, "at 0x") ||
 			strings.HasPrefix(body, "by thread ") ||
 			strings.HasPrefix(body, "Address ") ||
-			strings.HasPrefix(body, "Device Frame:") {
+			strings.HasPrefix(body, "Device Frame:") ||
+			strings.HasPrefix(body, "LEAK SUMMARY: 0 bytes leaked") ||
+			strings.HasPrefix(body, "RACECHECK SUMMARY: 0 hazards") ||
+			strings.HasPrefix(body, "INITCHECK SUMMARY: 0 ") {
 			continue
 		}
 		if sm := reErrorSummary.FindStringSubmatch(body); len(sm) == 2 {

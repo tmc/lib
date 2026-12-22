@@ -68,6 +68,14 @@ func TestParseOutput(t *testing.T) {
 	if !strings.Contains(findings[0].Headline, "Invalid __global__ read") {
 		t.Fatalf("headline = %q", findings[0].Headline)
 	}
+
+	cleanLeak := `========= COMPUTE-SANITIZER
+========= LEAK SUMMARY: 0 bytes leaked in 0 allocations
+========= ERROR SUMMARY: 0 errors
+`
+	if n2, f2 := ParseOutput(cleanLeak); n2 != 0 || len(f2) != 0 {
+		t.Fatalf("clean leak summary parsed as n=%d findings=%+v, want 0, empty", n2, f2)
+	}
 }
 
 func TestCrossCheckStaticDetectsProverSoundnessBug(t *testing.T) {

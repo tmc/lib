@@ -73,17 +73,23 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 	drvVer := sancheck.DriverVersion(ctx)
 	dir := t.TempDir()
 
-	patchCubin, info, err := sanpatch.CompilePatchCubin(ctx, nvcc, arch, dir)
-	if err != nil {
-		t.Fatalf("CompilePatchCubin(%s): %v", arch, err)
-	}
-	t.Logf("sanpatch Control 0 PASS: sm_%d sym=%s", info.Arch, info.SymbolName)
+	externalMode := os.Getenv("SANCHECK_MODE") == "external"
+	var oracle *sanpatch.Oracle
+	if !externalMode {
+		patchCubin, info, err := sanpatch.CompilePatchCubin(ctx, nvcc, arch, dir)
+		if err != nil {
+			t.Fatalf("CompilePatchCubin(%s): %v", arch, err)
+		}
+		t.Logf("sanpatch Control 0 PASS: sm_%d sym=%s", info.Arch, info.SymbolName)
 
-	oracle, err := sanpatch.Install(sancheck.DefaultSanpatchConfig(patchCubin))
-	if err != nil {
-		t.Fatalf("sanpatch.Install: %v", err)
+		oracle, err = sanpatch.Install(sancheck.DefaultSanpatchConfig(patchCubin))
+		if err != nil {
+			t.Fatalf("sanpatch.Install: %v", err)
+		}
+		defer func() { _ = oracle.Close() }()
+	} else {
+		t.Logf("SANCHECK_MODE=external: skipping in-process sanpatch for external compute-sanitizer run")
 	}
-	defer func() { _ = oracle.Close() }()
 
 	if err := driver.Load(""); err != nil {
 		t.Fatalf("driver.Load: %v", err)
@@ -102,6 +108,30 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 	}
 	rawCtx := pctx.Raw()
 	stream := dev.DefaultStream()
+
+	setRanges := func(bufs ...allocRange) {
+		if oracle != nil {
+			_ = oracle.SetRanges(toRanges(bufs...)...)
+		}
+	}
+	runLaunch := func(launch func() error) (sanpatch.Tracker, error) {
+		if oracle == nil {
+			if err := launch(); err != nil {
+				return sanpatch.Tracker{}, err
+			}
+			return sanpatch.Tracker{}, stream.Synchronize(ctx)
+		}
+		var snap sanpatch.Tracker
+		err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
+			if err := launch(); err != nil {
+				return err
+			}
+			var sErr error
+			snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
+			return sErr
+		})
+		return snap, err
+	}
 
 	rec := &sancheck.Receipt{
 		Format:        sancheck.FormatVersion,
@@ -210,16 +240,10 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 			hB, _ := cuda.Alloc[uint16](dev, histElems)
 			oB, _ := cuda.Alloc[uint16](dev, ch)
 			uB, _ := cuda.Alloc[uint16](dev, histElems)
-			_ = oracle.SetRanges(toRanges(inB, wB, hB, oB, uB)...)
-			var snap sanpatch.Tracker
-			err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-				if err := fn.Grid(uint32((ch+127)/128), 1, 1).Block(128, 1, 1).On(stream).Launch(
-					inB, wB, hB, oB, uB, uint32(ch), uint32(taps), uint32(1), float32(1.0)); err != nil {
-					return err
-				}
-				var sErr error
-				snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-				return sErr
+			setRanges(inB, wB, hB, oB, uB)
+			snap, err := runLaunch(func() error {
+				return fn.Grid(uint32((ch+127)/128), 1, 1).Block(128, 1, 1).On(stream).Launch(
+					inB, wB, hB, oB, uB, uint32(ch), uint32(taps), uint32(1), float32(1.0))
 			})
 			_ = inB.Close()
 			_ = wB.Close()
@@ -270,17 +294,11 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 			lastB, _ := cuda.Alloc[uint16](dev, width)
 			qB, _ := cuda.Alloc[float32](dev, rows*width)
 			outB, _ := cuda.Alloc[float32](dev, rows*width)
-			_ = oracle.SetRanges(toRanges(stackB, lastB, qB, outB)...)
-			var snap sanpatch.Tracker
-			err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-				if err := fn.Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(stream).Launch(
+			setRanges(stackB, lastB, qB, outB)
+			snap, err := runLaunch(func() error {
+				return fn.Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(stream).Launch(
 					stackB, lastB, driver.DevicePtr(0), qB, driver.DevicePtr(0), outB, driver.DevicePtr(0),
-					uint32(ns), float32(1e-6), float32(1e-6)); err != nil {
-					return err
-				}
-				var sErr error
-				snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-				return sErr
+					uint32(ns), float32(1e-6), float32(1e-6))
 			})
 			_ = stackB.Close()
 			_ = lastB.Close()
@@ -343,19 +361,13 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 				_ = rowsB.CopyFromHost(rowIdx)
 				packedB, _ := cuda.Alloc[uint8](dev, capRows*128)
 				scalesB, _ := cuda.Alloc[uint8](dev, capRows*groupsPerRow)
-				_ = oracle.SetRanges(toRanges(srcB, rowsB, packedB, scalesB)...)
+				setRanges(srcB, rowsB, packedB, scalesB)
 				totalGroups := count * groupsPerRow
 				groupsPerBlock := 128 / tc.group
 				grid := uint32((totalGroups + groupsPerBlock - 1) / groupsPerBlock)
-				var snap sanpatch.Tracker
-				err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-					if err := fn.Grid(grid, 1, 1).Block(128, 1, 1).On(stream).Launch(
-						srcB, rowsB, packedB, scalesB, int32(count), int32(capRows)); err != nil {
-						return err
-					}
-					var sErr error
-					snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-					return sErr
+				snap, err := runLaunch(func() error {
+					return fn.Grid(grid, 1, 1).Block(128, 1, 1).On(stream).Launch(
+						srcB, rowsB, packedB, scalesB, int32(count), int32(capRows))
 				})
 				_ = srcB.Close()
 				_ = rowsB.Close()
@@ -400,16 +412,10 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 				rows, w := sh.Params["rows"], sh.Params["width"]
 				srcB, _ := cuda.Alloc[float32](dev, rows*w)
 				jB, _ := cuda.Alloc[float32](dev, (rows+2)*3*w)
-				_ = oracle.SetRanges(toRanges(srcB, jB)...)
-				var snap sanpatch.Tracker
-				err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-					if err := fn.Grid(uint32((w+255)/256), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
-						srcB, jB, uint32(rows), uint32(w), uint32(3), uint32(1), uint32(1)); err != nil {
-						return err
-					}
-					var sErr error
-					snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-					return sErr
+				setRanges(srcB, jB)
+				snap, err := runLaunch(func() error {
+					return fn.Grid(uint32((w+255)/256), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
+						srcB, jB, uint32(rows), uint32(w), uint32(3), uint32(1), uint32(1))
 				})
 				_ = srcB.Close()
 				_ = jB.Close()
@@ -439,16 +445,10 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 				fB, _ := cuda.Alloc[float32](dev, rows*l*w)
 				wB, _ := cuda.Alloc[float32](dev, l)
 				oB, _ := cuda.Alloc[float32](dev, rows*w)
-				_ = oracle.SetRanges(toRanges(fB, wB, oB)...)
-				var snap sanpatch.Tracker
-				err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-					if err := fn.Grid(uint32((w+255)/256), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
-						fB, wB, oB, uint32(rows), uint32(l), uint32(w)); err != nil {
-						return err
-					}
-					var sErr error
-					snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-					return sErr
+				setRanges(fB, wB, oB)
+				snap, err := runLaunch(func() error {
+					return fn.Grid(uint32((w+255)/256), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
+						fB, wB, oB, uint32(rows), uint32(l), uint32(w))
 				})
 				_ = fB.Close()
 				_ = wB.Close()
@@ -478,16 +478,10 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 				xB, _ := cuda.Alloc[float32](dev, rows*w)
 				baseB, _ := cuda.Alloc[float32](dev, 2*w)
 				oB, _ := cuda.Alloc[float32](dev, rows*w)
-				_ = oracle.SetRanges(toRanges(xB, baseB, oB)...)
-				var snap sanpatch.Tracker
-				err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-					if err := fn.Grid(uint32((w+255)/256), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
-						xB, baseB, driver.DevicePtr(0), oB, uint32(rows), uint32(w), uint32(4), uint32(1), uint32(0)); err != nil {
-						return err
-					}
-					var sErr error
-					snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-					return sErr
+				setRanges(xB, baseB, oB)
+				snap, err := runLaunch(func() error {
+					return fn.Grid(uint32((w+255)/256), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
+						xB, baseB, driver.DevicePtr(0), oB, uint32(rows), uint32(w), uint32(4), uint32(1), uint32(0))
 				})
 				_ = xB.Close()
 				_ = baseB.Close()
@@ -522,17 +516,11 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 				bkB, _ := cuda.Alloc[float32](dev, bLen*kv*d)
 				bvB, _ := cuda.Alloc[float32](dev, bLen*kv*d)
 				oB, _ := cuda.Alloc[float32](dev, bLen*heads*d)
-				_ = oracle.SetRanges(toRanges(qB, ckB, cvB, bkB, bvB, oB)...)
+				setRanges(qB, ckB, cvB, bkB, bvB, oB)
 				smem := uint32(4 * (cLen + bLen + 32))
-				var snap sanpatch.Tracker
-				err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-					if err := fn.Grid(heads, uint32(bLen), 1).Block(uint32(d), 1, 1).SharedMem(smem).On(stream).Launch(
-						qB, ckB, cvB, bkB, bvB, oB, uint32(cLen), uint32(bLen), uint32(heads), uint32(kv), uint32(d), uint32(1)); err != nil {
-						return err
-					}
-					var sErr error
-					snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-					return sErr
+				snap, err := runLaunch(func() error {
+					return fn.Grid(heads, uint32(bLen), 1).Block(uint32(d), 1, 1).SharedMem(smem).On(stream).Launch(
+						qB, ckB, cvB, bkB, bvB, oB, uint32(cLen), uint32(bLen), uint32(heads), uint32(kv), uint32(d), uint32(1))
 				})
 				_ = qB.Close()
 				_ = ckB.Close()
@@ -565,15 +553,9 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 				mB, _ := cuda.Alloc[float32](dev, rows*cols)
 				xB, _ := cuda.Alloc[float32](dev, cols)
 				oB, _ := cuda.Alloc[float32](dev, rows)
-				_ = oracle.SetRanges(toRanges(mB, xB, oB)...)
-				var snap sanpatch.Tracker
-				err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-					if err := fn.Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(stream).Launch(mB, xB, oB, uint32(cols)); err != nil {
-						return err
-					}
-					var sErr error
-					snap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-					return sErr
+				setRanges(mB, xB, oB)
+				snap, err := runLaunch(func() error {
+					return fn.Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(stream).Launch(mB, xB, oB, uint32(cols))
 				})
 				_ = mB.Close()
 				_ = xB.Close()
@@ -636,32 +618,20 @@ constexpr float scale = 0.08838835f;
 			sinkB, _ := cuda.Alloc[uint16](dev, heads)
 			outB, _ := cuda.Alloc[uint16](dev, heads*dim)
 
-			_ = oracle.SetRanges(toRanges(qB, kB, vB, relB, partB, lseB)...)
-			var pSnap sanpatch.Tracker
-			err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-				if err := partFn.Grid(heads, splits, 1).Block(dim, 1, 1).On(stream).Launch(
-					qB, kB, vB, relB, partB, lseB, int32(pos)); err != nil {
-					return err
-				}
-				var sErr error
-				pSnap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-				return sErr
+			setRanges(qB, kB, vB, relB, partB, lseB)
+			pSnap, err := runLaunch(func() error {
+				return partFn.Grid(heads, splits, 1).Block(dim, 1, 1).On(stream).Launch(
+					qB, kB, vB, relB, partB, lseB, int32(pos))
 			})
 			if err != nil {
 				t.Fatalf("relative_gated_partial_bf16 pos=%d: %v", pos, err)
 			}
 			partEntries = append(partEntries, makeEntry("relative_gated_partial_bf16", sh, pSnap))
 
-			_ = oracle.SetRanges(toRanges(partB, lseB, gateB, sinkB, outB)...)
-			var mSnap sanpatch.Tracker
-			err = sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-				if err := mergeFn.Grid(heads, 1, 1).Block(dim, 1, 1).On(stream).Launch(
-					partB, lseB, gateB, sinkB, outB); err != nil {
-					return err
-				}
-				var sErr error
-				mSnap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-				return sErr
+			setRanges(partB, lseB, gateB, sinkB, outB)
+			mSnap, err := runLaunch(func() error {
+				return mergeFn.Grid(heads, 1, 1).Block(dim, 1, 1).On(stream).Launch(
+					partB, lseB, gateB, sinkB, outB)
 			})
 			_ = qB.Close()
 			_ = kB.Close()
@@ -720,18 +690,14 @@ constexpr float scale = 0.08838835f;
 			_ = scratchB.CopyFromHost(make([]uint32, rows*1088))
 			tokB, _ := cuda.Alloc[int32](dev, rows)
 			statB, _ := cuda.Alloc[uint32](dev, rows*4)
-			_ = oracle.SetRanges(toRanges(logitsB, paramsB, scratchB, tokB, statB)...)
+			setRanges(logitsB, paramsB, scratchB, tokB, statB)
 			gridX := uint32((vocab + 4095) / 4096)
 			var lastSnap sanpatch.Tracker
 			for pass := int32(0); pass < 6; pass++ {
-				err := sancheck.RunSanpatchLaunch(ctx, sancheck.DefaultSanpatchTimeout, oracle, func(_ context.Context) error {
-					if err := fn.Grid(gridX, uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
-						logitsB, driver.DevicePtr(0), driver.DevicePtr(0), paramsB, scratchB, tokB, int32(vocab), pass, statB); err != nil {
-						return err
-					}
-					var sErr error
-					lastSnap, sErr = oracle.Snapshot(rawCtx, stream.Raw())
-					return sErr
+				var err error
+				lastSnap, err = runLaunch(func() error {
+					return fn.Grid(gridX, uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
+						logitsB, driver.DevicePtr(0), driver.DevicePtr(0), paramsB, scratchB, tokB, int32(vocab), pass, statB)
 				})
 				if err != nil {
 					t.Fatalf("SampleRows %v pass=%d: %v", sh.Params, pass, err)
