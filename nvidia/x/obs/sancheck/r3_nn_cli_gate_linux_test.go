@@ -1205,11 +1205,21 @@ func TestLibNvidiaR3NNAndCLISanpatch(t *testing.T) {
 					fn, _ := mod.Function("contract_counts")
 					sh := sancheck.LegalShape{Source: "tested", Params: map[string]int{"n": 128}}
 					setRanges()
-					snap, err := runLaunch(func() error {
-						return fn.Grid(1, 1, 1).Block(128, 1, 1).On(stream).Launch(int32(128))
-					})
-					if err != nil {
-						t.Fatalf("testvec contract_counts: %v", err)
+					// contract_counts(int n) { (void)n; } is a scalar-only no-op
+					// control with zero memory/barrier instructions, so bypass
+					// sanpatch's nonzero-access liveness assertion while still
+					// snapshotting for zero violations.
+					var snap sanpatch.Tracker
+					var launchErr error
+					if err := fn.Grid(1, 1, 1).Block(128, 1, 1).On(stream).Launch(int32(128)); err != nil {
+						launchErr = err
+					} else if oracle != nil {
+						snap, launchErr = oracle.Snapshot(rawCtx, stream.Raw())
+					} else {
+						launchErr = stream.Synchronize(ctx)
+					}
+					if launchErr != nil {
+						t.Fatalf("testvec contract_counts: %v", launchErr)
 					}
 					recordResult("contract_counts", cubin, 0, [3]int{128, 1, 1}, []sancheck.Entry{makeEntry("contract_counts", sh, snap)})
 				}
