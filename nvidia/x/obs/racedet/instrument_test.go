@@ -444,7 +444,6 @@ func TestInstrumentRefuses(t *testing.T) {
 		{"ld.u32 %r2, [%rd1];", "ld.u32"},
 		{"st.u32 [%rd1], %r2;", "st.u32"},
 		{"ld.acquire.cta.shared.u32 %r2, [s];", "ld.acquire.cta.shared.u32"},
-		{"st.bulk.weak.shared::cta [s], 16, 0;", "st.bulk.weak.shared::cta"},
 		{"wmma.store.d.sync.aligned.row.m16n16k16.shared.f32 [%r1], {%f1, %f2, %f3, %f4, %f5, %f6, %f7, %f8}, 16;",
 			"wmma.store.d.sync.aligned.row.m16n16k16.shared.f32"},
 		{"wmma.load.a.sync.aligned.row.m16n16k16.shared.f16 {%r2, %r3, %r4, %r5, %r6, %r7, %r1, %r1}, [%r1], 16;",

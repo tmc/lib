@@ -50,11 +50,9 @@ func helper(f driver.Function, s driver.Stream) error {
 	return nil
 }
 
-// combine drops the launch's own error, as a launcher with grid Z equal to
-// the batch size does: the launch fails for a batch over 65535, and the
-// synchronization that follows succeeds.
-func combine(f driver.Function, s driver.Stream, batch uint32) error {
-	f.LaunchKernel(driver.Dims(1, 1, batch), driver.Dims(256, 1, 1), 0, s, nil) // want `the error of LaunchKernel is discarded; a launch that is not enqueued, such as one with a zero grid dimension or a Y or Z dimension over 65535, leaves its outputs unwritten`
+// Synchronization can succeed even when the launch failed.
+func enqueue(f driver.Function, s driver.Stream) error {
+	f.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(256, 1, 1), 0, s, nil) // want `the error of LaunchKernel is discarded, so a failure to enqueue the launch can go unnoticed`
 	return s.Synchronize()
 }
 

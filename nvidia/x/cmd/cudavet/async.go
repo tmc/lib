@@ -326,13 +326,10 @@ var launchErrAnalyzer = &analysis.Analyzer{
 	Name: "launcherr",
 	Doc: `check that a launch's failure is looked for where it is reported
 
-A kernel launch returns only whether it was enqueued; a fault in the kernel is
-reported by a later call, usually the next one that synchronizes. launcherr
-reports a launch whose first synchronizing call afterwards discards its error,
-so that a nil error from the launch is all the program checks before reading
-results. It also reports a launch whose own error is discarded: a launch that
-fails to enqueue, for an invalid grid for example, runs nothing, and a later
-synchronization succeeds.`,
+A kernel launch reports whether it was enqueued. If it fails, a later
+synchronization can still succeed. If the kernel runs and faults, the
+first call that waits for it usually reports the fault. launcherr checks
+for discarded errors at both calls.`,
 	Run:      runLaunchErr,
 	Requires: []*analysis.Analyzer{syncsAnalyzer},
 }
@@ -357,8 +354,7 @@ func runLaunchErr(pass *analysis.Pass) (any, error) {
 			case isLaunch(fn):
 				launches = append(launches, call)
 				if resultDiscarded(stack, call) {
-					pass.Reportf(call.Pos(), "the error of %s is discarded; a launch that is not enqueued, such as one with a zero grid dimension or a Y or Z dimension over 65535, leaves its outputs unwritten",
-						fn.Name())
+					pass.Reportf(call.Pos(), "the error of %s is discarded, so a failure to enqueue the launch can go unnoticed", fn.Name())
 				}
 			case set.isSync(pass.TypesInfo, call) || (fn != nil && inNvidia(fn.Pkg()) && syncCopy[fn.Name()]):
 				if len(stack) > 0 {
