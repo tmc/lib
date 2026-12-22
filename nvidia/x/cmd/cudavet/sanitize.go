@@ -392,11 +392,11 @@ func runPkgSanitize(cfg pkgSanitizeConfig, receiptPath string, asJSON bool, stdo
 
 		start := time.Now()
 		var (
-			exitCode   int
-			errCount   int
-			findings   []sancheck.Finding
-			toolVer    string
-			rawOutput  string
+			exitCode  int
+			errCount  int
+			findings  []sancheck.Finding
+			toolVer   string
+			rawOutput string
 		)
 		if tool == sancheck.ToolSanpatch {
 			toolVer = "sanpatch-multi"

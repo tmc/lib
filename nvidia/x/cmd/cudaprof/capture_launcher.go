@@ -1797,8 +1797,8 @@ func unknownCaptureOption(name string) error {
 }
 
 const (
-	capturePresetParity       = "parity"
-	parityPresetHostSampleHz  = 20
+	capturePresetParity      = "parity"
+	parityPresetHostSampleHz = 20
 )
 
 func applyCapturePreset(o *captureOptions, name string) error {

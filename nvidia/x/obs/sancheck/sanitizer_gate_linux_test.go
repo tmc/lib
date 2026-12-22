@@ -474,7 +474,7 @@ func TestPlantedAndProductionKernelsSanpatch(t *testing.T) {
 		}
 
 		var ranges []sanpatch.Range
-		for _, b := range []interface{ Allocation() (driver.DevicePtr, uint64) }{inBuf, wBuf, hBuf, outBuf, updBuf} {
+		for _, b := range []cuda.Slice[uint16]{inBuf, wBuf, hBuf, outBuf, updBuf} {
 			lo, sz := b.Allocation()
 			ranges = append(ranges, sanpatch.Range{Lo: uint64(lo), Hi: uint64(lo) + sz})
 		}
