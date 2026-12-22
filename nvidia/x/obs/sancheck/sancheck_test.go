@@ -177,3 +177,33 @@ func TestPlantedCasesCoverAllTools(t *testing.T) {
 		}
 	}
 }
+
+func TestParseToolsAndWantKernel(t *testing.T) {
+	t.Parallel()
+	tools, err := ParseTools("sanpatch,memcheck,initcheck")
+	if err != nil {
+		t.Fatalf("ParseTools: %v", err)
+	}
+	if len(tools) != 3 || tools[0] != ToolSanpatch || tools[1] != ToolMemcheck || tools[2] != ToolInitcheck {
+		t.Fatalf("unexpected tools: %v", tools)
+	}
+	if _, err := ParseTools("bogus"); err == nil {
+		t.Fatalf("expected error for bogus tool")
+	}
+
+	env := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	if !wantKernelWith(env(nil), "shortconv_bf16", "shortconv_bf16") {
+		t.Fatalf("empty env should select kernel")
+	}
+	if !wantKernelWith(env(map[string]string{"SANCHECK_KERNELS": "shortconv_bf16,SampleRows"}), "SampleRows", "SampleRows") {
+		t.Fatalf("SANCHECK_KERNELS should select SampleRows")
+	}
+	if wantKernelWith(env(map[string]string{"SANCHECK_KERNELS": "shortconv_bf16,SampleRows"}), "pd_capture", "paralleldraft") {
+		t.Fatalf("SANCHECK_KERNELS should exclude pd_capture")
+	}
+	if !wantKernelWith(env(map[string]string{"SANCHECK_FILTER": "paralleldraft"}), "pd_capture", "paralleldraft") {
+		t.Fatalf("SANCHECK_FILTER should select family member")
+	}
+}

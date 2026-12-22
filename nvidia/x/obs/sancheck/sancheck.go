@@ -39,6 +39,99 @@ func ExternalTools() []Tool {
 	return []Tool{ToolMemcheck, ToolRacecheck, ToolSynccheck, ToolInitcheck}
 }
 
+// AllTools returns sanpatch followed by the four external compute-sanitizer tools.
+func AllTools() []Tool {
+	return []Tool{ToolSanpatch, ToolMemcheck, ToolRacecheck, ToolSynccheck, ToolInitcheck}
+}
+
+// ParseTools parses a comma-separated list of sanitizer tools (or "all").
+func ParseTools(raw string) ([]Tool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "all") {
+		return AllTools(), nil
+	}
+	var out []Tool
+	seen := make(map[Tool]bool)
+	for _, part := range strings.Split(raw, ",") {
+		name := strings.ToLower(strings.TrimSpace(part))
+		if name == "" {
+			continue
+		}
+		var tool Tool
+		switch name {
+		case "all":
+			for _, t := range AllTools() {
+				if !seen[t] {
+					seen[t] = true
+					out = append(out, t)
+				}
+			}
+			continue
+		case "sanpatch":
+			tool = ToolSanpatch
+		case "memcheck":
+			tool = ToolMemcheck
+		case "racecheck":
+			tool = ToolRacecheck
+		case "synccheck":
+			tool = ToolSynccheck
+		case "initcheck":
+			tool = ToolInitcheck
+		default:
+			return nil, fmt.Errorf("sancheck: unknown tool %q", part)
+		}
+		if !seen[tool] {
+			seen[tool] = true
+			out = append(out, tool)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("sancheck: empty tool list")
+	}
+	return out, nil
+}
+
+// WantKernel reports whether kernel (belonging to family) is selected by
+// SANCHECK_KERNELS and SANCHECK_FILTER environment variables.
+func WantKernel(kernel, family string) bool {
+	return wantKernelWith(os.Getenv, kernel, family)
+}
+
+func wantKernelWith(getenv func(string) string, kernel, family string) bool {
+	if raw := strings.TrimSpace(getenv("SANCHECK_KERNELS")); raw != "" {
+		for _, p := range strings.Split(raw, ",") {
+			if strings.TrimSpace(p) == kernel {
+				return true
+			}
+		}
+		return false
+	}
+	if raw := strings.TrimSpace(getenv("SANCHECK_FILTER")); raw != "" {
+		for _, p := range strings.Split(raw, ",") {
+			p = strings.TrimSpace(p)
+			if p == family || p == kernel {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// WantFamily reports whether any kernel in kernels (or family itself) is
+// selected by SANCHECK_KERNELS / SANCHECK_FILTER.
+func WantFamily(family string, kernels ...string) bool {
+	if len(kernels) == 0 {
+		return WantKernel(family, family)
+	}
+	for _, k := range kernels {
+		if WantKernel(k, family) {
+			return true
+		}
+	}
+	return false
+}
+
 // Finding is one parsed diagnostic emitted by compute-sanitizer or sanpatch.
 type Finding struct {
 	Severity string `json:"severity"` // "error" or "warning"
@@ -77,15 +170,16 @@ type SoundnessBug struct {
 
 // Receipt is the top-level JSON receipt emitted by the sanitizer gate.
 type Receipt struct {
-	Format         string          `json:"format"`
-	CreatedAt      string          `json:"created_at"`
-	Verdict        receipt.Verdict `json:"verdict"`
-	DriverVersion  string          `json:"driver_version,omitempty"`
-	TargetSM       string          `json:"target_sm,omitempty"`
-	KernelsChecked int             `json:"kernels_checked"`
-	KernelsTotal   int             `json:"kernels_total"`
-	SoundnessBugs  []SoundnessBug  `json:"soundness_bugs,omitempty"`
-	Entries        []Entry         `json:"entries"`
+	Format          string          `json:"format"`
+	CreatedAt       string          `json:"created_at"`
+	Verdict         receipt.Verdict `json:"verdict"`
+	DriverVersion   string          `json:"driver_version,omitempty"`
+	TargetSM        string          `json:"target_sm,omitempty"`
+	KernelsChecked  int             `json:"kernels_checked"`
+	KernelsExcluded int             `json:"kernels_excluded"`
+	KernelsTotal    int             `json:"kernels_total"`
+	SoundnessBugs   []SoundnessBug  `json:"soundness_bugs,omitempty"`
+	Entries         []Entry         `json:"entries"`
 }
 
 // WriteJSON encodes r as indented JSON to path, creating parent directories.
@@ -205,6 +299,12 @@ type RunResult struct {
 
 // Run executes bin with tool wrapping targetCmd and targetArgs.
 func Run(ctx context.Context, bin string, tool Tool, targetCmd string, targetArgs ...string) (RunResult, error) {
+	return RunWithEnv(ctx, bin, tool, nil, targetCmd, targetArgs...)
+}
+
+// RunWithEnv executes bin with tool wrapping targetCmd and targetArgs,
+// appending extraEnv (KEY=VALUE) to the child process environment.
+func RunWithEnv(ctx context.Context, bin string, tool Tool, extraEnv []string, targetCmd string, targetArgs ...string) (RunResult, error) {
 	flags, err := ToolArgs(tool)
 	if err != nil {
 		return RunResult{}, err
@@ -216,6 +316,9 @@ func Run(ctx context.Context, bin string, tool Tool, targetCmd string, targetArg
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, bin, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	out, runErr := cmd.CombinedOutput()
 	dur := time.Since(start)
 

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -41,16 +39,12 @@ func allocZero[T any](t *testing.T, dev *cuda.Device, n int) cuda.Slice[T] {
 	return s
 }
 
-func wantFamily(name string) bool {
-	raw := strings.TrimSpace(os.Getenv("SANCHECK_FILTER"))
-	if raw == "" {
-		return true
-	}
-	parts := strings.Split(raw, ",")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return slices.Contains(parts, name)
+func wantFamily(name string, kernels ...string) bool {
+	return sancheck.WantFamily(name, kernels...)
+}
+
+func wantKernel(kernel, family string) bool {
+	return sancheck.WantKernel(kernel, family)
 }
 
 func toRanges(bufs ...allocRange) []sanpatch.Range {
@@ -169,8 +163,9 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 		Verdict:       receipt.Pass,
 		DriverVersion: drvVer,
 		TargetSM:      arch,
-		// 12 runnable kernels across 6 .cu files (mxfp8gemm.cu is sm_100a/sm_103a tcgen05-only).
-		KernelsTotal: 12,
+		// 12 runnable kernels across 6 .cu files + 1 excluded (mxfp8gemm.cu is sm_100a/sm_103a tcgen05-only).
+		KernelsExcluded: 1,
+		KernelsTotal:    13,
 	}
 	checked := make(map[string]bool)
 
@@ -347,7 +342,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 	}
 
 	// 3-4. nvidia/x/nn/kv/fp4_paged.cu: AppendPagedNVFP4, AppendPagedMXFP4
-	if wantFamily("fp4_paged") {
+	if wantFamily("fp4_paged", "AppendPagedNVFP4", "AppendPagedMXFP4") {
 		t.Run("fp4_paged", func(t *testing.T) {
 			src, err := os.ReadFile(nnPath("kv", "fp4_paged.cu"))
 			if err != nil {
@@ -368,6 +363,9 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 				{"AppendPagedNVFP4", 16},
 				{"AppendPagedMXFP4", 32},
 			} {
+				if !wantKernel(tc.name, "fp4_paged") {
+					continue
+				}
 				fn, err := mod.Function(tc.name)
 				if err != nil {
 					t.Fatalf("Function(%s): %v", tc.name, err)
@@ -419,7 +417,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 	}
 
 	// 5-9. nvidia/x/nn/spec/paralleldraft/kernels.cu: pd_capture, pd_mofa, pd_conv2, pd_attend, pd_matvec
-	if wantFamily("paralleldraft") {
+	if wantFamily("paralleldraft", "pd_capture", "pd_mofa", "pd_conv2", "pd_attend", "pd_matvec") {
 		t.Run("paralleldraft", func(t *testing.T) {
 			src, err := os.ReadFile(nnPath("spec", "paralleldraft", "kernels.cu"))
 			if err != nil {
@@ -434,7 +432,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 			defer func() { _ = mod.Close() }()
 
 			// pd_capture
-			{
+			if wantKernel("pd_capture", "paralleldraft") {
 				fn, _ := mod.Function("pd_capture")
 				shapes, _ := sancheck.LegalShapeSet(sancheck.LegalShapeSpec{
 					Kernel: "pd_capture",
@@ -465,7 +463,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 			}
 
 			// pd_mofa
-			{
+			if wantKernel("pd_mofa", "paralleldraft") {
 				fn, _ := mod.Function("pd_mofa")
 				shapes, _ := sancheck.LegalShapeSet(sancheck.LegalShapeSpec{
 					Kernel: "pd_mofa",
@@ -499,7 +497,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 			}
 
 			// pd_conv2
-			{
+			if wantKernel("pd_conv2", "paralleldraft") {
 				fn, _ := mod.Function("pd_conv2")
 				shapes, _ := sancheck.LegalShapeSet(sancheck.LegalShapeSpec{
 					Kernel: "pd_conv2",
@@ -532,7 +530,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 			}
 
 			// pd_attend (uses dynamic shared memory 4*(ctx+block+32))
-			{
+			if wantKernel("pd_attend", "paralleldraft") {
 				fn, _ := mod.Function("pd_attend")
 				shapes, _ := sancheck.LegalShapeSet(sancheck.LegalShapeSpec{
 					Kernel: "pd_attend",
@@ -574,7 +572,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 			}
 
 			// pd_matvec
-			{
+			if wantKernel("pd_matvec", "paralleldraft") {
 				fn, _ := mod.Function("pd_matvec")
 				shapes, _ := sancheck.LegalShapeSet(sancheck.LegalShapeSpec{
 					Kernel: "pd_matvec",
@@ -608,7 +606,7 @@ func TestLibNvidiaNNProductionKernelsSanpatch(t *testing.T) {
 	}
 
 	// 10-11. nvidia/x/nn/attn/relative_gated_decode.cu: relative_gated_partial_bf16, relative_gated_merge_bf16
-	if wantFamily("relative_gated_decode") {
+	if wantFamily("relative_gated_decode", "relative_gated_partial_bf16", "relative_gated_merge_bf16") {
 		t.Run("relative_gated_decode", func(t *testing.T) {
 			rawSrc, err := os.ReadFile(nnPath("attn", "relative_gated_decode.cu"))
 			if err != nil {

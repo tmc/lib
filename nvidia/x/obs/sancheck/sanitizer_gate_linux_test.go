@@ -148,6 +148,9 @@ func TestPlantedKernelSingle(t *testing.T) {
 // and verifies the paper's key case: plant_untested_shape_oob passes at the
 // tested shape (n=256) and is caught at fuzzed legal non-multiple shapes.
 func TestPlantedKernelsComputeSanitizer(t *testing.T) {
+	if os.Getenv("SANCHECK_MODE") != "" || os.Getenv("SANCHECK_KERNELS") != "" || os.Getenv("SANCHECK_FILTER") != "" {
+		t.Skip("skipping planted compute-sanitizer control when SANCHECK_MODE/SANCHECK_KERNELS/SANCHECK_FILTER is set")
+	}
 	h := cudatest.EnsureLock(t)
 	t.Logf("gpu-lock: %s", h.Owner().String())
 
@@ -251,6 +254,9 @@ func TestPlantedKernelsComputeSanitizer(t *testing.T) {
 // kernels at tested + fuzzed legal shapes (kernelfuzz.LegalShapeSet), and
 // cross-checks static SASS proofs to surface any PROVER_SOUNDNESS_BUG first.
 func TestPlantedAndProductionKernelsSanpatch(t *testing.T) {
+	if os.Getenv("SANCHECK_MODE") != "" || os.Getenv("SANCHECK_KERNELS") != "" || os.Getenv("SANCHECK_FILTER") != "" {
+		t.Skip("skipping planted sanpatch control when SANCHECK_MODE/SANCHECK_KERNELS/SANCHECK_FILTER is set")
+	}
 	h := cudatest.EnsureLock(t)
 	t.Logf("gpu-lock: %s", h.Owner().String())
 
