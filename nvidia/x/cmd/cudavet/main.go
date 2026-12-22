@@ -206,6 +206,8 @@ func main() {
 			os.Exit(runEvaluate(os.Args[2:], os.Stdout, os.Stderr))
 		case "litmus":
 			os.Exit(runLitmus(os.Args[2:], os.Stdout, os.Stderr))
+		case "sanitize":
+			os.Exit(runSanitize(os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 	as, args, err := selectChecks(analyzers, os.Args[1:])
