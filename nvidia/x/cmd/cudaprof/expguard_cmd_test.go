@@ -43,7 +43,7 @@ func (h *cliFakeHost) SampleHost(_ int) (expguard.HostSample, error) {
 		RSSFileKiB:     16 * 1024,
 		MajFltStatus:   diff.StatusMeasured,
 		MajFlt:         0,
-		NVRTCPath:      "/usr/local/cuda-13.0/lib64/libnvrtc.so.13.0",
+		NVRTCPath:      "/usr/local/cuda/lib64/libnvrtc.so.13.0",
 	}, nil
 }
 

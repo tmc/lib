@@ -41,7 +41,7 @@ func newHealthyFakeHost() *fakeHost {
 		rssKiB:    512 * 1024,
 		rssFile:   128 * 1024,
 		majFlt:    4,
-		nvrtcPath: "/usr/local/cuda-13.0/lib64/libnvrtc.so.13.0",
+		nvrtcPath: "/usr/local/cuda/lib64/libnvrtc.so.13.0",
 		freeDisk:  500 * 1024 * 1024 * 1024,
 	}
 }
@@ -485,7 +485,7 @@ func TestProcParsersAndWrongButParsingInvariants(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pidDir, "status"), []byte(statusText), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mapsText := "7f000000-7f001000 r-xp 00000000 08:01 1234 /opt/cuda/targets/sbsa-linux/lib/libnvrtc.so.13.0.48\n"
+	mapsText := "7f000000-7f001000 r-xp 00000000 08:01 1234 /opt/cuda/lib64/libnvrtc.so.13.0.48\n"
 	if err := os.WriteFile(filepath.Join(pidDir, "maps"), []byte(mapsText), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -501,7 +501,7 @@ func TestProcParsersAndWrongButParsingInvariants(t *testing.T) {
 	if hs.RSSKiB != 204800 || hs.RSSFileKiB != 65536 || hs.MajFlt != 37 {
 		t.Fatalf("unexpected status/stat fields: %+v", hs)
 	}
-	if hs.NVRTCPath != "/opt/cuda/targets/sbsa-linux/lib/libnvrtc.so.13.0.48" {
+	if hs.NVRTCPath != "/opt/cuda/lib64/libnvrtc.so.13.0.48" {
 		t.Fatalf("unexpected NVRTCPath: %q", hs.NVRTCPath)
 	}
 
@@ -562,7 +562,7 @@ func makeValidABBAInput() ABBAInput {
 			SwPowerCapStatus:  diff.StatusMeasured,
 			SMClockMedianMHz:  2100,
 			PhaseSMClockMHz:   map[string]float64{"prefill": 2100, "decode": 2090},
-			LoadedNVRTCPath:   "/usr/local/cuda-13.0/lib64/libnvrtc.so.13.0",
+			LoadedNVRTCPath:   "/usr/local/cuda/lib64/libnvrtc.so.13.0",
 			ProcessWallMS:     msPerTok * 128,
 			Memory: diff.MemoryInput{
 				MinMemAvailStatus: diff.StatusMeasured,
