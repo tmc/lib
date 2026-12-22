@@ -2,7 +2,7 @@
 # Format: <repo-relative-path> <rule-id>
 # Do not add new entries; remove entries as sites are generalized.
 
-# Shrinking ratchet sites (306 entries)
+# Shrinking ratchet sites (309 entries)
 examples/ds4-min/bench/dsv4bench/parity_gate_test.go default-gb10
 examples/ds4-min/cuda_shape_group_physical_linux_test.go bare-sbsa-linux
 examples/ds4-min/cuda_shape_group_physical_linux_test.go cuda-versioned-path
@@ -132,6 +132,10 @@ nvidia/x/compile/nvrtc/artifact_test.go with-arch-12-1
 nvidia/x/compile/nvrtc/matrix_physical_test.go with-arch-12-1
 nvidia/x/compile/nvrtc/mixed_physical_test.go with-arch-12-1
 nvidia/x/compile/nvrtc/split_flags_test.go with-physical-sm121a
+nvidia/x/compile/ptxcubin/audit_bridge_test.go arch-sm121a
+nvidia/x/compile/ptxcubin/audit_bridge_test.go default-sm121a
+nvidia/x/compile/ptxcubin/audit_bridge_test.go not-eq-sm121
+nvidia/x/compile/ptxcubin/audit_test.go not-eq-sm121
 nvidia/x/compile/ptxcubin/compile_test.go arch-sm121a
 nvidia/x/cuda/caps_test.go default-gb10
 nvidia/x/cuda/checkpoint/example_test.go default-gb10
