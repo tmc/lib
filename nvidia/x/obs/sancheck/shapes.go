@@ -2,14 +2,15 @@ package sancheck
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/tmc/fuzztape"
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
 )
@@ -149,9 +150,11 @@ func (s LegalShape) Key() string {
 }
 
 // LegalShapeSet enumerates tested shapes, edge shapes (1, non-multiples of
-// block/tile, max allowed, odd head dims where legal), and deterministic
-// fuzztape-drawn legal shapes up to maxCases (0 means no extra fuzz shapes
-// beyond tested + edges).
+// block/tile, max allowed, odd head dims where legal), and pseudo-random
+// legal shapes up to maxCases (0 means no extra fuzz shapes beyond tested +
+// edges). The pseudo-random shapes are drawn from a ChaCha8 stream keyed by
+// the SHA-256 of spec.Seed (by default, of the kernel name), so a spec always
+// yields the same set.
 func LegalShapeSet(spec LegalShapeSpec, maxCases int) ([]LegalShape, error) {
 	if len(spec.Params) == 0 {
 		return nil, fmt.Errorf("sancheck: legal shape set for %q requires at least one ParamBound", spec.Kernel)
@@ -229,7 +232,7 @@ func LegalShapeSet(spec LegalShapeSpec, maxCases int) ([]LegalShape, error) {
 		if len(seed) == 0 {
 			seed = []byte("sancheck-legal-shapes:" + spec.Kernel)
 		}
-		t := fuzztape.New(seed)
+		r := rand.New(rand.NewChaCha8(sha256.Sum256(seed)))
 		limit := maxCases * 4
 		for i := 0; i < limit && len(out) < maxCases; i++ {
 			cand := make(map[string]int, len(spec.Params))
@@ -241,7 +244,7 @@ func LegalShapeSet(spec LegalShapeSpec, maxCases int) ([]LegalShape, error) {
 					cand[p.Name] = p.Min
 					continue
 				}
-				step := lo + t.IntN(hi-lo+1)
+				step := lo + r.IntN(hi-lo+1)
 				cand[p.Name] = step * align
 			}
 			emit("fuzz", cand)
