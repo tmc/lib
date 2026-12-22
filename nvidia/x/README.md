@@ -165,6 +165,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/iket/ikettrace](obs/iket/ikettrace/) | Package ikettrace implements the core in-kernel event trace and phase analysis layer. |
 | [obs/iket/ring](obs/iket/ring/) | Package ring decodes device-side in-kernel %globaltimer event ring buffers. |
 | [obs/racedet](obs/racedet/) | Package racedet reports shared memory data races in CUDA kernels in one form, whichever engine found them. |
+| [obs/sancheck](obs/sancheck/) | Package sancheck runs NVIDIA Compute Sanitizer (memcheck, racecheck, synccheck, initcheck) and in-process sanpatch checks across tested and fuzzed legal kernel shapes, records versioned JSON receipts per kernel x tool x shape, and cross-checks dynamic findings against static SASS bounds and barrier proofs to surface prover soundness bugs first. |
 | [obs/sanpatch](obs/sanpatch/) | Package sanpatch provides an in-process CUDA Compute Sanitizer device-patching oracle built on the Compute Sanitizer public API. |
 | [obs/straggler](obs/straggler/) | Package straggler detects slow and intermittent GPU stragglers across single and multi-node clusters without PyTorch or cgo. |
 | [obs/telemetry](obs/telemetry/) | Package telemetry provides GPU fleet telemetry, NVML/DCGM/nvidia-smi readers, XID error catalogs and log parsers, and Nsight Compute/Systems importers. |
