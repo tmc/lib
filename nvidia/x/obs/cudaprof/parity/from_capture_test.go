@@ -122,7 +122,7 @@ func TestSnapshotFromCaptureFullJournalDisjointPhasesAndOps(t *testing.T) {
 
 	journalBytes := b.Finalize()
 
-	sassText := `	code for sm_121a
+	sassText := `	code for sm_110a
 		Function : gemm_bf16_tcgen05
 	/*0000*/ UTCMMA.16816.BF16 R0, R2, R4 ;
 	/*0010*/ UTCMMA.16816.BF16 R0, R2, R4 ;
@@ -153,8 +153,8 @@ func TestSnapshotFromCaptureFullJournalDisjointPhasesAndOps(t *testing.T) {
 	cap := &cudaprof.Capture{
 		Code: cudaprof.CodeFiles{SASS: "kernels.sass"},
 		SystemInfo: &cudaprof.SystemInfo{
-			GPUName:   "NVIDIA GB10",
-			SMArch:    "sm_121a",
+			GPUName:   "NVIDIA Thor",
+			SMArch:    "sm_110a",
 			GitCommit: "abc1234",
 		},
 		Files: map[string][]byte{
@@ -193,7 +193,7 @@ func TestSnapshotFromCaptureFullJournalDisjointPhasesAndOps(t *testing.T) {
 	})
 
 	if !snap.UnifiedMemory {
-		t.Fatal("expected UnifiedMemory=true auto-detected for NVIDIA GB10")
+		t.Fatal("expected UnifiedMemory=true auto-detected for NVIDIA Thor")
 	}
 	if snap.GitSHA != "abc1234" {
 		t.Fatalf("GitSHA = %q, want abc1234", snap.GitSHA)
@@ -348,7 +348,7 @@ func TestSnapshotFromCaptureProfileFallback(t *testing.T) {
 
 func TestSnapshotFromCaptureCollectedObservationsTriggerMemFloor(t *testing.T) {
 	cap := &cudaprof.Capture{
-		SystemInfo: &cudaprof.SystemInfo{GPUName: "NVIDIA GB10", SMArch: "sm_121a"},
+		SystemInfo: &cudaprof.SystemInfo{GPUName: "NVIDIA Thor", SMArch: "sm_110a"},
 		Observations: []cudaprof.Observation{
 			{DescriptorID: "host.min_mem_avail_gib", Value: json.RawMessage(`7.7058`), Availability: "collected"},
 			{DescriptorID: "host.rss_file_delta_gib", Value: json.RawMessage(`1.25`), Availability: "collected"},
@@ -396,7 +396,7 @@ func TestMemoryObservationsRoundTrip(t *testing.T) {
 	}
 	capIn := &cudaprof.Capture{
 		Profile:         &profile.Profile{SampleType: []*profile.ValueType{{Type: "samples", Unit: "count"}}},
-		SystemInfo:      &cudaprof.SystemInfo{GPUName: "NVIDIA GB10", SMArch: "sm_121a"},
+		SystemInfo:      &cudaprof.SystemInfo{GPUName: "NVIDIA Thor", SMArch: "sm_110a"},
 		Files:           map[string][]byte{"capture-status.json": []byte(`{"status":{"collector_finalized":true,"run_completeness":"complete"}}`)},
 		CodeUnavailable: unavailable,
 		Descriptors:     descs,

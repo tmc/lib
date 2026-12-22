@@ -418,10 +418,10 @@ func TestCompareDevice(t *testing.T) {
 		devices          []gpuDeviceTelemetry
 		device, cc       string
 	}{
-		{"single", "{}", []gpuDeviceTelemetry{{Name: "NVIDIA GB10"}}, "NVIDIA GB10", "12.1"},
-		{"ambiguous", "{}", []gpuDeviceTelemetry{{Name: "NVIDIA GB10"}, {Name: "NVIDIA H100"}}, "", ""},
+		{"single", "{}", []gpuDeviceTelemetry{{Name: "NVIDIA Thor"}}, "NVIDIA Thor", "11.0"},
+		{"ambiguous", "{}", []gpuDeviceTelemetry{{Name: "NVIDIA Thor"}, {Name: "NVIDIA H100"}}, "", ""},
 		{"unlisted", "{}", []gpuDeviceTelemetry{{Name: "other"}}, "other", ""},
-		{"explicit", `{"device":"other","compute_capability":"9.0","arch":"sm_80"}`, []gpuDeviceTelemetry{{Name: "NVIDIA GB10"}}, "other", "9.0"},
+		{"explicit", `{"device":"other","compute_capability":"9.0","arch":"sm_80"}`, []gpuDeviceTelemetry{{Name: "NVIDIA Thor"}}, "other", "9.0"},
 	} {
 		cap := &cudaprof.Capture{Files: map[string][]byte{"capture-provenance.json": []byte(tt.provenance)}}
 		name, cc := compareDevice(cap, &gpuTelemetrySummary{Devices: tt.devices})

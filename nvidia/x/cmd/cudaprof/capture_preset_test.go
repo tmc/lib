@@ -130,8 +130,8 @@ func TestCapturePresetParityHostMemRoundTrip(t *testing.T) {
 	}
 
 	result.SystemInfo = &cudaprof.SystemInfo{
-		GPUName:   "NVIDIA GB10",
-		SMArch:    "sm_121a",
+		GPUName:   "NVIDIA Thor",
+		SMArch:    "sm_110a",
 		GitCommit: "deadbeef",
 	}
 	candPath := filepath.Join(t.TempDir(), "parity-cand.pprof")

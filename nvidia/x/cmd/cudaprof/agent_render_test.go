@@ -123,8 +123,8 @@ func writeTestAgentCapture(t *testing.T, path string, kernelName string, startNS
 		GitCommit: "deadbeef",
 	}
 	if unifiedMem {
-		cap.SystemInfo.GPUName = "NVIDIA GB10"
-		cap.SystemInfo.SMArch = "sm_121a"
+		cap.SystemInfo.GPUName = "NVIDIA Thor"
+		cap.SystemInfo.SMArch = "sm_110a"
 		cap.Descriptors = append(cap.Descriptors, cudaprof.MetricDescriptor{
 			ID:   "min_mem_avail_gib",
 			Name: "min_mem_avail_gib",
